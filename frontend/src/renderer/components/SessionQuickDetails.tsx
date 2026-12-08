@@ -30,9 +30,10 @@ import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
@@ -48,6 +49,7 @@ import {
 } from "../types/workspace";
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { SubagentIcon } from "./icons";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -90,7 +92,29 @@ export type SessionQuickDetailsProps = {
 	onRequestArchive?: () => void;
 };
 
-function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, hostId?: string) {
+/**
+ * Files changed but not committed. An older daemon, or a reading that could
+ * not collect all its Git state, lists them in three groups instead. A file
+ * staged and then edited again is in two of them, and those two line totals
+ * overlap, so such a file counts as a file with no line totals.
+ */
+function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
+	const { sections } = data;
+	if (sections.uncommitted && !data.degraded) return sections.uncommitted;
+	const byPath = new Map<string, (typeof sections.staged)[number]>();
+	for (const file of [...sections.staged, ...sections.unstaged, ...sections.untracked]) {
+		byPath.set(file.path, byPath.has(file.path) ? { ...file, additions: 0, deletions: 0 } : file);
+	}
+	return [...byPath.values()];
+}
+
+/**
+ * The Changes row's totals. The workspace compares the branch with where it
+ * left its base, which still counts work that has merged since. So once every
+ * PR of the session is merged or closed (`shipped`), only what is not
+ * committed yet counts; a Cloud session has no such split and keeps its totals.
+ */
+function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string) {
 	const localEnabled = !orchestrator && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
 	const localQuery = useQuery({
 		...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId),
@@ -115,7 +139,8 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, h
 
 	const data: WorkspaceFilesResponse | undefined = localQuery.data;
 	if (!data) {
-		const fallback = session.changedFiles ?? [];
+		// The session's own list is the whole branch too, so it says nothing here.
+		const fallback = shipped ? [] : (session.changedFiles ?? []);
 		if (fallback.length > 0) {
 			return {
 				files: fallback.length,
@@ -127,7 +152,12 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, h
 		return { files: 0, additions: 0, deletions: 0, loaded: false };
 	}
 
-	const changed = data.files.filter(isChangedWorkspaceFile);
+	// The Files count can seed this cache with a bare file list, before the groups arrive.
+	if (shipped && !data.sections) return { files: 0, additions: 0, deletions: 0, loaded: false };
+	const changed = shipped ? uncommittedWorkspaceFiles(data) : data.files.filter(isChangedWorkspaceFile);
+	// A reading that could not collect its Git state comes back with every group
+	// empty: that is unknown, not "No changes".
+	if (shipped && data.degraded && changed.length === 0) return { files: 0, additions: 0, deletions: 0, loaded: false };
 	return {
 		files: changed.length,
 		additions: changed.reduce((total, f) => total + (f.additions ?? 0), 0),
@@ -161,7 +191,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
-	const diff = useSessionDiffStats(session, orchestrator, hostId);
 	// The design canvas lives on this computer's daemon, so only a local session has one.
 	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
 	// The inspector beside this card keeps the canvas current; no second stream.
@@ -169,6 +198,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const { branch } = sessionBranchPresentation(session);
 	const showBranch = !orchestrator && Boolean(branch);
 	const prs = sortedPRs(session);
+	// Every PR merged or closed: what the branch holds has shipped or been dropped.
+	const shipped = prs.length > 0 && prs.every((p) => p.state === "merged" || p.state === "closed");
+	const diff = useSessionDiffStats(session, orchestrator, shipped, hostId);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
 	// The session's PR summary has each PR's title and lists its checks, so a row
@@ -474,11 +506,12 @@ function QuickArtifactPreviewTile({
 			type="button"
 		>
 			<span className="relative block aspect-[16/10] w-full overflow-hidden rounded-md bg-background ring-1 ring-border group-hover:ring-foreground/25" data-quick-details-preview="">
-				<ArtifactThumbnail
-					key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`}
-					previewLive={previewLive}
-					row={row}
-				/>
+				{/* A local page shows its cached snapshot, like the gallery's cards: a live
+				    preview here kept the page running, about 10% CPU and a frame drawn
+				    every vsync for a card 129 px wide. */}
+				{row.kind === "html" && !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST)
+					? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} size="16:10" />
+					: <ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />}
 			</span>
 			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
 				{artifact.name}
@@ -926,6 +959,8 @@ export function SessionQuickDetailsFloatingPanel({
 	}, [animate, embedded, isOpen, settledClosed, transition]);
 
 	const hidden = !isOpen && settledClosed;
+	const quickDetailsSliding = motionMode === "animated" && transition === "slide";
+	useAncestorFlag(cardRef, ".session-split", "data-quick-details-sliding", quickDetailsSliding);
 
 	return (
 		<>

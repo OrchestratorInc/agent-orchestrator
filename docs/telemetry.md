@@ -526,6 +526,11 @@ Orchestrator.inc sends structured events in a few broad categories:
 - The version of the daemon the desktop app is connected to
   (`daemon_version`) on every desktop event, which can differ from the app's
   own version when the app reuses a daemon that was already running
+- Whether clicking a project in the sidebar opens its orchestrator or the
+  kanban board: a boolean `project_click_opens_orchestrator` on `ao.app.loaded`
+  and the daily `ao.app.active` heartbeat, and `ao.projects.click_target_changed`
+  (`opens_orchestrator` boolean and `source`: `notice_modal`, `settings`, or
+  `cmdk`) when you change it. Never a project name, path, or ID
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -1539,7 +1544,9 @@ screenshot. There is no session replay.
   `conversation_actions`, `review`, `review_actions`, `reviewer`, `files`,
   `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
   `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
-  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_new_project`, `cloud_plan`,
+  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_share_session` (sharing a
+  Cloud session of one's own), `cloud_new_team` (a team made from its people
+  field), `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
@@ -2654,6 +2661,7 @@ renamed event. Events not listed keep their names.
 | (new) | other `ao.artifacts.*` events (see "Artifacts") |
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
+| (new) | `ao.projects.click_target_changed` |
 
 
 ## Questions or corrections

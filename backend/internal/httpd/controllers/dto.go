@@ -2101,6 +2101,7 @@ type SetActivityRequest struct {
 	ProcessID                    int                                 `json:"processId,omitempty" minimum:"0" description:"Process id of the provider process that fired the hook (Claude's CLAUDE_PID)."`
 	Usage                        *UsageHookMetadata                  `json:"usage,omitempty" description:"Provider transcript metadata used by the local usage pipeline."`
 	PRMayHaveChanged             bool                                `json:"prMayHaveChanged,omitempty" description:"The finished tool call probably changed the session's pull request (gh pr merge, git push), so AO re-reads it early."`
+	CreatedPRs                   []string                            `json:"createdPRs,omitempty" maxItems:"16" description:"Pull or merge request URLs the finished tool call opened (gh pr create, glab mr create). AO attaches each to the session in the background and never takes one from another active session."`
 }
 
 // UsageHookMetadata is the transcript metadata carried by supported Claude
@@ -4541,6 +4542,9 @@ type ConversationSnapshotResponse struct {
 	// page then holds only rows after it, and hasMoreBefore means rows between the
 	// floor and oldestSequence were left out. Absent means a whole page.
 	AfterSequence int64 `json:"afterSequence,omitempty"`
+	// SettledThrough echoes settledThrough when the rows after the floor up to it were left out
+	// because settledDigest matched. Absent means none were; hasMoreBefore still marks a cut tail.
+	SettledThrough int64 `json:"settledThrough,omitempty"`
 	// NativeForkAvailableAfterSequence is the first provider-backed human prompt
 	// in the active provider scope. It keeps edit gating exact across bounded pages.
 	NativeForkAvailableAfterSequence int64                             `json:"nativeForkAvailableAfterSequence"`
@@ -6086,6 +6090,13 @@ type UpdateBotRequest struct {
 	Settings *domain.BotSettings `json:"settings,omitempty"`
 }
 
+// SetBotObjectiveRequest is the body of PUT /api/v1/bots/{botId}/objective.
+type SetBotObjectiveRequest struct {
+	// Objective is a pointer so an omitted or null objective is refused
+	// rather than read as a reset; "" resets on purpose.
+	Objective *string `json:"objective" nullable:"false" maxLength:"8000" description:"The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective."`
+}
+
 // ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
 type ReplaceBotReposRequest struct {
 	Repos []BotRepoRequest `json:"repos" maxItems:"64"`
@@ -6104,15 +6115,18 @@ type BotRepoResponse struct {
 
 // BotResponse is a bot with its repos.
 type BotResponse struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Color         string             `json:"color"`
-	Settings      domain.BotSettings `json:"settings"`
-	Runtime       string             `json:"runtime"`
-	HomeSessionID string             `json:"homeSessionId,omitempty"`
-	Repos         []BotRepoResponse  `json:"repos"`
-	CreatedAt     time.Time          `json:"createdAt"`
-	UpdatedAt     time.Time          `json:"updatedAt"`
+	ID       string             `json:"id"`
+	Name     string             `json:"name"`
+	Color    string             `json:"color"`
+	Settings domain.BotSettings `json:"settings"`
+	// Objective is the objective the bot works toward: settings.objective,
+	// or the default objective when that is empty.
+	Objective     string            `json:"objective" description:"The objective the bot works toward: settings.objective, or the default objective when that is empty."`
+	Runtime       string            `json:"runtime"`
+	HomeSessionID string            `json:"homeSessionId,omitempty"`
+	Repos         []BotRepoResponse `json:"repos"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
 }
 
 // BotEnvelope wraps one bot.

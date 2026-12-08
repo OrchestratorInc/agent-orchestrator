@@ -62,7 +62,7 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, Route, ScanSearch, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
+import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, Route, ScanSearch, ShieldCheck, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -706,6 +706,8 @@ export interface ChatWorkspaceProps {
 	onOpenFiles?: () => void;
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
+	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
+	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
@@ -881,6 +883,7 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const scopeKey = chatDraftScopeKey(draftScope);
 	const [activation, setActivation] = useState<ChatWorkspaceActivation>();
 	const [activationAttempt, setActivationAttempt] = useState(0);
+	const [welcomeHeadingSeed] = useState(() => Math.random());
 	const retryDraftPersistence = useCallback(() => setActivationAttempt((attempt) => attempt + 1), []);
 
 	useLayoutEffect(() => {
@@ -927,6 +930,7 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 			draftScope={draftScope}
 			draftPersistenceAvailable={draftPersistenceAvailable}
 			onRetryDraftPersistence={draftPersistenceAvailable ? undefined : retryDraftPersistence}
+			welcomeHeadingSeed={welcomeHeadingSeed}
 		/>
 	);
 }
@@ -1056,6 +1060,7 @@ function ChatWorkspaceContent({
 	rollbackError,
 	onOpenFiles,
 	onOpenFile,
+	onOpenFileDefault,
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	fileAnnotationResolver,
@@ -1115,10 +1120,12 @@ function ChatWorkspaceContent({
 	draftScope,
 	draftPersistenceAvailable,
 	onRetryDraftPersistence,
+	welcomeHeadingSeed,
 }: ChatWorkspaceProps & {
 	draftScope: ChatDraftScope;
 	draftPersistenceAvailable: boolean;
 	onRetryDraftPersistence?: () => void;
+	welcomeHeadingSeed: number;
 }) {
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
@@ -2377,10 +2384,12 @@ function ChatWorkspaceContent({
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
 	// An orchestrator's empty chat asks in orchestration terms; its surface says
 	// "first task" instead while the project has no workers (welcomeHeading).
+	// The random seed is chosen once on ChatWorkspace mount so re-renders never
+	// shuffle the heading underneath the user.
 	const emptyChatHeading = welcomeHeading ?? t(
 		welcomeKind === "artifact" ? "chat.welcome.artifactHeading"
-		: welcomeKind === "orchestrator" ? "chat.welcome.orchestratorHeading"
-		: "chat.welcome.heading",
+		: welcomeKind === "orchestrator" ? pickWelcomeHeading(ORCHESTRATOR_WELCOME_HEADINGS, welcomeHeadingSeed)
+		: pickWelcomeHeading(CHAT_WELCOME_HEADINGS, welcomeHeadingSeed),
 	);
 	const composerDockRef = useRef<HTMLDivElement>(null);
 	// The composer itself, not the dock: the dock also holds the welcome heading, which
@@ -2394,6 +2403,46 @@ function ChatWorkspaceContent({
 	const composerCenteredTopRef = useRef<number | null>(null);
 	const composerFlipDyRef = useRef<number | null>(null);
 	const composerSessionRef = useRef(uiSessionId);
+
+	// Mirror whether an in-flow notice sits above the composer stack onto the
+	// placement ancestor so CSS avoids `[data-composer-placement="dock"]:has(...)`
+	// invalidations across the chat container on every streaming chunk.
+	useLayoutEffect(() => {
+		const box = composerBoxRef.current;
+		const column = box?.parentElement;
+		const placement = box?.closest<HTMLElement>("[data-composer-placement]");
+		if (!box || !column || !placement) return;
+		const sync = () => {
+			let inFlow = false;
+			for (let node = box.previousElementSibling; node; node = node.previousElementSibling) {
+				if (!node.hasAttribute("data-chat-composer-box")) {
+					inFlow = true;
+					break;
+				}
+			}
+			if (!inFlow) {
+				const stack = box.querySelector<HTMLElement>(":scope > [data-chat-composer-stack]");
+				if (stack) {
+					for (let node = stack.previousElementSibling; node; node = node.previousElementSibling) {
+						if (!node.hasAttribute("data-chat-composer-stack") && !node.classList.contains("chat-welcome-leaving")) {
+							inFlow = true;
+							break;
+						}
+					}
+				}
+			}
+			placement.toggleAttribute("data-composer-in-flow-notice", inFlow);
+		};
+		sync();
+		if (typeof MutationObserver === "undefined") return () => placement.removeAttribute("data-composer-in-flow-notice");
+		const obs = new MutationObserver(sync);
+		obs.observe(column, { childList: true });
+		obs.observe(box, { childList: true });
+		return () => {
+			obs.disconnect();
+			placement.removeAttribute("data-composer-in-flow-notice");
+		};
+	}, [conversationEmpty, uiSessionId]);
 
 	useLayoutEffect(() => {
 		const dock = composerDockRef.current;
@@ -2654,6 +2703,7 @@ function ChatWorkspaceContent({
 							sessionId={snapshot.sessionId}
 							onLinkOpen={onLinkOpen}
 							onFileOpen={onOpenFile}
+							onFileOpenDefault={onOpenFileDefault}
 							onSessionLinkOpen={onSessionLinkOpen}
 							onPullRequestOpen={onPullRequestOpen}
 							remoteHost={Boolean(activeRemoteHostId)}
@@ -3453,6 +3503,7 @@ function ChatHeader({
 			tabs={
 					<div
 						data-tab-strip=""
+						data-tab-dock-strip="center"
 						className="flex h-full min-w-0 items-stretch"
 						onKeyDown={onTabsKeyDown ?? handleTerminalTabListKeyDown}
 						ref={tabListRef}
@@ -3489,6 +3540,7 @@ function ChatHeader({
 									as="div"
 									axis="x"
 									className="flex items-stretch self-stretch"
+									data-tab-dock-items=""
 									onReorder={onReorderAuxiliaryTabs}
 									values={orderedAuxiliaryTabs.map((tab) => tab.key)}
 								>
@@ -4667,12 +4719,21 @@ export function Timeline({
 		setCrowded(crowdsText());
 		const node = scroller.current;
 		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		let lastWidth: number | undefined;
+		const syncCrowded: ResizeObserverCallback = (entries) => {
+			const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? entries[0]?.contentRect?.width;
+			if (width !== undefined) {
+				if (width === lastWidth) return;
+				lastWidth = width;
+			}
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
-		});
+		};
+		const observer = new ResizeObserver(syncCrowded);
 		observer.observe(node);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [minimapEnabled, minimapSide]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
@@ -6146,9 +6207,9 @@ export function Timeline({
 		hiddenAway.current = false;
 		syncScrollLayout();
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		const runResize = () => {
 			const node = scroller.current;
-			if (node && notRendered(node)) {
+			if (node && (node.clientHeight === 0 || node.clientWidth === 0) && notRendered(node)) {
 				hiddenAway.current = true;
 				return;
 			}
@@ -6163,10 +6224,13 @@ export function Timeline({
 			captureViewportResize(virtualizer);
 			onContentResize.current();
 			loadOlderToFill();
-		});
+		};
+		const observer = new ResizeObserver(runResize);
 		if (scroller.current) observer.observe(scroller.current);
 		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
 
 	// Opening a mention lands on its message, before the first paint when the
@@ -6633,7 +6697,7 @@ export function Timeline({
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
-			className="relative flex min-h-0 flex-1 flex-col"
+			className="relative flex min-h-0 flex-1 flex-col [--edge-fade-end-size:var(--space-3)] [--edge-fade-surface:var(--color-bg-primary)]"
 			data-testid="chat-timeline"
 			// The timeline is a fixed-size flex item with its own scroll viewport.
 			// Isolating its layout and paint means Lexical selection/composer updates
@@ -6667,7 +6731,7 @@ export function Timeline({
 				}}
 				onKeyDown={onViewportKeyDown}
 				onPointerDown={onViewportPointerDown}
-				className="chat-scroll-viewport cursor-chat-timeline edge-fade [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
+				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
 				aria-live="polite"
 				aria-label="Conversation"
@@ -6787,7 +6851,7 @@ export function Timeline({
 								style={row ? {
 									position: "absolute", top: 0, left: 0, width: "100%",
 									transform: `translateY(${row.start - virtualScrollMargin}px)`,
-								} : undefined}
+								} : !group.live ? { contain: "layout style" } : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) ? "" : undefined}
 								data-chat-turn={group.key}
 							>
@@ -6868,6 +6932,8 @@ export function Timeline({
 					/>
 				</div>
 			</div>
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--start" />
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--end" />
 
 				<div
 					ref={scrollTrack}
@@ -9489,6 +9555,48 @@ function rendersNothing(run: TimelineRun): boolean {
 	return (item.activityKind === "user_input" || item.activityKind === "approval") && item.status === "pending";
 }
 
+export const CHAT_WELCOME_HEADINGS = [
+	"chat.welcome.heading",
+	"chat.welcome.heading.2",
+	"chat.welcome.heading.3",
+	"chat.welcome.heading.4",
+	"chat.welcome.heading.5",
+	"chat.welcome.heading.6",
+	"chat.welcome.heading.7",
+	"chat.welcome.heading.8",
+	"chat.welcome.heading.9",
+	"chat.welcome.heading.10",
+	"chat.welcome.heading.11",
+	"chat.welcome.heading.12",
+	"chat.welcome.heading.13",
+	"chat.welcome.heading.14",
+	"chat.welcome.heading.15",
+] as const;
+
+export const ORCHESTRATOR_WELCOME_HEADINGS = [
+	"chat.welcome.orchestratorHeading",
+	"chat.welcome.orchestratorHeading.2",
+	"chat.welcome.orchestratorHeading.3",
+	"chat.welcome.orchestratorHeading.4",
+	"chat.welcome.orchestratorHeading.5",
+	"chat.welcome.orchestratorHeading.6",
+	"chat.welcome.orchestratorHeading.7",
+	"chat.welcome.orchestratorHeading.8",
+	"chat.welcome.orchestratorHeading.9",
+	"chat.welcome.orchestratorHeading.10",
+	"chat.welcome.orchestratorHeading.11",
+	"chat.welcome.orchestratorHeading.12",
+	"chat.welcome.orchestratorHeading.13",
+	"chat.welcome.orchestratorHeading.14",
+	"chat.welcome.orchestratorHeading.15",
+] as const;
+
+function pickWelcomeHeading<T extends readonly [string, ...string[]]>(headings: T, seed: number): T[number] {
+	const raw = Math.floor(seed * headings.length);
+	const index = Math.min(Math.max(raw, 0), headings.length - 1);
+	return headings[index] ?? headings[0];
+}
+
 // Each chip names its request in a few words; picking it fills in the whole request.
 const ARTIFACT_PROMPTS = [
 	{ prompt: "chat.welcome.artifactPrompt.plan", chip: "chat.welcome.chip.plan", icon: ListTodo },
@@ -9509,6 +9617,7 @@ const ORCHESTRATOR_PROMPTS = [
 	{ prompt: "chat.welcome.orchestratorPrompt.refine", chip: "chat.welcome.chip.refine", icon: Wrench },
 	{ prompt: "chat.welcome.orchestratorPrompt.bug", chip: "chat.welcome.chip.bug", icon: Bug },
 	{ prompt: "chat.welcome.orchestratorPrompt.tests", chip: "chat.welcome.chip.tests", icon: FlaskConical },
+	{ prompt: "chat.welcome.orchestratorPrompt.audit", chip: "chat.welcome.chip.audit", icon: ShieldCheck },
 ] as const;
 
 const WELCOME_PROMPTS = {
@@ -9567,7 +9676,9 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 		observer.observe(heading);
 		if (ghost) observer.observe(ghost);
 		if (leadBox) observer.observe(leadBox);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [hasLead, onRoom, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>

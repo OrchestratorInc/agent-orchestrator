@@ -639,32 +639,34 @@ describe("ActivityRow command labels", () => {
 		expect(screen.queryByText(/sed -n/)).not.toBeInTheDocument();
 	});
 
-	it("titles a command that is not a file step with the command itself, and opens onto its output", async () => {
+	it("summarizes a command with its human label and reveals the full command on expand", async () => {
 		const user = userEvent.setup();
 		const { container } = render(
 			<ActivityRow
 				activity={commandActivity({ command: "/bin/zsh -lc 'go test ./...'", output: "ok" }, "completed")}
 			/>,
 		);
-		// The login-shell wrapper goes; no "Ran tests" stands in for what ran.
-		expect(container.querySelector("[data-command-title]")).toHaveTextContent(/^go test \.\/\.\.\.$/);
-		expect(screen.queryByText("Ran tests")).not.toBeInTheDocument();
+		expect(screen.getByText("Ran tests")).toBeInTheDocument();
+		expect(container.querySelector("[data-command-title]")).toBeNull();
 
 		await user.click(container.querySelector(".activity-row-toggle")!);
+		expect(container.querySelector("[data-command-line]")).toHaveTextContent("$ go test ./...");
 		expect(screen.getByText("ok")).toBeInTheDocument();
 	});
 
-	it("does not offer to open a command row that has nothing past its command", () => {
+	it("opens a command row onto its full command even when it printed no output", async () => {
+		const user = userEvent.setup();
 		render(
 			<ActivityRow
 				activity={commandActivity({ command: `printf "%s" "hello world"` }, "completed")}
 			/>,
 		);
 
-		// The title is the whole command, and there is no output: opening would repeat it.
-		const row = screen.getByRole("button", { name: /printf "%s" "hello world"/ });
-		expect(row).toBeDisabled();
-		expect(row).not.toHaveAttribute("aria-expanded");
+		const row = screen.getByRole("button", { name: /Ran printf/ });
+		expect(row).not.toBeDisabled();
+		expect(row).toHaveAttribute("aria-expanded", "false");
+		await user.click(row);
+		expect(screen.getByText(/printf "%s" "hello world"/)).toBeInTheDocument();
 	});
 
 	it("uses the same compact treatment as a grouped command summary", () => {
@@ -678,13 +680,13 @@ describe("ActivityRow command labels", () => {
 		);
 		const row = screen.getByRole("button", { expanded: false });
 		expect(row).toHaveClass("py-0.5", "gap-2", "select-none");
-		expect(screen.getByText("git status --short")).toHaveClass("font-mono", "truncate", "text-muted-foreground");
+		expect(screen.getByText("Checked git status")).toHaveClass("text-control", "truncate", "text-muted-foreground");
 		expect(screen.getByText("exit 1")).toHaveClass("text-muted-foreground/70");
 		expect(screen.getByText("exit 1")).not.toHaveClass("text-destructive");
-		// One small terminal mark, not the bordered rows' icon column.
-		expect(container.querySelector(".icon-square-terminal")).toHaveClass("size-3.5", "text-muted-foreground/70");
+		// Semantic git icon rather than a generic terminal mark.
+		expect(container.querySelector(".icon-git-branch")).toHaveClass("size-3.5", "text-muted-foreground/70");
 		expect(row.querySelector(".flex-1")).toBeNull();
-		expect(row.textContent).toMatch(/^git status --shortexit 1/);
+		expect(row.textContent).toMatch(/^Checked git statusexit 1/);
 		// A command row has no copy button of its own.
 		expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
 	});
@@ -693,12 +695,12 @@ describe("ActivityRow command labels", () => {
 		const { unmount } = render(
 			<ActivityRow activity={commandActivity({ command: "git push", output: "rejected", exitCode: 1 }, "failed")} />,
 		);
-		// The command and its exit say what happened; no "Pushed" or "Pushing" claim.
-		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^git pushexit 1/);
+		// Present tense on failure so a rejected push never claims "Pushed changes".
+		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^Pushing changesexit 1/);
 		unmount();
 
 		render(<ActivityRow activity={commandActivity({ command: "npm test", output: "1 failed", exitCode: 1 }, "failed")} />);
-		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^npm testexit 1/);
+		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^Ran testsexit 1/);
 	});
 
 	it("renders command failures without exit metadata in the row's muted tone", () => {

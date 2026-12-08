@@ -15,9 +15,18 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func TestUsageStoreErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now().UTC()
+	err := s.ApplyUsageChunk(context.Background(), 999, 0, now,
+		domain.SourceCursorState{UpdatedAt: now}, nil)
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
 
 func TestUsageBindingAndSourceIdempotency(t *testing.T) {
 	s := newTestStore(t)

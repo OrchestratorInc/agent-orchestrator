@@ -505,6 +505,19 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersRestoreArtifactVersionRequest":            "RestoreArtifactVersionRequest",
 	"ControllersSyncArtifactVersionsRequest":              "SyncArtifactVersionsRequest",
 	"ControllersRegisterArtifactsRequest":                 "RegisterArtifactsRequest",
+	"ControllersArtifactSnapshotParam":                    "ArtifactSnapshotParam",
+	"ControllersPrepareArtifactSnapshotRequest":           "PrepareArtifactSnapshotRequest",
+	"ControllersArtifactSnapshotFile":                     "ArtifactSnapshotFile",
+	"ControllersArtifactSnapshotSkip":                     "ArtifactSnapshotSkip",
+	"ControllersArtifactSnapshotPart":                     "ArtifactSnapshotPart",
+	"ControllersArtifactSnapshotUpload":                   "ArtifactSnapshotUpload",
+	"ControllersArtifactSnapshot":                         "ArtifactSnapshot",
+	"ControllersArtifactSnapshotResponse":                 "ArtifactSnapshotResponse",
+	"ControllersArtifactSnapshotPartHashesRequest":        "ArtifactSnapshotPartHashesRequest",
+	"ControllersArtifactSnapshotPartHash":                 "ArtifactSnapshotPartHash",
+	"ControllersArtifactSnapshotPartHashesResponse":       "ArtifactSnapshotPartHashesResponse",
+	"ControllersArtifactSnapshotPresignedPart":            "ArtifactSnapshotPresignedPart",
+	"ControllersUploadArtifactSnapshotRequest":            "UploadArtifactSnapshotRequest",
 	"ControllersRegisterArtifactsResponse":                "RegisterArtifactsResponse",
 	"ControllersPRFileQuery":                              "PRFileQuery",
 	"ControllersPRFileRevisionQuery":                      "PRFileRevisionQuery",
@@ -794,6 +807,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateBotRequest":                      "CreateBotRequest",
 	"ControllersUpdateBotRequest":                      "UpdateBotRequest",
 	"ControllersReplaceBotReposRequest":                "ReplaceBotReposRequest",
+	"ControllersSetBotObjectiveRequest":                "SetBotObjectiveRequest",
 	"ControllersBotRepoResponse":                       "BotRepoResponse",
 	"ControllersBotResponse":                           "BotResponse",
 	"ControllersBotEnvelope":                           "BotEnvelope",
@@ -1970,10 +1984,12 @@ type conversationSnapshotQuery struct {
 }
 
 type sessionConversationSnapshotQuery struct {
-	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
-	Limit          *int64 `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
-	AfterSequence  *int64 `query:"afterSequence,omitempty" minimum:"1" description:"Read only items newer than this conversation sequence. The response echoes afterSequence when it applied the floor. Omit for a whole page."`
-	OutputLimit    *int64 `query:"outputLimit,omitempty" minimum:"64" maximum:"65536" description:"Keep at most this many bytes of each command output: its head and tail. A cut output carries outputBytes, the full size. Omit for whole outputs."`
+	BeforeSequence *int64  `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
+	Limit          *int64  `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
+	AfterSequence  *int64  `query:"afterSequence,omitempty" minimum:"1" description:"Read only items newer than this conversation sequence. The response echoes afterSequence when it applied the floor. Omit for a whole page."`
+	OutputLimit    *int64  `query:"outputLimit,omitempty" minimum:"64" maximum:"65536" description:"Keep at most this many bytes of each command output: its head and tail. A cut output carries outputBytes, the full size. Omit for whole outputs."`
+	SettledThrough *int64  `query:"settledThrough,omitempty" minimum:"1" description:"With afterSequence: the client already holds every row after afterSequence up to this sequence, settled. When settledDigest matches the daemon's copies of those rows, they are left out and the response echoes settledThrough."`
+	SettledDigest  *string `query:"settledDigest,omitempty" description:"Fingerprint of the client's rows after afterSequence up to settledThrough, written count-hash: how many there are, and the 64-bit FNV-1a hash, as 16 lowercase hex digits, of id:sequence:revision; for each, in sequence order."`
 }
 
 func usageOperations() []operation {
@@ -4813,6 +4829,68 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-snapshots", id: "prepareArtifactSnapshot", tag: "sessions",
+			summary:    "Copy and hash one artifact file, and the files an HTML page uses, for a client publishing it as a share link",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.PrepareArtifactSnapshotRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.ArtifactSnapshotResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}", id: "getArtifactSnapshot", tag: "sessions",
+			summary:    "Read a prepared artifact snapshot and its upload progress",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ArtifactSnapshotParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ArtifactSnapshotResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}", id: "discardArtifactSnapshot", tag: "sessions",
+			summary:    "Discard a prepared artifact snapshot and stop its uploads",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ArtifactSnapshotParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/part-hashes", id: "artifactSnapshotPartHashes", tag: "sessions",
+			summary:    "Hash one file of a snapshot in parts of the size its upload was started with",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ArtifactSnapshotParam{}},
+			reqBody:    controllers.ArtifactSnapshotPartHashesRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ArtifactSnapshotPartHashesResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/uploads", id: "uploadArtifactSnapshot", tag: "sessions",
+			summary:    "Send parts of one file of a snapshot to presigned https storage URLs; carries no credential",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ArtifactSnapshotParam{}},
+			reqBody:    controllers.UploadArtifactSnapshotRequest{},
+			resps: []respUnit{
+				{http.StatusAccepted, controllers.ArtifactSnapshotResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-registrations", id: "registerSessionArtifacts", tag: "sessions",
 			summary:    "Register files in the session's artifact directory as its deliverables",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -5931,7 +6009,7 @@ func botOperations() []operation {
 			pathParams: []any{controllers.BotIDParam{}},
 			reqBody:    controllers.UpdateBotRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/bots/{botId}", id: "deleteBot", tag: "bots",
@@ -5947,6 +6025,14 @@ func botOperations() []operation {
 			reqBody:    controllers.ReplaceBotReposRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
 				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/bots/{botId}/objective", id: "setBotObjective", tag: "bots",
+			summary:    "Replace a bot's objective. Rewrites the home session's OBJECTIVE.md. An agent may call it only when the user lets the bot change its objective",
+			pathParams: []any{controllers.BotIDParam{}},
+			reqBody:    controllers.SetBotObjectiveRequest{},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
 		},
 	}
 }

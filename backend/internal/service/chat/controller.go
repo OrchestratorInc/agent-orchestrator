@@ -254,6 +254,7 @@ type Controller struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	prCreated              func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 
 	// sendMu serializes command dispatch so only one operation mutates the
@@ -454,6 +455,7 @@ func newController(
 	onAccountChanged func(domain.SessionID, string, domain.AgentHarness),
 	recheckAccount func(domain.SessionID, domain.AgentHarness),
 	prChanged func(domain.SessionID),
+	prCreated func(domain.SessionID, []string),
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation),
 	reader SnapshotReader,
 ) *Controller {
@@ -474,6 +476,7 @@ func newController(
 		onAccountChanged:       onAccountChanged,
 		recheckAccount:         recheckAccount,
 		prChanged:              prChanged,
+		prCreated:              prCreated,
 		onCodexCapacityChanged: onCodexCapacityChanged,
 		state:                  ports.ChatControllerReady,
 		settings:               conversation.Settings,
@@ -1074,6 +1077,7 @@ func nativeHistorySettleDelay(refresh int) time.Duration {
 // Re-running it is safe because history events carry stable identities and
 // ProjectProviderEvent deduplicates archive+projection together.
 func (c *Controller) projectNativeHistory(ctx context.Context, events []ports.ChatEvent) error {
+	ctx = context.WithValue(ctx, nativeHistoryImportKey{}, true)
 	for _, event := range events {
 		if _, _, err := c.projectEvent(ctx, event); err != nil {
 			return errors.Errorf("import native history event %s: %w", event.Kind, err)
@@ -1081,6 +1085,11 @@ func (c *Controller) projectNativeHistory(ctx context.Context, events []ports.Ch
 	}
 	return nil
 }
+
+// nativeHistoryImportKey marks the context of a provider's replay of earlier
+// history. Its commands ran before this import, perhaps in another session, so
+// they must not act as though the agent had just run them.
+type nativeHistoryImportKey struct{}
 
 // nativeHistoryTurn is the durable identity AO already assigned to one native
 // turn. ProviderTurnID is the value every replay event must use before it reaches
@@ -4033,8 +4042,17 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			return err
 		}
 		if event.Kind == ports.ChatEventActivityCompleted && event.ActivityStatus == domain.ActivityStatusCompleted &&
-			event.ActivityKind == domain.ActivityKindCommand && c.prChanged != nil && commandDetailMayChangePR(event.Detail) {
-			c.prChanged(c.sessionID)
+			event.ActivityKind == domain.ActivityKindCommand {
+			if c.prChanged != nil && commandDetailMayChangePR(event.Detail) {
+				c.prChanged(c.sessionID)
+			}
+			// Only a worker session owns PRs, and only for a command that just
+			// finished: replayed history would re-claim PRs from long ago.
+			if c.prCreated != nil && c.reviewID == "" && ctx.Value(nativeHistoryImportKey{}) == nil {
+				if urls := commandDetailCreatedPRs(event.Detail); len(urls) > 0 {
+					c.prCreated(c.sessionID, urls)
+				}
+			}
 		}
 		// After the upsert, so the row exists to settle. Only when the provider
 		// actually settled something: an empty settle would erase an accumulation the
@@ -5077,4 +5095,23 @@ func commandDetailMayChangePR(detail []byte) bool {
 		return false
 	}
 	return domain.CommandMayChangePR(d.Command)
+}
+
+// commandDetailCreatedPRs returns the pull requests a finished command activity
+// opened, read from the output in its normalized detail. The caller passes only
+// an activity the provider reported as completed; an exit code the detail
+// carries must also be zero, and one that cannot be read counts as a failure.
+func commandDetailCreatedPRs(detail []byte) []string {
+	var d struct {
+		Command  string `json:"command"`
+		Output   string `json:"output"`
+		ExitCode any    `json:"exitCode"`
+	}
+	if json.Unmarshal(detail, &d) != nil {
+		return nil
+	}
+	if code, ok := d.ExitCode.(float64); d.ExitCode != nil && (!ok || code != 0) {
+		return nil
+	}
+	return domain.CreatedPRURLs(d.Command, d.Output)
 }

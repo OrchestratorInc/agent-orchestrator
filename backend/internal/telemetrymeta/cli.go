@@ -168,6 +168,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao bot create":                             {},
 	"ao bot delete":                             {},
 	"ao bot ls":                                 {},
+	"ao bot objective":                          {},
 	"ao bot show":                               {},
 	"ao cloud":                                  {},
 	"ao dev":                                    {},

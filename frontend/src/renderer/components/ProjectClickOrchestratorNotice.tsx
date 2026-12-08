@@ -22,6 +22,7 @@ import { aoBridge } from "../lib/bridge";
 import { EASE_OUT, MOTION_S } from "../lib/motion";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { useShellMaybe } from "../lib/shell-context";
+import { captureRendererEvent } from "../lib/telemetry";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_PROJECT_KIND } from "../types/workspace";
@@ -558,11 +559,19 @@ export function ProjectClickOrchestratorNotice() {
 	const handleConfirm = () => {
 		setOpenOrchestratorOnProjectClick(true);
 		markSeen();
+		void captureRendererEvent("ao.projects.click_target_changed", {
+			opens_orchestrator: true,
+			source: "notice_modal",
+		});
 	};
 
 	const handleOptOut = () => {
 		setOpenOrchestratorOnProjectClick(false);
 		markSeen();
+		void captureRendererEvent("ao.projects.click_target_changed", {
+			opens_orchestrator: false,
+			source: "notice_modal",
+		});
 	};
 
 	return (
