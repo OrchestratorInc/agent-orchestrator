@@ -83,7 +83,8 @@ scheduled for delivery about 15 seconds after no other project worker is still
 working, and at the latest when the window closes. Provisioning counts as work.
 After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator, and do not hold up other
-projects' reports meanwhile.
+projects' reports meanwhile. An orchestrator whose chat has no running agent is
+woken to take them, and its reports stay pending until it is.
 
 **Examples:**
 
