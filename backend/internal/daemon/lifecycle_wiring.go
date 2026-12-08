@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters"
@@ -1024,6 +1025,23 @@ func (c chatLauncher) AbortChatHandoff(id domain.SessionID) {
 
 func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopChat(ctx, id)
+}
+
+// createdPRClaimer hands the pull requests an agent just opened to the session
+// service, which claims them in the background. The chat service starts before
+// the session service exists, so it holds this late-bound handle; a report that
+// arrives before Bind is dropped, leaving the PR to branch attribution and the
+// agent's own claim.
+type createdPRClaimer struct {
+	sessions atomic.Pointer[sessionsvc.Service]
+}
+
+func (c *createdPRClaimer) Bind(svc *sessionsvc.Service) { c.sessions.Store(svc) }
+
+func (c *createdPRClaimer) ClaimCreatedPRs(id domain.SessionID, urls []string) {
+	if svc := c.sessions.Load(); svc != nil {
+		svc.ClaimCreatedPRs(id, urls)
+	}
 }
 
 // reviewPRRefresher lets a review trigger fetch a worker's PR fresh from the

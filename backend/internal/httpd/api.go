@@ -52,6 +52,7 @@ type APIDeps struct {
 	DesktopWorkspaces  controllers.DesktopWorkspaceService
 	Activity           controllers.ActivityRecorder
 	PRRefresh          controllers.PRRefresher
+	CreatedPRs         controllers.CreatedPRClaimer
 	NativeSessions     ports.AgentNativeSessionResolver
 	TerminalReplies    ports.AgentResolver // Stop replies from native history; nil disables
 	UsageHooks         controllers.UsageHookRecorder
@@ -270,6 +271,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,
 			PRRefresh:                deps.PRRefresh,
+			CreatedPRs:               deps.CreatedPRs,
 			NativeSessions:           deps.NativeSessions,
 			TerminalReplies:          deps.TerminalReplies,
 			DataDir:                  cfg.DataDir,
