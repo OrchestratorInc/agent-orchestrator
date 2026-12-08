@@ -35,6 +35,7 @@ import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
 import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
 import { loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
+import { WindowOverlayHost } from "../lib/WindowOverlay";
 
 // Sheet routes, and how tall each is allowed to be.
 //
@@ -209,6 +210,9 @@ function Shell() {
 			    navigator's defaults they are white — the edge that appeared around
 			    the page mid-transition — so the theme carries our palette into the
 			    native layer instead. */}
+			{/* Over every page: the composer's full-screen draft opens here, covering
+			    the conversation and its header without a page of its own. */}
+			<WindowOverlayHost>
 			<NavigationThemeProvider value={navigationTheme}>
 			<Stack screenOptions={stackScreenOptions(t)}>
 				{/* A hidden header still needs a title: iOS lists the pages under the
@@ -280,11 +284,6 @@ function Shell() {
 				{/* An agent's page, expanded from the conversation. Modal, so iOS
 				    swipes it away; the page titles the bar with its own name. */}
 				<Stack.Screen name="render" options={{ presentation: "modal", title: "Page", ...GLASS_HEADER_OPTIONS }} />
-				{/* A long draft at full screen, from the composer's expand control. Not a
-				    sheet: a detent would hand the keyboard's space back to the
-				    conversation the editor is there to clear. It draws its own collapse
-				    control, and swiping it away keeps the draft, as collapsing does. */}
-				<Stack.Screen name="composer-editor" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom", headerShown: false, title: "Message", contentStyle: { backgroundColor: t.bgBase } }} />
 				<Stack.Screen name="files/[sessionId]/index" options={{ title: "Files", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="files/[sessionId]/folder" options={{ title: "Folder", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="files/[sessionId]/file" options={{ title: "File", ...GLASS_HEADER_OPTIONS }} />
@@ -388,6 +387,7 @@ function Shell() {
 				/>
 			</Stack>
 			</NavigationThemeProvider>
+			</WindowOverlayHost>
 		</View>
 	);
 }

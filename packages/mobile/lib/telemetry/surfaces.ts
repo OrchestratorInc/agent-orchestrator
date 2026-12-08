@@ -18,7 +18,6 @@ export const SURFACES = [
 	// An Orchestrator Cloud session, on the same route.
 	"session_cloud",
 	"conversation_actions",
-	"composer_editor",
 	"review",
 	"review_actions",
 	"reviewer",
@@ -72,7 +71,6 @@ const ROUTES: Record<string, Surface> = {
 	notifications: "notifications",
 	"session/[id]": "session",
 	"conversation-actions": "conversation_actions",
-	"composer-editor": "composer_editor",
 	"review/[sessionId]": "review",
 	"sheets/review-actions": "review_actions",
 	"reviewer/[reviewId]": "reviewer",

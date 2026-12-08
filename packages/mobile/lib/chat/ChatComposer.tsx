@@ -2,12 +2,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ServerConfig } from "../config";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
-import { useRouter } from "expo-router";
+import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
-import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { KeyboardController, useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
@@ -37,7 +37,8 @@ import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
 import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FIELD_PADDING, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_LINE_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
 import { composerDraftIsLong } from "./composerLayout";
-import { chatSheetRoute } from "./chatSheetRegistry";
+import { ComposerEditorHost, type ComposerEditorOpening, type ComposerFrame } from "./ComposerEditor";
+import { WindowOverlay } from "../WindowOverlay";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { EffortSliderHost } from "../effort-slider-host";
@@ -344,7 +345,6 @@ function Composer({
 		? { minHeight: fieldSize.field.minHeight - COMPOSER_FIELD_PADDING, maxHeight: fieldSize.field.maxHeight - COMPOSER_FIELD_PADDING }
 		: fieldSize.field, [fieldSize.field]);
 	const iconFeedback = usePressFeedback("icon");
-	const router = useRouter();
 	const buttonFeedback = usePressFeedback("button");
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
 	// The keyboard's own progress, 0 closed to 1 open. This is the same value the
@@ -362,6 +362,15 @@ function Composer({
 	const [text, setText] = useState("");
 	const [quotes, setQuotes] = useState<ResponseQuote[]>([]);
 	const inputRef = useRef<TextInput>(null);
+	const pillRef = useRef<View>(null);
+	// The draft open full screen, drawn over the whole window rather than on a
+	// page of its own (see WindowOverlay), so a page opened over the chat (a
+	// notification's session, say) must not open under it.
+	const [editor, setEditor] = useState<ComposerEditorOpening | null>(null);
+	const chatFocused = useIsFocused();
+	useEffect(() => {
+		if (!chatFocused) setEditor(null);
+	}, [chatFocused]);
 	const consumedQuote = useRef<string | undefined>(undefined);
 	const [draftLoaded, setDraftLoaded] = useState(false);
 	// Undefined until the field reports a selection: text set from outside (a
@@ -865,10 +874,27 @@ function Composer({
 	>
 		<View style={styles.steerDisc}><AppSymbol name={steer} size={iconSize.sm} color={t.accent} /></View>
 	</Pressable> : null;
-	const openEditor = () => {
+	// The pill's frame on screen, for the editor to grow out of and collapse into.
+	const measurePill = () => new Promise<ComposerFrame | null>((resolve) => {
+		const pill = pillRef.current;
+		if (!pill) { resolve(null); return; }
+		pill.measureInWindow((x, y, width, height) => resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
+	});
+	const openEditor = async () => {
 		haptics.tap();
-		router.push(chatSheetRoute({
-			kind: "composer-editor",
+		// Android's back key hides the keyboard but leaves the field focused:
+		// the editor only takes the keyboard when it is up.
+		const typing = (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
+		const origin = await measurePill();
+		setEditor({
+			origin,
+			typing,
+			measureOrigin: measurePill,
+			focusComposer: (at) => {
+				inputRef.current?.focus();
+				inputRef.current?.setSelection(at, at);
+				setCursor(at);
+			},
 			initialText: latestText.current,
 			placeholder,
 			sendLabel: active || starting ? "Queue message" : "Send message",
@@ -876,7 +902,7 @@ function Composer({
 			onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
 			onSend: () => { void latestSubmit.current("send"); },
 			onClosed: (closedAt) => setCursor(closedAt),
-		}));
+		});
 	};
 	// A long draft opens full screen from the pill's top corner, over the field's
 	// first line, where the eye already is; the field keeps that column clear.
@@ -886,7 +912,7 @@ function Composer({
 		accessibilityLabel="Expand editor"
 		disabled={locked || stopped || submitting}
 		android_ripple={iconFeedback.android_ripple}
-		onPress={openEditor}
+		onPress={() => { void openEditor(); }}
 		style={({ pressed }) => [styles.expandAction, pressed && iconFeedback.pressed]}
 	>
 		<AppSymbol name="expandPage" size={iconSize.sm} color={t.textSecondary} />
@@ -1157,7 +1183,7 @@ function Composer({
 			    percentage `bottom` resolves against the pill's content box, which
 			    leaves out its padding, and sat the slider that far down over the
 			    pill's top edge. The PR list reads it too, while it is up. */}
-			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]} onLayout={(event) => {
+			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]} ref={pillRef} onLayout={(event) => {
 				const height = event.nativeEvent.layout.height;
 				effort.slider.setBottom(height);
 				permissions.slider.setBottom(height);
@@ -1251,6 +1277,7 @@ function Composer({
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
 			</View>}
+			{editor ? <WindowOverlay><ComposerEditorHost editor={editor} onDismissed={() => setEditor(null)} /></WindowOverlay> : null}
 		</Animated.View>
 	);
 }
