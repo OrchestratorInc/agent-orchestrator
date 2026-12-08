@@ -1702,7 +1702,6 @@ func (c *Controller) ConversationID() string { return c.conversation.ID }
 // Generation fences events from a controller that has been replaced.
 func (c *Controller) Generation() string { return c.generation }
 
-// State reports controller health.
 // writesSuggestions reports whether the provider writes its own next-message suggestion.
 func (c *Controller) writesSuggestions() bool {
 	c.mu.Lock()
@@ -1717,6 +1716,7 @@ func (c *Controller) promptSuggestion() string {
 	return c.nativeSuggestion
 }
 
+// State reports controller health.
 func (c *Controller) State() ports.ChatControllerState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
