@@ -34,10 +34,12 @@ export function BrowserImportDialog({
 	open,
 	onOpenChange,
 	onImported,
+	initialSourceId,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	onImported: () => void;
+	onImported: (result?: BrowserImportResult) => void;
+	initialSourceId?: string;
 }) {
 	const { t } = useTranslation();
 	const bridge = (aoBridge as Partial<AoBridge>).browserProfiles as ImportBridge | undefined;
@@ -136,7 +138,9 @@ export function BrowserImportDialog({
 				sourcesRef.current = discovery.sources;
 				setSources(discovery.sources);
 				setSafariAccessDenied(discovery.warnings?.includes("safari-access-denied") ?? false);
-				const first = discovery.sources.find((candidate) => !candidate.profilesDeferred) ?? discovery.sources[0];
+				const first = discovery.sources.find((candidate) => candidate.id === initialSourceId)
+					?? discovery.sources.find((candidate) => !candidate.profilesDeferred)
+					?? discovery.sources[0];
 				if (first) {
 					selectedSourceIdRef.current = first.id;
 					applySourceDefaults(first, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
@@ -206,8 +210,9 @@ export function BrowserImportDialog({
 		setProgress({ requestId: id, phase: "preparing", completed: 0, total: selectedProfiles.length });
 		setView("running");
 		setError(null);
+		let imported: BrowserImportResult | undefined;
 		try {
-			const imported = await bridge.import({
+			imported = await bridge.import({
 				requestId: id,
 				sourceId: source.id,
 				profileIds: selectedProfiles.map((profile) => profile.id),
@@ -229,7 +234,7 @@ export function BrowserImportDialog({
 			setError(importFailureMessage(reason, source.name));
 			setView("form");
 		} finally {
-			onImported();
+			onImported(imported);
 		}
 	};
 

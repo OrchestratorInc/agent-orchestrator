@@ -1679,6 +1679,10 @@ async function createWindowInternal(): Promise<void> {
 		mainWindow,
 		store: browserProfileStore,
 		importer: profileImporter,
+		profileHasSiteData: async (profileId) => {
+			const cookies = await session.fromPartition(browserProfilePartition(profileId)).cookies.get({});
+			return cookies.some((cookie) => !/^\.?(localhost|127\.0\.0\.1|\[::1\])$/.test(cookie.domain ?? ""));
+		},
 		host: browserViewHost,
 		buildMenu: (items: BrowserProfileMenuItem[]) => {
 			const menu = Menu.buildFromTemplate(items as Electron.MenuItemConstructorOptions[]);
