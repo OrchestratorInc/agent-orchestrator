@@ -268,6 +268,7 @@ func (l *lifecycleStack) Stop() {
 // processes; ordinary daemon replacement still preserves them for adoption.
 type sessionLifecycle interface {
 	Reconcile(ctx context.Context) error
+	WriteProjectFiles(ctx context.Context, projectID domain.ProjectID) error
 	ReconcileStartupSafety(ctx context.Context) error
 	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error

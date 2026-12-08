@@ -121,6 +121,11 @@ type WorkspaceRepoSetup struct {
 	PreRemove  []string          `json:"preRemove,omitempty"`
 }
 
+// IsZero reports a setup with nothing in it.
+func (s WorkspaceRepoSetup) IsZero() bool {
+	return len(s.Env) == 0 && len(s.Symlinks) == 0 && len(s.PostCreate) == 0 && len(s.PreRemove) == 0
+}
+
 // SessionWorkspaceLayout is the folder shape a session was created with. Empty
 // means the session predates the column and follows its project's kind.
 type SessionWorkspaceLayout string

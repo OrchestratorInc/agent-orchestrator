@@ -80,6 +80,7 @@ type fakeStore struct {
 	workspaceRepo                      map[string][]domain.WorkspaceRepoRecord
 	workspaceRepoErr                   error
 	workspaceRepoErrOnce               bool  // fail only the next lookup
+	workspaceRepoErrAfter              int   // lookups that succeed before the error applies
 	commitAttributionErr               error // fails trailer writes
 	commitAttributionMu                sync.Mutex
 	commitAttribution                  map[domain.SessionID]string
@@ -128,7 +129,9 @@ func (f *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectReco
 	return r, ok, nil
 }
 func (f *fakeStore) ListWorkspaceRepos(_ context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error) {
-	if err := f.workspaceRepoErr; err != nil {
+	if err := f.workspaceRepoErr; err != nil && f.workspaceRepoErrAfter > 0 {
+		f.workspaceRepoErrAfter--
+	} else if err != nil {
 		if f.workspaceRepoErrOnce {
 			f.workspaceRepoErr = nil
 		}

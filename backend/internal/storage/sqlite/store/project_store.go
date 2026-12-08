@@ -476,3 +476,84 @@ func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRule
 	})
 	return row, updated, err
 }
+
+// OwnProjectRoot records old sessions' layout, points the project at its owned
+// root and, when asked, replaces its repos, in one transaction.
+func (s *Store) OwnProjectRoot(ctx context.Context, change domain.OwnedRootChange) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "own project root", func(q *gen.Queries) error {
+		projectID := domain.ProjectID(change.ProjectID)
+		if err := q.RecordSessionWorkspaceLayouts(ctx, gen.RecordSessionWorkspaceLayoutsParams{
+			WorkspaceLayout: string(change.PriorLayout),
+			ProjectID:       &projectID,
+		}); err != nil {
+			return err
+		}
+		n, err := q.SetProjectOwnedRoot(ctx, gen.SetProjectOwnedRootParams{
+			Path: change.Path,
+			Kind: string(domain.ProjectKindWorkspace),
+			ID:   projectID,
+		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errors.Errorf("own project root %s: project not found", change.ProjectID)
+		}
+		if change.Config != nil {
+			config, err := marshalProjectConfig(*change.Config)
+			if err != nil {
+				return err
+			}
+			if err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: config, ID: projectID}); err != nil {
+				return err
+			}
+		}
+		if change.Repos == nil {
+			return nil
+		}
+		if err := q.DeleteWorkspaceReposByProject(ctx, projectID); err != nil {
+			return err
+		}
+		for _, repo := range change.Repos {
+			if err := upsertWorkspaceRepo(ctx, q, projectID, repo); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// AddWorkspaceRepo writes one repo row for a project.
+func (s *Store) AddWorkspaceRepo(ctx context.Context, projectID string, repo domain.WorkspaceRepoRecord) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return upsertWorkspaceRepo(ctx, s.qw, domain.ProjectID(projectID), repo)
+}
+
+// RemoveAddedWorkspaceRepo deletes an added repo row. Scanned rows are never
+// removed here; it reports whether a row went.
+func (s *Store) RemoveAddedWorkspaceRepo(ctx context.Context, projectID, name string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.DeleteAddedWorkspaceRepo(ctx, gen.DeleteAddedWorkspaceRepoParams{ProjectID: domain.ProjectID(projectID), Name: name})
+	return n > 0, err
+}
+
+// UpdateWorkspaceRepoSetup replaces one repo's setup and reports whether the
+// repo exists.
+func (s *Store) UpdateWorkspaceRepoSetup(ctx context.Context, projectID, name string, setup domain.WorkspaceRepoSetup) (bool, error) {
+	data, err := json.Marshal(setup)
+	if err != nil {
+		return false, errors.Errorf("encode setup for workspace repo %s: %w", name, err)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.UpdateWorkspaceRepoSetup(ctx, gen.UpdateWorkspaceRepoSetupParams{
+		Setup:     string(data),
+		ProjectID: domain.ProjectID(projectID),
+		Name:      name,
+	})
+	return n > 0, err
+}
