@@ -312,7 +312,7 @@ function SubagentConversation({
 			{/* Scrolls like the chat beside it: no painted track, and long words wrap instead of widening it. */}
 			<div className="cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word">
 				{childSession && (child.unavailable || child.error) ? (
-					<p role="status" className="pb-3 text-caption text-muted-foreground/70">{child.unavailable?.message ?? child.error}</p>
+					<p role="status" className="pb-3 text-caption text-passive">{child.unavailable?.message ?? child.error}</p>
 				) : null}
 				{childSession && hasOlder ? (
 					<div className="flex justify-center pb-3">
