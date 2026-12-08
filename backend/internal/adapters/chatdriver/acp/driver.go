@@ -912,7 +912,7 @@ func (d *Driver) resumeSession(
 			init.AgentCapabilities.SessionCapabilities.Close != nil
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
-		end := endOf(resumeCtx, conv.conn.Done())
+		end := conv.endOf(resumeCtx)
 		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
@@ -932,7 +932,7 @@ func (d *Driver) resumeSession(
 			AdditionalDirectories: additional,
 			McpServers:            mcpServers,
 		})
-		end := endOf(resumeCtx, conv.conn.Done())
+		end := conv.endOf(resumeCtx)
 		d.logStartStage(launchCfg.SessionID, "session_resume", resumeStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
@@ -1209,7 +1209,7 @@ func (d *Driver) initialize(
 			PlanCapabilities: &acpsdk.PlanCapabilities{},
 		},
 	})
-	end := endOf(initCtx, conv.conn.Done())
+	end := conv.endOf(initCtx)
 	if err != nil {
 		conv.discard()
 		return nil, acpsdk.InitializeResponse{}, nil, initializeError(end, err)
@@ -1426,13 +1426,16 @@ type requestEnd struct {
 	// context is why the request's context had ended (it matches the
 	// context's error and any cause set on it), or nil while it was live.
 	context error
-	// connLost reports that the connection to the agent had already closed.
+	// connLost reports that the connection to the agent had already closed,
+	// or that a write to it had failed.
 	connLost bool
 }
 
 // endOf reads the request's state as it returned. connDone is the
-// connection's Done channel.
-func endOf(ctx context.Context, connDone <-chan struct{}) requestEnd {
+// connection's Done channel and writeBroken closes once a write to the agent
+// fails. The SDK returns a failed write straight away, before its reader sees
+// the connection close.
+func endOf(ctx context.Context, connDone, writeBroken <-chan struct{}) requestEnd {
 	var end requestEnd
 	if err := ctx.Err(); err != nil {
 		end.context = err
@@ -1443,9 +1446,16 @@ func endOf(ctx context.Context, connDone <-chan struct{}) requestEnd {
 	select {
 	case <-connDone:
 		end.connLost = true
+	case <-writeBroken:
+		end.connLost = true
 	default:
 	}
 	return end
+}
+
+// endOf reads how a request on this conversation ended.
+func (c *conversation) endOf(ctx context.Context) requestEnd {
+	return endOf(ctx, c.conn.Done(), c.legacyWire.writer.broken)
 }
 
 // endedContext is a context's error together with the cause set on it. It

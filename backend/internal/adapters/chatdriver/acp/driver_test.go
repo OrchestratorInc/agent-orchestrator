@@ -2816,7 +2816,7 @@ func TestEndedByContextTellsTheSDKsDeadlineFromAnAgentReply(t *testing.T) {
 	attemptLimit := errors.New("attempt limit reached")
 	ctx, cancel := context.WithDeadlineCause(context.Background(), time.Now().Add(-time.Second), attemptLimit)
 	defer cancel()
-	caused := endOf(ctx, nil)
+	caused := endOf(ctx, nil, nil)
 	if !endedByContext(caused, acpsdk.NewInternalError(map[string]any{"error": attemptLimit.Error()})) {
 		t.Fatal("the SDK's error for a context ended with a cause was not read as AO's deadline")
 	}
@@ -2866,6 +2866,45 @@ func TestMarkAnsweredKeepsSDKLocalFailuresRetryable(t *testing.T) {
 	}
 	if text := sdkErrorText(acpsdk.NewInternalError("not a map")); text != "" {
 		t.Fatalf("sdkErrorText = %q, want empty for data that is not a map", text)
+	}
+}
+
+// A request whose write to the agent fails comes back from the SDK as a -32603
+// at once, while the connection still reads as open. It never reached the
+// agent, so it is not the agent's answer.
+func TestMarkAnsweredKeepsAFailedWriteUnmarked(t *testing.T) {
+	toAgent, agentStdin := io.Pipe()
+	_ = toAgent.Close()
+	fromAgent, agentStdout := io.Pipe()
+	defer agentStdout.Close()
+	writer := newLockedWriteCloser(agentStdin)
+	conn := acpsdk.NewClientSideConnection(&conversation{}, writer, fromAgent)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := conn.Initialize(ctx, acpsdk.InitializeRequest{ProtocolVersion: acpsdk.ProtocolVersionNumber})
+	if err == nil {
+		t.Fatal("Initialize succeeded with no agent to write to")
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("Initialize returned %v only after its context ended", err)
+	}
+	select {
+	case <-conn.Done():
+		t.Fatal("the connection closed; the test needs the reader still open")
+	default:
+	}
+
+	end := endOf(ctx, conn.Done(), writer.broken)
+	if !end.connLost {
+		t.Fatal("a failed write to the agent was not read as a lost connection")
+	}
+	var answered agentAnsweredError
+	if errors.As(markAnswered(end, err), &answered) {
+		t.Fatalf("markAnswered(%v) marked a failed write as the agent's answer", err)
+	}
+	if !errors.As(markAnswered(endOf(ctx, conn.Done(), nil), err), &answered) {
+		t.Fatal("without the write signal the failed write reads as an answer, so this test no longer covers it")
 	}
 }
 
