@@ -1488,8 +1488,8 @@ function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
  * agents pick up issues assigned to you. The preview plays the PRs' trips
  * through CI and review meanwhile.
  */
-/** The import row's logos, then "+N" for the rest. */
-const MAX_IMPORT_LOGOS = 3;
+/** The import row's agent marks, the agents with the most chats first. */
+const MAX_IMPORT_MARKS = 3;
 /** Agents named in the import row's line; more are counted instead. */
 const MAX_NAMED_IMPORT_AGENTS = 2;
 
@@ -1507,38 +1507,44 @@ function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	const importable = useImportableAgents(true);
 	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000, enabled: importable.length > 0 });
 	const chats = (preview.data?.candidates ?? []).filter(importableFromFolder);
-	// The agents with the most chats first, so the logos shown are the ones
+	// The agents with the most chats first, so the marks shown are the ones
 	// the person uses most.
 	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
 	const shown = importable.length > 0 && !preview.isError && !(preview.isSuccess && chats.length === 0);
 	useImportOfferShown("onboarding", shown && chats.length > 0);
 	if (!shown) return null;
-	// Up to two agents are named; more are counted, so the line stays short.
-	const list = agents.length > MAX_NAMED_IMPORT_AGENTS
+	// "72 chats · Claude Code and Codex"; past two agents they are counted.
+	const who = agents.length > MAX_NAMED_IMPORT_AGENTS
 		? t("firstRun.importAgentCount", { count: agents.length })
 		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel));
-	const logos = agents.length ? agents : importable;
-	const extra = logos.length - MAX_IMPORT_LOGOS;
+	const summary = preview.isPending ? t("sessionImport.reading") : `${t("sessionImport.chats", { count: chats.length })} · ${who}`;
+	const marks = (agents.length ? agents : importable).slice(0, MAX_IMPORT_MARKS);
 	return (
 		<ul className={ROW_LIST} data-testid="onboarding-import-chats">
-			<CheckRow
-				icon={
-					<span className="flex shrink-0 items-center gap-1">
-						{logos.slice(0, MAX_IMPORT_LOGOS).map((agent) => (
-							<AgentAvatar key={agent} className="size-icon-md" decorative provider={agent} />
+			<li>
+				{/* The same shape as the Tools page's "N more harnesses" row: the
+				    agents' marks, one line, the whole row opens the picker. */}
+				<Pressable
+					className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60 disabled:pointer-events-none"
+					aria-haspopup="dialog"
+					disabled={!chats.length}
+					onClick={onImport}
+				>
+					<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
+						{marks.map((id) => (
+							<AgentAvatar key={id} provider={id} className="size-icon-md" decorative />
 						))}
-						{extra > 0 ? <span className="text-caption tabular-nums text-muted-foreground">{t("sessionImport.offerMore", { count: extra })}</span> : null}
 					</span>
-				}
-				label={t("sessionImport.offerTitle")}
-				detail={preview.isPending ? t("sessionImport.reading") : t("firstRun.importFound", { count: chats.length, agents: list })}
-				wrap
-				trailing={
-					<Button size="sm" variant="secondary" disabled={!chats.length} onClick={onImport}>
+					<span className="min-w-0 flex-1">
+						<span className="block truncate text-sm text-foreground">{t("sessionImport.offerTitle")}</span>
+						<span className="block truncate text-xs text-muted-foreground">{summary}</span>
+					</span>
+					<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
 						{t("sessionImport.importShort")}
-					</Button>
-				}
-			/>
+						<ChevronRight className="size-icon-sm" aria-hidden="true" />
+					</span>
+				</Pressable>
+			</li>
 		</ul>
 	);
 }
