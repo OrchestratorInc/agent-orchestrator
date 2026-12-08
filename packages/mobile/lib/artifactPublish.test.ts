@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { ArtifactSnapshot } from "./api";
-import { linkOutdated, publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
+import { cloudPageFiles, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
 import { CloudError } from "./cloud/errors";
 import type { CloudArtifactShare } from "./cloud/types";
 
@@ -174,6 +174,21 @@ describe("publishMachineSnapshot", () => {
 		expect(outcome.pageFiles).toEqual({ included: 0, skipped: 3 });
 	});
 
+	it("clears a page's files when it uses none, only where the control plane takes a files list", async () => {
+		const { machine } = fakeMachine();
+		const snapshot = { ...snapshotOf([]), skipped: [] };
+		const finalized = async (status: number) => {
+			const cloud = fakeCloud({ startArtifactShareFileUpload: vi.fn(async () => { throw new CloudError("refused", { status }); }) });
+			await publishMachineSnapshot(cloud, machine, { snapshot, document: { project: "p", feature: "s" }, shareId: "s1" });
+			expect(cloud.startArtifactShareFileUpload).toHaveBeenCalledWith({ uploadToken: "page-upload", path: "", size: 0, sha256: "0".repeat(64) }, undefined);
+			return vi.mocked(cloud.finalizeArtifactShare).mock.calls[0]?.[0];
+		};
+		// It checks a page file's path (400): it takes files, so an empty list drops the old ones.
+		expect(await finalized(400)).toMatchObject({ files: [] });
+		// No such route (404): it predates page files and would refuse the field.
+		expect(await finalized(404)).not.toHaveProperty("files");
+	});
+
 	it("republishes into the same link, and sends access only when chosen", async () => {
 		const cloud = fakeCloud();
 		const { machine } = fakeMachine();
@@ -212,3 +227,42 @@ describe("linkOutdated", () => {
 	});
 });
 
+
+describe("cloudPageFiles", () => {
+	const listed = [
+		{ path: "site/index.html", sha256: "1".repeat(64) },
+		{ path: "site/img/a.png", sha256: "2".repeat(64) },
+		{ path: "site/b c.png", sha256: "3".repeat(64) },
+		{ path: "secret.png", sha256: "4".repeat(64) },
+	];
+
+	it("lists the files the page uses inside its folder, bound to the version listed", () => {
+		const html = `<img src="img/a.png"><img srcset="img/a.png 1x, b%20c.png 2x"><img src="../secret.png"><img src="/abs.png">
+			<img src="missing.png"><img src="https://cdn.example/x.png"><svg><use href="icons.svg#i"></use></svg><a href="index.html">self</a>`;
+		expect(cloudPageFiles("site/index.html", html, listed)).toEqual({
+			files: [
+				{ path: "img/a.png", artifactPath: "site/img/a.png", sha256: "2".repeat(64) },
+				{ path: "b c.png", artifactPath: "site/b c.png", sha256: "3".repeat(64) },
+			],
+			// ../secret.png and /abs.png leave the folder, missing.png isn't listed, a <use> never loads.
+			skipped: 4,
+		});
+	});
+
+	it("reads a page at the session's root", () => {
+		expect(cloudPageFiles("index.html", `<img src="secret.png">`, listed).files).toEqual([{ path: "secret.png", artifactPath: "secret.png", sha256: "4".repeat(64) }]);
+	});
+});
+
+describe("committedShare", () => {
+	it("finds the one link a failed publish made, by this file's name and content", () => {
+		const before = [share("old")];
+		const file = { name: "report.html", sha256: "a".repeat(64) };
+		expect(committedShare(before, [share("old"), share("made")], file)?.id).toBe("made");
+		// Nothing new, another file's, a revoked one, or two that could be it: none.
+		expect(committedShare(before, [share("old")], file)).toBeUndefined();
+		expect(committedShare(before, [share("other", { sha256: "f".repeat(64) })], file)).toBeUndefined();
+		expect(committedShare(before, [share("gone", { revokedAt: "2026-12-08T00:00:00Z" })], file)).toBeUndefined();
+		expect(committedShare(before, [share("x"), share("y")], file)).toBeUndefined();
+	});
+});

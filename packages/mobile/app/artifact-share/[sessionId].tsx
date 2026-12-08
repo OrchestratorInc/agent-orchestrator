@@ -12,13 +12,13 @@ import {
 	uploadArtifactSnapshot,
 	type ArtifactSnapshot,
 } from "../../lib/api";
-import { isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
+import { cloudPageFiles, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
 import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare, shareRecordsGeneration } from "../../lib/artifactShareLinks";
 import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { cloudErrorMessage, CloudError } from "../../lib/cloud/errors";
 import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
-import type { CloudArtifactShareAccess, CloudArtifactShareList } from "../../lib/cloud/types";
+import type { CloudArtifactShareAccess, CloudArtifactShareList, CloudSessionShareFile } from "../../lib/cloud/types";
 import { userFacingError } from "../../lib/connectionError";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches } from "../../lib/hostRoute";
@@ -48,6 +48,8 @@ const ACCESS_OPTIONS = [
 ] as const satisfies ReadonlyArray<{ value: CloudArtifactShareAccess; label: string }>;
 
 type Loaded = {
+	/** The Cloud account it was read for: another account's links are never shown or acted on. */
+	accountId: string;
 	artifact: SessionArtifact;
 	shares: CloudArtifactShareList;
 	recordedShareId?: string;
@@ -60,7 +62,16 @@ type Loaded = {
 	projectId?: string;
 	/** A Cloud session's file: the committed version on screen. */
 	cloudSha?: string;
+	/** A Cloud session's files as listed, where a page's files are found. */
+	cloudListed?: ReadonlyArray<{ path: string; sha256?: string }>;
 };
+
+/** The largest page whose files are looked for, as on the desktop; a larger one is shared alone. */
+const MAX_SCANNED_PAGE = 32 << 20;
+
+function leftOutAlert(count: number) {
+	if (count > 0) Alert.alert("Published without some files", `${count} file${count === 1 ? "" : "s"} this page uses couldn't be included.`);
+}
 
 type Phase = { kind: "idle" } | { kind: "publishing"; sent: number; total: number } | { kind: "working" };
 
@@ -86,11 +97,15 @@ function ArtifactShareContent() {
 	const { config, currentHostId } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
-	const { client, status } = useCloud();
+	const { client, status, account } = useCloud();
+	const accountId = account?.id;
 	const { orgId } = useCloudSessionOrg(cloud ? sessionId : undefined);
 	const signedIn = status === "ready";
 
-	const [loaded, setLoaded] = useState<Loaded | null>(null);
+	const [read, setLoaded] = useState<Loaded | null>(null);
+	const loaded = read && read.accountId === accountId ? read : null;
+	// Between dropping a snapshot and preparing the next, Publish has nothing to send.
+	const [preparing, setPreparing] = useState(false);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 	const [stagedAccess, setStagedAccess] = useState<CloudArtifactShareAccess>("restricted");
@@ -105,19 +120,23 @@ function ArtifactShareContent() {
 	}, [config, sessionId]);
 
 	useEffect(() => {
-		if (!backend || !signedIn || !path) return;
+		if (!backend || !signedIn || !path || !accountId) return;
 		const controller = new AbortController();
 		const { signal } = controller;
 		setLoadError(null);
+		if (!cloud) setPreparing(true);
 		void (async () => {
 			try {
 				const [files, shares, records, pageFiles] = await Promise.all([backend.list(sessionId, signal), readShareList(client, { fresh: true }), loadShareRecords(), loadSharePageFiles()]);
 				const artifact = files.find((file) => file.path === path);
 				if (!artifact) throw new AoError("SHARE_ARTIFACT_GONE", "This file is no longer in the session's artifacts.");
 				if (!shares) throw new AoError("SHARE_LIST_UNAVAILABLE", "Sharing isn't available on Orchestrator Cloud right now.");
-				const next: Loaded = { artifact, shares, pageFiles, recordedShareId: recordedShareId(records, backend.key, sessionId, artifact) };
+				const next: Loaded = { accountId, artifact, shares, pageFiles, recordedShareId: recordedShareId(records, backend.key, sessionId, artifact, new Set(files.map((file) => file.path))) };
 				if (cloud) {
-					if (orgId) next.cloudSha = (await client.listSessionArtifacts(orgId, sessionId, signal)).artifacts.find((file) => file.path === path)?.sha256;
+					if (orgId) {
+						next.cloudListed = (await client.listSessionArtifacts(orgId, sessionId, signal)).artifacts;
+						next.cloudSha = next.cloudListed.find((file) => file.path === path)?.sha256;
+					}
 				} else if (config) {
 					next.projectId = (await getSession(config, sessionId)).projectId;
 					// A link is named by the session's project, as on the desktop.
@@ -131,13 +150,19 @@ function ArtifactShareContent() {
 						next.prepareError = snapshotError(error);
 					}
 				}
-				if (!signal.aborted) setLoaded(next);
+				if (!signal.aborted) {
+					setLoaded(next);
+					setPreparing(false);
+				}
 			} catch (error) {
-				if (!signal.aborted) setLoadError(publishError(error));
+				if (!signal.aborted) {
+					setLoadError(publishError(error));
+					setPreparing(false);
+				}
 			}
 		})();
 		return () => controller.abort();
-	}, [backend, client, cloud, config, discard, orgId, path, reloads, sessionId, signedIn]);
+	}, [accountId, backend, client, cloud, config, discard, orgId, path, reloads, sessionId, signedIn]);
 
 	// The snapshot is the daemon's to drop once this page is gone.
 	useEffect(() => () => {
@@ -156,7 +181,7 @@ function ArtifactShareContent() {
 	));
 	const privateLinks = Boolean(loaded?.shares.privateLinks);
 	const access: CloudArtifactShareAccess = link ? link.access ?? "anyone" : stagedAccess;
-	const canPublish = loaded ? (cloud ? Boolean(orgId && loaded.cloudSha && backend?.canChange) : Boolean(loaded.snapshot && loaded.projectId)) : false;
+	const canPublish = loaded ? (cloud ? Boolean(orgId && loaded.cloudSha && backend?.canChange) : Boolean(!preparing && loaded.snapshot && loaded.projectId)) : false;
 
 	const refresh = useCallback(() => {
 		invalidateShareList();
@@ -164,7 +189,7 @@ function ArtifactShareContent() {
 	}, []);
 
 	const publish = useCallback(async () => {
-		if (!loaded || !backend || phase.kind !== "idle") return;
+		if (!loaded || !backend || phase.kind !== "idle" || !canPublish) return;
 		haptics.tap();
 		const controller = new AbortController();
 		cancel.current = controller;
@@ -172,12 +197,31 @@ function ArtifactShareContent() {
 		const shareId = link?.id;
 		// An active link keeps its own access; a new one opens for whom the person chose.
 		const chosen = !link && privateLinks ? stagedAccess : undefined;
+		const page = loaded.snapshot && isSharePage(loaded.snapshot.name) ? pageFileHashes(loaded.snapshot.files) : undefined;
 		setPhase({ kind: "publishing", sent: 0, total: loaded.snapshot?.totalBytes ?? loaded.artifact.size });
 		try {
 			let shareIdNow: string;
 			if (cloud) {
-				const result = await client.shareSessionArtifact(orgId!, sessionId, { path, sha256: loaded.cloudSha!, ...(shareId ? { shareId } : {}), ...(chosen ? { access: chosen } : {}) }, controller.signal);
+				const input = { path, sha256: loaded.cloudSha!, ...(shareId ? { shareId } : {}), ...(chosen ? { access: chosen } : {}) };
+				// A page's files go with it, found in its markup and the session's list.
+				let cloudPage: { files: CloudSessionShareFile[]; skipped: number } | undefined;
+				if (isSharePage(path) && loaded.artifact.size <= MAX_SCANNED_PAGE) {
+					cloudPage = cloudPageFiles(path, await backend.text(sessionId, path, controller.signal), loaded.cloudListed ?? []);
+				}
+				let result;
+				try {
+					result = await client.shareSessionArtifact(orgId!, sessionId, cloudPage ? { ...input, files: cloudPage.files } : input, controller.signal);
+				} catch (error) {
+					// A control plane that predates a page's files refuses the list before doing anything: the page goes alone.
+					if (!(cloudPage && error instanceof CloudError && error.status === 400 && error.code === "invalid_request")) throw error;
+					cloudPage = undefined;
+					result = await client.shareSessionArtifact(orgId!, sessionId, input, controller.signal);
+				}
 				shareIdNow = result.share.id;
+				if (cloudPage) {
+					const { missing = [], refusedVideos = [], tooLargeVideos = [] } = result.pageFiles ?? {};
+					leftOutAlert(cloudPage.skipped + missing.length + refusedVideos.length + tooLargeVideos.length);
+				}
 			} else {
 				const snapshot = loaded.snapshot!;
 				const machine: PublishMachine = {
@@ -194,15 +238,18 @@ function ArtifactShareContent() {
 					onProgress: ({ sentBytes, totalBytes }) => setPhase({ kind: "publishing", sent: sentBytes, total: totalBytes }),
 				});
 				shareIdNow = outcome.share.id;
-				if (outcome.pageFiles?.skipped) {
-					Alert.alert("Published without some files", `${outcome.pageFiles.skipped} file${outcome.pageFiles.skipped === 1 ? "" : "s"} this page uses couldn't be included.`);
-				}
+				leftOutAlert(outcome.pageFiles?.skipped ?? 0);
 			}
-			const page = loaded.snapshot && isSharePage(loaded.snapshot.name) ? pageFileHashes(loaded.snapshot.files) : undefined;
 			await recordShare(backend.key, sessionId, path, shareIdNow, { since, files: page });
 			haptics.success();
 		} catch (error) {
-			if (!controller.signal.aborted) {
+			// Cloud may have committed a new link whose answer was lost or cancelled too late: find it, so it can be unpublished here.
+			const sent = !cloud && !shareId ? loaded.snapshot : undefined;
+			const after = sent ? await readShareList(client, { fresh: true }) : null;
+			const made = sent && after ? committedShare(loaded.shares.shares, after.shares, sent) : undefined;
+			if (made) {
+				await recordShare(backend.key, sessionId, path, made.id, { since, files: page });
+			} else if (!controller.signal.aborted) {
 				haptics.error();
 				Alert.alert("Couldn't publish", publishError(error));
 			}
@@ -211,7 +258,7 @@ function ArtifactShareContent() {
 			setPhase({ kind: "idle" });
 			refresh();
 		}
-	}, [backend, client, cloud, config, link, loaded, orgId, path, phase.kind, privateLinks, refresh, sessionId, stagedAccess]);
+	}, [backend, canPublish, client, cloud, config, link, loaded, orgId, path, phase.kind, privateLinks, refresh, sessionId, stagedAccess]);
 
 	const changeAccess = useCallback(async (next: CloudArtifactShareAccess) => {
 		if (!link) {

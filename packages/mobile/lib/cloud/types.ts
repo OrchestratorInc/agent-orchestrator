@@ -386,6 +386,12 @@ export type CloudArtifactShareCompletedPart = { partNumber: number; sha256: stri
 /** What publishing did (contract: ArtifactSharePublishResult). */
 export type CloudArtifactSharePublishResult = { share: CloudArtifactShare; replaced: boolean };
 
+/** What the control plane did with the files a Cloud session's page listed. */
+export type CloudSessionPageFilesResult = { included: number; refusedVideos?: string[]; tooLargeVideos?: string[]; missing?: string[] };
+
+/** A file a Cloud session's page uses: where the link serves it, its path in the session, and the version listed. */
+export type CloudSessionShareFile = { path: string; artifactPath: string; sha256: string };
+
 /** A signed prefix the session's artifact files load from with no header, for ten minutes. */
 export type CloudArtifactAccess = { filesPrefix: string; expiresAt: string };
 

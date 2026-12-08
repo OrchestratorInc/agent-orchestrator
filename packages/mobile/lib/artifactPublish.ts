@@ -1,4 +1,5 @@
 import type { ArtifactSnapshot } from "./api";
+import { pageFileReferences, servedPath } from "../../shared/artifacts/page-files";
 import { AoError } from "../../shared/telemetry/ao-error";
 import { CloudError } from "./cloud/errors";
 import type {
@@ -8,6 +9,7 @@ import type {
 	CloudArtifactSharePresignedPart,
 	CloudArtifactSharePublishResult,
 	CloudArtifactShareUpload,
+	CloudSessionShareFile,
 } from "./cloud/types";
 
 // Publishing a machine's artifact as a share link from the phone. The work is
@@ -165,6 +167,18 @@ export async function publishMachineSnapshot(
 		const page = isSharePage(snapshot.name);
 		// Null once the control plane says it predates a page's files: the page goes alone.
 		let fileTokens: string[] | null = page ? [] : null;
+		// A page with no files still names an empty list, which drops files an
+		// earlier version had, but only where the control plane takes one: it
+		// refuses fields it doesn't know. A request it refuses either way says
+		// which, as on the desktop: an unknown route (404) or a path it checks (400).
+		if (page && snapshot.files.length === 0) {
+			try {
+				await cloud.startArtifactShareFileUpload({ uploadToken: start.uploadToken, path: "", size: 0, sha256: "0".repeat(64) }, signal);
+			} catch (error) {
+				if (error instanceof CloudError && error.status === 404) fileTokens = null;
+				else if (!(error instanceof CloudError && error.status === 400)) throw error;
+			}
+		}
 		let refused = 0;
 		for (const file of page ? snapshot.files : []) {
 			let fileUpload: CloudArtifactShareUpload;
@@ -200,6 +214,58 @@ export async function publishMachineSnapshot(
 		await cloud.abortArtifactShareUpload(start.uploadToken).catch(() => undefined);
 		throw error;
 	}
+}
+
+/** The most files a link serves beside its page (the control plane's limit). */
+const MAX_PAGE_FILES = 200;
+
+/**
+ * The files a Cloud session's page uses, found in its markup and the
+ * session's artifact list, as the desktop finds them: each inside the page's
+ * folder, bound to the version listed (one committed again since is left out
+ * by Cloud). `skipped` counts the references that can't go with the page.
+ */
+export function cloudPageFiles(pagePath: string, html: string, listed: ReadonlyArray<{ path: string; sha256?: string }>): { files: CloudSessionShareFile[]; skipped: number } {
+	const slash = pagePath.lastIndexOf("/");
+	const folder = slash < 0 ? "" : pagePath.slice(0, slash + 1);
+	const byPath = new Map(listed.map((file) => [file.path, file]));
+	const files: CloudSessionShareFile[] = [];
+	const seen = new Set<string>();
+	let skipped = 0;
+	for (const { url, svgUse } of pageFileReferences(html)) {
+		const served = servedPath(url);
+		// A fragment, or an external or data URL: nothing of the page's to send.
+		if (served === null) continue;
+		const key = "path" in served ? `${svgUse ? "use" : "path"}:${served.path}` : `ref:${url}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		// A shared page is sandboxed, so an SVG <use> of another file's symbol never loads.
+		if (!("path" in served) || svgUse) {
+			skipped += 1;
+			continue;
+		}
+		const artifactPath = folder + served.path;
+		if (artifactPath === pagePath) continue;
+		const sha256 = byPath.get(artifactPath)?.sha256;
+		if (!sha256 || files.length >= MAX_PAGE_FILES) {
+			skipped += 1;
+			continue;
+		}
+		files.push({ path: served.path, artifactPath, sha256 });
+	}
+	return { files, skipped };
+}
+
+/**
+ * The link a publish made although it reported failing: Cloud may commit a
+ * finalize whose answer never arrives, or one cancelled too late. Only a link
+ * new since `before` (the person's list when they tapped Publish) with this
+ * file's name and content counts, and only when it is the one such link.
+ */
+export function committedShare(before: readonly CloudArtifactShare[], after: readonly CloudArtifactShare[], file: { name: string; sha256: string }): CloudArtifactShare | undefined {
+	const known = new Set(before.map((share) => share.id));
+	const made = after.filter((share) => !known.has(share.id) && !share.revokedAt && share.name === file.name && share.sha256 === file.sha256);
+	return made.length === 1 ? made[0] : undefined;
 }
 
 /** A link's address to give people: its viewer page (a private link's content URL never opens). */
