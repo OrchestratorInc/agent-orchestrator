@@ -448,7 +448,7 @@ function $createMentionNode(mention: ComposerMention): ComposerTokenNode {
  * carries a link the agent and the sent message both resolve.
  */
 function $createSessionNode({ href, title, provider }: Extract<ComposerReference, { kind: "session" }>): ComposerTokenNode {
-	const label = title.replace(/\s+/g, " ").trim().replace(/[\\[\]`*_<&]/g, "\\$&");
+	const label = title.replace(/\s+/g, " ").trim().replace(/[\\[\]`*_~<&]/g, "\\$&");
 	return new ComposerTokenNode("session", JSON.stringify({ href, provider }), title, label ? `[${label}](${href})` : href);
 }
 
