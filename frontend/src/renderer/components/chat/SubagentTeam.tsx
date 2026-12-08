@@ -406,7 +406,7 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 	} else if (state === "stopped") {
 		glyph = (
 			<span className="flex items-center gap-1 text-caption text-passive">
-				<Square aria-hidden="true" className="size-2.5" />
+				<Square aria-hidden="true" className="size-icon-glyph" />
 				{t("chat.subagent.state.stopped")}
 			</span>
 		);

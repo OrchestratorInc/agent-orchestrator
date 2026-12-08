@@ -337,7 +337,7 @@ export function TaskComposerView({
 									) : (
 										<div className="relative flex h-14 min-w-36 max-w-48 items-center gap-2 rounded-lg border border-border bg-surface pl-2.5 pr-8 py-1.5 text-xs text-foreground group">
 											<FileText
-												className="size-7.5 shrink-0 rounded bg-input/60 p-1.5 text-muted-foreground"
+												className="size-icon-display shrink-0 rounded bg-input/60 p-1.5 text-muted-foreground"
 												aria-hidden="true"
 											/>
 											<div className="min-w-0 flex-1 flex flex-col justify-center">

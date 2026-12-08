@@ -602,13 +602,13 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 		<span
 			aria-hidden="true"
 			data-link-favicon=""
-			className="me-1 inline-flex size-3.5 select-none align-[-0.15em] text-muted-foreground"
+			className="me-1 inline-flex size-icon-sm select-none align-[-0.15em] text-muted-foreground"
 		>
 			<LinkFavicon
 				faviconUrl={favicons?.faviconUrl}
 				faviconDarkUrl={favicons?.faviconDarkUrl}
 				pending={cachedState === undefined && loadable}
-				className="size-3.5 shrink-0"
+				className="size-icon-sm shrink-0"
 			/>
 		</span>
 	);

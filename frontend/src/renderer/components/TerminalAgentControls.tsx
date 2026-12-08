@@ -56,7 +56,7 @@ export function TerminalAgentPickerRow({
 	const footer = pending ? (
 		<div className="mt-1 box-border flex h-10 shrink-0 items-center border-t border-border px-1.5 pt-1">
 			<div role="status" className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-border bg-interactive-active/50 pl-2 pr-1 text-xs text-foreground">
-				<ProviderMark provider={pending.harness} className="size-3.5" />
+				<ProviderMark provider={pending.harness} className="size-icon-sm" />
 				{/* The mark names the agent, so the model alone fits beside Switch. */}
 				<span className="min-w-0 flex-1 truncate" title={target}>{pending.modelLabel ?? agentLabel(pending.harness)}</span>
 				<Button

@@ -663,7 +663,7 @@ export function AgentModelPicker({
 				data-telemetry-id={terminal ? undefined : "composer.model_picker"}
 			>
 				{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
-					: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-3.5" />}
+					: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
 				{loadingModels && !savedLabel && !pending && !terminal ? (
 					<span className="flex items-center gap-1.5 text-muted-foreground">
 						<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />

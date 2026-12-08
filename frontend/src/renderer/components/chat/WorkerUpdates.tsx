@@ -467,7 +467,7 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 	// One logo per sender, however many reports it sent.
 	const senders = [...new Map(updates.map((update) => [update.sessionId ?? update.key, update])).values()];
 	return (
-		<div className="min-w-0 text-[length:var(--font-size-base)]" data-testid="worker-reports">
+		<div className="min-w-0 text-control" data-testid="worker-reports">
 			<Pressable
 				aria-expanded={open}
 				onClick={() => onOpenChange(!open)}
@@ -524,7 +524,7 @@ export function BackgroundUpdates({ turns, tally, failed = false, waiting = fals
 		? `${start} – ${formatMessageTimestamp(last)}`
 		: formatTime(first) !== formatTime(last) && start.endsWith(formatTime(first)) ? `${start}–${formatTime(last)}` : start;
 	return (
-		<div className="min-w-0 text-[length:var(--font-size-base)]" data-testid="background-updates">
+		<div className="min-w-0 text-control" data-testid="background-updates">
 			<Pressable
 				aria-expanded={open}
 				onClick={() => onOpenChange(!open)}
@@ -647,7 +647,7 @@ function ReportLogo({ update, first }: { update: WorkerUpdate; first: boolean })
 	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider;
 	return (
 		<span data-report-logo="" className={cn("grid size-[22px] shrink-0 place-items-center rounded-full border-2 border-background bg-muted", !first && "-ml-1.5")}>
-			{provider ? <AgentAvatar provider={provider} decorative className="size-3.5 grayscale" /> : <Bot className="size-icon-sm text-muted-foreground" />}
+			{provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm grayscale" /> : <Bot className="size-icon-sm text-muted-foreground" />}
 		</span>
 	);
 }
@@ -984,7 +984,7 @@ function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
 	const href = session ? sessionHref({ sessionId, projectId: session.workspaceId }) : spawn.href;
 	const content = (
 		<>
-			{provider ? <AgentAvatar provider={provider} className="size-3.5 shrink-0" /> : <span aria-hidden="true" className="size-3.5 shrink-0" />}
+			{provider ? <AgentAvatar provider={provider} className="size-icon-sm shrink-0" /> : <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 			<span
 				className={cn(
 					"min-w-0 truncate decoration-foreground/40 underline-offset-2 group-hover:underline group-focus-visible:underline",
@@ -1000,7 +1000,7 @@ function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
 		</>
 	);
 	return (
-		<li data-testid="spawned-agent" className="flex h-[26px] min-w-0 max-w-full items-center gap-2 text-[length:var(--font-size-base)] font-medium text-foreground">
+		<li data-testid="spawned-agent" className="flex h-[26px] min-w-0 max-w-full items-center gap-2 text-control font-medium text-foreground">
 			<CornerDownRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			{href ? (
 				<SessionLabelLink
