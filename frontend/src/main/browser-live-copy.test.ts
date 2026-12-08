@@ -61,6 +61,14 @@ describe("browser live copy", () => {
 		expect(host("h1").value("pref")).toBe("dark");
 	});
 
+	it("holds ready until the initial copy for a new host finishes", async () => {
+		const { copy, mac, host } = setup();
+		mac.change(cookie("sid", "mac"));
+		void copy.setHosts(["h1"]);
+		await copy.ready();
+		expect(host("h1").value("sid")).toBe("mac");
+	});
+
 	it("skips loopback cookies", async () => {
 		const { copy, mac, host } = setup();
 		for (const domain of ["localhost", ".app.localhost", "127.0.0.1", "[::1]"]) mac.change(cookie(`c-${domain}`, "x", domain));

@@ -4420,10 +4420,7 @@ const refreshLentLinks = async (): Promise<void> => {
 	lendHosts = hosts;
 	notifyLendChanged();
 	lentBrowserHostIds = lendHosts.flatMap((entry) => (entry.lend?.browser && entry.hostId ? [entry.hostId] : []));
-	await browserLiveCopy?.setHosts(lentBrowserHostIds).catch((error: unknown) => {
-		console.warn("[lend] could not copy the browser profile", error);
-	});
-	if (generation !== lentRefreshGeneration) return;
+	void browserLiveCopy?.setHosts(lentBrowserHostIds);
 	if (lentLinks) {
 		lentLinks.update();
 		return;
@@ -4436,7 +4433,8 @@ const refreshLentLinks = async (): Promise<void> => {
 		hosts: () => lendHosts,
 		connection: (entry) => ({ url: entry.url, headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) } }),
 		identity: () => lendIdentity,
-		execute: (sessionId, action, args, signal) => {
+		execute: async (sessionId, action, args, signal) => {
+			await browserLiveCopy?.ready();
 			if (!browserViewHost) {
 				throw new AoError("BROWSER_TARGET_UNAVAILABLE", "Browser target owner is unavailable");
 			}

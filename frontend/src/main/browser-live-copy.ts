@@ -33,10 +33,11 @@ function put(jar: RepairSession, cookie: RepairCookie): Promise<void> {
 export function startLiveCopy(deps: {
 	profileIds(): string[];
 	session(partition: string): LiveCopySession;
-}): { setHosts(hostIds: string[]): Promise<void>; stop(): void } {
+}): { setHosts(hostIds: string[]): Promise<void>; ready(): Promise<void>; stop(): void } {
 	let hosts = new Set<string>();
 	const listeners = new Map<string, ChangedListener>();
 	const copying = new Map<string, Set<Set<string>>>();
+	const initial = new Set<Promise<void>>();
 	const ignore = () => undefined;
 	const keyOf = (cookie: RepairCookie) => `${cookie.domain ?? ""}\0${cookie.path || "/"}\0${cookie.name}`;
 
@@ -78,9 +79,17 @@ export function startLiveCopy(deps: {
 			for (const profileId of deps.profileIds()) {
 				const fresh = !listeners.has(profileId);
 				if (fresh) listen(profileId);
-				for (const hostId of fresh ? hostIds : added) copies.push(copy(profileId, hostId));
+				for (const hostId of fresh ? hostIds : added) {
+					const copied = copy(profileId, hostId);
+					initial.add(copied);
+					void copied.finally(() => initial.delete(copied));
+					copies.push(copied);
+				}
 			}
 			await Promise.all(copies);
+		},
+		async ready() {
+			await Promise.all(initial);
 		},
 		stop() {
 			for (const [profileId, listener] of listeners) {

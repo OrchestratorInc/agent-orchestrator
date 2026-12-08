@@ -142,7 +142,7 @@ func (l *Lender) admit(conn net.Conn, rows []string) bool {
 		return false
 	}
 	if len(rows) > 0 {
-		if err := l.save(recordFor(next.mac, rows)); err != nil {
+		if err := l.commit(recordFor(next.mac, rows)); err != nil {
 			l.mu.Unlock()
 			l.log.Error("lend: save record; refusing the Mac", "err", err)
 			_ = next.ws.Close(websocket.StatusInternalError, "could not save the lending record")
@@ -168,23 +168,19 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 	if conn != l.conn {
 		return
 	}
-	if len(rows) == 0 {
-		if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			l.log.Error("lend: remove record; the Mac sends the turn-off again", "err", err)
-			go func(ws *websocket.Conn) {
-				_ = ws.Close(websocket.StatusInternalError, "could not remove the lending record")
-			}(l.current)
-			return
-		}
-		l.record, l.damaged = Record{}, false
-		go func(ws *websocket.Conn) { _ = ws.Close(CloseStopped, "stopped") }(l.current)
-		return
+	var record Record
+	if len(rows) > 0 {
+		record = recordFor(l.curMac, rows)
 	}
-	if err := l.save(recordFor(l.curMac, rows)); err != nil {
-		l.log.Error("lend: save record; refusing the rows", "err", err)
+	if err := l.commit(record); err != nil {
+		l.log.Error("lend: save record; refusing the change", "err", err)
 		go func(ws *websocket.Conn) {
 			_ = ws.Close(websocket.StatusInternalError, "could not save the lending record")
 		}(l.current)
+		return
+	}
+	if len(rows) == 0 {
+		go func(ws *websocket.Conn) { _ = ws.Close(CloseStopped, "stopped") }(l.current)
 	}
 }
 
@@ -197,15 +193,21 @@ func recordFor(mac Record, rows []string) Record {
 	}
 }
 
-func (l *Lender) save(record Record) error {
+func (l *Lender) commit(record Record) error {
 	if record == l.record && !l.damaged {
 		return nil
 	}
-	data, _ := json.Marshal(record)
-	tmp := l.path + ".tmp"
-	err := os.WriteFile(tmp, data, 0o600)
-	if err == nil {
-		err = os.Rename(tmp, l.path)
+	var err error
+	if record == (Record{}) {
+		if err = os.Remove(l.path); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	} else {
+		data, _ := json.Marshal(record)
+		tmp := l.path + ".tmp"
+		if err = os.WriteFile(tmp, data, 0o600); err == nil {
+			err = os.Rename(tmp, l.path)
+		}
 	}
 	if err != nil {
 		return err
