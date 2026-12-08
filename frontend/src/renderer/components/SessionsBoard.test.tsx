@@ -516,6 +516,15 @@ describe("SessionsBoard", () => {
 		expect(screen.queryByRole("link", { name: /Issue/ })).not.toBeInTheDocument();
 	});
 
+	// The card shows what happens next only if the adapter hands it over.
+	it("hands the daemon's next step to the card", () => {
+		const presentation = toBoardSessionPresentation(
+			boardSession({ id: "next-step-session", nextStep: "Waiting on your answer: A or B?", status: "idle", title: "asking task" }),
+		);
+
+		expect(presentation.nextStep).toBe("Waiting on your answer: A or B?");
+	});
+
 	it("uses the last human message time rather than generic session updatedAt", () => {
 		const presentation = toBoardSessionPresentation(
 			boardSession({

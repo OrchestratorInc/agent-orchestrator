@@ -113,6 +113,7 @@ export function toBoardSessionPresentation(
 		trackerIssue: issue,
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt,
+		nextStep: session.nextStep,
 	};
 }
 
