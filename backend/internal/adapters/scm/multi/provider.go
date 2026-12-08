@@ -222,17 +222,17 @@ func (m *Provider) FetchReviewThreadsByID(ctx context.Context, ref ports.SCMPRRe
 	return reader.FetchReviewThreadsByID(ctx, ref, ids)
 }
 
-// FetchBranchChecks delegates to the sub-provider matching repo.Provider when
-// that provider can read a branch's checks.
-func (m *Provider) FetchBranchChecks(ctx context.Context, repo ports.SCMRepo, branch string) (ports.SCMBranchCheckSet, error) {
+// FetchBranchHistory delegates to the sub-provider matching repo.Provider
+// when that provider can read a branch's checks.
+func (m *Provider) FetchBranchHistory(ctx context.Context, repo ports.SCMRepo, branch string, depth int) ([]string, error) {
 	reader, err := m.branchChecks(repo)
 	if err != nil {
-		return ports.SCMBranchCheckSet{}, err
+		return nil, err
 	}
-	return reader.FetchBranchChecks(ctx, repo, branch)
+	return reader.FetchBranchHistory(ctx, repo, branch, depth)
 }
 
-// FetchCommitChecks delegates like FetchBranchChecks.
+// FetchCommitChecks delegates like FetchBranchHistory.
 func (m *Provider) FetchCommitChecks(ctx context.Context, repo ports.SCMRepo, sha string) (ports.SCMBranchCheckSet, error) {
 	reader, err := m.branchChecks(repo)
 	if err != nil {
@@ -241,7 +241,7 @@ func (m *Provider) FetchCommitChecks(ctx context.Context, repo ports.SCMRepo, sh
 	return reader.FetchCommitChecks(ctx, repo, sha)
 }
 
-// FetchCheckRunFailures delegates like FetchBranchChecks.
+// FetchCheckRunFailures delegates like FetchBranchHistory.
 func (m *Provider) FetchCheckRunFailures(ctx context.Context, repo ports.SCMRepo, runID string) ([]string, error) {
 	reader, err := m.branchChecks(repo)
 	if err != nil {

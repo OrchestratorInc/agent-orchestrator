@@ -112,23 +112,25 @@ type SCMReviewThreadsByID interface {
 	FetchReviewThreadsByID(ctx context.Context, ref SCMPRRef, ids []string) ([]SCMReviewThreadObservation, error)
 }
 
-// SCMBranchChecks reads the checks on a branch's current head and the tests a
-// failed check run names, so AO can tell a failure a PR inherits from its base
-// branch from one the PR causes. Optional: without it every failure is the
-// PR's.
+// SCMBranchChecks reads a branch's recent history, a commit's checks and the
+// tests a failed check run names, so AO can tell a failure a PR inherits from
+// its base branch from one the PR causes. Optional: without it every failure
+// is the PR's.
 type SCMBranchChecks interface {
-	FetchBranchChecks(ctx context.Context, repo SCMRepo, branch string) (SCMBranchCheckSet, error)
+	// FetchBranchHistory lists branch's head and its first parents, newest
+	// first, at most depth commits.
+	FetchBranchHistory(ctx context.Context, repo SCMRepo, branch string, depth int) ([]string, error)
 	FetchCommitChecks(ctx context.Context, repo SCMRepo, sha string) (SCMBranchCheckSet, error)
 	FetchCheckRunFailures(ctx context.Context, repo SCMRepo, runID string) ([]string, error)
 }
 
-// SCMBranchCheckSet is the latest run of each check on a branch's head.
+// SCMBranchCheckSet is the latest run of each check on one commit.
 type SCMBranchCheckSet struct {
 	HeadSHA string
 	Checks  []SCMBranchCheck
 }
 
-// SCMBranchCheck is one check's latest run on a branch's head.
+// SCMBranchCheck is one check's latest run on a commit.
 type SCMBranchCheck struct {
 	Name   string
 	RunID  string
