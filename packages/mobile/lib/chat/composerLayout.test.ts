@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMPOSER_FIELD_MAX_FLOOR, composerDraftIsLong, composerFieldMaxHeight } from "./composerLayout";
+import { COMPOSER_FIELD_MAX_FLOOR, composerDraftIsLong, composerFieldMaxHeight, fieldLinesHeight, snapFieldToLines } from "./composerLayout";
 
 describe("composer field cap", () => {
 	it("follows the window on a phone", () => {
@@ -27,5 +27,32 @@ describe("long draft", () => {
 		expect(composerDraftIsLong(44, 44, 20)).toBe(false);
 		expect(composerDraftIsLong(64, 44, 20)).toBe(false);
 		expect(composerDraftIsLong(84, 44, 20)).toBe(true);
+	});
+});
+
+describe("field snapped to lines", () => {
+	it("leaves whole lines past the padding", () => {
+		expect(snapFieldToLines(201, 24, 20)).toBe(204);
+		expect(snapFieldToLines(192, 24, 20)).toBe(184);
+		expect(snapFieldToLines(138, 24, 20)).toBe(144);
+	});
+
+	it("keeps at least one line", () => {
+		expect(snapFieldToLines(30, 24, 20)).toBe(44);
+	});
+
+	it("follows a scaled line", () => {
+		expect(snapFieldToLines(230, 24, 23)).toBe(231);
+	});
+});
+
+describe("editor field in whole lines", () => {
+	it("fits the most lines the room holds", () => {
+		expect(fieldLinesHeight(519, 20)).toBe(500);
+		expect(fieldLinesHeight(520, 20)).toBe(520);
+	});
+
+	it("keeps one line in a cramped room", () => {
+		expect(fieldLinesHeight(12, 20)).toBe(20);
 	});
 });

@@ -4,7 +4,7 @@ import { rowDividerWidth } from "../divider";
 import type { Theme } from "../theme";
 import { fontScaleCap, radius, space, touchTarget, type } from "../tokens";
 import { composerGlassSupported } from "./composer-glass";
-import { COMPOSER_FIELD_MAX_FLOOR, composerFieldMaxHeight } from "./composerLayout";
+import { COMPOSER_FIELD_MAX_FLOOR, composerFieldMaxHeight, snapFieldToLines } from "./composerLayout";
 
 // The composer dock and pill shared by the session chat (ChatComposer) and the
 // reviewer chat (ReviewerComposer), so the two cannot drift apart. Each composer
@@ -24,6 +24,8 @@ export const COMPOSER_FIELD_HEIGHT = 44;
 export const COMPOSER_MAX_HEIGHT = 150;
 export const COMPOSER_FIELD_MAX_HEIGHT = COMPOSER_FIELD_MAX_FLOOR;
 export const COMPOSER_LINE_HEIGHT = type.subheadline.lineHeight;
+/** The field's top and bottom padding together, which the text size does not reach. */
+export const COMPOSER_FIELD_PADDING = space.md * 2;
 /** Where the field's text stops growing with the reader's text size, as body copy does. */
 export const COMPOSER_FONT_SCALE_CAP = fontScaleCap.body;
 
@@ -35,13 +37,14 @@ export const COMPOSER_FONT_SCALE_CAP = fontScaleCap.body;
  * what has to be rebuilt when it changes.
  *
  * The cap also follows the window: a phone gives a long prompt about nine
- * lines before the field scrolls, a short window keeps the six-line floor.
+ * lines before the field scrolls, a short window keeps the six-line floor. It
+ * is a whole number of lines, so a scrolled draft shows no half line.
  */
 export function useComposerFieldSize() {
 	const { fontScale, height } = useWindowDimensions();
 	const scale = Math.min(Math.max(fontScale || 1, 1), COMPOSER_FONT_SCALE_CAP);
 	return useMemo(() => {
-		const fieldMax = Math.max(Math.round(COMPOSER_FIELD_MAX_HEIGHT * scale), composerFieldMaxHeight(height));
+		const fieldMax = snapFieldToLines(Math.max(Math.round(COMPOSER_FIELD_MAX_HEIGHT * scale), composerFieldMaxHeight(height)), COMPOSER_FIELD_PADDING, COMPOSER_LINE_HEIGHT * scale);
 		return {
 			fontScale,
 			field: { minHeight: Math.round(COMPOSER_FIELD_HEIGHT * scale), maxHeight: fieldMax },
@@ -55,6 +58,13 @@ export function useComposerFieldSize() {
  * row's three shapes line up.
  */
 export const COMPOSER_DISC = 34;
+/**
+ * The pill's corner controls (attach, and the round button with the mic beside
+ * it while a turn runs) are this wide with the gap that sets them off the field.
+ */
+export const COMPOSER_CORNER_COLUMN = touchTarget + space.xxs;
+/** The field's text inset once the pill has opened: just clear of the card's rounded corner. */
+export const COMPOSER_OPEN_FIELD_INSET = space.xs;
 /** The pill's corner, and so also the radius of the glass drawn behind it: half its resting height, a capsule. */
 export const COMPOSER_RADIUS = COMPOSER_HEIGHT / 2;
 

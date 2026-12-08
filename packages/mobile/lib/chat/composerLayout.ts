@@ -27,3 +27,25 @@ export function composerFieldMaxHeight(windowHeight: number | undefined): number
 export function composerDraftIsLong(contentHeight: number, restingHeight: number, lineHeight: number): boolean {
 	return contentHeight >= restingHeight + lineHeight * 2;
 }
+
+/**
+ * A scrolling field's height, made a whole number of lines past its vertical
+ * padding, to the nearest line. Typing at the end keeps the field scrolled to
+ * its foot, so its top edge then falls between two lines rather than through
+ * one, which left a line cut in half along the top of a long draft.
+ */
+export function snapFieldToLines(height: number, verticalPadding: number, lineHeight: number): number {
+	if (!(lineHeight > 0)) return height;
+	const lines = Math.max(1, Math.round((height - verticalPadding) / lineHeight));
+	return Math.round(verticalPadding + lines * lineHeight);
+}
+
+/**
+ * The tallest whole number of lines that fits in `room`, at least one: a field
+ * with no padding of its own, this tall, never shows a line cut through at its
+ * top or bottom edge while it sits at either end of its scroll.
+ */
+export function fieldLinesHeight(room: number, lineHeight: number): number {
+	if (!(lineHeight > 0)) return room;
+	return Math.floor(Math.max(1, Math.floor(room / lineHeight)) * lineHeight);
+}

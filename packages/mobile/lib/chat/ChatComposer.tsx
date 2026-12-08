@@ -35,7 +35,7 @@ import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
-import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_LINE_HEIGHT, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
+import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FIELD_PADDING, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_LINE_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
 import { composerDraftIsLong } from "./composerLayout";
 import { chatSheetRoute } from "./chatSheetRegistry";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
@@ -67,11 +67,7 @@ import { useImagePaste } from "./useImagePaste";
 
 const MAX_EMBEDDED_FILE_BYTES = 500_000;
 
-/**
- * The pill's corner controls (attach, and the round button with the mic beside
- * it while a turn runs) are this wide with the gap that sets them off the field.
- */
-const CORNER_CONTROL = touchTarget + space.xxs;
+const CORNER_CONTROL = COMPOSER_CORNER_COLUMN;
 /**
  * The pill opening and closing: one spring that grows the controls row under the
  * field and lets the field out from between the corner controls. Settles quickly
@@ -105,8 +101,9 @@ const queued = { ios: "arrow.turn.down.right", android: "subdirectory_arrow_righ
 const approvalGlyph = { ios: "shield", android: "shield" } as const;
 /** Dictate, filled as on the new-task sheet's round button. */
 const dictateGlyph = { ios: "mic.fill", android: "mic" } as const;
-/** The field's text inset once the pill has opened: just clear of the card's rounded corner. */
-const OPEN_FIELD_INSET = space.xs;
+const OPEN_FIELD_INSET = COMPOSER_OPEN_FIELD_INSET;
+/** Whether the field's vertical padding sits on a frame around it (iOS: see the field). */
+const FIELD_FRAMED = Platform.OS === "ios";
 // The waveform's inset from the pill's leading edge while the mic is open.
 const DICTATION_INSET = space.md;
 
@@ -343,6 +340,9 @@ function Composer({
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const fieldSize = useComposerFieldSize();
+	const fieldStyle = useMemo(() => FIELD_FRAMED
+		? { minHeight: fieldSize.field.minHeight - COMPOSER_FIELD_PADDING, maxHeight: fieldSize.field.maxHeight - COMPOSER_FIELD_PADDING }
+		: fieldSize.field, [fieldSize.field]);
 	const iconFeedback = usePressFeedback("icon");
 	const router = useRouter();
 	const buttonFeedback = usePressFeedback("button");
@@ -878,8 +878,10 @@ function Composer({
 			onClosed: (closedAt) => setCursor(closedAt),
 		}));
 	};
-	// A long draft opens full screen, from beside the send it would otherwise wait on.
-	const expandAction = draftLong && Boolean(text.trim()) ? <Pressable
+	// A long draft opens full screen from the pill's top corner, over the field's
+	// first line, where the eye already is; the field keeps that column clear.
+	const showExpand = draftLong && Boolean(text.trim()) && !dictating;
+	const expandAction = showExpand ? <Pressable
 		accessibilityRole="button"
 		accessibilityLabel="Expand editor"
 		disabled={locked || stopped || submitting}
@@ -923,11 +925,13 @@ function Composer({
 	// The corner controls stay where they are; the pill grows up around them. The
 	// field starts between them and is let out to the pill's full width, and the
 	// controls row opens under it, its settings rising into place.
+	const expandShown = useSharedValue(0);
+	useEffect(() => { expandShown.value = showExpand ? 1 : 0; }, [expandShown, showExpand]);
 	const fieldInsets = useAnimatedStyle(() => {
 		const open = shownOpenness(openness.value, keyboard.progress.value, closedByBlur.value && focusedInput.value === null && !heldOpen.value);
 		return {
 			paddingLeft: interpolate(micOpen.value, [0, 1], [interpolate(open, [0, 1], [CORNER_CONTROL, OPEN_FIELD_INSET]), DICTATION_INSET]),
-			paddingRight: interpolate(open, [0, 1], [CORNER_CONTROL, OPEN_FIELD_INSET]),
+			paddingRight: interpolate(open, [0, 1], [CORNER_CONTROL, interpolate(expandShown.value, [0, 1], [OPEN_FIELD_INSET, CORNER_CONTROL])]),
 		};
 	});
 	const controlsHeight = (open: number) => {
@@ -1187,13 +1191,19 @@ function Composer({
 					{/* Return on a hardware keyboard (iPad); the wrapper holds the field's
 					    place in the row, so it hides with the field while dictating. */}
 					<HardwareReturn style={[styles.inputSlot, dictating && styles.hiddenField]} enabled={!sendBlocked} onReturn={(modifiers) => { void submit(hardwareReturnIntent(modifiers), "keyboard"); }}>
+						{/* iOS scrolls a field's padding with its text, so a scrolled draft
+						    showed a line cut through along the field's top. There the padding
+						    is this frame's instead, and the field, whole lines tall at its
+						    cap, scrolls inside its own edges. A tap on the frame still lands
+						    in the field, as a tap on its padding did. */}
+						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField]}>
 						<TextInput
 							ref={inputRef}
 							onLayout={(event) => {
 								pasteLayout(event);
 								// The field's own height, grown by its text: read to offer the
 								// editor, never to size the field.
-								const long = composerDraftIsLong(event.nativeEvent.layout.height, fieldSize.field.minHeight, COMPOSER_LINE_HEIGHT * (fieldSize.field.minHeight / COMPOSER_FIELD_HEIGHT));
+								const long = composerDraftIsLong(event.nativeEvent.layout.height, fieldStyle.minHeight, COMPOSER_LINE_HEIGHT * (fieldSize.field.minHeight / COMPOSER_FIELD_HEIGHT));
 								if (long !== draftLong) setDraftLong(long);
 							}}
 							accessibilityLabel="Message the agent"
@@ -1211,11 +1221,13 @@ function Composer({
 							// between the rule's min and max and then scrolls. Setting the
 							// height from the content-size event lagged a line behind, so
 							// each new line first scrolled the field and cut off its top line.
-							style={[styles.input, fieldSize.field, dictating && styles.hiddenField]}
+							style={[styles.input, FIELD_FRAMED && styles.framedInput, fieldStyle, dictating && styles.hiddenField]}
 							multiline
 							maxLength={40_000}
 						/>
+						</Pressable>
 					</HardwareReturn>
+					{expandAction}
 				</Animated.View>
 				{/* Mounted closed too, at no height, so the settings are already
 				    drawn when the row opens rather than appearing partway through. */}
@@ -1224,7 +1236,6 @@ function Composer({
 						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider }} permissions={{ choices: permissions.choices, slider: permissions.slider }} />
 					</View>
 					{steerAction}
-					{expandAction}
 				</Animated.View>
 				{/* The corner controls, pinned to the pill's bottom corners in both
 				    shapes. The round button changes face in place, as the new-task
@@ -1360,7 +1371,14 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	tabular: { fontVariant: ["tabular-nums"] },
 	// As tall as the row; it yields before the controls do.
 	steerAction: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
-	expandAction: { width: touchTarget, height: touchTarget, borderRadius: radius.pill, overflow: "hidden", alignItems: "center", justifyContent: "center" },
+	// The pill's top trailing corner, in the round button's column: centred on
+	// the field's first line.
+	// The field's slot in the row, holding its padding on iOS. A row, as the slot
+	// around it is, so the field's `flex: 1` keeps to the width and the field
+	// still sets its own height.
+	fieldFrame: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-end", paddingVertical: FIELD_FRAMED ? COMPOSER_FIELD_PADDING / 2 : 0 },
+	framedInput: { paddingTop: 0, paddingBottom: 0 },
+	expandAction: { position: "absolute", top: 0, right: 0, width: touchTarget, height: touchTarget, borderRadius: radius.pill, overflow: "hidden", alignItems: "center", justifyContent: "center" },
 	dictation: { minHeight: COMPOSER_FIELD_HEIGHT },
 	// Out of the layout but still mounted, with its draft and its place.
 	hiddenField: { display: "none" },
