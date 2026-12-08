@@ -1317,6 +1317,50 @@ func TestSwitchAndSendWhileTheAgentWorksSwitchesWhenTheMessagesTurnComes(t *test
 	}
 }
 
+// A Codex child that outlives its parent holds the switch off, and its completion
+// releases nothing: the switch has to be asked for again then, or the message sent
+// to the other agent waits for the next message.
+func TestQueuedSwitchRunsWhenTheLastChildTurnEnds(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	startChildThatOutlivesItsParent(t, h)
+	h.advance(time.Minute)
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2", ProviderConversationID: "thread-1"})
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "pick-with-a-child", QueueWhenBusy: true}
+	message := ports.ChatUserMessage{Text: "over to Claude", Origin: domain.MessageOriginHuman, ClientMessageID: "for-claude"}
+	if turn, switched, err := switchAndSend(ctx, h, testSession, request, message); err != nil || switched || turn.State != domain.TurnStateQueued {
+		t.Fatalf("switch and send while working = turn %+v, switched %v, err %v, want the message queued and no switch yet", turn, switched, err)
+	}
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted})
+	awaitControllerReady(t, h)
+	// Time for the switch to be refused, so the child's end is what moves the chat.
+	time.Sleep(200 * time.Millisecond)
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessCodex {
+		t.Fatalf("session = %+v found=%v err=%v, want it on Codex while the child still runs", record, found, err)
+	}
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-child-1", ProviderConversationID: "child-thread-1", TurnState: domain.TurnStateCompleted})
+	var got []string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if got = claude.sentTexts(); len(got) > 0 {
+			break
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "over to Claude") {
+		t.Fatalf("Claude received %q, want the message sent to it once the child ended", got)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("session = %+v found=%v err=%v, want it on Claude", record, found, err)
+	}
+}
+
 func TestForcedProviderSwitchStopsTheRunningTurnAndQueue(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()

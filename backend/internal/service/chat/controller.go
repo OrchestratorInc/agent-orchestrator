@@ -344,6 +344,9 @@ type Controller struct {
 	// this controller's end must not settle them as work it left behind. Edits and
 	// branch activation never set it: they refuse a chat with queued messages.
 	keepQueuedThroughHandoff bool
+	// queuedSwitchAsked is set when the last drain asked for the switch the head of
+	// the queue waits for. A child turn that ends later asks again.
+	queuedSwitchAsked bool
 	// preserveProviderOnStop is set before deliberate daemon detach. It prevents
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
@@ -2458,9 +2461,6 @@ func (c *Controller) drainOne(ctx context.Context) error {
 	return c.drainLockedWithLimit(ctx, true, 1)
 }
 
-// drainLocked is drain with the dispatch lock already held. Turn completion
-// uses it so committing the completion, clearing primary ownership, and claiming
-// the next queued request are one serialized lifecycle transition.
 // drainAfterQueuedSwitch drains once the switch the queued message turnID waited
 // for has run. The switch is marked as run only while that message is still next:
 // one moved back in the queue meanwhile keeps it for when its turn comes.
@@ -2475,6 +2475,9 @@ func (c *Controller) drainAfterQueuedSwitch(ctx context.Context, turnID string) 
 	return c.drainLocked(ctx, true)
 }
 
+// drainLocked is drain with the dispatch lock already held. Turn completion
+// uses it so committing the completion, clearing primary ownership, and claiming
+// the next queued request are one serialized lifecycle transition.
 //
 // allowDispatch gates sending the next queued turn. A pending Stop cutoff forces
 // it true so messages typed after Stop still send.
@@ -2488,6 +2491,7 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	c.cancelQueuedAt = time.Time{}
 	busy := c.pendingTurnID != ""
 	handoff := c.handoff
+	c.queuedSwitchAsked = false
 	c.mu.Unlock()
 
 	if busy {
@@ -2533,6 +2537,9 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 				}
 				continue
 			}
+			c.mu.Lock()
+			c.queuedSwitchAsked = true
+			c.mu.Unlock()
 			c.queuedSwitch(c.sessionID)
 			return nil
 		}
@@ -4398,6 +4405,14 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			c.onAccountChanged(c.sessionID, c.generation, c.harness)
 		}
 		if !primaryTurn {
+			// A switch refused while a child turn ran is asked for again when the
+			// child ends: its completion releases nothing else.
+			c.mu.Lock()
+			asked := c.queuedSwitchAsked
+			c.mu.Unlock()
+			if asked {
+				_ = c.drainLocked(ctx, true) // drain logs failures.
+			}
 			return
 		}
 		activityState := domain.ActivityIdle
