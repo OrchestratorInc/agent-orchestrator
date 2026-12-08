@@ -390,3 +390,36 @@ func TestPromptSuggestionRevalidatesWithCallerContextAndPreservesReadErrors(t *t
 		})
 	}
 }
+
+func TestPromptSuggestionAddsLatestTurnsLastToolCall(t *testing.T) {
+	h := newHarness(t)
+	completeTurn(t, h, "Build it", "provider-turn-1")
+	turnID := completeTurn(t, h, "Run the benchmark", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+	})
+	for _, a := range []struct{ providerTurn, id, summary, output string }{
+		{"provider-turn-1", "old", "go build ./...", "ok"},
+		{"provider-turn-2", "first", "./ab.sh smoke", "smoke ok"},
+		{"provider-turn-2", "last", "./ab.sh run tokens", "round 2 killed"},
+	} {
+		if err := h.st.UpsertActivity(context.Background(), h.ctrl.ConversationID(), a.providerTurn, domain.ConversationActivity{
+			ID: a.id, ProviderItemID: a.id, Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusFailed,
+			Summary: a.summary,
+		}, h.now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.st.AppendCommandOutput(context.Background(), h.ctrl.ConversationID(), a.id, a.output+"\n", h.now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.svc.SetPromptSuggestionRunner(func(_ context.Context, _ domain.SessionID, _, _, prompt string) (string, error) {
+		if !strings.HasSuffix(prompt, "\n\nLast tool call (failed): ./ab.sh run tokens\nIts last output line: round 2 killed\n") {
+			t.Fatalf("prompt = %q", prompt)
+		}
+		return `{"prompt":"Rerun the tokens A/B."}`, nil
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "Rerun the tokens A/B." {
+		t.Fatalf("suggestion = %q, %v", prompt, err)
+	}
+}

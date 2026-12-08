@@ -42,7 +42,7 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 	if s.runPromptSuggestion == nil {
 		return "", ports.ErrChatUnsupported
 	}
-	transcript := promptSuggestionContext(snapshot.Messages)
+	transcript := promptSuggestionContext(snapshot.Messages, snapshot.Activities)
 	if transcript == "" {
 		return "", nil
 	}
@@ -71,7 +71,7 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 		return "", err
 	}
 	if current.Conversation.ID != snapshot.Conversation.ID || current.ActiveBranch.ID != snapshot.ActiveBranch.ID ||
-		promptSuggestionContext(current.Messages) != transcript || current.Harness != snapshot.Harness {
+		promptSuggestionContext(current.Messages, current.Activities) != transcript || current.Harness != snapshot.Harness {
 		return "", ErrPromptSuggestionStale
 	}
 	return prompt, nil
@@ -167,6 +167,12 @@ func (s *Service) promptSuggestionSnapshot(ctx context.Context, id domain.Sessio
 				return Snapshot{}, ErrPromptSuggestionStale
 			}
 			snapshot.Conversation, snapshot.ActiveBranch = rows.Conversation, rows.ActiveBranch
+			for _, activity := range rows.Activities {
+				if activity.TurnID == latest.ID && isPromptSuggestionToolActivity(activity) &&
+					(len(snapshot.Activities) == 0 || activity.Sequence > snapshot.Activities[0].Sequence) {
+					snapshot.Activities = []domain.ConversationActivity{activity}
+				}
+			}
 		} else if rows.Conversation.ID != snapshot.Conversation.ID || rows.ActiveBranch.ID != snapshot.ActiveBranch.ID {
 			return Snapshot{}, ErrPromptSuggestionStale
 		}
@@ -207,7 +213,25 @@ func isPromptSuggestionTextMessage(message domain.ConversationMessage) bool {
 	return (message.Role == domain.MessageRoleUser || message.Role == domain.MessageRoleAssistant) && strings.TrimSpace(message.Text) != ""
 }
 
-func promptSuggestionContext(messages []domain.ConversationMessage) string {
+// The transcript holds only text, so the latest turn's last tool call stands in
+// for tool output, such as a job that failed or was cut off.
+func isPromptSuggestionToolActivity(activity domain.ConversationActivity) bool {
+	switch activity.Kind {
+	case domain.ActivityKindCommand, domain.ActivityKindMCPTool, domain.ActivityKindFileChange, domain.ActivityKindAOAction, domain.ActivityKindError:
+		return promptSuggestionLine(activity.Summary) != ""
+	}
+	return false
+}
+
+func promptSuggestionLine(text string) string {
+	line := strings.Join(strings.Fields(domain.SanitizeControlChars(text)), " ")
+	if runes := []rune(line); len(runes) > 200 {
+		line = string(runes[:200]) + "…"
+	}
+	return line
+}
+
+func promptSuggestionContext(messages []domain.ConversationMessage, activities []domain.ConversationActivity) string {
 	var recent []string
 	for i := len(messages) - 1; i >= 0 && len(recent) < promptSuggestionMessageLimit; i-- {
 		message := messages[i]
@@ -229,6 +253,13 @@ func promptSuggestionContext(messages []domain.ConversationMessage) string {
 	for i := len(recent) - 1; i >= 0; i-- {
 		transcript.WriteString(recent[i])
 		transcript.WriteString("\n\n")
+	}
+	for _, activity := range activities {
+		transcript.WriteString("Last tool call (" + string(activity.Status) + "): " + promptSuggestionLine(activity.Summary) + "\n")
+		output := strings.Split(strings.TrimSpace(activity.CommandOutput), "\n")
+		if line := promptSuggestionLine(output[len(output)-1]); line != "" {
+			transcript.WriteString("Its last output line: " + line + "\n")
+		}
 	}
 	return transcript.String()
 }
