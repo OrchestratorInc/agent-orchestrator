@@ -365,10 +365,14 @@ func (c *Coordinator) deliverLane(ctx context.Context, lane domain.ReportLane) e
 		return c.release(ctx, batch, err)
 	}
 	if !ok {
-		_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(c.backoffDelay(batch)), fmt.Sprintf("project %s has no active orchestrator", lane.ProjectID))
-		return deferErr
+		return c.awaitRecipient(ctx, lane, batch)
 	}
 	return c.deliverTo(ctx, lane, batch, target)
+}
+
+func (c *Coordinator) awaitRecipient(ctx context.Context, lane domain.ReportLane, batch PreparedBatch) error {
+	_, err := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(c.backoffDelay(batch)), fmt.Sprintf("project %s has no active orchestrator", lane.ProjectID))
+	return err
 }
 
 func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, batch PreparedBatch, target domain.SessionRecord) error {
@@ -402,7 +406,13 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	}
 	err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey())
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
-		if orchestrator, found, lookupErr := c.activeOrchestrator(ctx, lane.ProjectID); lookupErr == nil && found && orchestrator.ID != target.ID {
+		orchestrator, found, lookupErr := c.activeOrchestrator(ctx, lane.ProjectID)
+		switch {
+		case lookupErr != nil:
+			return c.release(ctx, batch, lookupErr)
+		case !found:
+			return c.awaitRecipient(ctx, lane, batch)
+		case orchestrator.ID != target.ID:
 			return c.deliverTo(ctx, lane, batch, orchestrator)
 		}
 	}

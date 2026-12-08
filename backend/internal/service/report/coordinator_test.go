@@ -1311,3 +1311,22 @@ func TestCoordinatorInterruptsTheOrchestratorAFallbackStuckReportGoesTo(t *testi
 		t.Fatalf("submissions = %#v, want the stuck report in orch", submissions)
 	}
 }
+
+func TestCoordinatorKeepsAReportPendingWhenTheParentCannotTakeItAndNoOrchestratorRuns(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead"},
+	}
+	store.add(childReport("from-kid", "kid", "lead", domain.ReportDone, now.Add(-48*time.Hour), now.Add(-48*time.Hour), "done on Friday"))
+	delivery := &coordinatorDelivery{submitErrFor: map[domain.SessionID]error{"lead": ErrReportDeliveryModeUnsupported}}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rec := store.reports[0]; rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.After(now) {
+		t.Fatalf("report = %+v, want it pending until an orchestrator starts", rec)
+	}
+}
