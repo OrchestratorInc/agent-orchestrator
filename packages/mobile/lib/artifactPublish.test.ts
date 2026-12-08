@@ -306,6 +306,13 @@ describe("cloudPageFingerprints", () => {
 		expect(published).toEqual({ "chart.png": "" });
 		expect(outdated(published, listed)).toBe(true);
 	});
+
+	it("keeps a file of any name, \"__proto__\" too", () => {
+		const published = cloudPageFingerprints({ files: [{ path: "__proto__", sha256: "1".repeat(64) }], missing: ["toString"] }, ["constructor"]);
+		expect(Object.keys(published).sort()).toEqual(["__proto__", "toString"]);
+		expect(outdated(published, [page, { path: "__proto__", sha256: "1".repeat(64) }])).toBe(false);
+		expect(outdated(published, [page, { path: "__proto__", sha256: "9".repeat(64) }])).toBe(true);
+	});
 });
 
 describe("committedShare", () => {

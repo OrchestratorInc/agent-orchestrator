@@ -296,7 +296,6 @@ export function verifiedShareLink(
 	return active.find((share) => share.viewerUrl === machineUrl || share.contentUrl === machineUrl);
 }
 
-/** A page's files by path, each with its SHA-256: what a publish put beside the page. */
 /**
  * A Cloud page's text, read from bytes that must be the version being
  * published (sha256): its files are found in that version's markup, never
@@ -324,11 +323,13 @@ export function cloudPageFilesNow(pagePath: string, published: Record<string, st
  * stays absent the link is unchanged; once it is listed, Republish is offered.
  */
 export function cloudPageFingerprints(page: { files: ReadonlyArray<{ path: string; sha256: string }>; missing: readonly string[] }, missingNow: readonly string[] = []): Record<string, string> {
-	const fingerprints: Record<string, string> = Object.fromEntries(page.missing.map((path) => [path, ""]));
-	for (const file of page.files) fingerprints[file.path] = file.sha256;
-	for (const path of missingNow) if (path in fingerprints) fingerprints[path] = "";
-	return fingerprints;
+	// A Map, so any file name (even "__proto__") becomes the record's own key.
+	const fingerprints = new Map<string, string>(page.missing.map((path) => [path, ""]));
+	for (const file of page.files) fingerprints.set(file.path, file.sha256);
+	for (const path of missingNow) if (fingerprints.has(path)) fingerprints.set(path, "");
+	return Object.fromEntries(fingerprints);
 }
+/** A page's files by path, each with its SHA-256: what a publish put beside the page. */
 export function pageFileHashes(files: ReadonlyArray<{ path: string; sha256: string }>): Record<string, string> {
 	return Object.fromEntries(files.map((file) => [file.path, file.sha256]));
 }
