@@ -39,7 +39,7 @@ export const SETTINGS_MENU_ROW =
 
 /** A heading inside the panel, inset to the entries rather than the panel edge. */
 export const SETTINGS_MENU_LABEL =
-	"px-2 py-1.5 text-micro tracking-wide text-passive";
+	"px-2 py-1.5 text-caption tracking-wide text-passive";
 
 /**
  * The trigger. Pass it to DropdownMenuTrigger with `asChild`; the chevron is

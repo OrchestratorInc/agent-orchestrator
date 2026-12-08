@@ -320,6 +320,7 @@
 	"chat.usageLimit.resume": "Retomar",
 	"chat.usageLimit.cancelAutoResume": "Cancelar retomada automática",
 	"chat.usageLimit.autoResume": "Retomar automaticamente após a redefinição",
+	"chat.usageLimit.switchAgent": "Para continuar agora, escolha outro agente abaixo.",
 	"settings.compute.navLabel": "Computação",
 	"settings.compute.title": "Computação",
 	"settings.compute.connections": "Conexões",

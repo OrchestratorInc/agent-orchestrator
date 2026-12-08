@@ -1086,7 +1086,7 @@ function SharePanel({
 	);
 	/** Secondary footer text, such as the plan usage. */
 	const meta = (text: string) => <span className="block truncate text-caption text-muted-foreground tabular-nums">{text}</span>;
-	const spinner = <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />;
+	const spinner = <Loader2 aria-hidden="true" className="size-icon-xs animate-spin motion-reduce:animate-none" />;
 	const ownerIdentity = { name: owner?.displayName, email: owner?.email };
 	// Sharing a link with everyone at a workspace is off for now: the app
 	// cannot yet tell a workspace on a Cloud plan from a free one. Only a
@@ -1207,7 +1207,7 @@ function SharePanel({
 					{titled(t("artifacts.share.title.publishing"))}
 					<div className="mt-3.5 flex items-start gap-2.5 rounded-md bg-muted/40 py-2 pr-2 pl-2.5" data-share-uploading="">
 						<span className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted", iconClass)} aria-hidden="true">
-							<Icon className="size-3.5" />
+							<Icon className="size-icon-sm" />
 						</span>
 						<span className="flex min-w-0 flex-col">
 							<span className="text-control font-medium text-foreground">{accessName(t, phase.access, phase.invited)}</span>
@@ -1323,7 +1323,7 @@ function SharePanel({
 								type="button"
 								variant={phase.republish ? "secondary" : "primary"}
 							>
-								{copied ? <Check aria-hidden="true" className="size-3" /> : <Copy aria-hidden="true" className="size-3" />}
+								{copied ? <Check aria-hidden="true" className="size-icon-xs" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
 								{t(copied ? "artifacts.share.copied" : "artifacts.share.copyLink")}
 							</Button>
 							{/* The file changed since it was published here: put the newer version on the link. */}

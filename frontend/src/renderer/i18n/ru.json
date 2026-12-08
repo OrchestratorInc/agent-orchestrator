@@ -319,6 +319,7 @@
 	"chat.usageLimit.resume": "Продолжить",
 	"chat.usageLimit.cancelAutoResume": "Отменить автовозобновление",
 	"chat.usageLimit.autoResume": "Возобновить при сбросе лимита",
+	"chat.usageLimit.switchAgent": "Чтобы продолжить сейчас, выберите другого агента ниже.",
 	"settings.compute.navLabel": "Вычисления",
 	"settings.compute.title": "Вычисления",
 	"settings.compute.connections": "Подключения",

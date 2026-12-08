@@ -313,6 +313,7 @@
 	"chat.usageLimit.resume": "恢复",
 	"chat.usageLimit.cancelAutoResume": "取消自动恢复",
 	"chat.usageLimit.autoResume": "重置时自动恢复",
+	"chat.usageLimit.switchAgent": "要立即继续，请在下方选择其他智能体。",
 	"settings.compute.navLabel": "计算资源",
 	"settings.compute.title": "计算资源",
 	"settings.compute.connections": "连接",

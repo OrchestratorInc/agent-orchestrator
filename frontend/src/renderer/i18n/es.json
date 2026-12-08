@@ -320,6 +320,7 @@
 	"chat.usageLimit.resume": "Reanudar",
 	"chat.usageLimit.cancelAutoResume": "Cancelar reanudación automática",
 	"chat.usageLimit.autoResume": "Reanudar automáticamente al restablecerse",
+	"chat.usageLimit.switchAgent": "Para seguir ahora, elige otro agente abajo.",
 	"settings.compute.navLabel": "Cómputo",
 	"settings.compute.title": "Cómputo",
 	"settings.compute.connections": "Conexiones",

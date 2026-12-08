@@ -92,7 +92,29 @@ export type SessionQuickDetailsProps = {
 	onRequestArchive?: () => void;
 };
 
-function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, hostId?: string) {
+/**
+ * Files changed but not committed. An older daemon, or a reading that could
+ * not collect all its Git state, lists them in three groups instead. A file
+ * staged and then edited again is in two of them, and those two line totals
+ * overlap, so such a file counts as a file with no line totals.
+ */
+function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
+	const { sections } = data;
+	if (sections.uncommitted && !data.degraded) return sections.uncommitted;
+	const byPath = new Map<string, (typeof sections.staged)[number]>();
+	for (const file of [...sections.staged, ...sections.unstaged, ...sections.untracked]) {
+		byPath.set(file.path, byPath.has(file.path) ? { ...file, additions: 0, deletions: 0 } : file);
+	}
+	return [...byPath.values()];
+}
+
+/**
+ * The Changes row's totals. The workspace compares the branch with where it
+ * left its base, which still counts work that has merged since. So once every
+ * PR of the session is merged or closed (`shipped`), only what is not
+ * committed yet counts; a Cloud session has no such split and keeps its totals.
+ */
+function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string) {
 	const localEnabled = !orchestrator && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
 	const localQuery = useQuery({
 		...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId),
@@ -117,7 +139,8 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, h
 
 	const data: WorkspaceFilesResponse | undefined = localQuery.data;
 	if (!data) {
-		const fallback = session.changedFiles ?? [];
+		// The session's own list is the whole branch too, so it says nothing here.
+		const fallback = shipped ? [] : (session.changedFiles ?? []);
 		if (fallback.length > 0) {
 			return {
 				files: fallback.length,
@@ -129,7 +152,12 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, h
 		return { files: 0, additions: 0, deletions: 0, loaded: false };
 	}
 
-	const changed = data.files.filter(isChangedWorkspaceFile);
+	// The Files count can seed this cache with a bare file list, before the groups arrive.
+	if (shipped && !data.sections) return { files: 0, additions: 0, deletions: 0, loaded: false };
+	const changed = shipped ? uncommittedWorkspaceFiles(data) : data.files.filter(isChangedWorkspaceFile);
+	// A reading that could not collect its Git state comes back with every group
+	// empty: that is unknown, not "No changes".
+	if (shipped && data.degraded && changed.length === 0) return { files: 0, additions: 0, deletions: 0, loaded: false };
 	return {
 		files: changed.length,
 		additions: changed.reduce((total, f) => total + (f.additions ?? 0), 0),
@@ -163,7 +191,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
-	const diff = useSessionDiffStats(session, orchestrator, hostId);
 	// The design canvas lives on this computer's daemon, so only a local session has one.
 	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
 	// The inspector beside this card keeps the canvas current; no second stream.
@@ -171,6 +198,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const { branch } = sessionBranchPresentation(session);
 	const showBranch = !orchestrator && Boolean(branch);
 	const prs = sortedPRs(session);
+	// Every PR merged or closed: what the branch holds has shipped or been dropped.
+	const shipped = prs.length > 0 && prs.every((p) => p.state === "merged" || p.state === "closed");
+	const diff = useSessionDiffStats(session, orchestrator, shipped, hostId);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
 	// The session's PR summary has each PR's title and lists its checks, so a row
@@ -235,7 +265,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							type="button"
 						>
 							<span className="inline-flex size-icon-sm shrink-0 items-center justify-center">
-								<GitBranch aria-hidden="true" className="size-3 shrink-0" />
+								<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
 							</span>
 							<span className="min-w-0 truncate">{branchTopic(branch)}</span>
 						</button>
@@ -274,7 +304,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					onClick={() => jumpTo("files")}
 					type="button"
 				>
-					<span className="flex min-w-0 items-center gap-2 text-foreground/85 group-hover:text-foreground">
+					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
 						<FileDiff aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{t("quickDetails.changes")}</span>
 						{diff.files > 0 && (diff.additions > 0 || diff.deletions > 0) ? (
@@ -309,7 +339,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					onClick={() => jumpTo("canvas")}
 					type="button"
 				>
-					<span className="flex min-w-0 items-center gap-2 text-foreground/85 group-hover:text-foreground">
+					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
 						<Frame aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{t("quickDetails.design")}</span>
 					</span>
@@ -586,7 +616,7 @@ function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus[
 		return (
 			<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
 				<span aria-hidden="true" className="inline-flex size-3 shrink-0">
-					{breakdown.running > 0 ? <QuickChecksRing fraction={total > 0 ? finished / total : 0} /> : <CircleX aria-hidden="true" className="size-3" />}
+					{breakdown.running > 0 ? <QuickChecksRing fraction={total > 0 ? finished / total : 0} /> : <CircleX aria-hidden="true" className="size-icon-xs" />}
 				</span>
 				<span aria-hidden="true" className="whitespace-nowrap tabular-nums">{t("pr.checks.count.failed", { count })}</span>
 				{breakdown.running > 0 ? (
@@ -598,7 +628,7 @@ function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus[
 			</span>
 		);
 	}
-	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-3" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
+	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
 	const fade = "transition-opacity duration-150 ease-out motion-reduce:transition-none";
 	return (
 		<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
@@ -731,7 +761,7 @@ function QuickRow({
 			className={cn(
 				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 				"items-center",
-				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground/85 hover:text-foreground",
+				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground hover:text-foreground",
 			)}
 			data-muted={muted ? "true" : undefined}
 			data-quick-details-row=""
@@ -748,7 +778,7 @@ function QuickRow({
 						<span className="session-title min-w-0" ref={marquee.boxRef}>
 							<span className="session-title-track" ref={marquee.textRef}>{label}</span>
 						</span>
-						{labelDetail ? <span className="shrink-0 text-muted-foreground group-hover:text-foreground/85">{labelDetail}</span> : null}
+						{labelDetail ? <span className="shrink-0 text-muted-foreground group-hover:text-foreground">{labelDetail}</span> : null}
 					</span>
 					<span className="col-span-2 flex min-h-4 min-w-0 items-center justify-between gap-2 text-xs" data-quick-row-meta="">
 						{meta ? <span className={cn("min-w-0", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : <span />}
@@ -1001,7 +1031,7 @@ export function SessionQuickDetailsTrigger({
 					type="button"
 					variant="quiet"
 				>
-					<Settings2 aria-hidden="true" className="size-icon-md" />
+					<Settings2 aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent side="bottom">

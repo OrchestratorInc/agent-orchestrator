@@ -313,6 +313,7 @@
 	"chat.usageLimit.resume": "Fortsetzen",
 	"chat.usageLimit.cancelAutoResume": "Automatische Fortsetzung abbrechen",
 	"chat.usageLimit.autoResume": "Nach Zurücksetzung automatisch fortsetzen",
+	"chat.usageLimit.switchAgent": "Um jetzt weiterzumachen, wähle unten einen anderen Agenten.",
 	"settings.compute.navLabel": "Compute",
 	"settings.compute.title": "Compute",
 	"settings.compute.connections": "Verbindungen",

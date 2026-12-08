@@ -313,6 +313,7 @@
 	"chat.usageLimit.resume": "Resume",
 	"chat.usageLimit.cancelAutoResume": "Cancel auto-resume",
 	"chat.usageLimit.autoResume": "Auto-resume at reset",
+	"chat.usageLimit.switchAgent": "To keep going now, pick another agent below.",
 	"settings.compute.navLabel": "Compute",
 	"settings.compute.title": "Compute",
 	"settings.compute.connections": "Connections",

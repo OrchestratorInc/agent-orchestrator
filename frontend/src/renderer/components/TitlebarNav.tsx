@@ -172,7 +172,7 @@ export function TitlebarNav({
         style={{ left: sidebarWidth ? `${sidebarWidth - 40}px` : "calc(var(--sidebar-width) - 40px)" }}
       >
         <TitlebarButton label={t("shell.collapseSidebar")} onClick={toggleSidebar} shortcut="toggle-sidebar">
-          <PanelLeft className="size-icon-lg" aria-hidden="true" />
+          <PanelLeft className="size-icon-md" aria-hidden="true" />
         </TitlebarButton>
       </nav>
     );
@@ -191,7 +191,7 @@ export function TitlebarNav({
         onClick={toggleSidebar}
         shortcut="toggle-sidebar"
       >
-        <PanelLeft className="size-icon-lg" aria-hidden="true" />
+        <PanelLeft className="size-icon-md" aria-hidden="true" />
       </TitlebarButton>
       {/* The brand and the history arrows trade places instantly with the sidebar.
           The hidden side collapses to width 0 and is inert, so it never leaves an
@@ -236,7 +236,7 @@ export function TitlebarNav({
               onClick={onBack ?? (() => router.history.back())}
               shortcut="history-back"
             >
-              <ArrowLeft className="size-icon-lg" aria-hidden="true" />
+              <ArrowLeft className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
             <TitlebarButton
               disabled={historyLocked || !canGoForward}
@@ -244,7 +244,7 @@ export function TitlebarNav({
               onClick={() => router.history.forward()}
               shortcut="history-forward"
             >
-              <ArrowRight className="size-icon-lg" aria-hidden="true" />
+              <ArrowRight className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
           </div>
         </div>

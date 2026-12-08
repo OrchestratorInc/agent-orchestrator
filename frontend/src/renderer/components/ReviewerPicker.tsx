@@ -191,10 +191,10 @@ export function ReviewerPicker({
 			{row.unavailableReason ? (
 				<span className="min-w-0">
 					<span className="block truncate">{row.label}</span>
-					<span className="block whitespace-normal text-micro text-muted-foreground">{row.unavailableReason}</span>
+					<span className="block whitespace-normal text-caption text-muted-foreground">{row.unavailableReason}</span>
 				</span>
 			) : <span className="min-w-0 truncate">{row.label}</span>}
-			{row.id === defaultID ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{t("agentSwitch.defaultModel")}</span> : null}
+			{row.id === defaultID ? <span className="ml-2 shrink-0 text-caption text-passive">{t("agentSwitch.defaultModel")}</span> : null}
 		</OptionMenuItem>
 	);
 

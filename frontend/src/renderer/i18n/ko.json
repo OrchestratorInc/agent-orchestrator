@@ -313,6 +313,7 @@
 	"chat.usageLimit.resume": "재개",
 	"chat.usageLimit.cancelAutoResume": "자동 재개 취소",
 	"chat.usageLimit.autoResume": "초기화 시 자동 재개",
+	"chat.usageLimit.switchAgent": "지금 계속하려면 아래에서 다른 에이전트를 선택하세요.",
 	"settings.compute.navLabel": "컴퓨트",
 	"settings.compute.title": "컴퓨트",
 	"settings.compute.connections": "연결",

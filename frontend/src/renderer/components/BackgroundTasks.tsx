@@ -41,7 +41,7 @@ export function BackgroundTasksBadge({ session, reading, stale = false }: {
 	if (!summary) return null;
 	return (
 		<span className="inline-flex min-w-0 max-w-full items-center gap-1 px-3 text-xs text-muted-foreground">
-			<ListTodo aria-hidden="true" className="size-3 shrink-0" />
+			<ListTodo aria-hidden="true" className="size-icon-xs shrink-0" />
 			<span className="truncate">{summary}{stale ? ` · ${t("backgroundTasks.stale")}` : ""}</span>
 		</span>
 	);
@@ -375,10 +375,10 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 					className="flex h-8 w-full min-w-0 items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					{/* Leads the row like the queued-messages toggle above it. */}
-					<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground", open ? "rotate-0" : "-rotate-90")} />
-					<SquareTerminal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", open ? "rotate-0" : "-rotate-90")} />
+					<SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 					{live.length ? (
-						<span className="shrink-0 text-xs font-medium text-foreground/90">{t("backgroundTasks.runningCount", { count: live.length })}</span>
+						<span className="shrink-0 text-xs font-medium text-foreground">{t("backgroundTasks.runningCount", { count: live.length })}</span>
 					) : null}
 					{live.length > 0 && failedCount > 0 ? (
 						<span aria-hidden="true" className="text-caption text-muted-foreground">
@@ -394,9 +394,9 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 				{!several || open
 					? tasks.map((task) => (
 							<li key={`${task.id}:${task.runId ?? ""}`} data-task-id={task.id} className="flex h-8 min-w-0 items-center gap-2">
-								{!several ? <SquareTerminal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /> : null}
+								{!several ? <SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" /> : null}
 								{opener(task, <>
-									<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground/90" title={task.description?.trim() || name(task)}>
+									<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={task.description?.trim() || name(task)}>
 										{name(task)}
 									</span>
 									{/* A live task shows no mark; say its state to screen readers, as failures say theirs. */}

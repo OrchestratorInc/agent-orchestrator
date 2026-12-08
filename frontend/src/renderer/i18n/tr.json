@@ -313,6 +313,7 @@
 	"chat.usageLimit.resume": "Devam et",
 	"chat.usageLimit.cancelAutoResume": "Otomatik devamı iptal et",
 	"chat.usageLimit.autoResume": "Sınır sıfırlandığında otomatik devam et",
+	"chat.usageLimit.switchAgent": "Şimdi devam etmek için aşağıdan başka bir aracı seçin.",
 	"settings.compute.navLabel": "İşlem gücü",
 	"settings.compute.title": "İşlem gücü",
 	"settings.compute.connections": "Bağlantılar",
