@@ -49,6 +49,7 @@ export function startLiveCopy(deps: {
 		try {
 			const cookies = await deps.session(browserProfilePartition(profileId)).cookies.get({}).catch(() => []);
 			for (const cookie of cookies) {
+				if (!hosts.has(hostId)) return;
 				if (!isLoopbackCookieDomain(cookie.domain ?? "") && !touched.has(keyOf(cookie))) await put(target, cookie).catch(ignore);
 			}
 		} finally {
