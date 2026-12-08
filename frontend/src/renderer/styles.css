@@ -4770,8 +4770,13 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	z-index: var(--z-index-chrome);
 }
 
+/* The panel's trailing controls (sidebar toggle, notifications) float over the
+ * bar's right end, so whatever fills the bar stops short of them. The modular
+ * sidebar's tab strip is one of those on every frame, not only the floating one:
+ * without the reserve its last tabs and `+` run under the controls. */
 .has-topbar-controls .center-panel-titlebar,
 .has-topbar-controls .session-inspector__trailing,
+.has-topbar-controls .session-inspector__topbar--modular,
 .has-topbar-controls .session-topbar-actions:not([data-fullscreen]) {
 	padding-right: calc(var(--topbar-trailing-width, 0px) + var(--gap-topbar-control) + var(--gap-topbar-control));
 }

@@ -1,4 +1,5 @@
 import { uiUsage } from "../lib/ui-usage-telemetry";
+import * as telemetry from "../lib/telemetry";
 import { toastMessageKey } from "../lib/toast-message-key";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
@@ -981,6 +982,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		} catch {
 			// Persistence is best-effort; always apply the choice in memory so the modal can dismiss.
 		}
+		telemetry.setProjectClickOpensOrchestratorSnapshot?.(openOrchestratorOnProjectClick);
 		set({ openOrchestratorOnProjectClick });
 	},
 	markProjectClickOrchestratorNoticeSeen: () => {
