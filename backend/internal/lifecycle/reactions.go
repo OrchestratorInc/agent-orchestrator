@@ -255,8 +255,12 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				// Checks its base branch fails too are not the PR's to fix:
 				// each rerun or rebase onto that broken base would otherwise
 				// nudge the agent again.
-				if failure, _, inherited := m.inheritedFailure(ctx, pr); inherited && len(checks) > 0 {
+				if failure, base, inherited := m.inheritedFailure(ctx, pr); inherited && len(checks) > 0 {
 					ciPolicyErr = m.recordInherited(ctx, o.URL, failure.Check)
+					checks = nil
+				} else if _, waiting := m.pendingOnBase(ctx, pr, base); waiting {
+					// The base is still running a check the base it was pushed
+					// against failed: AO acts once that finishes.
 					checks = nil
 				}
 				if len(checks) > 0 {

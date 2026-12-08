@@ -147,6 +147,46 @@ func (m *Manager) fixedOnBase(ctx context.Context, pr domain.PullRequest, base p
 	return failure.Check, same
 }
 
+// pendingOnBase reports a PR whose failing checks failed the same way on the
+// base commit it was last pushed against, while its base branch's head is
+// still running them: likely the base's failure, about to pass or fail there.
+// AO acts on its own once the run finishes, so nobody need act meanwhile.
+func (m *Manager) pendingOnBase(ctx context.Context, pr domain.PullRequest, base ports.SCMBranchCheckSet) (domain.BaseFailure, bool) {
+	if pr.BaseSHA == "" || base.HeadSHA == "" || pr.BaseSHA == base.HeadSHA {
+		return domain.BaseFailure{}, false
+	}
+	reader, failing, ok := m.failingOnHead(ctx, pr)
+	if !ok {
+		return domain.BaseFailure{}, false
+	}
+	for _, check := range failing {
+		if now, found := findBranchCheck(base, check.Name); !found || now.Failed || now.Passed {
+			return domain.BaseFailure{}, false
+		}
+	}
+	pushedOn, ok := m.commitChecks(ctx, reader, pr, pr.BaseSHA)
+	if !ok {
+		return domain.BaseFailure{}, false
+	}
+	failure, same := m.sameFailures(ctx, reader, pr, failing, pushedOn)
+	if !same {
+		return domain.BaseFailure{}, false
+	}
+	failure.Branch, failure.BaseHead, failure.Pending = pr.TargetBranch, base.HeadSHA, true
+	return failure, true
+}
+
+// mergedFixPR is the merged PR whose merge commit is the base's current head:
+// the fix whose CI the base is running. Zero when the head is not one.
+func mergedFixPR(all []domain.PullRequest, pr domain.PullRequest, baseHead string) int {
+	for _, other := range all {
+		if other.Merged && other.MergeCommitSHA != "" && other.MergeCommitSHA == baseHead && other.Repo == pr.Repo && other.Host == pr.Host {
+			return other.Number
+		}
+	}
+	return 0
+}
+
 // commitChecks reads one commit's checks, once: the base commit a PR was
 // pushed against does not change, and its CI had finished by then.
 func (m *Manager) commitChecks(ctx context.Context, reader baseCheckReader, pr domain.PullRequest, sha string) (ports.SCMBranchCheckSet, bool) {
