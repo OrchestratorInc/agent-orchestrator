@@ -50,8 +50,8 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 	if transcript == "" {
 		return "", nil
 	}
-	if memo, ok := s.promptSuggestions.Load(id); ok {
-		if memo := memo.(promptSuggestionMemo); memo.turnID == turnID {
+	if stored, ok := s.promptSuggestions.Load(id); ok {
+		if memo, ok := stored.(promptSuggestionMemo); ok && memo.turnID == turnID {
 			return memo.prompt, nil
 		}
 	}
