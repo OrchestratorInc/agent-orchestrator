@@ -7,6 +7,7 @@ import type {
 	ConversationPlan,
 	ConversationTurn,
 } from "./types";
+import { formatCompactTokenCount } from "../../../product-ui/src/formatting";
 import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
 import { pullRequestFeedbackOf } from "./automationMessages";
 
@@ -501,10 +502,8 @@ export function compactionLine(activity: ConversationActivity): string {
 	const reclaimed = activity.detail?.tokensReclaimed;
 	const after = activity.detail?.tokensAfter;
 	const window = activity.detail?.contextWindow;
-	return `Compacted conversation${reclaimed ? ` · −${formatTokens(reclaimed)}` : ""}${after && window ? ` · ${Math.round((after / window) * 100)}% full` : ""}`;
+	return `Compacted conversation${reclaimed ? ` · −${formatCompactTokenCount(reclaimed, { style: "mobile-compaction" })}` : ""}${after && window ? ` · ${Math.round((after / window) * 100)}% full` : ""}`;
 }
-
-function formatTokens(value: number): string { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(value); }
 
 export function summarizeActivities(activities: ConversationActivity[]): string {
 	let reads = 0;

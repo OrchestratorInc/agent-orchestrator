@@ -15,7 +15,7 @@
 import { useCallback, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
-import { formatTokenCount } from "../../lib/format-token-count";
+import { formatCompactTokenCount } from "@aoagents/product-ui";
 import { ScrollText } from "../app-icons";
 import { Button } from "../ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger, useHoverCardDismiss } from "../ui/hover-card";
@@ -110,7 +110,7 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 	// empty 0% ring until the next turn reports a real reading. Without a window
 	// there is no fraction to draw, so only the used count is shown.
 	if (contextWindow <= 0) {
-		const compactUsed = formatTokenCount(contextUsed).replace(/ tok$/, "");
+		const compactUsed = formatCompactTokenCount(contextUsed);
 		return (
 			<ReadoutCard
 				compact={compact}
@@ -143,7 +143,7 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 	const percent = Math.round(fraction * 100);
 	const severity = contextSeverity(fraction);
 	const exactUsage = `${contextUsed.toLocaleString()} / ${contextWindow.toLocaleString()}`;
-	const compactUsage = `${formatTokenCount(contextUsed).replace(/ tok$/, "")} / ${formatTokenCount(contextWindow).replace(/ tok$/, "")} tokens`;
+	const compactUsage = `${formatCompactTokenCount(contextUsed)} / ${formatCompactTokenCount(contextWindow)} tokens`;
 
 	return (
 		<ReadoutCard
