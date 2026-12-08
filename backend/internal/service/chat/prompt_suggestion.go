@@ -266,7 +266,16 @@ func promptSuggestionContext(messages []domain.ConversationMessage, activities [
 	}
 	for _, activity := range activities {
 		transcript.WriteString("Last tool call (" + string(activity.Status) + "): " + promptSuggestionLine(activity.Summary) + "\n")
-		output := strings.Split(strings.TrimSpace(activity.CommandOutput), "\n")
+		text := activity.CommandOutput
+		if strings.TrimSpace(text) == "" {
+			// A fast command can finish before any output is streamed; its output is then only in the detail.
+			var detail struct {
+				Output string `json:"output"`
+			}
+			_ = json.Unmarshal(activity.Detail, &detail)
+			text = detail.Output
+		}
+		output := strings.Split(strings.TrimSpace(text), "\n")
 		if line := promptSuggestionLine(output[len(output)-1]); line != "" {
 			transcript.WriteString("Its last output line: " + line + "\n")
 		}

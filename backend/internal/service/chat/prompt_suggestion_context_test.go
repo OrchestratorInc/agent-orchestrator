@@ -45,3 +45,14 @@ func TestPromptSuggestionContextEndsWithLastToolCall(t *testing.T) {
 		t.Fatalf("transcript = %q", transcript)
 	}
 }
+
+func TestPromptSuggestionContextReadsOutputFromDetailWhenNoneStreamed(t *testing.T) {
+	transcript := promptSuggestionContext([]domain.ConversationMessage{{Role: domain.MessageRoleUser, Text: "Run it."}},
+		[]domain.ConversationActivity{{
+			Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: "make test",
+			Detail: []byte(`{"command":"make test","output":"ok 12 tests\nFAIL 1 test"}`),
+		}})
+	if !strings.HasSuffix(transcript, "Its last output line: FAIL 1 test\n") {
+		t.Fatalf("transcript = %q", transcript)
+	}
+}
