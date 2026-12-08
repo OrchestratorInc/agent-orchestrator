@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"net/url"
@@ -461,5 +462,46 @@ func TestDestroySessionReachesTheLendingMac(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("DestroySession = %v", err)
+	}
+}
+
+func TestCommandDuringTakeoverNeverReachesTheOldMac(t *testing.T) {
+	l := New(t.TempDir(), nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindScreen)
+	waitServing(t, l, KindScreen, "MacBook Pro")
+	sent := make(chan error, 1)
+	l.OnScreen(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		_, err := l.Execute(ctx, "s1", "__computer-use-call", nil)
+		sent <- err
+	})
+	commands := make(chan string, 4)
+	closed := make(chan websocket.StatusCode, 1)
+	go func() {
+		for {
+			var msg map[string]any
+			if err := pro.dec.Decode(&msg); err != nil {
+				closed <- websocket.CloseStatus(err)
+				return
+			}
+			if msg["type"] == "command" {
+				commands <- fmt.Sprint(msg["action"])
+			}
+		}
+	}()
+	air := dialMac(t, server, "h-air", "MacBook Air", "1")
+	air.hello(t, KindScreen)
+	<-sent
+	if code := <-closed; code != CloseMoved {
+		t.Fatalf("old Mac closed with %d; want moved", code)
+	}
+	select {
+	case action := <-commands:
+		t.Fatalf("old Mac received %q after the new Mac's record was saved", action)
+	default:
 	}
 }

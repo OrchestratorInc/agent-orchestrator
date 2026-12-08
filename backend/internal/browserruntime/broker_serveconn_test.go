@@ -115,3 +115,32 @@ func TestServeConnReplacesPreviousConn(t *testing.T) {
 		t.Fatal("broker lost the replacement connection")
 	}
 }
+
+func TestDetachStopsCommandsWithoutClosingTheConnection(t *testing.T) {
+	broker := New(nil, "")
+	server, client := net.Pipe()
+	defer client.Close()
+	go broker.ServeConn(context.Background(), server)
+	_, dec := lentHello(t, client, []string{"screen"})
+	waitConnected(t, broker)
+
+	broker.Detach(server)
+	if broker.Status().Connected {
+		t.Fatal("still connected after Detach")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := broker.Execute(ctx, "s1", "snapshot", nil); err == nil {
+		t.Fatal("Execute succeeded with no connection")
+	}
+	_ = client.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	var msg wireMessage
+	err := dec.Decode(&msg)
+	if err == nil {
+		t.Fatalf("detached connection received %+v", msg)
+	}
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("detached connection read err = %v; want it still open", err)
+	}
+}

@@ -640,11 +640,13 @@ func (b *Broker) resolve(msg wireMessage) {
 	ch <- pendingResult{value: value}
 }
 
-func (b *Broker) disconnect(conn net.Conn, cause error) {
+// Detach stops sending commands to conn and fails the ones in flight on it,
+// without closing it, so its owner can close it with its own status.
+func (b *Broker) Detach(conn net.Conn) bool {
 	b.mu.Lock()
 	if b.conn != conn {
 		b.mu.Unlock()
-		return
+		return false
 	}
 	b.conn = nil
 	b.connectedAt = time.Time{}
@@ -653,8 +655,15 @@ func (b *Broker) disconnect(conn net.Conn, cause error) {
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	b.mu.Unlock()
-	_ = conn.Close()
 	failPending(pending, ErrUnavailable)
+	return true
+}
+
+func (b *Broker) disconnect(conn net.Conn, cause error) {
+	if !b.Detach(conn) {
+		return
+	}
+	_ = conn.Close()
 	if cause != nil && !errors.Is(cause, io.EOF) && !errors.Is(cause, net.ErrClosed) {
 		b.log.Warn("browser runtime disconnected", "err", cause)
 	} else {
