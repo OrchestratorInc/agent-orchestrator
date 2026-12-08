@@ -28,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
 
@@ -249,6 +250,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
 	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
+	"ControllersUpdateOrchestratorModeRequest":             "UpdateOrchestratorModeRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
@@ -940,6 +942,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersProjectReposResponse":   "ProjectReposResponse",
 	"DomainWorkspaceRepoSetup":          "WorkspaceRepoSetup",
 	"ProjectSetBotInput":                "SetProjectBotInput",
+	"SessionEnsureChatResult":           "EnsureChatOrchestratorResult",
 	"ProjectBotIdentity":                "ProjectBotIdentity",
 	"DomainProjectBot":                  "ProjectBot",
 	"SessionWorkspaceFileStatus":        "WorkspaceFileStatus",
@@ -2162,6 +2165,17 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/skill-sharing", id: "updateSkillSharing", tag: "settings",
 			summary: "Turn sharing the user's skills with every agent on or off",
 			reqBody: controllers.UpdateSkillSharingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/orchestrator-mode", id: "updateOrchestratorMode", tag: "settings",
+			summary: "Switch the app between Orchestrator V1 (projects) and V2 (bots)",
+			reqBody: controllers.UpdateOrchestratorModeRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -5800,6 +5814,18 @@ func sessionOperations() []operation {
 			reqBody: controllers.SpawnOrchestratorRequest{},
 			resps: []respUnit{
 				{http.StatusCreated, controllers.SpawnOrchestratorResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/orchestrator/ensure-chat", id: "ensureChatOrchestrator", tag: "sessions",
+			summary:    "Make sure a project has one orchestrator and that it runs in Chat, starting or switching it as needed",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, sessionsvc.EnsureChatResult{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},

@@ -156,3 +156,8 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 	}
 	return path
 }
+
+// SupportsChatHarness reports whether an agent can run in Chat here.
+func (m *Manager) SupportsChatHarness(harness domain.AgentHarness) bool {
+	return m.chat != nil && m.chat.SupportsChat(harness)
+}

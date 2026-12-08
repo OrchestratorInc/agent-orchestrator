@@ -3249,6 +3249,23 @@ export interface paths {
         patch: operations["setProjectInstructions"];
         trace?: never;
     };
+    "/api/v1/projects/{id}/orchestrator/ensure-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make sure a project has one orchestrator and that it runs in Chat, starting or switching it as needed */
+        post: operations["ensureChatOrchestrator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/permissions": {
         parameters: {
             query?: never;
@@ -6850,6 +6867,23 @@ export interface paths {
         head?: never;
         /** Choose which models one harness's pickers offer */
         patch: operations["updateHarnessDefault"];
+        trace?: never;
+    };
+    "/api/v1/settings/orchestrator-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Switch the app between Orchestrator V1 (projects) and V2 (bots) */
+        patch: operations["updateOrchestratorMode"];
         trace?: never;
     };
     "/api/v1/settings/session-interface": {
@@ -10515,6 +10549,34 @@ export interface components {
             mode: string;
             reviewId: string;
         };
+        DomainSessionInterfaceTransition: {
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            degradedKind?: string;
+            errorCode?: string;
+            errorDetail?: string;
+            /** @enum {string} */
+            historyPolicy: "strict" | "provider_history";
+            id: string;
+            nativeConversationId?: string;
+            /** Format: date-time */
+            noticeAcknowledgedAt?: string;
+            /** @enum {string} */
+            phase: "requested" | "preflighting" | "draining" | "source_stopping" | "source_stopped" | "target_starting" | "activating" | "completed" | "failed" | "cancelled" | "recovery_required";
+            /** @enum {string} */
+            policy: "drain" | "interrupt";
+            sessionId: string;
+            sourceAccountId?: string;
+            /** @enum {string} */
+            sourceMode: "chat" | "tui";
+            targetAccountId?: string;
+            /** @enum {string} */
+            targetMode: "chat" | "tui";
+            /** Format: date-time */
+            updatedAt: string;
+        };
         DomainSideReference: {
             comment?: string;
             conversationId: string;
@@ -10554,6 +10616,15 @@ export interface components {
             agentIds?: string[];
             /** @enum {string} */
             purpose: "display" | "launch";
+        };
+        EnsureChatOrchestratorResult: {
+            reason?: string;
+            reasonCode?: string;
+            replaced?: boolean;
+            session?: components["schemas"]["Session"];
+            /** @enum {string} */
+            state: "ready" | "switching" | "waiting" | "failed";
+            transition?: components["schemas"]["DomainSessionInterfaceTransition"];
         };
         EnsureCodexAccountsRequest: {
             accountIds?: string[];
@@ -11990,6 +12061,70 @@ export interface components {
             resources?: components["schemas"]["ConversationResourceContentRequest"][];
             text: string;
         };
+        Session: {
+            activity: components["schemas"]["DomainActivity"];
+            autoInjectCI: boolean;
+            autoInjectReview: boolean;
+            autoReviewEnabled: boolean;
+            botId?: string;
+            branchNaming?: boolean;
+            branchState?: components["schemas"]["SessionBranchState"];
+            chatProviderPreserved: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            displayName?: string;
+            /** @enum {string} */
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
+            harness?: string;
+            /** Format: date-time */
+            hibernatedAt?: null | string;
+            id: string;
+            isPinned: boolean;
+            isTerminated: boolean;
+            issueId?: string;
+            /** @enum {string} */
+            kanbanColumn: "building" | "validating" | "needs_review" | "ready" | "archive";
+            kind: string;
+            /** @description Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded. */
+            lastTurnError?: string;
+            /** @enum {string} */
+            mode: "chat" | "tui";
+            moveStarted?: string;
+            movedTo?: components["schemas"]["SessionMove"];
+            needsResume: boolean;
+            /** @enum {string} */
+            outputType: "none" | "pr" | "artifact" | "pr_artifact";
+            parentSessionId?: string;
+            /** Format: date-time */
+            pinnedAt?: null | string;
+            projectId?: string;
+            provisionError?: string;
+            /** @enum {string} */
+            provisionState?: "provisioning" | "ready" | "failed";
+            provisionSteps?: components["schemas"]["SessionProvisionStep"][];
+            /** @enum {string} */
+            requestedOutput?: "artifact" | "onboarding";
+            reviewerConfig?: components["schemas"]["AgentConfig"];
+            /** @enum {string} */
+            reviewerHarness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
+            /** @enum {string} */
+            scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
+            staleBinary?: components["schemas"]["SessionStaleBinary"];
+            /** @enum {string} */
+            status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "idle" | "terminated" | "no_signal";
+            /** @enum {string} */
+            statusReadiness: "checking" | "ready" | "unavailable";
+            terminalHandleId?: string;
+            terminalTitle?: string;
+            terminateOnPrMerge: boolean;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @enum {string} */
+            workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
+            workspaceCleanupReportOnly?: boolean;
+            /** @description Whether the session has a recorded workspace that workspace reads can use. */
+            workspacePublished: boolean;
+        };
         SessionActivityResponse: {
             current?: components["schemas"]["SessionStepResponse"];
             recent: components["schemas"]["SessionStepResponse"][];
@@ -12685,6 +12820,11 @@ export interface components {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
             localEnabled: boolean;
+            /**
+             * @description Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2.
+             * @enum {string}
+             */
+            orchestratorMode: "v1" | "v2";
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             /** @description Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume. */
@@ -13271,6 +13411,10 @@ export interface components {
             path: string;
             /** @description Opaque memory root identifier from workspace/resolve. */
             rootId?: string;
+        };
+        UpdateOrchestratorModeRequest: {
+            /** @enum {string} */
+            mode: "v1" | "v2";
         };
         UpdateProjectRepoInput: {
             setup: components["schemas"]["WorkspaceRepoSetup"];
@@ -25602,6 +25746,65 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    ensureChatOrchestrator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnsureChatOrchestratorResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -39995,6 +40198,57 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateOrchestratorMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrchestratorModeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

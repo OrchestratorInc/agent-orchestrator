@@ -40,6 +40,8 @@ type AppSettings struct {
 	Canvas bool
 	// BotsExperience shows the bot UI in the app. Off by default.
 	BotsExperience bool
+	// OrchestratorMode is which interface the app shows.
+	OrchestratorMode domain.OrchestratorMode
 	// SessionRetentionDays is how long an archived session is kept before the
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
@@ -68,6 +70,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		SkillSharing:         row.SkillSharing,
 		Canvas:               row.Canvas,
 		BotsExperience:       row.BotsExperience,
+		OrchestratorMode:     domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
@@ -161,6 +164,19 @@ func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Ti
 		UpdatedAt:      now,
 	}); err != nil {
 		return errors.Errorf("set bots experience: %w", err)
+	}
+	return nil
+}
+
+// SetOrchestratorMode persists which interface the app shows.
+func (s *Store) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetOrchestratorMode(ctx, gen.SetOrchestratorModeParams{
+		OrchestratorMode: string(mode),
+		UpdatedAt:        now,
+	}); err != nil {
+		return errors.Errorf("set orchestrator mode: %w", err)
 	}
 	return nil
 }

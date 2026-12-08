@@ -320,6 +320,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Delete("/sessions/{sessionId}/pin", c.unpin)
 	r.Get("/orchestrators", c.listOrchestrators)
 	r.Post("/orchestrators", c.spawnOrchestrator)
+	r.Post("/projects/{id}/orchestrator/ensure-chat", c.ensureChatOrchestrator)
 	r.Post("/orchestrators/delegate", c.delegateTask)
 	r.Post("/projects/{id}/tasks/prepare", c.prepareTask)
 	r.Delete("/task-preparations/{token}", c.cancelTaskPreparation)
@@ -3096,6 +3097,29 @@ func capActivityText(v string, maxLen int) string {
 	head := budget / 2
 	tail := budget - head
 	return strings.ToValidUTF8(string([]byte(v)[:head])+marker+string([]byte(v)[len(v)-tail:]), "?")
+}
+
+// OrchestratorChatEnsurer makes sure a project's orchestrator runs in Chat.
+// It is separate from SessionService so services that predate V2 need not
+// implement it.
+type OrchestratorChatEnsurer interface {
+	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (sessionsvc.EnsureChatResult, error)
+}
+
+// ensureChatOrchestrator starts or switches a project's orchestrator to Chat.
+// It is idempotent: a second call while a switch runs joins it.
+func (c *SessionsController) ensureChatOrchestrator(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(OrchestratorChatEnsurer)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/orchestrator/ensure-chat")
+		return
+	}
+	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")))
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "ORCHESTRATOR_ENSURE_CHAT_FAILED", "Unable to bring the orchestrator to Chat")
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
 }
 
 func (c *SessionsController) spawnOrchestrator(w http.ResponseWriter, r *http.Request) {

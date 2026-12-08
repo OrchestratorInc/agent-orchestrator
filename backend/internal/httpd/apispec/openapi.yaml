@@ -8995,6 +8995,52 @@ paths:
       summary: Atomically update a project's standing worker and/or orchestrator instructions
       tags:
       - projects
+  /api/v1/projects/{id}/orchestrator/ensure-chat:
+    post:
+      operationId: ensureChatOrchestrator
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnsureChatOrchestratorResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Make sure a project has one orchestrator and that it runs in Chat,
+        starting or switching it as needed
+      tags:
+      - sessions
   /api/v1/projects/{id}/permissions:
     delete:
       operationId: forgetProjectPermissions
@@ -21263,6 +21309,43 @@ paths:
       summary: Choose which models one harness's pickers offer
       tags:
       - settings
+  /api/v1/settings/orchestrator-mode:
+    patch:
+      operationId: updateOrchestratorMode
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrchestratorModeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Switch the app between Orchestrator V1 (projects) and V2 (bots)
+      tags:
+      - settings
   /api/v1/settings/session-interface:
     patch:
       operationId: updateSessionInterface
@@ -30431,6 +30514,81 @@ components:
       - reviewId
       - harness
       type: object
+    DomainSessionInterfaceTransition:
+      properties:
+        completedAt:
+          format: date-time
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        degradedKind:
+          type: string
+        errorCode:
+          type: string
+        errorDetail:
+          type: string
+        historyPolicy:
+          enum:
+          - strict
+          - provider_history
+          type: string
+        id:
+          type: string
+        nativeConversationId:
+          type: string
+        noticeAcknowledgedAt:
+          format: date-time
+          type: string
+        phase:
+          enum:
+          - requested
+          - preflighting
+          - draining
+          - source_stopping
+          - source_stopped
+          - target_starting
+          - activating
+          - completed
+          - failed
+          - cancelled
+          - recovery_required
+          type: string
+        policy:
+          enum:
+          - drain
+          - interrupt
+          type: string
+        sessionId:
+          type: string
+        sourceAccountId:
+          type: string
+        sourceMode:
+          enum:
+          - chat
+          - tui
+          type: string
+        targetAccountId:
+          type: string
+        targetMode:
+          enum:
+          - chat
+          - tui
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - sessionId
+      - sourceMode
+      - targetMode
+      - policy
+      - historyPolicy
+      - phase
+      - createdAt
+      - updatedAt
+      type: object
     DomainSideReference:
       properties:
         comment:
@@ -30537,6 +30695,28 @@ components:
           type: string
       required:
       - purpose
+      type: object
+    EnsureChatOrchestratorResult:
+      properties:
+        reason:
+          type: string
+        reasonCode:
+          type: string
+        replaced:
+          type: boolean
+        session:
+          $ref: '#/components/schemas/Session'
+        state:
+          enum:
+          - ready
+          - switching
+          - waiting
+          - failed
+          type: string
+        transition:
+          $ref: '#/components/schemas/DomainSessionInterfaceTransition'
+      required:
+      - state
       type: object
     EnsureCodexAccountsRequest:
       properties:
@@ -34207,6 +34387,242 @@ components:
       - text
       - clientMessageId
       type: object
+    Session:
+      properties:
+        activity:
+          $ref: '#/components/schemas/DomainActivity'
+        autoInjectCI:
+          type: boolean
+        autoInjectReview:
+          type: boolean
+        autoReviewEnabled:
+          type: boolean
+        botId:
+          type: string
+        branchNaming:
+          type: boolean
+        branchState:
+          $ref: '#/components/schemas/SessionBranchState'
+        chatProviderPreserved:
+          type: boolean
+        createdAt:
+          format: date-time
+          type: string
+        displayName:
+          type: string
+        displayStatus:
+          enum:
+          - Working
+          - Blocked
+          - Needs input
+          - Exited
+          - No signal
+          - Interrupted
+          - Idle
+          - Fixing CI failures
+          - Addressing comments
+          - Review scheduled
+          - Reviewing
+          - Retrying review
+          - Draft
+          - Awaiting review
+          - Review failed
+          - Review cancelled
+          - CI failing
+          - Merge conflicts
+          - Commented
+          - Changes requested
+          - Waiting on base PR
+          - Mergeable
+          - Approved
+          - Merged
+          - Closed without merge
+          - Terminated
+          type: string
+        harness:
+          type: string
+        hibernatedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        id:
+          type: string
+        isPinned:
+          type: boolean
+        isTerminated:
+          type: boolean
+        issueId:
+          type: string
+        kanbanColumn:
+          enum:
+          - building
+          - validating
+          - needs_review
+          - ready
+          - archive
+          type: string
+        kind:
+          type: string
+        lastTurnError:
+          description: 'Error of the session''s latest Chat turn when that turn failed;
+            absent once a newer turn starts. Best effort: also absent when the turn
+            could not be read, so its absence does not prove the latest turn succeeded.'
+          type: string
+        mode:
+          enum:
+          - chat
+          - tui
+          type: string
+        moveStarted:
+          type: string
+        movedTo:
+          $ref: '#/components/schemas/SessionMove'
+        needsResume:
+          type: boolean
+        outputType:
+          enum:
+          - none
+          - pr
+          - artifact
+          - pr_artifact
+          type: string
+        parentSessionId:
+          type: string
+        pinnedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        projectId:
+          type: string
+        provisionError:
+          type: string
+        provisionState:
+          enum:
+          - provisioning
+          - ready
+          - failed
+          type: string
+        provisionSteps:
+          items:
+            $ref: '#/components/schemas/SessionProvisionStep'
+          type: array
+        requestedOutput:
+          enum:
+          - artifact
+          - onboarding
+          type: string
+        reviewerConfig:
+          $ref: '#/components/schemas/AgentConfig'
+        reviewerHarness:
+          enum:
+          - claude-code
+          - codex
+          - copilot
+          - cursor
+          - kilocode
+          - opencode
+          - opencode-v2
+          - kiro
+          - pi
+          - agy
+          - devin
+          - droid
+          - kimi
+          - kimchi
+          - muse
+          - amp
+          - aider
+          - grok
+          - crush
+          - auggie
+          - cline
+          - autohand
+          type: string
+        scmStatus:
+          enum:
+          - pr_open
+          - draft
+          - ci_failed
+          - review_pending
+          - changes_requested
+          - commented
+          - approved
+          - mergeable
+          - merged
+          type: string
+        staleBinary:
+          $ref: '#/components/schemas/SessionStaleBinary'
+        status:
+          enum:
+          - working
+          - pr_open
+          - draft
+          - ci_failed
+          - review_pending
+          - changes_requested
+          - commented
+          - approved
+          - mergeable
+          - merged
+          - needs_input
+          - exited
+          - idle
+          - terminated
+          - no_signal
+          type: string
+        statusReadiness:
+          enum:
+          - checking
+          - ready
+          - unavailable
+          type: string
+        terminalHandleId:
+          type: string
+        terminalTitle:
+          type: string
+        terminateOnPrMerge:
+          type: boolean
+        updatedAt:
+          format: date-time
+          type: string
+        workspaceCleanup:
+          enum:
+          - pending
+          - removed
+          - preserved_dirty
+          - failed
+          - not_applicable
+          type: string
+        workspaceCleanupReportOnly:
+          type: boolean
+        workspacePublished:
+          description: Whether the session has a recorded workspace that workspace
+            reads can use.
+          type: boolean
+      required:
+      - needsResume
+      - id
+      - kind
+      - autoReviewEnabled
+      - mode
+      - activity
+      - isTerminated
+      - terminateOnPrMerge
+      - autoInjectReview
+      - autoInjectCI
+      - outputType
+      - createdAt
+      - updatedAt
+      - isPinned
+      - workspacePublished
+      - statusReadiness
+      - chatProviderPreserved
+      - status
+      - kanbanColumn
+      - displayStatus
+      type: object
     SessionActivityResponse:
       properties:
         current:
@@ -35941,6 +36357,14 @@ components:
           type: object
         localEnabled:
           type: boolean
+        orchestratorMode:
+          description: 'Which interface the app shows over the same projects: v1 (projects)
+            or v2 (bots). The daemon behaves the same in both. A host whose settings
+            have no orchestratorMode predates V2.'
+          enum:
+          - v1
+          - v2
+          type: string
         sessionRetentionDays:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
@@ -35969,6 +36393,7 @@ components:
       - skillSharing
       - canvas
       - botsExperience
+      - orchestratorMode
       - sessionRetentionDays
       - cloudEnabled
       - cloudControlPlaneUrl
@@ -37504,6 +37929,16 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateOrchestratorModeRequest:
+      properties:
+        mode:
+          enum:
+          - v1
+          - v2
+          type: string
+      required:
+      - mode
       type: object
     UpdateProjectRepoInput:
       properties:

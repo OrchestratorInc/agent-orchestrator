@@ -62,6 +62,9 @@ type Snapshot struct {
 	// Developer mode). Off by default. It gates nothing in the daemon: bots,
 	// their API and the CLI work either way, and their data is kept.
 	BotsExperience bool
+	// OrchestratorMode is which interface the app shows over the same
+	// projects. It gates nothing in the daemon.
+	OrchestratorMode domain.OrchestratorMode
 	// SessionRetentionDays is how long an archived session whose worktree is
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
@@ -300,6 +303,33 @@ func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot
 		return Snapshot{}, ErrBotsExperienceUnsupported
 	}
 	if err := store.SetBotsExperience(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// OrchestratorModeStore persists the Orchestrator mode.
+type OrchestratorModeStore interface {
+	SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error
+}
+
+// ErrOrchestratorModeUnsupported reports a store that cannot save the mode.
+var ErrOrchestratorModeUnsupported = errors.New("orchestrator mode setting is not supported by this store")
+
+// ErrInvalidOrchestratorMode reports a mode other than v1 or v2.
+var ErrInvalidOrchestratorMode = errors.New("orchestrator mode must be v1 or v2")
+
+// SetOrchestratorMode switches which interface the app shows. Nothing in the
+// daemon reads it.
+func (s *Service) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode) (Snapshot, error) {
+	if !mode.Valid() {
+		return Snapshot{}, ErrInvalidOrchestratorMode
+	}
+	store, ok := s.store.(OrchestratorModeStore)
+	if !ok {
+		return Snapshot{}, ErrOrchestratorModeUnsupported
+	}
+	if err := store.SetOrchestratorMode(ctx, mode, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)
