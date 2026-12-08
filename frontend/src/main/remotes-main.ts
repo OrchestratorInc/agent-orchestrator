@@ -236,8 +236,10 @@ export function registerRemotesIpc(
 		deviceRetry = undefined;
 		let remaining = false;
 		for (const hostId of await readDevicesOff(file).catch(() => [] as string[])) {
-			if (await turnOffDevices(hostId)) await forgetDevicesOff(file, hostId);
-			else remaining = true;
+			if (await turnOffDevices(hostId)) {
+				await forgetDevicesOff(file, hostId);
+				onLendChange();
+			} else remaining = true;
 		}
 		if (!remaining) return;
 		deviceRetry = setTimeout(() => void ordered(turnOffPendingDevices), 30_000);

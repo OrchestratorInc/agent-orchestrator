@@ -1009,8 +1009,9 @@ describe("registerRemotesIpc", () => {
 			const file = await tempFile();
 			const ipc = fakeIpc();
 			const daemon = { base: null as string | null, put: 500 };
+			const onLendChange = vi.fn();
 			const remotes = registerRemotes(ipc.ipcMain, {
-				file, requireAccount: signedIn,
+				file, requireAccount: signedIn, onLendChange,
 				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
 				localDaemonBase: () => daemon.base,
 				daemonFetch: pairedDaemon(calls, () => daemon.put),
@@ -1018,21 +1019,23 @@ describe("registerRemotesIpc", () => {
 			await remotes.setLend("h_workbox", "screen", true);
 			await remotes.lendMoved("h_workbox", { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" });
 			expect(await readDevicesOff(file)).toEqual(["h_workbox"]);
-			return { calls, file, ipc, daemon, remotes };
+			return { calls, file, ipc, daemon, remotes, onLendChange };
 		};
 		const puts = (calls: Array<{ url: string; init: RequestInit }>) => calls.filter((call) => call.init.method === "PUT").map((call) => call.url);
 
 		it("retries a moved host's failed paired-device turn-off while the daemon stays up", async () => {
 			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 			try {
-				const { calls, file, daemon, remotes } = await movedWhileDaemonDown();
+				const { calls, file, daemon, remotes, onLendChange } = await movedWhileDaemonDown();
 				expect((await saved(file))[0].lend).toEqual({ movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" } });
 				daemon.base = "http://127.0.0.1:3001";
 				await remotes.syncComputerUseTarget();
 				expect(await readDevicesOff(file)).toEqual(["h_workbox"]);
 				daemon.put = 200;
+				onLendChange.mockClear();
 				await vi.advanceTimersByTimeAsync(30_000);
 				await vi.waitFor(async () => expect(await readDevicesOff(file)).toEqual([]));
+				expect(onLendChange).toHaveBeenCalled();
 				expect(puts(calls)).toHaveLength(2);
 			} finally {
 				vi.useRealTimers();
