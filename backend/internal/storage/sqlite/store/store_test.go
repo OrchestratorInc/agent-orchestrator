@@ -2920,3 +2920,9 @@ func TestReviewThreadSideRoundTrips(t *testing.T) {
 		t.Errorf("side after the next write = %q, want none", got)
 	}
 }
+
+func TestAppSettingsErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	err := s.SetDefaultSessionMode(context.Background(), "bogus", time.Now())
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
