@@ -208,6 +208,13 @@ type Config struct {
 	// session, for a binding that reads the failure from the agent's own record,
 	// and whether the turn brought any reply text or tool call.
 	SessionPromptResponseFailure func(sessionID string, response acpsdk.PromptResponse, answered bool) error
+	// FinalMessageFailure lets a provider binding fail a turn that ended
+	// normally on a notice the agent streamed as reply text instead of
+	// reporting an error, such as a network or billing notice. message is the
+	// turn's last top-level assistant message, or "" when something else (a
+	// tool call, reasoning or a plan) came after it. A nil result keeps the turn
+	// completed.
+	FinalMessageFailure func(message string) error
 	// PromptErrorFailure lets a provider binding restate a session/prompt the
 	// agent answered with a JSON-RPC error, given whether the turn brought any
 	// reply text or tool call. A nil result keeps the generic error, and an
@@ -1104,6 +1111,7 @@ func (d *Driver) initialize(
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
+	conv.finalMessageFailure = d.cfg.FinalMessageFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
