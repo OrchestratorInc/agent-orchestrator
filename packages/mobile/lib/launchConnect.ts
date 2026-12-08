@@ -15,7 +15,8 @@ export type LaunchConnectDeps<Sessions> = {
 	storedConfig: () => Promise<Pick<ServerConfig, "host" | "httpPort" | "secure" | "hostId"> | null>;
 	/** Asks the route who it is; true only for the machine it names. */
 	answers: (route: ServerConfig) => Promise<boolean>;
-	sessions: (route: ServerConfig) => Promise<Sessions>;
+	/** The first sessions read; `signal` aborts once the app leaves the front. */
+	sessions: (route: ServerConfig, signal: AbortSignal) => Promise<Sessions>;
 	now: () => number;
 };
 
@@ -23,6 +24,7 @@ export type LaunchConnect<Sessions> = {
 	start(): void;
 	route(host: Host): Promise<ServerConfig | null>;
 	takeSessions(config: ServerConfig): Promise<Sessions> | null;
+	leftFront(): void;
 };
 
 /**
@@ -42,10 +44,15 @@ export type LaunchConnect<Sessions> = {
  * Nothing here decides anything: the endpoint race still runs and its result
  * still replaces this route, and a read that fails is the store's to handle
  * exactly as its own would be.
+ *
+ * The read belongs to the stay in front it started in. Every request it makes
+ * marks the phone live on the machine (see `shouldPoll`), so `leftFront` stops
+ * it, sent or not, taken by the store or not.
  */
 export function createLaunchConnect<Sessions>(deps: LaunchConnectDeps<Sessions>): LaunchConnect<Sessions> {
 	let verified: Promise<ServerConfig | null> | undefined;
 	let read: { route: ServerConfig; startedAt: number; answer: Promise<Sessions> } | undefined;
+	const front = new AbortController();
 
 	const verify = async (host: Host | null): Promise<ServerConfig | null> => {
 		if (!host) return null;
@@ -59,8 +66,9 @@ export function createLaunchConnect<Sessions>(deps: LaunchConnectDeps<Sessions>)
 		start() {
 			verified ??= (async () => {
 				const route = await verify(await deps.activeHost());
-				if (route) {
-					const answer = deps.sessions(route);
+				// The app may have left the front while the route was being asked.
+				if (route && !front.signal.aborted) {
+					const answer = deps.sessions(route, front.signal);
 					// Taken by the store or dropped; never an unhandled rejection.
 					answer.catch(() => {});
 					read = { route, startedAt: deps.now(), answer };
@@ -84,6 +92,14 @@ export function createLaunchConnect<Sessions>(deps: LaunchConnectDeps<Sessions>)
 			read = undefined;
 			if (!sameServerConfig(ahead.route, config) || deps.now() - ahead.startedAt > LAUNCH_SESSIONS_FRESH_MS) return null;
 			return ahead.answer;
+		},
+		/**
+		 * The app went to the background. A read still waiting is dropped, so the
+		 * store asks again on return rather than taking one that was cut short.
+		 */
+		leftFront() {
+			read = undefined;
+			front.abort();
 		},
 	};
 }

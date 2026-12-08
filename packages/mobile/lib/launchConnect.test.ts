@@ -81,6 +81,27 @@ describe("launch connect", () => {
 		await expect(connect.takeSessions(route!)).rejects.toThrow("401");
 	});
 
+	it("stops asking once the app leaves the front, before or after the store took the read", async () => {
+		// Every request marks the phone live on the machine, so none may outlast the stay in front.
+		let signal: AbortSignal | undefined;
+		const sent = lab({ sessions: (_route, s) => { signal = s; return new Promise<string>(() => {}); } });
+		sent.connect.start();
+		const route = await sent.connect.route(paired);
+		expect(sent.connect.takeSessions(route!)).not.toBeNull();
+		sent.connect.leftFront();
+		expect(signal?.aborted).toBe(true);
+
+		let answer!: (ok: boolean) => void;
+		const asking = lab({ answers: () => new Promise<boolean>((resolve) => { answer = resolve; }) });
+		asking.connect.start();
+		await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+		asking.connect.leftFront();
+		answer(true);
+		expect(await asking.connect.route(paired)).not.toBeNull();
+		expect(asking.calls).toEqual([]);
+		expect(asking.connect.takeSessions(route!)).toBeNull();
+	});
+
 	it("gives no route to a machine paired again since the bundle loaded", async () => {
 		const { connect } = lab();
 		connect.start();

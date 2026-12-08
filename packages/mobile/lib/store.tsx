@@ -251,7 +251,7 @@ const launchConnect = createLaunchConnect({
 	activeHost: () => activeHost(),
 	storedConfig: () => loadConfig(),
 	answers: (route) => endpointStillAnswers(route),
-	sessions: (route) => getSessions(route, "all"),
+	sessions: (route, signal) => getSessions(route, "all", { signal }),
 	now: Date.now,
 });
 
@@ -262,7 +262,15 @@ const launchConnect = createLaunchConnect({
  * app) asks nothing until the app is in front, as the poll does.
  */
 export function startLaunchConnect(): void {
-	if (shouldPoll(RNAppState.currentState)) launchConnect.start();
+	if (!shouldPoll(RNAppState.currentState)) return;
+	launchConnect.start();
+	// Its read is this stay in front's alone: it stops with it, as the poll's own
+	// does, even after the store has taken it.
+	const sub = RNAppState.addEventListener("change", (state) => {
+		if (shouldPoll(state)) return;
+		launchConnect.leftFront();
+		sub.remove();
+	});
 }
 
 export function useApp(): AppState {
