@@ -2326,6 +2326,25 @@ website analytics, or desktop analytics are off, nothing is linked. Builds that
 sign in against another WorkOS environment, and development builds, return
 through other pages that never add a website ID.
 
+Installs that never sign in can still be joined to a website visit, roughly.
+When a visitor who accepted analytics on Orchestrator.inc clicks an installer
+on its download page, the website keeps their website PostHog `distinct_id`
+for six hours, under a keyed hash of their network (the IPv4 address or IPv6
+/64; the address itself is not stored) and the platform and architecture they
+downloaded. Right after it sends `ao.app.first_opened`, a published release
+build with usage analytics on asks
+`https://orchestrator.inc/api/install-match/claim` once, sending only its
+platform (`mac`, `windows` or `linux`) and architecture (`arm64` or `x64`). If
+the same network downloaded the same build in that window, the website hands
+back the stored ID, deletes it, and the app sends
+`ao.app.web_download_matched` with `website_distinct_id`,
+`minutes_since_download` and `match_method: network_build_6h`. Nothing is
+merged into a person: the event is joined to the website's events by ID. Two
+people on one office or carrier network who download the same build within six
+hours can be swapped. Development builds, self-built copies, an install with
+analytics off, a kill-switch entry for the event and any request that fails or
+takes over five seconds send nothing, and the request is never repeated.
+
 AO Cloud itself reports a few server-side events for signed-in users, currently
 `invite.sent` (organization role and a hash of the organization ID, never the
 invitee's email). Event names for pricing, checkout, and subscriptions are

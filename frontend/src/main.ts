@@ -226,7 +226,8 @@ import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
-import { daemonSentryDsn } from "./shared/sentry-config";
+import { daemonSentryDsn, isPublishedSentryBuild } from "./shared/sentry-config";
+import { claimWebDownload, webDownloadBuild, type WebDownloadMatch } from "./shared/web-download-match";
 import { attachMachineIdHash, boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled, type TelemetryBootstrap } from "./shared/telemetry";
 import { detectCiEnvironment, detectInstallSource } from "./shared/install-environment";
 import { readMachineIdHash } from "./main/machine-id";
@@ -4299,6 +4300,20 @@ ipcMain.handle("telemetry:claimFirstOpen", async () => {
 	}
 	const lifetimeSessions = await daemonLifetimeSessions();
 	return claimFirstOpen(desktopDataDir, { daysSinceInstall, lifetimeSessions: lifetimeSessions ?? undefined });
+});
+// Once, right after ao.app.first_opened: asks orchestrator.inc whether this
+// network just downloaded this build from the website (shared/web-download-match.ts).
+// Published release builds with usage analytics on only; the claim marker makes
+// it once per install, since the renderer asks only after a "claimed".
+let webDownloadClaimed = false;
+ipcMain.handle("telemetry:claimWebDownload", async (event): Promise<WebDownloadMatch | null> => {
+	if (trustedShellWebContents.get(event.sender.id) !== event.sender) return null;
+	if (webDownloadClaimed) return null;
+	webDownloadClaimed = true;
+	if (!exitFeedbackAnalyticsOn() || !isPublishedSentryBuild(app.getVersion(), !app.isPackaged)) return null;
+	const build = webDownloadBuild(process.platform, process.arch);
+	if (!build) return null;
+	return claimWebDownload((url, init) => net.fetch(url, init), build);
 });
 ipcMain.handle("telemetry:getPolicy", () => telemetryPolicyController?.snapshot() ?? failClosedTelemetryPolicyView());
 ipcMain.handle("telemetry:setEventsEnabled", (_event, input: { eventsEnabled?: unknown; expectedGeneration?: unknown }) => {
