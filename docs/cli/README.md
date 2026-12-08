@@ -383,10 +383,13 @@ in the pool on a tie. The chosen machine's daemon checks the cap again as it
 creates the session, so `ao spawn` calls placed from several machines at once
 cannot overfill it; a spawn that loses that race fails and can simply be run
 again. The cap travels with each `ao spawn` request rather than being stored on
-the machine, so it limits pool placement only: sessions started without it,
-from the desktop app, `ao task start` or a token, still start and count toward
-it. A daemon too old to know the cap ignores it, so on such a machine only the
-pick made from the counts it reported applies. It skips a machine that does not
+the machine, so give a machine the same cap in every pool that lists it: a
+request carrying a cap of 4 is admitted while 3 workers run, even if another
+project's pool caps that machine at 2. Only requests that carry no cap skip the
+check: sessions started from the desktop app or `ao task start` still start and
+count toward it. `ao spawn` with `AO_TOKEN` set places only on this machine and
+still sends its pool cap. A daemon too old to know the cap ignores it, so on
+such a machine only the pick made from the counts it reported applies. It skips a machine that does not
 answer or lacks the project, and says so on stderr; it fails, starting nothing,
 when no machine can take the worker. `ao spawn --host NAME` picks the machine yourself.
 The worker's machine is in the output (`on build-box`) and in `--json` as

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1501,6 +1502,8 @@ type poolDaemon struct {
 	hostID      string
 	config      string
 	liveWorkers int
+	// bots is how many bot home sessions run there; they are not workers.
+	bots int
 	// full answers spawns as a daemon whose last slot another spawn took.
 	full     bool
 	spawned  []map[string]any
@@ -1527,6 +1530,9 @@ func (d *poolDaemon) serve(t *testing.T) *httptest.Server {
 			sessions := make([]string, 0, d.liveWorkers)
 			for i := range d.liveWorkers {
 				sessions = append(sessions, `{"id":"w-`+strings.Repeat("x", i+1)+`","projectId":"other","kind":"worker","isTerminated":false,"status":"working"}`)
+			}
+			for i := range d.bots {
+				sessions = append(sessions, `{"id":"bot-`+strings.Repeat("x", i+1)+`","kind":"bot","isTerminated":false,"status":"working"}`)
 			}
 			_, _ = io.WriteString(w, `{"sessions":[`+strings.Join(sessions, ",")+`]}`)
 		case "POST /api/v1/sessions":
@@ -1763,11 +1769,12 @@ func TestSpawnHostFlagByIDUsesThePoolEntryForThatMachine(t *testing.T) {
 	}
 }
 
-func TestSpawnHostFlagForAMachineAddedSinceSignInUsesItsPoolEntry(t *testing.T) {
-	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"h_c","project":"missing"}]}`}
-	box := &poolDaemon{hostID: "h_b"}
+// addCarolAfterSignIn runs a machine named carol (h_c) that the saved sign-in
+// does not list, and an account directory that lists it after failing its
+// first failFirst reads.
+func addCarolAfterSignIn(t *testing.T, failFirst int) *poolDaemon {
+	t.Helper()
 	carol := &poolDaemon{hostID: "h_c"}
-	startPool(t, local, box)
 	carolURL := carol.serve(t).URL
 	workos := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1777,7 +1784,17 @@ func TestSpawnHostFlagForAMachineAddedSinceSignInUsesItsPoolEntry(t *testing.T) 
 	previous := workOSAPIBase
 	workOSAPIBase = workos.URL
 	t.Cleanup(func() { workOSAPIBase = previous })
+	var mu sync.Mutex
+	reads := 0
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		reads++
+		failing := reads <= failFirst
+		mu.Unlock()
+		if failing {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"hosts":[{"hostId":"h_c","label":"carol","url":`+jsonQuote(carolURL)+`,"token":"tok-c"}]}`)
 	}))
@@ -1790,11 +1807,45 @@ func TestSpawnHostFlagForAMachineAddedSinceSignInUsesItsPoolEntry(t *testing.T) 
 	if err := writeCLILogin(login); err != nil {
 		t.Fatal(err)
 	}
+	return carol
+}
 
-	_, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+func TestSpawnHostFlagForAMachineAddedSinceSignInUsesItsPoolEntry(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"h_c","project":"missing"}]}`}
+	startPool(t, local, &poolDaemon{hostID: "h_b"})
+	carol := addCarolAfterSignIn(t, 0)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
 		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "carol")
 	if err == nil || !strings.Contains(err.Error(), "has no project missing") || len(carol.spawned) != 0 {
 		t.Fatalf("err = %v, spawns on carol = %d; want carol's pool entry (project missing) applied", err, len(carol.spawned))
+	}
+}
+
+func TestSpawnHostFlagThatCannotBeResolvedStartsNothing(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"h_c","project":"missing"}]}`}
+	startPool(t, local, &poolDaemon{hostID: "h_b"})
+	carol := addCarolAfterSignIn(t, 1)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "carol")
+	if err == nil || !strings.Contains(err.Error(), "--host carol") || len(carol.spawned) != 0 || len(local.spawned) != 0 {
+		t.Fatalf("err = %v, spawns on carol = %d; want the failed account read reported and nothing started", err, len(carol.spawned))
+	}
+}
+
+func TestSpawnDoesNotCountABotHomeAsAWorker(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"local","maxWorkers":1},{"host":"box"}]}`, bots: 1}
+	box := &poolDaemon{hostID: "h_b", liveWorkers: 1}
+	startPool(t, local, box)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check")
+	if err != nil {
+		t.Fatalf("spawn: %v\nstderr=%s", err, errOut)
+	}
+	if len(local.spawned) != 1 || len(box.spawned) != 0 {
+		t.Fatalf("spawns: local %d, box %d; want local, whose only session is a bot home", len(local.spawned), len(box.spawned))
 	}
 }
 

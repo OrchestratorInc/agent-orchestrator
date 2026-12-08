@@ -150,7 +150,9 @@ func (c *commandContext) probeWorkerHost(ctx context.Context, entry workerHostCo
 		return cand
 	}
 	for _, sess := range list.Sessions {
-		if sess.Kind != "orchestrator" && !sess.IsTerminated {
+		// Counted as the daemon's worker cap counts: not orchestrators, and
+		// not a bot's home session.
+		if sess.Kind != "orchestrator" && sess.Kind != "bot" && !sess.IsTerminated {
 			cand.liveWorkers++
 		}
 	}
@@ -224,7 +226,11 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 		// No probe, but the pool's cap for this machine still goes to its
 		// daemon, which enforces it.
 		here.host = workerHostLocal
-		here.maxWorkers = c.poolEntry(ctx, pool, workerHostLocal).MaxWorkers
+		entry, err := c.poolEntry(ctx, pool, workerHostLocal)
+		if err != nil {
+			return workerPlacement{}, err
+		}
+		here.maxWorkers = entry.MaxWorkers
 		return here, nil
 	case requested == "" && len(pool) == 0:
 		return here, nil
@@ -233,7 +239,11 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 			return workerPlacement{}, usageError{fmt.Errorf("--host auto: project %s has no worker host pool; set one with `ao project set-config %s --worker-host <name>`", project.ID, project.ID)}
 		}
 	default:
-		pool = []workerHostConfig{c.poolEntry(ctx, pool, requested)}
+		entry, err := c.poolEntry(ctx, pool, requested)
+		if err != nil {
+			return workerPlacement{}, fmt.Errorf("--host %s: %w", requested, err)
+		}
+		pool = []workerHostConfig{entry}
 	}
 	// A --host call runs as the signed-in account, so an agent token caller
 	// may only place on this machine.
@@ -287,23 +297,27 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 // may each name a machine by its name or its id. When the saved account list
 // cannot tie them together, --host is resolved the way the call to it will
 // be, reading the account again if needed, so a machine added since sign-in
-// still gets its own entry.
-func (c *commandContext) poolEntry(ctx context.Context, pool []workerHostConfig, name string) workerHostConfig {
+// still gets its own entry. A name that cannot be resolved is an error: a
+// bare entry would drop the pool's project and cap if a later read found it.
+func (c *commandContext) poolEntry(ctx context.Context, pool []workerHostConfig, name string) (workerHostConfig, error) {
 	var hosts []accountHost
 	if login, err := readCLILogin(); err == nil && login != nil {
 		hosts = login.Hosts
 	}
 	if entry, ok := matchPoolEntry(pool, name, hosts); ok {
-		return entry
+		return entry, nil
 	}
-	if !isLocalWorkerHost(name) {
-		if resolved, err := c.onWorkerHost(name).resolveHost(ctx, false); err == nil {
-			if entry, ok := matchPoolEntry(pool, name, []accountHost{resolved}); ok {
-				return entry
-			}
-		}
+	if isLocalWorkerHost(name) {
+		return workerHostConfig{Host: name}, nil
 	}
-	return workerHostConfig{Host: name}
+	resolved, err := c.onWorkerHost(name).resolveHost(ctx, false)
+	if err != nil {
+		return workerHostConfig{}, err
+	}
+	if entry, ok := matchPoolEntry(pool, name, []accountHost{resolved}); ok {
+		return entry, nil
+	}
+	return workerHostConfig{Host: name}, nil
 }
 
 func matchPoolEntry(pool []workerHostConfig, name string, hosts []accountHost) (workerHostConfig, bool) {

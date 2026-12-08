@@ -1476,6 +1476,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
 		}
+		NotifySeedCreated(ctx, rec.ID)
 	}
 	id := rec.ID
 	if m.agentAccounts != nil || cfg.AgentAccountID != "" {

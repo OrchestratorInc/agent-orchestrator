@@ -13969,3 +13969,26 @@ func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 		}
 	}
 }
+
+func TestSpawnNamesItsSessionOnceTheRowIsWritten(t *testing.T) {
+	m, st, _, ws := newManager()
+	repo := newManagerGitRepo(t)
+	cfg := testRoleAgents()
+	cfg.DefaultBranch = "main"
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: repo, Config: cfg}
+	ws.path = repo
+
+	var named domain.SessionID
+	stored := false
+	hooked := WithSeedCreated(ctx, func(id domain.SessionID) {
+		named = id
+		_, stored = st.sessions[id]
+	})
+	rec, _, _, err := m.Spawn(hooked, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named != rec.ID || !stored {
+		t.Fatalf("seed hook named %q (row stored: %v), want %q after its row was written", named, stored, rec.ID)
+	}
+}
