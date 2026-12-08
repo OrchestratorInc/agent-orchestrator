@@ -404,7 +404,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				data-value={this.__value}
 				contentEditable={false}
 				className={cn(
-					"mx-0.5 inline-flex h-5 items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap select-none",
+					"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap select-none",
 					this.__kind === "skill"
 						? "text-logo-accent-text"
 						: "text-foreground",
@@ -414,7 +414,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				{this.__kind === "session"
 					? provider ? <AgentAvatar className="size-icon-sm! shrink-0 self-center" decorative provider={provider} /> : null
 					: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
-				<span>{this.__display}</span>
+				<span className="min-w-0 overflow-clip text-ellipsis">{this.__display}</span>
 			</span>
 		);
 	}

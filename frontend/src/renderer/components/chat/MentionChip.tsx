@@ -24,7 +24,7 @@ export function MentionChip({ kind, name, tinted, className, ...props }: { kind:
 	return (
 		<span
 			className={cn(
-				"mx-0.5 inline-flex h-5 items-baseline gap-1 rounded pr-1.5 pl-0.5 text-control font-medium leading-5 whitespace-nowrap text-foreground",
+				"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded pr-1.5 pl-0.5 text-control font-medium leading-5 whitespace-nowrap text-foreground",
 				tinted ? "bg-accent-weak" : "bg-interactive-active",
 				className,
 			)}
@@ -33,7 +33,7 @@ export function MentionChip({ kind, name, tinted, className, ...props }: { kind:
 			{...props}
 		>
 			{kind === "person" ? <PersonAvatar name={name} size="xs" className="self-center" /> : <TeamTile name={name} size="xs" className="self-center" />}
-			<span>{name}</span>
+			<span className="min-w-0 overflow-clip text-ellipsis">{name}</span>
 		</span>
 	);
 }
