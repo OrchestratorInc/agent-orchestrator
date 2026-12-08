@@ -124,6 +124,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	shellError,
 	onOpenFiles,
 	onOpenFile,
+	onOpenFileDefault,
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
@@ -152,6 +153,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomePrompts,
 	composerTray,
 	timelineStart,
+	timelineStartWithOlder,
+	openDocked,
+	hideComposer,
 }: {
 	/**
 	 * Keeps only the timeline items this returns true for, such as a bot's chat
@@ -168,6 +172,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	composerTray?: ReactNode;
 	/** Shown before the first message, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Shows `timelineStart` even while older messages are still unread, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
+	/** Opens with the composer docked at the bottom even while the chat is empty, so no welcome page shows (a bot's chat). */
+	openDocked?: boolean;
+	/** Leaves the composer out, such as while a bot's setup questions are open. */
+	hideComposer?: boolean;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -207,6 +217,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFiles?: () => void;
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
+	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
+	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
@@ -1061,6 +1073,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				welcomePrompts={welcomePrompts}
 				composerTray={composerTray}
 				timelineStart={timelineStart}
+				timelineStartWithOlder={timelineStartWithOlder}
+				hideComposer={hideComposer}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
@@ -1093,7 +1107,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// A stand-in is on screen until the conversation is read; an existing
 				// session may hold messages, so its composer opens docked. One still
 				// being created has none and opens centered, like the start before it.
-				historyUnread={!conversationShown && !renderShellFallback && session.provisionState !== "provisioning"}
+				historyUnread={openDocked || (!conversationShown && !renderShellFallback && session.provisionState !== "provisioning")}
 				agentResuming={agentResuming}
 				hasOlder={hasOlder}
 				loadingOlder={isLoadingOlder}
@@ -1199,6 +1213,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				rollbackError={commands.rollbackError}
 				onOpenFiles={onOpenFiles}
 				onOpenFile={onOpenFile}
+				onOpenFileDefault={onOpenFileDefault}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
 				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}

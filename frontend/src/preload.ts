@@ -50,6 +50,12 @@ import type {
 	OpenSessionTargetInput,
 	OpenSessionTargetResult,
 } from "./shared/editor-handoff";
+import type {
+	LocalFileInspectInput,
+	LocalFileInspectResult,
+	OpenDefaultAppInput,
+	OpenDefaultAppResult,
+} from "./shared/local-file";
 import type { TelemetryBootstrap } from "./shared/telemetry";
 import type { CloudPlan } from "./shared/cloud-plan";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
@@ -537,6 +543,14 @@ const api = {
 				ipcRenderer.off("window:fullscreen", wrapped);
 			};
 		},
+		isFocused: () => ipcRenderer.invoke("window:isFocused") as Promise<boolean>,
+		onFocused: (listener: (focused: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, focused: boolean) => listener(focused);
+			ipcRenderer.on("window:focused", wrapped);
+			return () => {
+				ipcRenderer.off("window:focused", wrapped);
+			};
+		},
 	},
 	theme: {
 		// Propagate the app's theme preference to Electron's nativeTheme so embedded
@@ -553,7 +567,7 @@ const api = {
 		// macOS only: swap the painted window background for native vibrancy so
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
-			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<void>,
+			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<{ applied: boolean; requiresRestart: boolean } | void>,
 		// macOS only: Interface v2 moves the native window buttons with its wider
 		// edge spacing.
 		setInterfaceV2: (enabled: boolean) => ipcRenderer.invoke("theme:set-interface-v2", enabled) as Promise<void>,
@@ -617,6 +631,8 @@ const api = {
 	},
 	cloudArtifact: {
 		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
+		/** The file of a link shared with the signed-in person, read by the main process from the link's own view. */
+		fetchShared: (linkId: string) => ipcRenderer.invoke("cloudArtifact:fetchShared", linkId) as Promise<{ bytes: Uint8Array; name: string; contentType: string }>,
 		/**
 		 * Copies the given artifacts of a cloud session to its folder under ~/.ao, replacing an earlier copy, and opens it,
 		 * or shows `reveal` in it; with `open: "browser"`, opens the copied `reveal` file in the default browser instead.
@@ -675,6 +691,12 @@ const api = {
 			ipcRenderer.invoke("editorHandoff:openArtifactInBrowser", input) as Promise<void>,
 		copyWorkspacePath: (sessionId: string) =>
 			ipcRenderer.invoke("editorHandoff:copyWorkspacePath", sessionId) as Promise<void>,
+	},
+	localFile: {
+		inspect: (input: LocalFileInspectInput) =>
+			ipcRenderer.invoke("localFile:inspect", input) as Promise<LocalFileInspectResult>,
+		openInDefaultApp: (input: OpenDefaultAppInput) =>
+			ipcRenderer.invoke("localFile:openInDefaultApp", input) as Promise<OpenDefaultAppResult>,
 	},
 	telemetry: {
 		getBootstrap: async () => {
@@ -785,6 +807,15 @@ const api = {
 			ipcRenderer.invoke("browser:profile:select", input) as Promise<void>,
 		notifyPanelUsed: (viewId: string) => ipcRenderer.send("browser:panelUsed", viewId),
 		notifyPanelBlur: (viewId: string) => ipcRenderer.send("browser:panelBlur", viewId),
+		// Navigations inside Browser panel tabs, for the usage counts: a closed
+		// kind only, never an address.
+		onUsage: (listener: (kind: "link_navigation" | "agent_navigation" | "devtools_open") => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, kind: "link_navigation" | "agent_navigation" | "devtools_open") => listener(kind);
+			ipcRenderer.on("browser:usage", wrapped);
+			return () => {
+				ipcRenderer.off("browser:usage", wrapped);
+			};
+		},
 		onFocusLocation: (listener: (viewId: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, viewId: string) => listener(viewId);
 			ipcRenderer.on("browser:focusLocation", wrapped);
@@ -1146,6 +1177,7 @@ const api = {
 		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
 		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
+		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<

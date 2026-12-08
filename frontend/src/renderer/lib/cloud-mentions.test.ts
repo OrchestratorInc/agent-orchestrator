@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
 import { isPathQuery, mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionSections, mentionToken, parseEventMentions, mentionWorkspaceName, splitByMentions, uniqueMentions } from "./cloud-mentions";

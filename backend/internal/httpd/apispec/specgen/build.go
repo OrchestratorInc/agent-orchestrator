@@ -89,6 +89,8 @@ func Build() ([]byte, error) {
 			"Token usage telemetry for AO sessions"),
 		*(&openapi31.Tag{Name: "push"}).WithDescription(
 			"Mobile push-device registration for OS push notifications"),
+		*(&openapi31.Tag{Name: "webhook"}).WithDescription(
+			"The webhook that receives every new notification, such as a bot routine's"),
 		*(&openapi31.Tag{Name: "events"}).WithDescription(
 			"Server-sent CDC event stream with durable replay"),
 		*(&openapi31.Tag{Name: "import"}).WithDescription(
@@ -340,6 +342,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSetConversationTitleResponse":              "SetConversationTitleResponse",
 	"ControllersSteerConversationRequest":                  "SteerConversationRequest",
 	"ControllersPublishRenderRequest":                      "PublishRenderRequest",
+	"ControllersPublishMediaRequest":                       "PublishMediaRequest",
 	"ControllersCanvasFrame":                               "CanvasFrame",
 	"ControllersCanvasResponse":                            "CanvasResponse",
 	"ControllersCanvasFrameInput":                          "CanvasFrameInput",
@@ -356,12 +359,15 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAddCanvasCommentResponse":                  "AddCanvasCommentResponse",
 	"ControllersResolveCanvasCommentsRequest":              "ResolveCanvasCommentsRequest",
 	"ControllersPublishRenderResponse":                     "PublishRenderResponse",
+	"ControllersPublishMediaResponse":                      "PublishMediaResponse",
 	"ControllersRenderCheckRequest":                        "RenderCheckRequest",
 	"ControllersRenderCheckResponse":                       "RenderCheckResponse",
 	"ControllersRenderCheckScreenshot":                     "RenderCheckScreenshot",
 	"ControllersRenderConsoleMessage":                      "RenderConsoleMessage",
 	"ControllersSaveRenderArtifactRequest":                 "SaveRenderArtifactRequest",
 	"ControllersSaveRenderArtifactResponse":                "SaveRenderArtifactResponse",
+	"ControllersSaveMediaArtifactRequest":                  "SaveMediaArtifactRequest",
+	"ControllersSaveMediaArtifactResponse":                 "SaveMediaArtifactResponse",
 	"ControllersSteerConversationResponse":                 "SteerConversationResponse",
 	"ControllersSteerOrSendConversationResponse":           "SteerOrSendConversationResponse",
 	"ControllersPromoteQueuedTurnResponse":                 "PromoteQueuedTurnResponse",
@@ -788,6 +794,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateBotRequest":                      "CreateBotRequest",
 	"ControllersUpdateBotRequest":                      "UpdateBotRequest",
 	"ControllersReplaceBotReposRequest":                "ReplaceBotReposRequest",
+	"ControllersSetBotObjectiveRequest":                "SetBotObjectiveRequest",
 	"ControllersBotRepoResponse":                       "BotRepoResponse",
 	"ControllersBotResponse":                           "BotResponse",
 	"ControllersBotEnvelope":                           "BotEnvelope",
@@ -893,6 +900,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
 	"ControllersPushDeviceResponse":           "PushDeviceResponse",
 	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
+	"ControllersPutWebhookRequest":            "PutWebhookRequest",
+	"ControllersWebhookResponse":              "WebhookResponse",
+	"ControllersWebhookTestResponse":          "WebhookTestResponse",
 	// legacyimport report
 	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
@@ -908,6 +918,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ProjectInitializeRepositoryResult": "InitializeRepositoryResult",
 	"ProjectRemoveResult":               "RemoveProjectResult",
 	"ProjectSetPermissionsInput":        "SetProjectPermissionsInput",
+	"ProjectSetInstructionsInput":       "SetProjectInstructionsInput",
 	"ProjectSetConfigInput":             "SetProjectConfigInput",
 	"ProjectUpdateSettingsInput":        "UpdateProjectSettingsInput",
 	"ProjectWorkspaceRepo":              "WorkspaceRepo",
@@ -1071,6 +1082,7 @@ func operations() []operation {
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
+	ops = append(ops, webhookOperations()...)
 	ops = append(ops, attentionOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
@@ -1959,10 +1971,12 @@ type conversationSnapshotQuery struct {
 }
 
 type sessionConversationSnapshotQuery struct {
-	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
-	Limit          *int64 `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
-	AfterSequence  *int64 `query:"afterSequence,omitempty" minimum:"1" description:"Read only items newer than this conversation sequence. The response echoes afterSequence when it applied the floor. Omit for a whole page."`
-	OutputLimit    *int64 `query:"outputLimit,omitempty" minimum:"64" maximum:"65536" description:"Keep at most this many bytes of each command output: its head and tail. A cut output carries outputBytes, the full size. Omit for whole outputs."`
+	BeforeSequence *int64  `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
+	Limit          *int64  `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
+	AfterSequence  *int64  `query:"afterSequence,omitempty" minimum:"1" description:"Read only items newer than this conversation sequence. The response echoes afterSequence when it applied the floor. Omit for a whole page."`
+	OutputLimit    *int64  `query:"outputLimit,omitempty" minimum:"64" maximum:"65536" description:"Keep at most this many bytes of each command output: its head and tail. A cut output carries outputBytes, the full size. Omit for whole outputs."`
+	SettledThrough *int64  `query:"settledThrough,omitempty" minimum:"1" description:"With afterSequence: the client already holds every row after afterSequence up to this sequence, settled. When settledDigest matches the daemon's copies of those rows, they are left out and the response echoes settledThrough."`
+	SettledDigest  *string `query:"settledDigest,omitempty" description:"Fingerprint of the client's rows after afterSequence up to settledThrough, written count-hash: how many there are, and the 64-bit FNV-1a hash, as 16 lowercase hex digits, of id:sequence:revision; for each, in sequence order."`
 }
 
 func usageOperations() []operation {
@@ -1971,6 +1985,17 @@ func usageOperations() []operation {
 			method: http.MethodGet, path: "/api/v1/usage/report", id: "getUsageReport", tag: "usage",
 			summary:    "Read token and estimated cost usage over a window, by day or hour, for the usage page",
 			pathParams: []any{controllers.UsageReportQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.UsageReportResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/usage/report/cloud", id: "getUsageCloudReport", tag: "usage",
+			summary: "Price and bucket Cloud usage read from the control plane like local usage, for the usage page",
+			reqBody: controllers.UsageCloudReportRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.UsageReportResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -2736,6 +2761,52 @@ func shellTerminalOperations() []operation {
 			reqBody:    controllers.SaveRenderArtifactRequest{},
 			resps: []respUnit{
 				{http.StatusCreated, controllers.SaveRenderArtifactResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/media", id: "publishSessionMedia", tag: "conversations",
+			summary:    "Post an agent's photo or video inline in its chat thread",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.PublishMediaRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.PublishMediaResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/media/{mediaId}", id: "getSessionMedia", tag: "conversations",
+			summary:    "Serve a posted photo or video with HTTP Range support",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.MediaIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusPartialContent, ""},
+				{http.StatusNotModified, nil},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusRequestedRangeNotSatisfiable, ""},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{
+				http.StatusOK:                           "application/octet-stream",
+				http.StatusPartialContent:               "application/octet-stream",
+				http.StatusRequestedRangeNotSatisfiable: "text/plain",
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/media/{mediaId}/artifact", id: "saveSessionMediaArtifact", tag: "conversations",
+			summary:    "Keep a posted photo or video as a session artifact",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.MediaIDParam{}},
+			reqBody:    controllers.SaveMediaArtifactRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.SaveMediaArtifactResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
@@ -4025,6 +4096,55 @@ func pushOperations() []operation {
 	}
 }
 
+// webhookOperations declares the /webhook operations. Must stay 1:1 with the
+// routes WebhookController.Register mounts (enforced by the parity test).
+func webhookOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/webhook", id: "getWebhook", tag: "webhook",
+			summary: "Show whether a notification webhook is set, and its host",
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebhookResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/webhook", id: "putWebhook", tag: "webhook",
+			summary: "Save the webhook that receives one POST per new notification",
+			reqBody: controllers.PutWebhookRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebhookResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/webhook", id: "deleteWebhook", tag: "webhook",
+			summary: "Remove the notification webhook",
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/webhook/test", id: "testWebhook", tag: "webhook",
+			summary: "Send one test event to the webhook and report its answer",
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebhookTestResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
 func reviewOperations() []operation {
 	return []operation{
 		{
@@ -4300,6 +4420,18 @@ func projectOperations() []operation {
 			method: http.MethodDelete, path: "/api/v1/projects/{id}/permissions", id: "forgetProjectPermissions", tag: "projects",
 			summary:    "Forget remembered project permissions",
 			pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/projects/{id}/instructions", id: "setProjectInstructions", tag: "projects",
+			summary:    "Atomically update a project's standing worker and/or orchestrator instructions",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody:    projectsvc.SetInstructionsInput{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ProjectResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -5802,7 +5934,7 @@ func botOperations() []operation {
 			pathParams: []any{controllers.BotIDParam{}},
 			reqBody:    controllers.UpdateBotRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/bots/{botId}", id: "deleteBot", tag: "bots",
@@ -5818,6 +5950,14 @@ func botOperations() []operation {
 			reqBody:    controllers.ReplaceBotReposRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
 				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/bots/{botId}/objective", id: "setBotObjective", tag: "bots",
+			summary:    "Replace a bot's objective. Rewrites the home session's OBJECTIVE.md. An agent may call it only when the user lets the bot change its objective",
+			pathParams: []any{controllers.BotIDParam{}},
+			reqBody:    controllers.SetBotObjectiveRequest{},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
 		},
 	}
 }

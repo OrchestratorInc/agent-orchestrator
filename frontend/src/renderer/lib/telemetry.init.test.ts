@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // initTelemetry memoizes its result in a module-scoped promise, so each test
 // resets the module registry and re-mocks the heavy boundaries (posthog, the
@@ -18,6 +18,10 @@ const posthogStub = {
 	opt_out_capturing: vi.fn(),
 	set_config: vi.fn(),
 	reloadFeatureFlags: vi.fn(),
+	stopSessionRecording: vi.fn(),
+	startSessionRecording: vi.fn(),
+	isFeatureEnabled: vi.fn(),
+	onFeatureFlags: vi.fn(() => () => {}),
 };
 
 function mockPosthog() {
@@ -27,10 +31,23 @@ function mockPosthog() {
 	}));
 }
 
+beforeEach(() => vi.stubEnv("VITE_AO_POSTHOG_KEY", "phc_test"));
+afterEach(() => vi.unstubAllEnvs());
+
 describe("initTelemetry recovery", () => {
 	beforeEach(() => {
 		vi.resetModules();
 		vi.clearAllMocks();
+	});
+
+	it("does not create an SDK client or send when the build has no key", async () => {
+		vi.stubEnv("VITE_AO_POSTHOG_KEY", "");
+		mockPosthog();
+		const { initTelemetry, captureRendererEvent } = await import("./telemetry");
+		expect(await initTelemetry()).toBe(false);
+		expect(await captureRendererEvent("ao.app.loaded")).toBe(false);
+		expect(posthogStub.init).not.toHaveBeenCalled();
+		expect(posthogStub.capture).not.toHaveBeenCalled();
 	});
 
 	async function initializedUpdateCapture() {

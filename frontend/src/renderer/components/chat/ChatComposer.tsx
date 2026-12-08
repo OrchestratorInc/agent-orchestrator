@@ -49,7 +49,9 @@ import {
 	useState,
 	useSyncExternalStore,
 	isValidElement,
+	lazy,
 	memo,
+	Suspense,
 	type ClipboardEvent,
 	type DragEvent,
 	type FormEvent,
@@ -65,6 +67,8 @@ import { useDictation } from "./useDictation";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
+import { ArtifactMenuEntry, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
@@ -167,6 +171,12 @@ const SEND_CONCEAL_MS = 3000;
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
 const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
+
+// The artifact list and Browse all load on demand (the + menu starts loading
+// them as it opens), so a chat that never picks an artifact never loads them.
+const loadArtifactPicker = () => import("./ComposerArtifactPicker");
+const ArtifactMenuPanel = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactMenuPanel })));
+const ArtifactBrowseDialog = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactBrowseDialog })));
 
 function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 	const key = event.key.toLowerCase();
@@ -327,6 +337,8 @@ export const ChatComposer = memo(function ChatComposer({
 	attachmentsRefusal,
 	settings,
 	addMenuItems,
+	artifactPicker,
+	artifactProjectId,
 	approval,
 	elicitation,
 	skills = [],
@@ -416,6 +428,14 @@ export const ChatComposer = memo(function ChatComposer({
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
+	/**
+	 * Offers the person's artifacts in the add menu (an Artifacts submenu and
+	 * Browse all), so the plus button opens a menu even without mode rows. A
+	 * picked artifact is read and attached like a file from disk.
+	 */
+	artifactPicker?: boolean;
+	/** The project the artifact picker ranks first and offers as This project; undefined for a Scratchpad session. */
+	artifactProjectId?: string;
 	/** A provider decision that temporarily replaces ordinary message entry. */
 	approval?: ReactNode;
 	/** A provider question, docked above the composer until it is answered. */
@@ -716,6 +736,28 @@ export const ChatComposer = memo(function ChatComposer({
 	const filePicker = useRef<HTMLInputElement>(null);
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
 	const [addMenuBox, setAddMenuBox] = useState<{ lift: number; shift: number; width: number }>();
+	const [addMenuOpen, setAddMenuOpen] = useState(false);
+	// The + menu shows its own rows, or the artifact list in their place.
+	const [addMenuView, setAddMenuView] = useState<"root" | "artifacts">("root");
+	const [artifactBrowseOpen, setArtifactBrowseOpen] = useState(false);
+	// Artifacts being read before they attach, and why the last one could not be.
+	const [artifactReads, setArtifactReads] = useState(0);
+	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
+	const artifactSessionId = assetSessionId ?? draftSessionId;
+	// Reads of picked artifacts a send waits for, and the draft they were picked for.
+	const pendingArtifactReads = useRef(new Set<Promise<void>>());
+	const artifactOwnerKey = useRef("");
+	artifactOwnerKey.current = `${artifactSessionId ?? ""}\n${editingQueuedTurnId ?? ""}`;
+	// The composer's current attachFiles (a hoisted declaration below), so a read that lands later uses it.
+	const attachFilesRef = useRef(attachFiles);
+	attachFilesRef.current = attachFiles;
+	const composerMounted = useRef(true);
+	useEffect(() => {
+		composerMounted.current = true;
+		return () => {
+			composerMounted.current = false;
+		};
+	}, []);
 	const submitInFlight = useRef<Promise<void> | null>(null);
 	/**
 	 * Messages sent in quick succession go out one after another, in order.
@@ -2071,6 +2113,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const sendMentions = recoveringDelivery ? recoveringDelivery.mentions : draftMentions.length > 0 ? draftMentions : undefined;
 		setSendError(null);
 		setSteerOutcomeNotice(null);
+		setArtifactReadError(null);
 
 		if (!recoveringDelivery && !savingQueuedEdit && body === "/compact" && onCompact) {
 			if (fileReferences.length) { setSendError({ message: "chat.draft.fileReferencesCompactUnsupported", code: "FILE_REFERENCES_UNSUPPORTED" }); return; }
@@ -2108,6 +2151,8 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 
 		const textPastes = [...pendingTextPastes.current];
+		// Artifacts still being read attach first, then settle with the other files.
+		await Promise.all([...pendingArtifactReads.current]);
 		await fileAttachments.toSettledPayload();
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
@@ -2614,6 +2659,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// gone; typing on moves past it. A paste (Cmd/Ctrl+V) is not typing, so the
 		// notice a paste raises stays.
 		if (typing && fileAttachments.error) fileAttachments.dismissError();
+		if (typing) setArtifactReadError(null);
 		// Enter is handled in Lexical before a newline is inserted; this handler is
 		// only for menu navigation and escape while a completion menu is open.
 		const liveSnapshot = editor.current?.getSnapshot();
@@ -2706,6 +2752,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// Images get an inline chip only beside prose that can refer to them.
 	// Image-only drafts already show every image in the attachment strip.
 	function attachFiles(files: File[], ids?: ReadonlyMap<File, string>) {
+		setArtifactReadError(null);
 		// Reserve the spot now: staging can take a while, and the user keeps typing.
 		const reservation = proseBesideImages(textRef.current.trim(), composerImages.map((image) => image.path)) &&
 			files.some((file) => file.type.startsWith("image/"))
@@ -2722,6 +2769,39 @@ export const ChatComposer = memo(function ChatComposer({
 
 	function acceptsFiles(): boolean {
 		return canAttach && !attachBlocked && (takesNextFiles || !submitInFlight.current);
+	}
+
+	/** Reads picked artifacts and attaches them as files; one that can't be read says why and the rest still attach. */
+	/**
+	 * Reads picked artifacts and attaches them as files; one that can't be read
+	 * says why and the rest still attach. A send waits for the reads
+	 * (pendingArtifactReads). A read that finishes after its draft changed (the
+	 * composer moved to another session, or a queued edit opened or closed) is
+	 * dropped, so it never lands in, or overwrites, another draft's files.
+	 */
+	function attachArtifacts(rows: ArtifactRow[], read: ArtifactFileReader) {
+		if (rows.length === 0 || disabled || !acceptsFiles()) return;
+		uiUsage.attachmentAdded("picker");
+		setArtifactReadError(null);
+		setArtifactReads((count) => count + rows.length);
+		const owner = artifactOwnerKey.current;
+		const landed = Promise.allSettled(rows.map((row) => read(row))).then(async (results) => {
+			if (!composerMounted.current) return;
+			setArtifactReads((count) => Math.max(0, count - rows.length));
+			if (artifactOwnerKey.current !== owner) return;
+			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+			const failed = results.findIndex((result) => result.status === "rejected");
+			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
+			// It clears the read error as it starts, so a failure in this batch is set after it.
+			const attached = files.length > 0 ? attachFilesRef.current(files) : undefined;
+			if (failed >= 0) {
+				const reason = (results[failed] as PromiseRejectedResult).reason;
+				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
+			}
+			await attached;
+		});
+		pendingArtifactReads.current.add(landed);
+		void landed.finally(() => pendingArtifactReads.current.delete(landed));
 	}
 
 	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
@@ -2807,6 +2887,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const attachmentError =
 		(sendError?.code === "SESSION_RESTORE_FAILED" ? null : fileAttachments.error) ??
+		artifactReadError ??
 		draftPersistenceError ??
 		(optimisticSend ? null : deliveryRecoveryNotice) ??
 		(attachmentsRefusal && fileAttachments.attachments.length > 0 && !durableDelivery ? attachmentsRefusal : null) ??
@@ -2837,16 +2918,23 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!stack) return;
 		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
 		if (!placement) return;
-		const sync = () => {
-			const h = Math.ceil(stack.getBoundingClientRect().height);
+		let lastHeight = -1;
+		const applyHeight = (rawHeight: number) => {
+			const h = Math.ceil(rawHeight);
+			if (h === lastHeight) return;
+			lastHeight = h;
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
 		};
+		const sync = () => applyHeight(stack.getBoundingClientRect().height);
 		sync();
 		if (typeof ResizeObserver === "undefined") {
 			return () => { placement.style.removeProperty("--composer-float-height"); };
 		}
-		const observer = new ResizeObserver(sync);
+		const observer = new ResizeObserver((entries) => {
+			const blockSize = entries[0]?.borderBoxSize?.[0]?.blockSize;
+			applyHeight(blockSize ?? stack.getBoundingClientRect().height);
+		});
 		observer.observe(stack);
 		return () => {
 			observer.disconnect();
@@ -3122,6 +3210,11 @@ export const ChatComposer = memo(function ChatComposer({
 				{/* One alert at a time: commandError is the last fallback of attachmentError,
 				    and its raw details fold under it only while it is the one shown. */}
 				{commandError && attachmentError === commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
+				{artifactReads > 0 ? (
+					<p role="status" className="px-1.5 text-xs leading-snug text-muted-foreground">
+						{t("artifactPicker.reading", { count: artifactReads })}
+					</p>
+				) : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button
@@ -3168,9 +3261,25 @@ export const ChatComposer = memo(function ChatComposer({
 										event.target.value = "";
 									}}
 								/>
-								{addMenuItems ? (
+								{artifactPicker && artifactBrowseOpen ? (
+									<Suspense fallback={null}>
+									<ArtifactBrowseDialog
+										open={artifactBrowseOpen}
+										onOpenChange={setArtifactBrowseOpen}
+										sessionId={artifactSessionId}
+										projectId={artifactProjectId}
+										room={Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads)}
+										onAdd={attachArtifacts}
+									/>
+									</Suspense>
+								) : null}
+								{addMenuItems || artifactPicker ? (
 									<OptionMenu
+										open={addMenuOpen}
 										onOpenChange={(open) => {
+											setAddMenuOpen(open);
+											if (open && artifactPicker) void loadArtifactPicker();
+											if (!open) setAddMenuView("root");
 											// Measured on open: the panel sits on the chat box, as wide as it.
 											const button = addMenuTrigger.current;
 											const box = button?.closest("form")?.getBoundingClientRect();
@@ -3197,15 +3306,39 @@ export const ChatComposer = memo(function ChatComposer({
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
 											className="chat-settings-menu max-w-none text-label!"
 										>
-											<OptionMenuLabel>Add</OptionMenuLabel>
-											<ComposerMenuRow
-												icon={Paperclip}
-												title="Files"
-												description="Attach files to this message"
-												disabled={queuedEditRecovery || attachBlocked}
-												onSelect={() => filePicker.current?.click()}
-											/>
-											{addMenuItems}
+											{artifactPicker && addMenuView === "artifacts" ? (
+												<Suspense fallback={null}>
+												<ArtifactMenuPanel
+													sessionId={artifactSessionId}
+													projectId={artifactProjectId}
+													onAdd={attachArtifacts}
+													onBrowse={() => setArtifactBrowseOpen(true)}
+													onClose={() => {
+														setAddMenuOpen(false);
+														setAddMenuView("root");
+													}}
+													onBack={() => setAddMenuView("root")}
+												/>
+												</Suspense>
+											) : (
+												<>
+													<OptionMenuLabel>Add</OptionMenuLabel>
+													<ComposerMenuRow
+														icon={Paperclip}
+														title="Files"
+														description="Attach files to this message"
+														disabled={queuedEditRecovery || attachBlocked}
+														onSelect={() => filePicker.current?.click()}
+													/>
+													{artifactPicker ? (
+														<ArtifactMenuEntry
+															disabled={queuedEditRecovery || attachBlocked}
+															onOpen={() => setAddMenuView("artifacts")}
+														/>
+													) : null}
+													{addMenuItems}
+												</>
+											)}
 										</OptionMenuContent>
 									</OptionMenu>
 								) : (
@@ -3254,22 +3387,28 @@ export const ChatComposer = memo(function ChatComposer({
 											}}
 											data-shortcut-target="dictate"
 											data-telemetry-id="composer.dictation"
-											aria-label={dictating ? "Finish dictation" : "Dictate"}
+											aria-label={dictating ? "Stop dictation" : "Dictate"}
 											aria-pressed={dictating}
 											className={cn(
 												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
-												dictating ? "w-[76px]" : "w-7",
+												dictating ? "w-[96px] justify-between pl-2.5 pr-1" : "w-7",
 											)}
 										>
 											{dictating ? (
-												<DictationMeter listening={dictation.phase === "listening"} />
+												<>
+													<DictationMeter listening={dictation.phase === "listening"} />
+													{/* The whole pill stops dictation; the square shows where. */}
+													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-current/10">
+														<span className="size-2 rounded-[2px] bg-current" />
+													</span>
+												</>
 											) : (
 												<Mic aria-hidden="true" className="size-3.5" />
 											)}
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
+								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
 							</Tooltip>
 						) : null}
 						<Tooltip>

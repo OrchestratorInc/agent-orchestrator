@@ -333,3 +333,14 @@ func (f *fakeProjectManager) SetPermissions(_ context.Context, id domain.Project
 func (f *fakeProjectManager) ForgetPermissions(_ context.Context, id domain.ProjectID) (projectsvc.Project, error) {
 	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{}}, nil
 }
+
+func (f *fakeProjectManager) SetInstructions(_ context.Context, id domain.ProjectID, in projectsvc.SetInstructionsInput) (projectsvc.Project, error) {
+	cfg := &domain.ProjectConfig{}
+	if in.AgentRules != nil {
+		cfg.AgentRules = *in.AgentRules
+	}
+	if in.OrchestratorRules != nil {
+		cfg.OrchestratorRules = *in.OrchestratorRules
+	}
+	return projectsvc.Project{ID: id, Config: cfg}, nil
+}
