@@ -131,7 +131,7 @@ export function ToolImageThumbsRow({
 
 function ToolImageThumb({ path }: { path: string }) {
 	const { t } = useTranslation();
-	const src = useChatImageSrc(path);
+	const src = useChatImageSrc(path.split("/").map(encodeURIComponent).join("/"));
 	const [failed, setFailed] = useState(false);
 	const [open, setOpen] = useState(false);
 	if (!src || failed) return null;
