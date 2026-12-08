@@ -727,7 +727,7 @@
 	"firstRun.checkAgain": "Проверить снова",
 	"firstRun.agentMissing": "Не установлен",
 	"firstRun.continue": "Продолжить",
-	"firstRun.defaultsTitle": "Как агентам завершать работу?",
+	"firstRun.defaultsTitle": "Настройте Orchestrator под себя",
 	"firstRun.defaultsBody": "Каждый добавленный проект начнёт с этих настроек. Позже их можно изменить для проекта или чата.",
 	"firstRun.defaultsArchive": "Архивировать чаты после слияния их PR",
 	"firstRun.defaultsArchiveDetail": "Убирает завершённую работу с боковой панели и доски.",

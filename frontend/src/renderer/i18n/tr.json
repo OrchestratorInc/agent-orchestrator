@@ -709,7 +709,7 @@
 	"firstRun.checkAgain": "Yeniden denetle",
 	"firstRun.agentMissing": "Yüklü değil",
 	"firstRun.continue": "Devam",
-	"firstRun.defaultsTitle": "Aracılar işlerini nasıl bitirsin?",
+	"firstRun.defaultsTitle": "Orchestrator'ı kendinize göre ayarlayın",
 	"firstRun.defaultsBody": "Eklediğiniz her proje bunlarla başlar. Sonradan her proje veya sohbet için değiştirebilirsiniz.",
 	"firstRun.defaultsArchive": "PR birleştirilince sohbetleri arşivle",
 	"firstRun.defaultsArchiveDetail": "Kenar çubuğunu ve panoyu biten işlerden temiz tutar.",

@@ -760,7 +760,7 @@
 	"firstRun.checkAgain": "Verificar de novo",
 	"firstRun.agentMissing": "Não instalado",
 	"firstRun.continue": "Continuar",
-	"firstRun.defaultsTitle": "Como os agentes devem finalizar o trabalho?",
+	"firstRun.defaultsTitle": "Deixe o Orchestrator do seu jeito",
 	"firstRun.defaultsBody": "Todo projeto que você adicionar começa assim. Você pode mudar depois em cada projeto ou chat.",
 	"firstRun.defaultsArchive": "Arquivar chats quando o PR for mesclado",
 	"firstRun.defaultsArchiveDetail": "Mantém a barra lateral e o quadro livres de trabalho concluído.",
