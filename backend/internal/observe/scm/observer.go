@@ -1296,6 +1296,11 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 			continue
 		}
 		if g.result.NotModified && g.hadETag {
+			renameKey := strings.ToLower(repo.Host + "/" + repoFullName(repo))
+			if r, ok := o.renames[renameKey]; ok {
+				r.confirmedAt = now
+				o.renames[renameKey] = r
+			}
 			continue
 		}
 		// Incremental discovery: request only MRs updated since the last

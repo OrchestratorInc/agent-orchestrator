@@ -1261,6 +1261,24 @@ func TestPoll_ListsARenamedRepositoryOnceWhenBothNamesAreRemotes(t *testing.T) {
 	if want := []string{"NewOrg/r"}; !reflect.DeepEqual(provider.listedRepos, want) {
 		t.Fatalf("second poll listed %v, want only the current name %v", provider.listedRepos, want)
 	}
+
+	later := time.Unix(1, 0).UTC().Add(renameRecheckInterval)
+	obs.clock = func() time.Time { return later }
+	provider.repoGuards[prKey(testRepo, 0)] = ports.SCMGuardResult{ETag: "v1", NotModified: true}
+	guards := provider.repoGuardCalls
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := provider.repoGuardCalls - guards; got != 2 {
+		t.Fatalf("recheck poll made %d guard calls, want 2: the old name comes back after the interval", got)
+	}
+	guards = provider.repoGuardCalls
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := provider.repoGuardCalls - guards; got != 1 {
+		t.Fatalf("poll after an unchanged recheck made %d guard calls, want 1: a 304 under the old name renews the rename", got)
+	}
 }
 
 func TestSkipRenamedReposKeepsTheDroppedCheckoutsHeadNames(t *testing.T) {
