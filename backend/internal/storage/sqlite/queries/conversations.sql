@@ -1364,6 +1364,22 @@ WHERE conversations.id = sqlc.arg(conversation_id)
         AND (conversations.scope <> 'project' OR turn.handled_by_session_id = conversations.current_session_id)
   );
 
+-- name: RestoreConversationQueueHold :exec
+UPDATE conversations SET queue_held_turn_id = sqlc.narg(turn_id)
+WHERE conversations.id = sqlc.arg(conversation_id)
+  AND conversations.current_session_id = sqlc.arg(session_id)
+  AND conversations.queue_held_turn_id IS NOT sqlc.narg(turn_id)
+  AND conversations.active_branch_id = (
+      SELECT branch_id FROM conversation_turns WHERE id = sqlc.narg(turn_id)
+  )
+  AND EXISTS (
+      SELECT 1 FROM conversation_turns AS queued
+      WHERE queued.conversation_id = conversations.id
+        AND queued.handled_by_session_id = conversations.current_session_id
+        AND queued.state = 'queued' AND queued.promotion_started_at IS NULL
+        AND queued.rolled_back_at IS NULL
+  );
+
 -- name: ReleaseConversationQueue :exec
 UPDATE conversations SET queue_held_turn_id = NULL
 WHERE id = ? AND queue_held_turn_id IS NOT NULL;

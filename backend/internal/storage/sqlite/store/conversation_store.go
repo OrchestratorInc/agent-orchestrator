@@ -646,6 +646,9 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		}); err != nil {
 			return err
 		}
+		if err := q.ReleaseConversationQueue(ctx, branch.ConversationID); err != nil {
+			return errors.Errorf("release queue after provider switch: %w", err)
+		}
 		// A forced switch has cancelled its queue by now, so any turn still queued is one
 		// a held queue keeps for the new agent: it runs after this row, not where its
 		// prompt was recorded.
@@ -2031,7 +2034,7 @@ func terminalActivityStatus(state domain.TurnState) domain.ActivityStatus {
 func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	heldConversationID, err := heldQueueForSettlement(ctx, q, resumedConversationID, now)
+	heldConversationID, inferredTurnID, err := heldQueueForSettlement(ctx, q, resumedConversationID, now)
 	if err != nil {
 		return err
 	}
@@ -2050,31 +2053,38 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 		}); err != nil {
 		return errors.Errorf("settle orphaned turns for %s: %w", session, err)
 	}
+	if inferredTurnID != "" {
+		if err := q.RestoreConversationQueueHold(ctx, gen.RestoreConversationQueueHoldParams{
+			ConversationID: heldConversationID, TurnID: nullableString(inferredTurnID), SessionID: &session,
+		}); err != nil {
+			return errors.Errorf("restore queue hold of %s: %w", heldConversationID, err)
+		}
+	}
 	return nil
 }
 
 // Read the hold on the cleanup writer before settling any turns. The latest
 // visible usage-limit failure can hold the queue without a stored hold, as
 // when an automation authored the limited prompt.
-func heldQueueForSettlement(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (string, error) {
+func heldQueueForSettlement(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (heldConversationID, inferredTurnID string, err error) {
 	if conversationID == "" {
-		return "", nil
+		return "", "", nil
 	}
 	held, err := conversationQueueHeld(ctx, q, conversationID, now)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if held {
-		return conversationID, nil
+		return conversationID, "", nil
 	}
 	turn, err := latestSettledConversationTurn(ctx, q, conversationID, true)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if turnToDomain(turn).UsageLimit != nil {
-		return conversationID, nil
+		return conversationID, turn.ID, nil
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // SettleStrandedActivities gives running rows stranded on a conversation's
@@ -2237,7 +2247,7 @@ func cleanupOwnedControllerWork(
 	} else {
 		var heldConversationID string
 		if keepHeldQueue && currentOwner {
-			heldConversationID, err = heldQueueForSettlement(ctx, q, conversationID, now)
+			heldConversationID, _, err = heldQueueForSettlement(ctx, q, conversationID, now)
 			if err != nil {
 				return false, err
 			}

@@ -649,6 +649,10 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 			h, _, driver := newEditHarness(t, false)
 			ctx := t.Context()
 			limited := exitProviderWithHeldQueue(t, h, hold.origin, queued)
+			wantStoredHold := hold.origin == domain.MessageOriginHuman
+			if held, err := h.st.ConversationQueueHeld(ctx, h.ctrl.ConversationID(), h.now()); err != nil || held != wantStoredHold {
+				t.Fatalf("stored hold after exit = %v, %v, want %v", held, err, wantStoredHold)
+			}
 			branch := loadTestSnapshot(t, h).ActiveBranch.ID
 			replacement, err := h.svc.Start(ctx, chatsvc.StartConfig{
 				SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
@@ -657,6 +661,13 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 			if err != nil || replacement == h.ctrl {
 				t.Fatalf("start replacement: controller %p, err %v", replacement, err)
 			}
+			resumed := driver.resumed[h.conv.ProviderConversationID()]
+			if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+				t.Fatalf("drain while held: %v", err)
+			}
+			if got := resumed.sentTexts(); len(got) != 0 {
+				t.Fatalf("restarted provider received held prompts: %q", got)
+			}
 			after := loadTestSnapshot(t, h)
 			if after.ActiveBranch.ID != branch {
 				t.Fatalf("restart changed branch from %q to %q", branch, after.ActiveBranch.ID)
@@ -664,21 +675,18 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 			states := turnStateByText(t, after)
 			for _, prompt := range queued {
 				if states[prompt] != domain.TurnStateQueued {
-					t.Fatalf("%q after cold restart = %q, want queued", prompt, states[prompt])
+					t.Fatalf("%q after cold restart and drain = %q, want queued", prompt, states[prompt])
 				}
-			}
-			resumed := driver.resumed[h.conv.ProviderConversationID()]
-			if hold.origin == domain.MessageOriginHuman {
-				if err := h.svc.DrainQueued(ctx, testSession); err != nil {
-					t.Fatalf("drain while held: %v", err)
-				}
-			}
-			if resumed.sendCallCount() != 0 {
-				t.Fatalf("restarted provider received held prompts: %q", resumed.sentTexts())
 			}
 			retry, err := h.svc.RetryTurn(ctx, testSession, limited)
 			if err != nil {
 				t.Fatalf("retry the limited turn: %v", err)
+			}
+			if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+				t.Fatalf("drain during retry: %v", err)
+			}
+			if got := resumed.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "long request") {
+				t.Fatalf("restarted provider received %q before retry completed, want just the retry", got)
 			}
 			completeFakeProviderTurn(resumed, retry.ProviderTurnID)
 			for i, prompt := range queued {
@@ -687,6 +695,19 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 					t.Fatalf("restarted provider received %q, want delivery %d to be %q", got, i+2, prompt)
 				}
 				completeFakeProviderTurn(resumed, fmt.Sprintf("provider-turn-%d", 302+i))
+			}
+			h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+				states := turnStateByText(t, snapshot)
+				return states[queued[len(queued)-1]] == domain.TurnStateCompleted
+			})
+			if repeated, err := h.svc.RetryTurn(ctx, testSession, limited); err != nil || repeated.ID != retry.ID {
+				t.Fatalf("repeat retry = %q, %v, want the original retry %q", repeated.ID, err, retry.ID)
+			}
+			if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+				t.Fatalf("drain after release: %v", err)
+			}
+			if got := resumed.sentTexts(); len(got) != len(queued)+1 || !slices.Equal(got[1:], queued) {
+				t.Fatalf("restarted provider received %q, want the retry followed by each queued prompt once", got)
 			}
 		})
 		t.Run(hold.name+"/switch and resume", func(t *testing.T) {
@@ -736,6 +757,30 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 				t.Fatalf("target got %q after retry and drain, err %v", target.sentTexts(), err)
 			}
 		})
+	}
+}
+
+func TestSwitchAfterRestartReleasesTheRecoveredQueue(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := t.Context()
+	queued := []string{"queued prompt"}
+	exitProviderWithHeldQueue(t, h, domain.MessageOriginAutomation, queued)
+	if _, err := h.svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), ProviderConversationID: h.conv.ProviderConversationID(),
+	}); err != nil {
+		t.Fatalf("restart source provider: %v", err)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-recovered-queue",
+	}); err != nil {
+		t.Fatalf("switch after restart: %v", err)
+	}
+	if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatalf("drain on switch target: %v", err)
+	}
+	if got := driver.fresh.sentTexts(); !slices.Equal(got, queued) {
+		t.Fatalf("target received %q, want %q", got, queued)
 	}
 }
 
