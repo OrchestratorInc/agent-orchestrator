@@ -1882,58 +1882,17 @@ func hydrateExcerptReferences(ctx context.Context, controller *Controller, msg *
 			return nil
 		}
 	}
-	messages, err := controller.store.ConversationMessages(ctx, controller.conversation.ID)
+	transcript, err := loadExcerptTranscript(ctx, controller)
 	if err != nil {
-		return errors.Errorf("read excerpt transcript: %w", err)
+		return err
 	}
 	pairedTurns, pairedBytes := map[string]bool{}, 0
 	for _, excerpt := range msg.Excerpts {
 		text := strings.TrimSpace(excerpt.Text)
-		var source domain.ConversationMessage
-		found := false
-		for _, candidate := range messages {
-			if candidate.ID == excerpt.MessageID {
-				source, found = candidate, true
-				break
-			}
+		source, userText, assistantText, err := transcript.resolve(ctx, excerpt)
+		if err != nil {
+			return err
 		}
-		if !found || source.Revision != excerpt.Revision || source.Streaming || !sourceContainsExcerptSelection(source, text) || (source.Role != domain.MessageRoleUser && source.Role != domain.MessageRoleAssistant) {
-			return errors.Errorf("%w: source message changed or no longer contains the selection; reselect it", ErrExcerptStale)
-		}
-		var userText, assistantText string
-		if source.TurnID == "" {
-			// Provider output with no AO turn, such as Claude Code answering a
-			// finished background task. It is settled transcript with no paired
-			// prompt, so the message itself is the only context.
-			if source.Role == domain.MessageRoleUser {
-				userText = source.Text
-			} else {
-				assistantText = source.Text
-			}
-		} else if turn, err := controller.store.TurnByID(ctx, source.TurnID); err != nil || turn.ConversationID != controller.conversation.ID || turn.State != domain.TurnStateCompleted || turn.RolledBackAt != nil {
-			return errors.Errorf("%w: source turn is not complete", ErrExcerptStale)
-		}
-		for _, candidate := range messages {
-			if source.TurnID == "" || candidate.TurnID != source.TurnID || candidate.Streaming {
-				continue
-			}
-			switch candidate.Role {
-			case domain.MessageRoleUser:
-				if userText != "" {
-					userText += "\n\n"
-				}
-				userText += candidate.Text
-			case domain.MessageRoleAssistant:
-				if assistantText != "" {
-					assistantText += "\n\n"
-				}
-				assistantText += candidate.Text
-			}
-		}
-		if source.TurnID != "" && (userText == "" || assistantText == "") {
-			return errors.Errorf("%w: source turn has no complete user and assistant messages", ErrExcerptStale)
-		}
-		userText, assistantText = truncateExcerptContext(userText), truncateExcerptContext(assistantText)
 		turnKey := source.TurnID
 		if turnKey == "" {
 			turnKey = "message:" + source.ID
@@ -1955,6 +1914,98 @@ func hydrateExcerptReferences(ctx context.Context, controller *Controller, msg *
 	}
 	msg.Excerpts = nil
 	return nil
+}
+
+// excerptTranscript reads the transcript once and builds each source message and turn once per send.
+type excerptTranscript struct {
+	controller *Controller
+	messages   map[string]domain.ConversationMessage
+	turnRows   map[string][]domain.ConversationMessage
+	matchers   map[string]func(string) bool
+	turns      map[string]excerptTurn
+}
+
+type excerptTurn struct {
+	user, assistant string
+	err             error
+}
+
+func loadExcerptTranscript(ctx context.Context, controller *Controller) (*excerptTranscript, error) {
+	rows, err := controller.store.ConversationMessages(ctx, controller.conversation.ID)
+	if err != nil {
+		return nil, errors.Errorf("read excerpt transcript: %w", err)
+	}
+	t := &excerptTranscript{
+		controller: controller,
+		messages:   make(map[string]domain.ConversationMessage, len(rows)),
+		turnRows:   map[string][]domain.ConversationMessage{},
+		matchers:   map[string]func(string) bool{},
+		turns:      map[string]excerptTurn{},
+	}
+	for _, row := range rows {
+		if _, seen := t.messages[row.ID]; !seen {
+			t.messages[row.ID] = row
+		}
+		if row.TurnID != "" && !row.Streaming {
+			t.turnRows[row.TurnID] = append(t.turnRows[row.TurnID], row)
+		}
+	}
+	return t, nil
+}
+
+func (t *excerptTranscript) resolve(ctx context.Context, excerpt ports.ChatExcerptReference) (domain.ConversationMessage, string, string, error) {
+	source, found := t.messages[excerpt.MessageID]
+	if !found || source.Revision != excerpt.Revision || source.Streaming || (source.Role != domain.MessageRoleUser && source.Role != domain.MessageRoleAssistant) {
+		return source, "", "", errors.Errorf("%w: source message changed or no longer contains the selection; reselect it", ErrExcerptStale)
+	}
+	match, ok := t.matchers[source.ID]
+	if !ok {
+		match = excerptSelectionMatcher(source)
+		t.matchers[source.ID] = match
+	}
+	if !match(strings.TrimSpace(excerpt.Text)) {
+		return source, "", "", errors.Errorf("%w: source message changed or no longer contains the selection; reselect it", ErrExcerptStale)
+	}
+	if source.TurnID == "" {
+		// Provider output with no AO turn, such as Claude Code answering a
+		// finished background task. It is settled transcript with no paired
+		// prompt, so the message itself is the only context.
+		if source.Role == domain.MessageRoleUser {
+			return source, truncateExcerptContext(source.Text), "", nil
+		}
+		return source, "", truncateExcerptContext(source.Text), nil
+	}
+	turn, ok := t.turns[source.TurnID]
+	if !ok {
+		turn = t.pairTurn(ctx, source.TurnID)
+		t.turns[source.TurnID] = turn
+	}
+	return source, turn.user, turn.assistant, turn.err
+}
+
+func (t *excerptTranscript) pairTurn(ctx context.Context, turnID string) excerptTurn {
+	if turn, err := t.controller.store.TurnByID(ctx, turnID); err != nil || turn.ConversationID != t.controller.conversation.ID || turn.State != domain.TurnStateCompleted || turn.RolledBackAt != nil {
+		return excerptTurn{err: errors.Errorf("%w: source turn is not complete", ErrExcerptStale)}
+	}
+	var user, assistant strings.Builder
+	for _, row := range t.turnRows[turnID] {
+		text := &user
+		switch row.Role {
+		case domain.MessageRoleUser:
+		case domain.MessageRoleAssistant:
+			text = &assistant
+		default:
+			continue
+		}
+		if text.Len() > 0 {
+			text.WriteString("\n\n")
+		}
+		text.WriteString(row.Text)
+	}
+	if user.Len() == 0 || assistant.Len() == 0 {
+		return excerptTurn{err: errors.Errorf("%w: source turn has no complete user and assistant messages", ErrExcerptStale)}
+	}
+	return excerptTurn{user: truncateExcerptContext(user.String()), assistant: truncateExcerptContext(assistant.String())}
 }
 
 // validateExcerptReferences checks what can be checked without the transcript,

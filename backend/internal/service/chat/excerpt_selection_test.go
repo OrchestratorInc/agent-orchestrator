@@ -77,20 +77,24 @@ func TestExcerptDeliveryFallsBackToReferenceText(t *testing.T) {
 // excerptSourceStore serves only the transcript reads excerpt hydration makes.
 type excerptSourceStore struct {
 	Store
-	messages []domain.ConversationMessage
-	turns    map[string]domain.ConversationTurn
+	messages        []domain.ConversationMessage
+	turns           map[string]domain.ConversationTurn
+	transcriptReads int
+	turnReads       int
 }
 
-func (s excerptSourceStore) ConversationMessages(context.Context, string) ([]domain.ConversationMessage, error) {
+func (s *excerptSourceStore) ConversationMessages(context.Context, string) ([]domain.ConversationMessage, error) {
+	s.transcriptReads++
 	return s.messages, nil
 }
 
-func (s excerptSourceStore) TurnByID(_ context.Context, id string) (domain.ConversationTurn, error) {
+func (s *excerptSourceStore) TurnByID(_ context.Context, id string) (domain.ConversationTurn, error) {
+	s.turnReads++
 	return s.turns[id], nil
 }
 
 func TestLegacyExcerptsHaveNoCountCapAndCopyEachSourceTurnOnceWithinBudget(t *testing.T) {
-	st := excerptSourceStore{turns: map[string]domain.ConversationTurn{}}
+	st := &excerptSourceStore{turns: map[string]domain.ConversationTurn{}}
 	long := strings.Repeat("x", 3*maxExcerptPairedTextBytes)
 	var refs []ports.ChatExcerptReference
 	for i := range 20 {
@@ -113,6 +117,9 @@ func TestLegacyExcerptsHaveNoCountCapAndCopyEachSourceTurnOnceWithinBudget(t *te
 	}
 	if len(msg.Content) != len(refs) {
 		t.Fatalf("hydrated %d of %d excerpts", len(msg.Content), len(refs))
+	}
+	if st.transcriptReads != 1 || st.turnReads != 20 {
+		t.Fatalf("transcript reads = %d, turn reads = %d; want 1 and one per distinct turn", st.transcriptReads, st.turnReads)
 	}
 	turnBytes := 2 * len(truncateExcerptContext(long))
 	paired, withContext := 0, 0
