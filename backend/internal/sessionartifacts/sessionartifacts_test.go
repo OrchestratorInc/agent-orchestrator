@@ -67,6 +67,7 @@ func TestList_SkipsOSMetadataAndToolFiles(t *testing.T) {
 		"site/desktop.ini",
 		".git/HEAD",
 		".versions/blobs/x",
+		".downloads/guid-1/invoice.pdf",
 		"node_modules/pkg/index.js",
 		"site/__pycache__/gen.pyc",
 	} {
@@ -98,6 +99,8 @@ func TestSkips_AgreesWithList(t *testing.T) {
 		"charts/q4.html":             false,
 		"notes/.versions/kept.md":    false, // Only the top level holds versions.
 		".versions/plan.md/1.txt":    true,
+		"notes/.downloads/kept.md":   false, // Only the top level holds staged downloads.
+		".downloads/guid-1/file.pdf": true,
 		"node_modules/rxjs/index.js": true,
 		"charts/node_modules/x/a.js": true,
 		"NODE_MODULES/x/a.js":        true,

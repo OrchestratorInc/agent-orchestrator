@@ -46,7 +46,7 @@ func (s *Service) credentialPreflight(
 	action string,
 	args map[string]interface{},
 ) (map[string]interface{}, *browserruntime.Result, error) {
-	if s.approvals == nil {
+	if !s.approvalsDisabled && s.approvals == nil {
 		return nil, nil, apierr.Invalid("BROWSER_VAULT_UNAVAILABLE", "Saved credentials need the approval prompt, which is unavailable", nil)
 	}
 	// The project and the approved origin come from the session record and
@@ -81,6 +81,11 @@ func (s *Service) credentialPreflight(
 			}}, nil
 		}
 		return nil, nil, apierr.Invalid("BROWSER_VAULT_NO_MATCH", "No saved credential matches this page", nil)
+	}
+	if s.approvalsDisabled {
+		stamped["approvedOrigin"] = description.Origin
+		stamped["itemId"] = description.Item.ID
+		return stamped, nil, nil
 	}
 
 	summary := fmt.Sprintf("Sign in to %s as %s with saved %q", description.Origin, description.Item.Username, description.Item.Label)

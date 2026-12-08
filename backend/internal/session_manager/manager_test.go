@@ -7416,7 +7416,7 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 			t.Fatalf("chat pointer missing %q:\n%s", want, chatPointer)
 		}
 	}
-	if words := len(strings.Fields(chatPointer)); words > 280 {
+	if words := len(strings.Fields(chatPointer)); words > 300 {
 		t.Fatalf("always-on AO skill pointer grew to %d words; keep details in routed command guides:\n%s", words, chatPointer)
 	}
 	if strings.Contains(agent.lastLaunch.Prompt, "You are the human-facing orchestrator") {
@@ -13851,13 +13851,42 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 }
 
 func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
-	m := &Manager{dataDir: t.TempDir()}
+	dir := t.TempDir()
+	m := &Manager{dataDir: dir}
+	browserGuide := filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "browser.md"))
 	pointer := m.aoSkillPointer(false)
 	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
 		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
 	}
+	if !strings.Contains(pointer, "read `"+browserGuide+"` and use `ao browser`") {
+		t.Fatalf("terminal desktop pointer should still direct to browser.md and ao browser:\n%s", pointer)
+	}
 	if strings.Contains(pointer, "browser-remote.md") {
 		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
+	}
+	if strings.Contains(pointer, "browser_run") {
+		t.Fatalf("terminal desktop pointer unexpectedly names chat-only browser_run:\n%s", pointer)
+	}
+
+	chatPointer := m.aoSkillPointer(true)
+	for _, want := range []string{
+		"call Orchestrator's `ao` tool `browser_run` directly",
+		"`display()` for screenshots",
+		"do not read `" + browserGuide + "` first unless using Chrome mode (`--target chrome`) or shell `ao browser` fallback",
+		"Do not use Codex/host in-app browser connectors",
+		"Browser network capture is optional and off by default",
+	} {
+		if !strings.Contains(chatPointer, want) {
+			t.Fatalf("chat desktop pointer missing %q:\n%s", want, chatPointer)
+		}
+	}
+	if strings.Contains(chatPointer, "For page inspection or interaction, read `"+browserGuide+"`") {
+		t.Fatalf("chat desktop pointer should not tell chat agents to read browser.md before browser_run:\n%s", chatPointer)
+	}
+
+	remoteChatPointer := (&Manager{dataDir: t.TempDir(), agentBrowserURL: "http://127.0.0.1:8080"}).aoSkillPointer(true)
+	if strings.Contains(remoteChatPointer, "browser_run") {
+		t.Fatalf("remote chat pointer unexpectedly names browser_run:\n%s", remoteChatPointer)
 	}
 }
 

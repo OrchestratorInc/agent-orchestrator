@@ -72,7 +72,12 @@ const hookState = vi.hoisted(() => ({
 	activeTabId: "t1",
 	tabNotice: "",
 	agentBrowserActive: false,
-	agentBrowserActivity: null as { active: boolean; action?: string; phase?: "started" | "finished" } | null,
+	agentBrowserActivity: null as {
+		active: boolean;
+		action?: string;
+		phase?: "started" | "finished";
+		tabId?: string;
+	} | null,
 	profileState: { viewId: "42:sess-1", profileId: null as string | null, temporary: true },
 	previewUrl: undefined as string | undefined,
 	navState: {
@@ -2312,5 +2317,50 @@ describe("BrowserPanel", () => {
 		} finally {
 			Object.defineProperty(window, "ao", { configurable: true, value: ao });
 		}
+	});
+
+	it("marks only the matching active agent top tab and clears when agent activity ends", () => {
+		hookState.tabs = [
+			{ id: "t1", url: "https://one.example.test/", title: "Tab One", active: true },
+			{ id: "t2", url: "https://two.example.test/", title: "Tab Two", active: false },
+		];
+		hookState.activeTabId = "t1";
+		hookState.agentBrowserActive = true;
+		hookState.agentBrowserActivity = { active: true, action: "run", tabId: "t2" };
+
+		const { container, rerender } = render(
+			<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />,
+		);
+
+		const tabOne = container.querySelector('[data-browser-tab-id="t1"]');
+		const tabTwo = container.querySelector('[data-browser-tab-id="t2"]');
+		expect(tabOne).not.toBeNull();
+		expect(tabTwo).not.toBeNull();
+		expect(tabOne).not.toHaveAttribute("data-agent-working");
+		expect(tabOne).not.toHaveClass("browser-panel__tab--agent-working");
+		expect(tabOne?.querySelector(".browser-panel__tab-agent-ring")).toBeNull();
+		expect(tabTwo).toHaveAttribute("data-agent-working", "true");
+		expect(tabTwo).toHaveClass("browser-panel__tab--agent-working");
+		expect(tabTwo?.querySelector(".browser-panel__tab-agent-ring")).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByTestId("browser-viewport")).not.toHaveAttribute("data-agent-working");
+
+		hookState.agentBrowserActive = false;
+		hookState.agentBrowserActivity = { active: false, action: "run" };
+		rerender(
+			<TooltipProvider>
+				<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />
+			</TooltipProvider>,
+		);
+
+		expect(container.querySelector('[data-browser-tab-id="t1"]')).not.toHaveAttribute("data-agent-working");
+		expect(container.querySelector('[data-browser-tab-id="t1"]')).not.toHaveClass(
+			"browser-panel__tab--agent-working",
+		);
+		expect(container.querySelector('[data-browser-tab-id="t1"] .browser-panel__tab-agent-ring')).toBeNull();
+		expect(container.querySelector('[data-browser-tab-id="t2"]')).not.toHaveAttribute("data-agent-working");
+		expect(container.querySelector('[data-browser-tab-id="t2"]')).not.toHaveClass(
+			"browser-panel__tab--agent-working",
+		);
+		expect(container.querySelector('[data-browser-tab-id="t2"] .browser-panel__tab-agent-ring')).toBeNull();
 	});
 });

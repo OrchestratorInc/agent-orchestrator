@@ -1,7 +1,19 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../types/conversation";
-import { aoToolView, computerUseStep, isShownAORender, mcpResultTexts, mcpToolArguments, mcpToolName, summarizeCanvasRun } from "./mcp-tool";
+import {
+	aoToolView,
+	computerUseStep,
+	getReplToolActivity,
+	getReplToolIconKind,
+	isShownAORender,
+	mcpResultTexts,
+	mcpToolArguments,
+	mcpToolName,
+	replExecutableText,
+	replTitle,
+	summarizeCanvasRun,
+} from "./mcp-tool";
 
 describe("computerUseStep", () => {
 	it("names a timeline step the way the chat names the call", () => {
@@ -240,6 +252,133 @@ describe("aoToolView: computer use", () => {
 	it("leaves an ao tool this build does not know to the generic row", () => {
 		expect(aoToolView(claude("zoom", {}, []))).toBeUndefined();
 		expect(aoToolView(activity({ summary: "Called linear/create_issue" }))).toBeUndefined();
+	});
+});
+
+describe("aoToolView: browser_run narration", () => {
+	it("strips strings and block/line comments in replExecutableText", () => {
+		const raw = [
+			"// page.click('#commented')",
+			"/* tabs[0].goto('https://x.test') */",
+			'const a = "page.goto(\\"escaped\\")";',
+			"const b = 'gmail.search()';",
+			"const c = `openTab()`;",
+			"console.log(a, b, c);",
+		].join("\n");
+		const stripped = replExecutableText(raw);
+		expect(stripped).not.toContain("page.click");
+		expect(stripped).not.toContain("tabs[0]");
+		expect(stripped).not.toContain("page.goto");
+		expect(stripped).not.toContain("gmail.search");
+		expect(stripped).not.toContain("openTab");
+		expect(stripped).toContain("console.log(a, b, c);");
+	});
+
+	it("derives Aside-parity icon kinds, activities, and fallback titles", () => {
+		expect(getReplToolIconKind({ code: "await page.click('#buy')" })).toBe("click");
+		expect(getReplToolIconKind({ code: "await openTab('https://a.test')" })).toBe("tab");
+		expect(getReplToolIconKind({ code: "const s = await snapshot(page)" })).toBe("screenshot");
+		expect(getReplToolIconKind({ title: "Type email", code: "await page.fill('#e', 'x')" })).toBe("type");
+		expect(getReplToolIconKind({ title: "Scroll results", code: "await page.mouse.wheel(0, 500)" })).toBe("scroll");
+		expect(getReplToolIconKind({ code: "await page.goto('https://a.test')" })).toBe("browser");
+		expect(getReplToolIconKind({ code: "const x = 'page.click()'; console.log(x);" })).toBe("code");
+		expect(getReplToolIconKind({ code: "await gmail.search('invoice')" })).toBe("email");
+
+		expect(getReplToolActivity({ code: "await page.goto('https://a.test')" })).toEqual({
+			target: "the web",
+			action: "browse",
+		});
+		expect(getReplToolActivity({ code: "console.log(1 + 2)" })).toEqual({
+			target: "code",
+			action: "other",
+		});
+		expect(getReplToolActivity({ code: "", reset: true })).toEqual({
+			target: "browser session",
+			action: "reset",
+		});
+		expect(getReplToolActivity({ code: "await gmail.search('q')" })).toEqual({
+			target: "Gmail",
+			action: "search",
+		});
+		expect(getReplToolActivity({ code: "await slack.chat.postMessage({})" })).toEqual({
+			target: "Slack",
+			action: "send",
+		});
+		expect(getReplToolActivity({ code: "await notion.createPage({})" })).toEqual({
+			target: "Notion",
+			action: "create",
+		});
+		expect(getReplToolActivity({ code: "await gmail.list(); await slack.conversations.list();" })).toEqual({
+			target: "Gmail and Slack",
+			action: "other",
+		});
+		expect(
+			getReplToolActivity({ code: "await gmail.list(); await slack.list(); await notion.list();" }),
+		).toEqual({
+			target: "apps",
+			action: "other",
+		});
+
+		expect(replTitle("await page.goto('https://a.test')")).toBe("Browse the web");
+		expect(replTitle("console.log(1 + 1)")).toBe("Run code");
+		expect(replTitle("", { reset: true })).toBe("Reset browser session");
+		expect(replTitle("await gmail.search('receipts')")).toBe("Search Gmail");
+		expect(replTitle("await slack.chat.postMessage({})")).toBe("Send via Slack");
+	});
+
+	it("uses sanitized single-line title when provided, falls back to replTitle, and exposes script on expand", () => {
+		const withTitle = aoToolView(
+			claude(
+				"browser_run",
+				{
+					title: "  Searching\nshowtimes\ton BookMyShow  ",
+					code: "  await page.goto('https://bms.test');\nconst s = await snapshot(page);  ",
+				},
+				["<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>\n- title: \"BMS\"\n<<<END UNTRUSTED EXTERNAL CONTENT>>>"],
+			),
+		);
+		expect(withTitle).toEqual({
+			label: "Searching showtimes on BookMyShow",
+			state: "completed",
+			text: "await page.goto('https://bms.test');\nconst s = await snapshot(page);",
+		});
+
+		// Truncates titles longer than 120 chars to a single line with ellipsis
+		const longTitle = "A".repeat(130);
+		const truncated = aoToolView(claude("browser_run", { title: longTitle, code: "console.log(1)" }, []));
+		expect(truncated?.label).toBe(`${"A".repeat(119)}…`);
+
+		// Falls back to replTitle when title is omitted or blank; reset-only has no text body
+		expect(aoToolView(claude("browser_run", { title: "   ", code: "await page.click('#go')" }, [], "running"))).toEqual({
+			label: "Browse the web",
+			state: "running",
+			text: "await page.click('#go')",
+		});
+		expect(aoToolView(codex("browser_run", { reset: true }, ["Browser JS session reset."]))).toEqual({
+			label: "Reset browser session",
+			state: "completed",
+		});
+	});
+
+	it("strips untrusted content fences from browser_run error text on failure", () => {
+		const failed = aoToolView(
+			claude(
+				"browser_run",
+				{ title: "Submitting order", code: "await page.click('e99')" },
+				[
+					"<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>\nstep 1 done\n<<<END UNTRUSTED EXTERNAL CONTENT>>>",
+					'BrowserEngineError: Ref "e99" is stale (STALE_REFERENCE) [request host/abc-12]',
+				],
+				"failed",
+			),
+		);
+		expect(failed).toEqual({
+			label: "Submitting order",
+			state: "failed",
+			error: 'Step 1 done\nBrowserEngineError: Ref "e99" is stale',
+			text: "await page.click('e99')",
+		});
+		expect(failed?.error).not.toContain("UNTRUSTED EXTERNAL CONTENT");
 	});
 });
 

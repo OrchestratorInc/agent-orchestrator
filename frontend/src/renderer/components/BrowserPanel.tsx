@@ -1187,6 +1187,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						>
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
+									agentWorking={Boolean(agentBrowserActivity?.active && agentBrowserActivity.tabId === tab.id)}
 									key={tab.id}
 									onClose={handleCloseTab}
 									onMute={handleMuteTab}
@@ -1938,12 +1939,14 @@ function BrowserControlTooltip({
 const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
+	agentWorking = false,
 	onSelect,
 	onClose,
 	onMute,
 }: {
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
+	agentWorking?: boolean;
 	onSelect: (tabId: string) => void;
 	onClose: (tabId: string) => void;
 	onMute: (tabId: string, muted: boolean) => void;
@@ -1961,11 +1964,17 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	const closeLabel = t("browser.closeTab", { title: label.title });
 	return (
 		<div
-			className={cn("browser-panel__tab", isDragging && "browser-panel__tab--drag-placeholder")}
+			className={cn(
+				"browser-panel__tab",
+				agentWorking && "browser-panel__tab--agent-working",
+				isDragging && "browser-panel__tab--drag-placeholder",
+			)}
+			data-agent-working={agentWorking ? "true" : undefined}
 			data-browser-tab-id={tab.id}
 			ref={setNodeRef}
 			style={{ transform: CSS.Transform.toString(transform), transition }}
 		>
+			{agentWorking && <span aria-hidden="true" className="browser-panel__tab-agent-ring" />}
 			<TerminalTabFrame
 				action={
 					showMute ? (

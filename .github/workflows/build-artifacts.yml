@@ -9,7 +9,8 @@ name: Desktop build artifacts
 # short-lived run
 # artifact, and emits a digests.json artifact (a flat JSON object mapping
 # each artifact filename to its sha256 hex string) that the conductor reads
-# to verify hashes before signing. Creates no release, references no secrets.
+# to verify hashes before signing. Creates no release, references no secrets
+# (uses only the ephemeral read-only github.token for packages: read).
 # macOS output is intentionally UNSIGNED: forge.config.ts only activates
 # osxSign/osxNotarize when the Apple env vars are present, and this workflow
 # never sets them (no macos-signing-setup). The conductor signs downstream.
@@ -28,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 env:
   VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
@@ -35,6 +37,7 @@ env:
   # variable set to "on" gives it to stable builds too, "off" to none. Any other
   # value stops the build (frontend/src/shared/teams-flag.ts).
   VITE_AO_TEAMS: ${{ vars.VITE_AO_TEAMS }}
+  AO_BROWSER_ENGINE_VERSION: "0.2.1"
 
 jobs:
   build:
@@ -135,6 +138,85 @@ jobs:
         run: |
           command -v clang++-15
           echo "CXX=clang++-15" >> "$GITHUB_ENV"
+      - name: Install private browser engine
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NPMRC_FILE="$(mktemp "${RUNNER_TEMP}/ao-engine-XXXXXX.npmrc")"
+          TMP_ENGINE="$(mktemp -d "${RUNNER_TEMP}/ao-engine-stage-XXXXXX")"
+          trap 'rm -rf "$NPMRC_FILE" "$TMP_ENGINE"' EXIT
+          chmod 600 "$NPMRC_FILE"
+          cat <<'EOF' > "$NPMRC_FILE"
+          @orchestratorinc:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+          EOF
+          USERCONFIG_PATH="$NPMRC_FILE"
+          PREFIX_PATH="$TMP_ENGINE"
+          if [ "${RUNNER_OS:-}" = "Windows" ]; then
+            USERCONFIG_PATH="$(cygpath -w "$NPMRC_FILE")"
+            PREFIX_PATH="$(cygpath -w "$TMP_ENGINE")"
+          fi
+          if NPM_CONFIG_USERCONFIG="$USERCONFIG_PATH" npm install --prefix "$PREFIX_PATH" --no-save --no-package-lock --ignore-scripts "@orchestratorinc/browser-engine@${AO_BROWSER_ENGINE_VERSION}"; then
+            STAGED_DIR="$PREFIX_PATH" node -e '
+              const fs = require("node:fs");
+              const path = require("node:path");
+              const srcRoot = path.join(process.env.STAGED_DIR, "node_modules");
+              const dstRoot = path.resolve("node_modules");
+              fs.mkdirSync(dstRoot, { recursive: true });
+              // Never replace a package the app installed from its lockfile:
+              // add packages it lacks, skip ones already at the same version,
+              // and fail the build when the engine needs a different version.
+              const versionOf = (dir) => {
+                try {
+                  return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
+                } catch {
+                  return undefined;
+                }
+              };
+              const conflicts = [];
+              const stagePackage = (name, srcPkg, dstPkg) => {
+                if (!fs.existsSync(dstPkg)) {
+                  fs.cpSync(srcPkg, dstPkg, { recursive: true });
+                  return;
+                }
+                const have = versionOf(dstPkg);
+                const want = versionOf(srcPkg);
+                if (have !== undefined && have === want) return;
+                conflicts.push(`${name}: app has ${have ?? "unknown"}, engine needs ${want ?? "unknown"}`);
+              };
+              for (const entry of fs.readdirSync(srcRoot, { withFileTypes: true })) {
+                if (entry.name.startsWith(".")) continue;
+                const srcEntry = path.join(srcRoot, entry.name);
+                const dstEntry = path.join(dstRoot, entry.name);
+                if (entry.name.startsWith("@") && entry.isDirectory()) {
+                  fs.mkdirSync(dstEntry, { recursive: true });
+                  for (const scoped of fs.readdirSync(srcEntry, { withFileTypes: true })) {
+                    if (scoped.name.startsWith(".")) continue;
+                    stagePackage(`${entry.name}/${scoped.name}`, path.join(srcEntry, scoped.name), path.join(dstEntry, scoped.name));
+                  }
+                } else {
+                  stagePackage(entry.name, srcEntry, dstEntry);
+                }
+              }
+              if (conflicts.length > 0) {
+                console.error(`::error::The browser engine needs package versions that differ from the app lockfile: ${conflicts.join("; ")}`);
+                process.exit(1);
+              }
+            '
+            if [ ! -d node_modules/@orchestratorinc/browser-engine ]; then
+              echo "::error::Staged copy did not populate node_modules/@orchestratorinc/browser-engine." >&2
+              exit 1
+            fi
+            echo "AO_REQUIRE_PRIVATE_BROWSER_ENGINE=1" >> "$GITHUB_ENV"
+          else
+            if [ "${GITHUB_REPOSITORY:-}" = "OrchestratorInc/agent-orchestrator" ]; then
+              echo "::error::Failed to install @orchestratorinc/browser-engine@${AO_BROWSER_ENGINE_VERSION} for official release build." >&2
+              exit 1
+            fi
+            echo "::warning::Could not install @orchestratorinc/browser-engine@${AO_BROWSER_ENGINE_VERSION}; continuing with OSS browser fallback." >&2
+          fi
       - name: Build (unsigned, no publish)
         shell: bash
         env:
@@ -149,6 +231,50 @@ jobs:
           # The maps are left out of the package and uploaded below.
           AO_PUBLISHED_BUILD: "1"
         run: npm run make
+      - name: Verify private browser engine bundle
+        if: env.AO_REQUIRE_PRIVATE_BROWSER_ENGINE == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -e node_modules/quickjs-emscripten ]; then
+            echo "::error::Unexpected umbrella package node_modules/quickjs-emscripten present." >&2
+            exit 1
+          fi
+          if [ ! -f node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm ]; then
+            echo "::error::Missing QuickJS WASM module at node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm." >&2
+            exit 1
+          fi
+          worker=".vite/build/browser-repl-worker.js"
+          if [ ! -f "$worker" ]; then
+            echo "::error::Missing bundled REPL worker at $worker." >&2
+            exit 1
+          fi
+          worker_size="$(wc -c < "$worker" | tr -d '[:space:]')"
+          if [ "$worker_size" -le 20000 ]; then
+            echo "::error::Bundled REPL worker at $worker is too small (${worker_size} bytes <= 20000)." >&2
+            exit 1
+          fi
+          if grep -q "BROWSER_ENGINE_UNAVAILABLE" "$worker"; then
+            echo "::error::Bundled REPL worker at $worker contains BROWSER_ENGINE_UNAVAILABLE stub marker." >&2
+            exit 1
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = ".vite/build";
+            const maps = fs.readdirSync(dir).filter((f) => f.endsWith(".js.map"));
+            if (maps.length === 0) {
+              console.error("::error::Expected hidden source maps in .vite/build for published build.");
+              process.exit(1);
+            }
+            for (const file of maps) {
+              const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+              if (Array.isArray(parsed.sourcesContent) && parsed.sourcesContent.some((s) => typeof s === "string" && s.length > 0)) {
+                console.error(`::error::Source map ${path.join(dir, file)} embeds sourcesContent while private browser engine is bundled.`);
+                process.exit(1);
+              }
+            }
+          '
       - name: Verify baked release telemetry
         if: steps.release-telemetry.outputs.enabled == 'true'
         run: node scripts/verify-release-telemetry.mjs

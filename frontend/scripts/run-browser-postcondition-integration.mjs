@@ -1,9 +1,14 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { build } from "vite";
+import {
+	resolveBrowserEngine,
+	resolveBrowserEngineAliases,
+} from "./resolve-browser-engine.mjs";
 
 const require = createRequire(import.meta.url);
 const electron = require("electron");
@@ -12,6 +17,7 @@ const outputRoot = path.join(os.homedir(), ".ao", "dev", "browser-integration");
 await mkdir(outputRoot, { recursive: true });
 const outputDirectory = await mkdtemp(path.join(outputRoot, "postcondition-"));
 const entry = path.join(frontendRoot, "src", "main", "browser-action-postconditions.integration.ts");
+const workerEntry = path.join(frontendRoot, "src", "main", "browser-host", "browser-repl-worker.ts");
 const fixture = path.join(frontendRoot, "test", "fixtures", "browser-action-postconditions", "guarded-navigation.html");
 
 async function terminateProcessTree(child) {
@@ -50,9 +56,17 @@ async function terminateProcessTree(child) {
 }
 
 try {
+	const resolvedEngine = resolveBrowserEngine(frontendRoot);
+	const alias = resolveBrowserEngineAliases(frontendRoot);
+	const external = [
+		"electron",
+		"quickjs-emscripten-core",
+		/^@jitl\/quickjs-/,
+	];
 	await build({
 		configFile: false,
 		logLevel: "error",
+		resolve: { alias },
 		ssr: { noExternal: ["ws"] },
 		build: {
 			emptyOutDir: true,
@@ -60,9 +74,27 @@ try {
 			ssr: entry,
 			target: "node20",
 			rollupOptions: {
-				external: ["electron"],
+				external,
 				output: {
 					entryFileNames: "browser-postcondition-integration.cjs",
+					format: "cjs",
+				},
+			},
+		},
+	});
+	await build({
+		configFile: false,
+		logLevel: "error",
+		resolve: { alias },
+		build: {
+			emptyOutDir: false,
+			outDir: outputDirectory,
+			ssr: workerEntry,
+			target: "node20",
+			rollupOptions: {
+				external,
+				output: {
+					entryFileNames: "browser-repl-worker.cjs",
 					format: "cjs",
 				},
 			},
@@ -72,6 +104,26 @@ try {
 	const bundle = path.join(outputDirectory, "browser-postcondition-integration.cjs");
 	const userData = path.join(outputDirectory, "user-data");
 	await mkdir(userData);
+	// Electron worker_threads ignore NODE_PATH, so when the optional browser
+	// engine is linked, symlink its external QuickJS runtime packages next to
+	// the temporary CJS worker bundle.
+	if (resolvedEngine) {
+		const tempNodeModules = path.join(outputDirectory, "node_modules");
+		await mkdir(tempNodeModules, { recursive: true });
+		const searchRoots = [
+			...(resolvedEngine.nodeModulesDir ? [resolvedEngine.nodeModulesDir] : []),
+			path.join(frontendRoot, "node_modules"),
+		];
+		for (const pkg of ["quickjs-emscripten-core", "@jitl"]) {
+			const pkgSource = searchRoots
+				.map((rootDir) => path.join(rootDir, pkg))
+				.find((candidate) => existsSync(candidate));
+			if (!pkgSource) {
+				throw new Error(`Optional browser engine runtime dependency missing: ${pkg}`);
+			}
+			await symlink(pkgSource, path.join(tempNodeModules, pkg), "junction");
+		}
+	}
 	const command = process.platform === "linux" ? "xvfb-run" : electron;
 	const args = [
 		...(process.platform === "linux" ? ["-a", electron] : []),

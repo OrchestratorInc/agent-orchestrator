@@ -85,6 +85,68 @@ func (d *Driver) sessionDirectories(launch LaunchConfig, directories []string, i
 	return normalizeAdditionalDirectories(launch.WorkspacePath, directories, supported, d.cfg.ImplicitWorkspaceDirectories)
 }
 
+const (
+	envBrowserCapability = "AO_BROWSER_CAPABILITY"
+	envAgentBrowserURL   = "AO_AGENT_BROWSER_URL"
+)
+
+type liveBrowserEnv struct {
+	capability string
+	remoteURL  string
+}
+
+func extractLiveBrowserEnv(env map[string]string) liveBrowserEnv {
+	if len(env) == 0 {
+		return liveBrowserEnv{}
+	}
+	return liveBrowserEnv{
+		capability: strings.TrimSpace(env[envBrowserCapability]),
+		remoteURL:  strings.TrimSpace(env[envAgentBrowserURL]),
+	}
+}
+
+func isStdioMCPTransport(transport string) bool {
+	switch strings.ToLower(strings.TrimSpace(transport)) {
+	case "", "stdio":
+		return true
+	default:
+		return false
+	}
+}
+
+// withLiveBrowserCapability injects the live AO_BROWSER_CAPABILITY into an
+// in-memory copy of AO's own stdio MCP server config for local sessions. It
+// never mutates the caller's slice or env maps so persisted or forked configs
+// remain capability-free.
+func withLiveBrowserCapability(configs []ports.ChatMCPServerConfig, env liveBrowserEnv) []ports.ChatMCPServerConfig {
+	if env.capability == "" || env.remoteURL != "" || len(configs) == 0 {
+		return configs
+	}
+	hasAO := false
+	for _, config := range configs {
+		if strings.TrimSpace(config.Name) == "ao" && isStdioMCPTransport(config.Type) {
+			hasAO = true
+			break
+		}
+	}
+	if !hasAO {
+		return configs
+	}
+	out := make([]ports.ChatMCPServerConfig, len(configs))
+	for i, config := range configs {
+		out[i] = config
+		if strings.TrimSpace(config.Name) == "ao" && isStdioMCPTransport(config.Type) {
+			envCopy := make(map[string]string, len(config.Env)+1)
+			for key, value := range config.Env {
+				envCopy[key] = value
+			}
+			envCopy[envBrowserCapability] = env.capability
+			out[i].Env = envCopy
+		}
+	}
+	return out
+}
+
 func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCapabilities) ([]acpsdk.McpServer, error) {
 	if len(configs) == 0 {
 		return []acpsdk.McpServer{}, nil

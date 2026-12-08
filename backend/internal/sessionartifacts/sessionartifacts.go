@@ -36,6 +36,11 @@ func Dir(dataDir string, id domain.SessionID) string {
 // artifacts themselves.
 const VersionsDir = ".versions"
 
+// DownloadsDir is the top-level directory inside a session's artifact
+// directory used for temporary browser download staging before saveAs.
+// List skips it so staged temp copies are not treated as artifacts.
+const DownloadsDir = ".downloads"
+
 // MaxFiles bounds how many files List returns so a pathological artifact tree
 // cannot stall a session read or the lifecycle reconcile that runs under the
 // lifecycle mutex.
@@ -97,7 +102,7 @@ func HasFiles(ctx context.Context, dir string) (bool, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if d.Name() == VersionsDir && filepath.Dir(path) == root {
+			if (d.Name() == VersionsDir || d.Name() == DownloadsDir) && filepath.Dir(path) == root {
 				return filepath.SkipDir
 			}
 			return nil
@@ -175,7 +180,7 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 			return nil
 		}
 		if d.IsDir() {
-			if d.Name() == VersionsDir && filepath.Dir(path) == root {
+			if (d.Name() == VersionsDir || d.Name() == DownloadsDir) && filepath.Dir(path) == root {
 				return filepath.SkipDir
 			}
 			return nil
@@ -228,11 +233,11 @@ func ignored(name string) bool {
 }
 
 // Skips reports whether List leaves out the entry at rel, a slash-separated
-// path inside the artifact directory: anything under VersionsDir, or under or
-// named by an ignored name at any depth.
+// path inside the artifact directory: anything under VersionsDir or
+// DownloadsDir at the root, or under or named by an ignored name at any depth.
 func Skips(rel string) bool {
 	parts := strings.Split(rel, "/")
-	return parts[0] == VersionsDir || slices.ContainsFunc(parts, ignored)
+	return parts[0] == VersionsDir || parts[0] == DownloadsDir || slices.ContainsFunc(parts, ignored)
 }
 
 // bundleSuffixes name directories that are one document on macOS. Keep this in

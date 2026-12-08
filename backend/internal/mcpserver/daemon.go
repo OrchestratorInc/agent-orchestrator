@@ -19,12 +19,27 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
+// DaemonRequestOptions customizes a single daemon HTTP request.
+type DaemonRequestOptions struct {
+	Headers map[string]string
+	Timeout time.Duration
+}
+
+// BrowserDaemon is an optional Daemon capability for endpoints that require
+// per-request headers (such as X-AO-Browser-Capability) and an extended HTTP
+// deadline.
+type BrowserDaemon interface {
+	PostJSONWithOptions(ctx context.Context, path string, body, out any, opts DaemonRequestOptions) error
+}
+
 // NewDaemonClient calls the daemon the run file names, as the ao CLI does.
 func NewDaemonClient() Daemon {
 	return daemonClient{http: &http.Client{Timeout: 2 * time.Minute}}
 }
 
-type daemonClient struct{ http *http.Client }
+type daemonClient struct {
+	http *http.Client
+}
 
 const agentTokenEnv = "AO_TOKEN"
 
@@ -50,15 +65,19 @@ type daemonStatusError struct {
 func (e daemonStatusError) Error() string { return e.text }
 
 func (d daemonClient) GetJSON(ctx context.Context, path string, out any) error {
-	return d.do(ctx, http.MethodGet, path, nil, out)
+	return d.do(ctx, http.MethodGet, path, nil, out, DaemonRequestOptions{})
 }
 
 func (d daemonClient) DoJSON(ctx context.Context, method, path string, body, out any) error {
-	return d.do(ctx, method, path, body, out)
+	return d.do(ctx, method, path, body, out, DaemonRequestOptions{})
 }
 
 func (d daemonClient) PostJSON(ctx context.Context, path string, body, out any) error {
-	return d.do(ctx, http.MethodPost, path, body, out)
+	return d.do(ctx, http.MethodPost, path, body, out, DaemonRequestOptions{})
+}
+
+func (d daemonClient) PostJSONWithOptions(ctx context.Context, path string, body, out any, opts DaemonRequestOptions) error {
+	return d.do(ctx, http.MethodPost, path, body, out, opts)
 }
 
 // streamDaemon is implemented by daemonClient to stream raw file bytes to the
@@ -68,7 +87,7 @@ type streamDaemon interface {
 }
 
 func (d daemonClient) PostStream(ctx context.Context, path string, body io.Reader, contentType string, out any) error {
-	resp, err := d.sendReader(ctx, http.MethodPost, path, body, contentType, 0)
+	resp, err := d.sendReader(ctx, http.MethodPost, path, body, contentType, 0, DaemonRequestOptions{})
 	if err != nil {
 		return err
 	}
@@ -77,7 +96,7 @@ func (d daemonClient) PostStream(ctx context.Context, path string, body io.Reade
 }
 
 func (d daemonClient) Stream(ctx context.Context, path string) (io.ReadCloser, error) {
-	resp, err := d.send(ctx, http.MethodGet, path, nil)
+	resp, err := d.send(ctx, http.MethodGet, path, nil, DaemonRequestOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +107,7 @@ func (d daemonClient) Stream(ctx context.Context, path string) (io.ReadCloser, e
 	return resp.Body, nil
 }
 
-func (d daemonClient) send(ctx context.Context, method, path string, body any) (*http.Response, error) {
+func (d daemonClient) send(ctx context.Context, method, path string, body any, opts DaemonRequestOptions) (*http.Response, error) {
 	var reader io.Reader = http.NoBody
 	contentType := ""
 	if body != nil {
@@ -99,10 +118,14 @@ func (d daemonClient) send(ctx context.Context, method, path string, body any) (
 		reader = bytes.NewReader(payload)
 		contentType = "application/json"
 	}
-	return d.sendReader(ctx, method, path, reader, contentType, d.http.Timeout)
+	timeout := d.http.Timeout
+	if opts.Timeout > 0 {
+		timeout = opts.Timeout
+	}
+	return d.sendReader(ctx, method, path, reader, contentType, timeout, opts)
 }
 
-func (d daemonClient) sendReader(ctx context.Context, method, path string, body io.Reader, contentType string, timeout time.Duration) (*http.Response, error) {
+func (d daemonClient) sendReader(ctx context.Context, method, path string, body io.Reader, contentType string, timeout time.Duration, opts DaemonRequestOptions) (*http.Response, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -139,6 +162,11 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 	if side := os.Getenv("AO_SIDE_CONVERSATION_ID"); side != "" {
 		req.Header.Set("X-AO-Side-Conversation", side)
 	}
+	for key, value := range opts.Headers {
+		if strings.TrimSpace(key) != "" && value != "" {
+			req.Header.Set(key, value)
+		}
+	}
 	client := *d.http
 	client.Timeout = timeout
 	if timeout == 0 {
@@ -161,8 +189,13 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 	return resp, nil
 }
 
-func (d daemonClient) do(ctx context.Context, method, path string, body, out any) error {
-	resp, err := d.send(ctx, method, path, body)
+func (d daemonClient) do(ctx context.Context, method, path string, body, out any, opts DaemonRequestOptions) error {
+	if opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.Timeout)
+		defer cancel()
+	}
+	resp, err := d.send(ctx, method, path, body, opts)
 	if err != nil {
 		return err
 	}

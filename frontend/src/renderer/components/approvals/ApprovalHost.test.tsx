@@ -191,4 +191,12 @@ describe("approval hosts", () => {
 		const { container } = renderWith(<GlobalApprovalCard />);
 		expect(container).toBeEmptyDOMElement();
 	});
+
+	it("renders approval thumbnails with object-contain in the chat card so edge controls are not clipped", () => {
+		state.pending = [{ ...request("a", "ao-1"), image: "iVBORw0KGgo=" }];
+		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		const image = screen.getByTestId("approval-image");
+		expect(image).toHaveClass("object-contain");
+		expect(image).not.toHaveClass("object-cover");
+	});
 });

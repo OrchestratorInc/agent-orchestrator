@@ -6906,6 +6906,94 @@ html[data-shell-linux] body > .files-popout-overlay {
 	flex: 1 1 auto;
 }
 
+@keyframes ao-browser-tab-orbit {
+	from {
+		transform: translate(-50%, -50%) rotate(0deg);
+	}
+	to {
+		transform: translate(-50%, -50%) rotate(360deg);
+	}
+}
+
+/* Style A: orbiting rounded border strictly on the single top tab an agent is
+ * actively working in. The masked wrapper stays static while its ::before
+ * rotates a static conic-gradient with transform: rotate(), keeping the loop
+ * on the compositor instead of repainting every frame (DESIGN.md §10). It
+ * leaves the tab frame's pill/separator pseudo-elements untouched, causes zero
+ * layout shift, and never intercepts clicks, drag, close, or mute. */
+.browser-panel__tab--agent-working {
+	position: relative;
+}
+
+.browser-panel__tab-agent-ring {
+	--ao-browser-tab-ring-accent: var(--color-status-working, var(--color-accent-strong));
+	position: absolute;
+	inset: 1px;
+	z-index: 1;
+	box-sizing: border-box;
+	padding: 1.5px;
+	border-radius: var(--radius-md);
+	overflow: hidden;
+	pointer-events: none;
+	-webkit-mask:
+		linear-gradient(#000 0 0) content-box,
+		linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask:
+		linear-gradient(#000 0 0) content-box,
+		linear-gradient(#000 0 0);
+	mask-composite: exclude;
+}
+
+.browser-panel__tab-agent-ring::before {
+	content: "";
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: max(120%, 64px);
+	aspect-ratio: 1;
+	background: conic-gradient(
+		from 0deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 24%, transparent) 0deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 24%, transparent) 220deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 72%, transparent) 285deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 95%, var(--color-foreground)) 332deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 24%, transparent) 360deg
+	);
+	transform: translate(-50%, -50%) rotate(0deg);
+	animation: ao-browser-tab-orbit 2.4s linear infinite;
+}
+
+:is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) .browser-panel__tab-agent-ring {
+	/* --floating-tab-gap is scoped to [data-terminal-tab-frame], so mirror its
+	 * value here; without it inset-inline-end becomes invalid/auto and collapses
+	 * the ring to a 3px vertical sliver at the tab's leading edge. */
+	--floating-tab-gap: var(--space-1);
+	top: 50%;
+	bottom: auto;
+	inset-inline-start: 0;
+	inset-inline-end: calc(2 * var(--floating-tab-gap) + 1px);
+	height: var(--size-topbar-control);
+	translate: 0 -50%;
+	border-radius: var(--radius-md);
+}
+
+:is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-tab-strip]:not(.session-inspector__tablist--modular) > .browser-panel__tab--agent-working:last-child > .browser-panel__tab-agent-ring {
+	inset-inline-end: var(--floating-tab-gap);
+}
+
+html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) .browser-panel__tab-agent-ring {
+	inset-inline-end: var(--floating-tab-gap);
+	border-radius: var(--radius-control);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.browser-panel__tab-agent-ring::before {
+		animation: none;
+		background: color-mix(in oklab, var(--ao-browser-tab-ring-accent) 75%, transparent);
+	}
+}
+
 /* Past seven tabs only the selected tab keeps its close button, so titles keep
  * their room. */
 .browser-panel__tab-strip:has(> .browser-panel__tab:nth-child(8)) > .browser-panel__tab:not(:has([data-active])) [data-terminal-tab-action] {

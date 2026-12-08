@@ -262,7 +262,7 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 	return `url:${target}`;
 }
 
-const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new"]);
+const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run"]);
 
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
@@ -941,8 +941,26 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useEffect(() => () => {
 		openedSession.current = { key: "", checked: true };
 	}, []);
+	const sessionTurnActive =
+		session?.activity?.state !== undefined
+			? session.activity.state === "active" ||
+				session.activity.state === "waiting_input" ||
+				session.activity.state === "blocked"
+			: session?.status === "working";
 	const previewBaselineRef = useRef<{ sessionId: string; key: string } | null>(null);
-	const revealedBrowserCommandsRef = useRef<{ sessionId: string; commands: Set<string> }>({ sessionId: uiSessionId, commands: new Set() });
+	const revealedBrowserCommandsRef = useRef<{
+		sessionId: string;
+		commands: Set<string>;
+		runRevealedInTurn: boolean;
+		wasTurnActive: boolean;
+		lastUserMessageAt: string | undefined;
+	}>({
+		sessionId: uiSessionId,
+		commands: new Set(),
+		runRevealedInTurn: false,
+		wasTurnActive: sessionTurnActive,
+		lastUserMessageAt: session?.lastUserMessageAt,
+	});
 	const sessionSplitRef = useRef<HTMLDivElement | null>(null);
 	const terminalLiveResizeTimerRef = useRef<number | null>(null);
 	const workspaceResizeTimerRef = useRef<number | null>(null);
@@ -3225,15 +3243,34 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		revealBrowserPanel,
 	]);
 
-	// Explicit open commands reveal once per command. A fast command's start
-	// and finish can share a React render, so either event can consume its ID.
-	// Later completion and UI changes must not override a user's close. Only a
-	// command whose start arrived while this session was on screen counts: one
-	// begun while the user was elsewhere would otherwise pop Browser open a
-	// moment after they switch in.
+	// Explicit open/tab-new commands reveal once per command; browser_run ("run")
+	// reveals once per active agent turn so closing or switching away mid-turn is
+	// respected until the turn completes/goes idle or a new turn begins. A fast
+	// command's start and finish can share a React render, so either event can
+	// consume its ID. Only a command whose start arrived while this session was
+	// on screen counts: one begun while the user was elsewhere would otherwise
+	// pop Browser open a moment after they switch in.
 	useEffect(() => {
-		if (revealedBrowserCommandsRef.current.sessionId !== uiSessionId) {
-			revealedBrowserCommandsRef.current = { sessionId: uiSessionId, commands: new Set() };
+		const state = revealedBrowserCommandsRef.current;
+		if (state.sessionId !== uiSessionId) {
+			revealedBrowserCommandsRef.current = {
+				sessionId: uiSessionId,
+				commands: new Set(),
+				runRevealedInTurn: false,
+				wasTurnActive: sessionTurnActive,
+				lastUserMessageAt: session?.lastUserMessageAt,
+			};
+		} else {
+			const turnEnded = state.wasTurnActive && !sessionTurnActive;
+			const turnStarted = !state.wasTurnActive && sessionTurnActive;
+			const newUserTurn =
+				session?.lastUserMessageAt !== undefined &&
+				session.lastUserMessageAt !== state.lastUserMessageAt;
+			if (turnEnded || newUserTurn || (turnStarted && !browserView.agentBrowserActive)) {
+				state.runRevealedInTurn = false;
+			}
+			state.wasTurnActive = sessionTurnActive;
+			state.lastUserMessageAt = session?.lastUserMessageAt;
 		}
 		if (!hasInspector || terminated) return;
 		const activity = browserView.agentBrowserActivity;
@@ -3242,11 +3279,21 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (browserView.agentBrowserActive && !browserIsVisible(uiSessionId, browserPoppedOut)) setBrowserUnseen(uiSessionId, true);
 				return;
 			}
-			const commands = revealedBrowserCommandsRef.current.commands;
+			const current = revealedBrowserCommandsRef.current;
+			const commands = current.commands;
 			if (commands.has(activity.commandId)) return;
 			commands.add(activity.commandId);
 			// Bound deduplication memory while retaining recent overlapping commands.
 			if (commands.size > 64) commands.delete(commands.values().next().value!);
+			if (activity.action === "run") {
+				if (current.runRevealedInTurn) {
+					if (browserView.agentBrowserActive && !browserIsVisible(uiSessionId, browserPoppedOut)) {
+						setBrowserUnseen(uiSessionId, true);
+					}
+					return;
+				}
+				current.runRevealedInTurn = true;
+			}
 			revealBrowserPanel();
 			return;
 		}
@@ -3264,6 +3311,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		hasInspector,
 		inspectorView,
 		browserInspectorOpen,
+		sessionTurnActive,
+		session?.lastUserMessageAt,
 		uiSessionId,
 		setBrowserUnseen,
 		terminated,

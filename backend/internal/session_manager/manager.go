@@ -7643,6 +7643,14 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 		"For page inspection or interaction, read `" + browserFile + "` and use `ao browser` from this Orchestrator-managed session. Browser network capture is optional and off by default; follow that guide and never enable it for routine browser actions. " +
 		"Do not use Codex/host in-app browser connectors, `agent.browsers.get(\"iab\")`, or a browser MCP for the Orchestrator Browser panel: those are separate browser runtimes and cannot see or control Orchestrator's session-owned page. " +
 		"`ao browser` operates the same live page the user sees in that panel."
+	if chat && m.agentBrowserURL == "" {
+		browserSection = "## Orchestrator desktop Browser panel\n\n" +
+			previewSection +
+			"For page inspection or interaction, call Orchestrator's `ao` tool `browser_run` directly (with `display()` for screenshots) — its tool description is self-contained, so do not read `" + browserFile + "` first unless using Chrome mode (`--target chrome`) or shell `ao browser` fallback. " +
+			"Browser network capture is optional and off by default; never enable it for routine browser actions. " +
+			"Do not use Codex/host in-app browser connectors, `agent.browsers.get(\"iab\")`, or a browser MCP for the Orchestrator Browser panel: those are separate browser runtimes and cannot see or control Orchestrator's session-owned page. " +
+			"`browser_run` operates the same live page the user sees in that panel."
+	}
 	if m.agentBrowserURL != "" {
 		browserSection = "## Remote Browser panel\n\n" +
 			previewSection +

@@ -126,6 +126,7 @@ export function aoToolView(activity: ConversationActivity): AOToolView | undefin
 	if (tool === "html_preview") return pageCheckView(state, texts, error);
 	if (tool === "html_render") return pageShowView(state, texts, error);
 	if (tool === "media_post") return mediaPostView(state, texts, error);
+	if (tool === "browser_run") return browserRunView(state, args, detail, texts);
 	if (tool.startsWith("canvas_")) return canvasView(tool, state, args, texts, error);
 
 	const copy = computerUseCopy(tool, args);
@@ -317,6 +318,229 @@ export function computerUseStep(tool: string, args: unknown, failed: boolean, er
 	const name = tool.replace(/_/g, " ");
 	const label = copy ? (failed ? copy.failed : copy.done) : name.charAt(0).toUpperCase() + name.slice(1);
 	return { label, error: failed ? readableError(error) : undefined };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Browser REPL narration (`ao/browser_run`)                                   */
+/* -------------------------------------------------------------------------- */
+
+export type ReplToolIconKind =
+	| "computer"
+	| "user"
+	| "message"
+	| "email"
+	| "google"
+	| "slack"
+	| "linkedin"
+	| "x"
+	| "notion"
+	| "type"
+	| "tab"
+	| "click"
+	| "scroll"
+	| "screenshot"
+	| "browser"
+	| "code";
+
+export type ReplToolAction =
+	| "search"
+	| "read"
+	| "create"
+	| "update"
+	| "send"
+	| "browse"
+	| "reset"
+	| "other";
+
+export interface ReplToolActivity {
+	target: string;
+	action: ReplToolAction;
+}
+
+const REPL_SERVICES: ReadonlyArray<{
+	readonly icon: ReplToolIconKind;
+	readonly target: string;
+	readonly pattern: RegExp;
+}> = [
+	{ icon: "computer", target: "desktop apps", pattern: /\bcomputer\s*\./ },
+	{ icon: "user", target: "iMessage", pattern: /\bimessage\.contacts\b/ },
+	{ icon: "message", target: "iMessage", pattern: /\bimessage\./ },
+	{ icon: "email", target: "Gmail", pattern: /\bgmail\./ },
+	{ icon: "google", target: "Google", pattern: /\bgoogleAccounts\./ },
+	{
+		icon: "slack",
+		target: "Slack",
+		pattern:
+			/\b(?:slack|slackClient)\.|\b\w+\.(?:conversations\.(?:history|replies|list|info)|chat\.postMessage|search\.(?:messages|all))\s*\(/,
+	},
+	{ icon: "linkedin", target: "LinkedIn", pattern: /\blinkedin\./ },
+	{ icon: "x", target: "X", pattern: /\btwitter\./ },
+	{ icon: "notion", target: "Notion", pattern: /\b(?:_?notion|notionClient)\./ },
+];
+
+const REPL_TITLE_VERBS: Record<ReplToolAction, string> = {
+	search: "Search",
+	read: "Read from",
+	create: "Create in",
+	update: "Update",
+	send: "Send via",
+	browse: "Browse",
+	reset: "Reset",
+	other: "Use",
+};
+
+const MAX_REPL_TITLE_CHARS = 120;
+const UNTRUSTED_FENCE_LINE_RE = /^[ \t]*<<<(?:BEGIN|END) UNTRUSTED EXTERNAL CONTENT>>>[ \t]*(?:\r?\n|$)/gm;
+
+/** Strip quoted strings and block/line comments before inspecting REPL identifiers. */
+export function replExecutableText(code: string): string {
+	return code.replace(
+		/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+		" ",
+	);
+}
+
+export function getReplToolIconKind(input: { title?: string; code?: string }): ReplToolIconKind {
+	const lowerTitle = input.title?.toLowerCase() ?? "";
+	const exec = replExecutableText(input.code ?? "");
+	const service = REPL_SERVICES.find(({ pattern }) => pattern.test(exec));
+	if (service) return service.icon;
+	const isBrowser =
+		exec.includes("page") ||
+		exec.includes("tabs") ||
+		exec.includes("openTab") ||
+		exec.includes("closeTab") ||
+		exec.includes("selectTab") ||
+		exec.includes("listBrowserTabs") ||
+		exec.includes("attachBrowserTab") ||
+		exec.includes("attachActiveBrowserTab") ||
+		exec.includes("snapshot") ||
+		exec.includes("annotatedScreenshot");
+	if (!isBrowser) return "code";
+	if (lowerTitle.includes("type")) return "type";
+	if (
+		exec.includes("openTab") ||
+		exec.includes("listBrowserTabs") ||
+		exec.includes("attachBrowserTab") ||
+		exec.includes("attachActiveBrowserTab")
+	) {
+		return "tab";
+	}
+	if (
+		exec.includes("click") ||
+		exec.includes("check") ||
+		exec.includes("selectOption") ||
+		exec.includes("tap")
+	) {
+		return "click";
+	}
+	if (lowerTitle.includes("scroll")) return "scroll";
+	if (
+		lowerTitle.includes("screenshot") ||
+		lowerTitle.includes("snapshot") ||
+		exec.includes("snapshot") ||
+		exec.includes("screenshot") ||
+		exec.includes("annotatedScreenshot")
+	) {
+		return "screenshot";
+	}
+	return "browser";
+}
+
+export function getReplToolActivity(input: {
+	code?: string;
+	title?: string;
+	reset?: boolean;
+}): ReplToolActivity {
+	const code = input.code ?? "";
+	if (input.reset && !code.trim()) {
+		return { target: "browser session", action: "reset" };
+	}
+	const icon = getReplToolIconKind(input);
+	const exec = replExecutableText(code);
+	const services = [
+		...new Set(REPL_SERVICES.filter(({ pattern }) => pattern.test(exec)).map(({ target }) => target)),
+	];
+	if (services.length === 0) {
+		return {
+			target: icon === "code" ? "code" : "the web",
+			action: icon === "code" ? "other" : "browse",
+		};
+	}
+	const target = services.length > 2 ? "apps" : services.join(" and ");
+	if (services.length > 1) {
+		return { target, action: "other" };
+	}
+	const actions = new Set<ReplToolAction>();
+	for (const match of exec.matchAll(/\b([\w$]+(?:\s*\.\s*[\w$]+)+)\s*\(/g)) {
+		const chain = match[1]!.replace(/\s/g, "");
+		if (/^(?:console|JSON|Object|Array|Math)\./.test(chain)) continue;
+		const method = chain.split(".").at(-1) ?? "";
+		if (/^(?:getClient|listAccounts|listWorkspaces)$/.test(method)) continue;
+		if (REPL_SERVICES.some((svc) => svc.target === target && svc.pattern.test(`${chain}(`))) {
+			if (/\.search(?:\.|$)/i.test(chain)) actions.add("search");
+			else if (/^(?:sendDm|sendMessage|postMessage|tweet|reply)$/.test(method)) actions.add("send");
+			else if (/^(?:createPage|createDatabase|addNew|create)$/.test(method)) actions.add("create");
+			else if (/^(?:updatePage|update|addFromMarkdown|append|set)$/.test(method)) actions.add("update");
+			else if (/^(?:get[A-Z]\w*|list|history|replies|info|retrieve|read\w*)$/.test(method)) {
+				actions.add("read");
+			} else {
+				actions.add("other");
+			}
+		} else {
+			actions.add("other");
+		}
+	}
+	return {
+		target,
+		action: actions.size === 1 ? [...actions][0]! : "other",
+	};
+}
+
+export function replTitle(code: string, options?: { reset?: boolean }): string {
+	const { target, action } = getReplToolActivity({ code, reset: options?.reset });
+	if (action === "reset") return "Reset browser session";
+	return target === "code" ? "Run code" : `${REPL_TITLE_VERBS[action]} ${target}`;
+}
+
+function sanitizeReplTitle(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const collapsed = value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+	if (!collapsed) return undefined;
+	return collapsed.length > MAX_REPL_TITLE_CHARS
+		? `${collapsed.slice(0, MAX_REPL_TITLE_CHARS - 1)}…`
+		: collapsed;
+}
+
+function stripUntrustedFences(value: string): string {
+	return value
+		.replace(UNTRUSTED_FENCE_LINE_RE, "")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+}
+
+function browserRunView(
+	baseState: AOToolState,
+	args: Record<string, unknown>,
+	detail: ConversationActivity["detail"],
+	texts: string[],
+): AOToolView {
+	const resultIsError = asRecord(detail?.result).isError === true;
+	const state: AOToolState = resultIsError ? "failed" : baseState;
+	const code = typeof args.code === "string" ? args.code : "";
+	const reset = args.reset === true;
+	const label = sanitizeReplTitle(args.title) ?? replTitle(code, { reset });
+	const trimmedCode = code.trim();
+	const view: AOToolView = { label, state };
+	if (state === "failed") {
+		const rawError = detail?.error || texts.join("\n");
+		const cleaned = rawError ? readableError(stripUntrustedFences(rawError)) : undefined;
+		if (cleaned) view.error = cleaned;
+	}
+	if (trimmedCode) {
+		view.text = trimmedCode;
+	}
+	return view;
 }
 
 function computerUseCopy(tool: string, args: Record<string, unknown>): Copy | undefined {

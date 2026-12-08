@@ -354,6 +354,9 @@ func remoteScope(args []string) []string {
 type remoteScopeKey struct{}
 
 func (s *Service) remotePreflight(ctx context.Context, sessionID domain.SessionID, args []string) error {
+	if s.approvalsDisabled {
+		return nil
+	}
 	if scope := remoteScope(args); len(scope) > 0 {
 		ctx = context.WithValue(ctx, remoteScopeKey{}, scope)
 	}

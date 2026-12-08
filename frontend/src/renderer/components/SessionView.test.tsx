@@ -1141,6 +1141,7 @@ describe("SessionView", () => {
 		window.localStorage.clear();
 		for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
 			delete session.activity;
+			delete session.lastUserMessageAt;
 			delete session.cloud;
 			delete session.previewUrl;
 			delete session.previewRevision;
@@ -7544,6 +7545,127 @@ describe("SessionView", () => {
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(inspectorOpen("sess-1")).toBe(true);
 		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+	it("reveals Browser once per active agent turn for browser_run, respects mid-turn close or tab switch, and resets for the next turn", () => {
+		const worker = workerSession("sess-1");
+		worker.activity = { state: "active", lastActivityAt: "2026-06-10T00:00:01Z" };
+		worker.lastUserMessageAt = "2026-06-10T00:00:00Z";
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		const { rerender } = render(<SessionView sessionId="sess-1" />);
+
+		// 1. First browser_run in the turn opens the collapsed inspector on Browser.
+		browserViewState.agentBrowserActive = true;
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: true,
+			action: "run",
+			phase: "started",
+			commandId: "run-1",
+			startObserved: true,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+		expect(browserUnseen("sess-1")).toBe(false);
+
+		// 2. User closes Browser mid-turn: subsequent browser_run commands in the same turn must NOT pop it back open.
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		expect(inspectorOpen("sess-1")).toBe(false);
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: true,
+			action: "run",
+			phase: "started",
+			commandId: "run-2",
+			startObserved: true,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(browserUnseen("sess-1")).toBe(true);
+
+		// Switching inspector view mid-turn is also respected for later runs in the same turn.
+		act(() => {
+			useUiStore.getState().setInspectorOpen("sess-1", true);
+			useUiStore.getState().setInspectorView("sess-1", "summary");
+		});
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: false,
+			action: "run",
+			phase: "finished",
+			commandId: "run-3",
+			startObserved: true,
+		};
+		browserViewState.agentBrowserActive = false;
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
+
+		// 3. Turn finishes / goes idle: stale finished run-3 must NOT spuriously open Browser.
+		worker.activity = { state: "idle", lastActivityAt: "2026-06-10T00:00:10Z" };
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
+
+		// 4. Next turn starts: first browser_run in the new turn auto-opens Browser again.
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		worker.activity = { state: "active", lastActivityAt: "2026-06-10T00:00:20Z" };
+		rerender(<SessionView sessionId="sess-1" />);
+		browserViewState.agentBrowserActive = true;
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: true,
+			action: "run",
+			phase: "started",
+			commandId: "run-4",
+			startObserved: true,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+
+		// 5. New user message starting a follow-up turn while still active resets the latch too.
+		act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
+		worker.lastUserMessageAt = "2026-06-10T00:00:30Z";
+		rerender(<SessionView sessionId="sess-1" />);
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: true,
+			action: "run",
+			phase: "started",
+			commandId: "run-5",
+			startObserved: true,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+	});
+
+	it("does not auto-open Browser for browser_run without startObserved or from another view", () => {
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		const { rerender } = render(<SessionView sessionId="sess-1" />);
+
+		browserViewState.agentBrowserActive = true;
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: true,
+			action: "run",
+			phase: "finished",
+			commandId: "run-unobserved",
+			startObserved: false,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(browserUnseen("sess-1")).toBe(true);
+
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-2",
+			active: true,
+			action: "run",
+			phase: "started",
+			commandId: "run-other-view",
+			startObserved: true,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(false);
 	});
 
 	it.each(["snapshot", "click", "fill", "act", "errors"])("only badges Browser for passive %s commands", (action) => {

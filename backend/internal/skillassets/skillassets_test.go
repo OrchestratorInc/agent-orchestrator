@@ -98,6 +98,48 @@ func TestEmbeddedBrowserGuidanceKeepsNetworkCaptureOptional(t *testing.T) {
 	}
 }
 
+func TestEmbeddedBrowserGuidanceDocumentsRunWorkflow(t *testing.T) {
+	body, err := files.ReadFile("using-ao/commands/browser.md")
+	if err != nil {
+		t.Fatalf("read embedded browser guidance: %v", err)
+	}
+	text := strings.Join(strings.Fields(string(body)), " ")
+	for _, required := range []string{
+		"ao browser run",
+		"ao browser run --reset",
+		"browser_run",
+		"display(await annotatedScreenshot(page))",
+		"display(await page.screenshot())",
+		"Browser panel",
+		"Chrome mode",
+		"AO_AGENT_BROWSER_URL",
+		"snapshot(page)",
+		"snapshot(page, { interactive: true })",
+		"setViewportSize",
+		"viewportSize()",
+		"selectOption",
+		"NEVER add `await sleep(1000)`",
+		"document.body.innerText",
+		`{ selector: "main" }`,
+		"console.log(s)",
+		"vault.login()",
+		"annotatedScreenshot(page)",
+		"Never bypass CAPTCHAs",
+		"{ tree, diff, refs }",
+		"`s.tree` always holds the full tree (or pass `{ full: true }`)",
+		"`const s1`, `const s2`",
+		"NEVER truncate or filter snapshots with `.split()`, `.slice()`, or `.substring()`",
+		"page.ref('e14').click()",
+		"comma-separated selectors",
+		"STRICT_MODE_VIOLATION",
+		"are synchronous and return plain values, not Promises",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("browser run guidance missing %q:\n%s", required, body)
+		}
+	}
+}
+
 func TestEmbeddedLinksGuidanceDocumentsPlaceLinks(t *testing.T) {
 	catalog, err := files.ReadFile("using-ao/SKILL.md")
 	if err != nil {

@@ -83,6 +83,19 @@ describe("AO action translation", () => {
 		]);
 	});
 
+	it("rejects scoped snapshot requests (selector/ref) on the legacy agent-browser runtime", () => {
+		for (const args of [
+			{ selector: "main" },
+			{ ref: "e2" },
+			{ selector: "#panel", delta: true },
+			{ ref: "@e2", delta: true, full: true },
+		]) {
+			expect(() => nativeArgumentsForAction("snapshot", args)).toThrowError(
+				expect.objectContaining({ code: "BROWSER_SNAPSHOT_SCOPE_UNSUPPORTED" }),
+			);
+		}
+	});
+
 	it("maps waits, tabs, frames, and dialogs without accepting arbitrary evaluation", () => {
 		expect(nativeArgumentsForAction("wait", { textGone: "Saving...", timeoutMs: 2_500 })).toEqual([
 			"wait",

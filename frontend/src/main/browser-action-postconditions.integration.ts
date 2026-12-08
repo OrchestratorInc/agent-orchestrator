@@ -6,7 +6,11 @@ import path from "node:path";
 import { app, BrowserWindow, WebContentsView } from "electron";
 import type { ChromeApi } from "../browser-extension/chrome-api";
 import { TrustedInput } from "../browser-extension/trusted-input";
+import { PanelBrowserRuntime } from "@ao/browser-engine-optional/cdp";
+import type { BrowserAutomationRuntime } from "./browser-host/engine-contract";
+import { isBrowserEngineAvailable } from "./browser-host/repl-sessions";
 import { AgentBrowserRuntime } from "./agent-browser-runtime";
+import { annotatePanelPng } from "./browser-panel-annotate";
 import { createBrowserViewHost } from "./browser-view-host";
 import type { BrowserTabsState } from "./browser-view-host";
 
@@ -167,6 +171,19 @@ async function run(): Promise<void> {
 				<button onclick="this.textContent='Child changed'">Change child</button>`);
 			return;
 		}
+		if (request.url === "/wide-desktop-fit") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><html><head><title>Wide Desktop Fit</title><style>
+				html, body { margin: 0; padding: 0; }
+				#stage { position: relative; width: 1240px; height: 500px; }
+				#far-right { position: absolute; left: 1080px; top: 120px; width: 120px; height: 48px; }
+			</style></head><body>
+				<div id="stage">
+					<button id="far-right" onclick="this.textContent='Far Right Clicked'">Far Right</button>
+				</div>
+			</body></html>`);
+			return;
+		}
 		if (request.url === "/drag-regions") {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 			response.end(dragFixture);
@@ -201,6 +218,17 @@ async function run(): Promise<void> {
 				connection: "close",
 			});
 			response.end(destination);
+			return;
+		}
+		if (request.url === "/delayed-popup") {
+			const delayedPopup = `<!doctype html><title>Popup test</title>
+<button onclick="var w=window.open('');setTimeout(()=>w.document.write('<h1>Receipt 42</h1>'),2500)">Open</button>`;
+			response.writeHead(200, {
+				"content-type": "text/html; charset=utf-8",
+				"content-length": Buffer.byteLength(delayedPopup),
+				connection: "close",
+			});
+			response.end(delayedPopup);
 			return;
 		}
 		response.statusCode = 404;
@@ -394,10 +422,11 @@ async function run(): Promise<void> {
 	} as never;
 	const ipcHandlers = new Map<string, (...args: unknown[]) => unknown>();
 	const ipcEvents = new Map<string, (...args: unknown[]) => unknown>();
+	let windowContentBounds = { x: 0, y: 0, width: 800, height: 600 };
 	const hostOptions = {
 		mainWindow: {
 			contentView: window.contentView,
-			getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+			getContentBounds: () => ({ ...windowContentBounds }),
 		} as never,
 		shellWebContents,
 		ipcMain: {
@@ -413,7 +442,9 @@ async function run(): Promise<void> {
 		agentBrowserRuntime: runtime,
 	};
 	const host = createBrowserViewHost(hostOptions);
-	let nativeRuntime: AgentBrowserRuntime | undefined;
+	let nativeRuntime: BrowserAutomationRuntime | undefined;
+	const useLegacyEngine =
+		!isBrowserEngineAvailable() || process.env.AO_BROWSER_ENGINE === "legacy";
 	let nativeHost: ReturnType<typeof createBrowserViewHost> | undefined;
 
 	try {
@@ -559,10 +590,12 @@ async function run(): Promise<void> {
 
 		host.destroyAll();
 		const nativeRuntimeDataDir = path.join(userDataPath, "native-runtime");
-		nativeRuntime = new AgentBrowserRuntime({
-			binaryPath: path.resolve("agent-browser", process.platform === "win32" ? "agent-browser.exe" : "agent-browser"),
-			dataDir: nativeRuntimeDataDir,
-		});
+		nativeRuntime = useLegacyEngine
+			? new AgentBrowserRuntime({
+					binaryPath: path.resolve("agent-browser", process.platform === "win32" ? "agent-browser.exe" : "agent-browser"),
+					dataDir: nativeRuntimeDataDir,
+				})
+			: new PanelBrowserRuntime({ annotatePng: annotatePanelPng });
 		nativeHost = createBrowserViewHost({ ...hostOptions, agentBrowserRuntime: nativeRuntime });
 		const liveHost = nativeHost;
 		const shownSessions = new Set<string>();
@@ -675,7 +708,7 @@ async function run(): Promise<void> {
 				}
 			})());
 		}
-		for (const restart of [false, true]) {
+		for (const restart of useLegacyEngine ? [false, true] : [false]) {
 			const sessionId = `native-tab-gap-${restart ? "restart" : "selection"}`;
 			process.stdout.write(`browser native tab gap ${restart ? "restart" : "queued selection"} scenario starting\n`);
 			await nativeCommand(sessionId, "open", { url: `http://127.0.0.1:${address.port}/native-popup-opener` });
@@ -700,8 +733,8 @@ async function run(): Promise<void> {
 			let releaseBackground: (() => void) | undefined;
 			const backgroundStarted = new Promise<void>(resolve => { backgroundEntered = resolve; });
 			const backgroundHeld = new Promise<void>(resolve => { releaseBackground = resolve; });
-			let targetProvider: Parameters<AgentBrowserRuntime["runAction"]>[3] | undefined;
-			nativeRuntime.runAction = async (...args: Parameters<AgentBrowserRuntime["runAction"]>) => {
+			let targetProvider: Parameters<BrowserAutomationRuntime["runAction"]>[3] | undefined;
+			nativeRuntime.runAction = async (...args: Parameters<BrowserAutomationRuntime["runAction"]>) => {
 				if (args[0] === sessionId) {
 					targetProvider = args[3];
 					backgroundEntered?.();
@@ -738,8 +771,13 @@ async function run(): Promise<void> {
 			assert.ok((browserViews.get(fourth.id)?.getBounds().x ?? 0) < 0, "inactive AO t4 must be parked outside the panel");
 			assert.ok(targetProvider, "background synchronization must expose this session's real target provider");
 			const nativeTabs = (await nativeRuntime.runAction(sessionId, "tabs", {}, targetProvider)).tabs as Array<{ tabId: string; targetId: string }>;
-			assert.equal(nativeTabs.find(tab => tab.targetId === "t3")?.tabId, "t2", "fixture must prove AO t3 differs from native t2");
-			assert.equal(nativeTabs.find(tab => tab.targetId === "t4")?.tabId, "t3", "fixture must prove native t3 means AO t4");
+			if (useLegacyEngine) {
+				assert.equal(nativeTabs.find(tab => tab.targetId === "t3")?.tabId, "t2", "fixture must prove AO t3 differs from native t2");
+				assert.equal(nativeTabs.find(tab => tab.targetId === "t4")?.tabId, "t3", "fixture must prove native t3 means AO t4");
+			} else {
+				assert.equal(nativeTabs.find(tab => tab.targetId === "t3")?.tabId, "t3", "in-process runtime keeps direct t3 identity");
+				assert.equal(nativeTabs.find(tab => tab.targetId === "t4")?.tabId, "t4", "in-process runtime keeps direct t4 identity");
+			}
 			let snapshot = await nativeSnapshot(sessionId, "Change Third", "t3");
 			if (restart) {
 				await stopNativeDaemon(sessionId);
@@ -782,7 +820,7 @@ async function run(): Promise<void> {
 				let release: (() => void) | undefined;
 				const started = new Promise<void>(resolve => { entered = resolve; });
 				const held = new Promise<void>(resolve => { release = resolve; });
-				nativeRuntime.runAction = async (...args: Parameters<AgentBrowserRuntime["runAction"]>) => {
+				nativeRuntime.runAction = async (...args: Parameters<BrowserAutomationRuntime["runAction"]>) => {
 					if (args[0] === sessionId && args[1] === "tab-select" && args[2].tabId === "t4") {
 						entered?.();
 						await held;
@@ -820,6 +858,459 @@ async function run(): Promise<void> {
 			await nativeSnapshot(sessionId, "Open report link", "t1");
 			await nativeCommand(sessionId, "__destroy-session");
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
+		}
+
+		if (!useLegacyEngine) {
+			const panelSession = "panel-engine-features";
+			await nativeCommand(panelSession, "open", { url: `http://127.0.0.1:${address.port}/native-popup-opener` });
+			const deltaFull = (await nativeCommand(panelSession, "snapshot", { interactive: true, delta: true })) as {
+				kind: string; text: string;
+			};
+			assert.equal(deltaFull.kind, "full");
+			assert.ok(deltaFull.text.includes("Open report link"));
+			const deltaSame = (await nativeCommand(panelSession, "snapshot", { interactive: true, delta: true })) as {
+				kind: string;
+			};
+			assert.equal(deltaSame.kind, "unchanged");
+
+			await activeWebContents().executeJavaScript(`console.log("panel-console-ok"); true`, true);
+			const consoleRes = (await nativeCommand(panelSession, "console", {})) as {
+				messages: Array<{ message?: string; text?: string }>;
+			};
+			assert.ok(
+				consoleRes.messages.some((m) => (m.message ?? m.text ?? "").includes("panel-console-ok")),
+				`Expected console log in ${JSON.stringify(consoleRes.messages)}`,
+			);
+
+			const annotated = (await nativeCommand(panelSession, "screenshot", { annotate: true })) as {
+				data?: string; annotations?: unknown[]; annotationsUnavailable?: boolean;
+			};
+			assert.ok(typeof annotated.data === "string" && annotated.data.length > 0);
+			assert.notEqual(annotated.annotationsUnavailable, true, "nativeImage annotation must succeed in Electron");
+			assert.ok(Array.isArray(annotated.annotations) && annotated.annotations.length >= 2);
+			await nativeCommand(panelSession, "__destroy-session");
+			process.stdout.write("browser panel runtime delta, console and annotated screenshot integration passed\n");
+
+			// End-to-end Electron PanelBrowserRuntime + BrowserReplSession smoke test
+			// (real WebContentsView navigation, durable locator click + auto-settle,
+			// persistent QuickJS scope across calls, snapshot(), and worker teardown).
+			const replSession = "panel-repl-smoke";
+			const replChildURL = `http://127.0.0.1:${address.port}/native-popup-child`;
+			const replStep1 = (await liveHost.execute(replSession, "run", {
+				code: `
+					await page.goto(${JSON.stringify(replChildURL)});
+					const s1 = await snapshot(page, { interactive: true });
+					console.log(s1);
+				`,
+			})) as { ok: boolean; output: string; untrustedExternalContent: boolean; error?: unknown };
+			assert.equal(replStep1.ok, true, `REPL step 1 failed: ${JSON.stringify(replStep1.error)}`);
+			assert.equal(replStep1.untrustedExternalContent, true);
+			assert.ok(replStep1.output.includes("Change child"), `Expected 'Change child' in REPL snapshot: ${replStep1.output}`);
+
+			const replStep2 = (await liveHost.execute(replSession, "run", {
+				code: `
+					if (!s1 || !s1.tree) throw new Error("persistent s1 missing");
+					await page.getByRole("button", { name: "Change child" }).click();
+					const s2 = await snapshot(page, { interactive: true });
+					console.log(s2);
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(replStep2.ok, true, `REPL step 2 failed: ${JSON.stringify(replStep2.error)}`);
+			assert.ok(replStep2.output.includes("Child changed"), `Expected 'Child changed' after REPL click: ${replStep2.output}`);
+
+			await nativeCommand(replSession, "__destroy-session");
+			process.stdout.write("browser panel REPL end-to-end smoke integration passed\n");
+
+			// Regression: offscreen/hidden tab navigating cross-process via page.goto()
+			// (about:blank -> http://127.0.0.1) followed immediately by .click() in the
+			// same browser_run call must re-prime the swapped RenderWidgetHostView so the
+			// click fires instead of hitting Chromium's 5s input ACK timeout.
+			const replSameRunSession = "panel-repl-goto-click";
+			const replSameRunStart = Date.now();
+			const replSameRun = (await liveHost.execute(replSameRunSession, "run", {
+				code: `
+					await page.goto(${JSON.stringify(replChildURL)});
+					await page.getByRole("button", { name: "Change child" }).click();
+					const s = await snapshot(page, { interactive: true });
+					console.log(s);
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			const replSameRunMs = Date.now() - replSameRunStart;
+			assert.equal(replSameRun.ok, true, `REPL same-run goto+click failed: ${JSON.stringify(replSameRun.error)}`);
+			assert.ok(
+				replSameRun.output.includes("Child changed"),
+				`Expected 'Child changed' from immediate click after page.goto() on offscreen tab (${replSameRunMs}ms): ${replSameRun.output}`,
+			);
+			await nativeCommand(replSameRunSession, "__destroy-session");
+			process.stdout.write(`browser panel REPL offscreen goto+click integration passed (${replSameRunMs}ms)\n`);
+
+			// Regression: an open JS alert() must not freeze later browser_run calls.
+			// Later page actions fail fast with BROWSER_DIALOG_OPEN, page.handleDialog(false)
+			// recovers the tab, and an active page.on("dialog") listener still works cleanly.
+			const replDialogSession = "panel-repl-dialog";
+			const dialogOpenRun = (await liveHost.execute(replDialogSession, "run", {
+				code: `
+					await page.goto(${JSON.stringify(replChildURL)});
+					await page.evaluate(() => { setTimeout(() => alert("boom"), 10); });
+					await sleep(150);
+					console.log("OPENED");
+				`,
+				timeoutMs: 5000,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(dialogOpenRun.ok, true, `REPL dialog setup failed: ${JSON.stringify(dialogOpenRun.error)}`);
+
+			const blockedStart = Date.now();
+			const blockedRun = (await liveHost.execute(replDialogSession, "run", {
+				code: `console.log(await page.title());`,
+				timeoutMs: 5000,
+			})) as { ok: boolean; error?: { code?: string; message?: string } };
+			const blockedMs = Date.now() - blockedStart;
+			assert.equal(blockedRun.ok, false, "Expected BROWSER_DIALOG_OPEN failure while alert is open");
+			assert.equal(blockedRun.error?.code, "BROWSER_DIALOG_OPEN", `Unexpected error: ${JSON.stringify(blockedRun.error)}`);
+			assert.ok(blockedMs < 2000, `Expected fast BROWSER_DIALOG_OPEN failure, took ${blockedMs}ms`);
+
+			const recoverRun = (await liveHost.execute(replDialogSession, "run", {
+				code: `
+					const handled = await page.handleDialog(false);
+					const title = await page.title();
+					let listenerSaw = "";
+					page.on("dialog", async (d) => { listenerSaw = d.type + ":" + d.message; await d.dismiss(); });
+					await page.evaluate(() => alert("handled-by-listener"));
+					console.log(JSON.stringify({ handled: handled.handled, hasTitle: typeof title === "string", listenerSaw }));
+				`,
+				timeoutMs: 5000,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(recoverRun.ok, true, `REPL dialog recovery failed: ${JSON.stringify(recoverRun.error)}`);
+			assert.ok(
+				recoverRun.output.includes('"handled":true') && recoverRun.output.includes('"listenerSaw":"alert:handled-by-listener"'),
+				`Unexpected dialog recovery output: ${recoverRun.output}`,
+			);
+			await nativeCommand(replDialogSession, "__destroy-session");
+			process.stdout.write(`browser panel REPL dialog guard & recovery integration passed (blocked in ${blockedMs}ms)\n`);
+
+			// End-to-end Electron auto desktop-fit verification on a narrow visible panel (500x600 < 960px):
+			// verifies ~1280px desktop layout width across page.goto(), accurate CDP click hit-testing
+			// on a far-right button (left: 1080px), snapshot title+url header, explicit page.setViewportSize
+			// precedence, and clean zoom/override restore on reset.
+			const fitSession = "panel-repl-autofit";
+			const fitURL = `http://127.0.0.1:${address.port}/wide-desktop-fit`;
+			const ensure = ipcHandlers.get("browser:ensure");
+			const setBounds = ipcEvents.get("browser:setBounds");
+			assert.ok(ensure && setBounds);
+			const { viewId: fitViewId } = (await ensure({ sender: shellWebContents }, fitSession)) as {
+				viewId: string;
+			};
+			forceInitialPresentation = false;
+			setBounds(
+				{ sender: shellWebContents },
+				{
+					viewId: fitViewId,
+					revision: 1,
+					rect: { x: 0, y: 0, width: 500, height: 600 },
+					visible: true,
+				},
+			);
+			await waitForFirstFrame(activeWebContents());
+
+			const fitRun1 = (await liveHost.execute(fitSession, "run", {
+				code: `
+					await page.goto(${JSON.stringify(fitURL)});
+					const innerWidth = await page.evaluate(() => window.innerWidth);
+					const vp = page.viewportSize();
+					const s1 = await snapshot(page);
+					await page.getByRole("button", { name: "Far Right" }).click();
+					const s2 = await snapshot(page);
+					console.log(JSON.stringify({
+						innerWidth,
+						vpWidth: vp?.width ?? null,
+						firstLine: s1.text.split("\\n")[0],
+						clicked: s2.text.includes("Far Right Clicked"),
+						diffKind: s2.kind,
+					}));
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(fitRun1.ok, true, `Auto-fit step 1 failed: ${JSON.stringify(fitRun1.error)}`);
+			const fitParsed1 = JSON.parse(fitRun1.output) as {
+				innerWidth: number;
+				vpWidth: number | null;
+				firstLine: string;
+				clicked: boolean;
+				diffKind: string;
+			};
+			assert.ok(
+				fitParsed1.innerWidth >= 1270 && fitParsed1.innerWidth <= 1290,
+				`Expected ~1280px auto desktop-fit innerWidth, got ${fitParsed1.innerWidth} (parsed=${JSON.stringify(fitParsed1)}, zoom=${activeWebContents().getZoomFactor()}, bounds=${JSON.stringify(browserView?.getBounds())})`,
+			);
+			assert.ok(
+				fitParsed1.vpWidth !== null && fitParsed1.vpWidth >= 1270 && fitParsed1.vpWidth <= 1290,
+				`Expected ~1280px page.viewportSize().width, got ${fitParsed1.vpWidth}`,
+			);
+			assert.equal(
+				fitParsed1.firstLine,
+				`- title: "Wide Desktop Fit" [url=${fitURL}]`,
+			);
+			assert.equal(fitParsed1.clicked, true, "Far Right button at left:1080px must receive click under auto desktop-fit");
+			assert.equal(fitParsed1.diffKind, "delta");
+
+			// Explicit page.setViewportSize restores zoom to 1 and takes precedence over auto desktop-fit.
+			const fitRun2 = (await liveHost.execute(fitSession, "run", {
+				code: `
+					await page.setViewportSize({ width: 1024, height: 768 });
+					const innerWidth = await page.evaluate(() => window.innerWidth);
+					console.log(JSON.stringify({ innerWidth, vp: page.viewportSize() }));
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(fitRun2.ok, true, `Auto-fit explicit override failed: ${JSON.stringify(fitRun2.error)}`);
+			assert.deepEqual(JSON.parse(fitRun2.output), {
+				innerWidth: 1024,
+				vp: { width: 1024, height: 768 },
+			});
+			assert.equal(activeWebContents().getZoomFactor(), 1);
+
+			// Reset clears the explicit Emulation override and hands the tab back at zoom 1; the next run on the
+			// still-narrow (<960px) panel desktop-fits it again (~1280px innerWidth), and widening >= 960px restores 1.0 zoom.
+			const fitReset = (await liveHost.execute(fitSession, "run", { reset: true })) as {
+				ok: boolean;
+				reset: boolean;
+			};
+			assert.equal(fitReset.ok, true);
+			assert.equal(activeWebContents().getZoomFactor(), 1);
+			const fitRedrive = (await liveHost.execute(fitSession, "run", { code: "console.log('redrive');" })) as {
+				ok: boolean;
+				error?: unknown;
+			};
+			assert.equal(fitRedrive.ok, true, `Auto-fit redrive failed: ${JSON.stringify(fitRedrive.error)}`);
+			assert.ok(
+				Math.abs(activeWebContents().getZoomFactor() - 500 / 1280) < 0.01,
+				`Expected desktop-fit zoom (~${500 / 1280}) after the next run on narrow panel, got ${activeWebContents().getZoomFactor()}`,
+			);
+			let refitWidth = 0;
+			const refitDeadline = Date.now() + 1_000;
+			for (;;) {
+				refitWidth = (await activeWebContents().executeJavaScript(
+					"window.innerWidth",
+				)) as number;
+				if ((refitWidth >= 1270 && refitWidth <= 1290) || Date.now() >= refitDeadline) break;
+				await new Promise((resolve) => setTimeout(resolve, 15));
+			}
+			assert.ok(
+				refitWidth >= 1270 && refitWidth <= 1290,
+				`Expected ~1280px desktop-fit innerWidth after the next run on narrow panel, got ${refitWidth}`,
+			);
+			const fittedWc = activeWebContents();
+			assert.equal(fittedWc.getZoomMode(), "isolated", "Desktop-fit must isolate zoom per WebContents");
+			// Switching between a desktop-fitted browser_run tab and a normal user tab must keep the fitted tab's
+			// isolated zoom while hidden so the very first frame on switch-back is already at the fitted zoom (zero flash),
+			// while an offscreen agent command on the hidden fitted tab still parks at 1440x900 @ 1.0x.
+			const getTabsHandler = ipcHandlers.get("browser:getTabs");
+			const openTabHandler = ipcHandlers.get("browser:openTab");
+			const selectTabHandler = ipcHandlers.get("browser:selectTab");
+			const closeTabHandler = ipcHandlers.get("browser:closeTab");
+			assert.ok(getTabsHandler && openTabHandler && selectTabHandler && closeTabHandler, "tab IPC handlers missing");
+			const fitTabBeforeSwitch = ((await getTabsHandler({ sender: shellWebContents }, fitViewId)) as {
+				activeTabId: string;
+			}).activeTabId;
+			const normalTabId = ((await openTabHandler(
+				{ sender: shellWebContents },
+				{ viewId: fitViewId, url: `http://127.0.0.1:${address.port}/destination` },
+			)) as { activeTabId: string }).activeTabId;
+			assert.equal(
+				activeWebContents().getZoomFactor(),
+				1,
+				"Normal user tab must render at 1.0 zoom",
+			);
+			assert.ok(
+				Math.abs(fittedWc.getZoomFactor() - 500 / 1280) < 0.01,
+				`Hidden fitted tab must keep isolated zoom (~${500 / 1280}) on switch-away to prevent flash, got ${fittedWc.getZoomFactor()}`,
+			);
+			// Switch back to the fitted tab: the first synchronous frame is already at the fitted zoom & ~1280px innerWidth.
+			await selectTabHandler({ sender: shellWebContents }, { viewId: fitViewId, tabId: fitTabBeforeSwitch });
+			assert.ok(
+				Math.abs(fittedWc.getZoomFactor() - 500 / 1280) < 0.01,
+				`Fitted tab must already be at desktop-fit zoom on switch-back, got ${fittedWc.getZoomFactor()}`,
+			);
+			const immediateInnerWidth = (await fittedWc.executeJavaScript("window.innerWidth")) as number;
+			assert.ok(
+				immediateInnerWidth >= 1270 && immediateInnerWidth <= 1290,
+				`Expected immediate ~1280px innerWidth on first painted frame after tab switch, got ${immediateInnerWidth}`,
+			);
+			const switchFrame = await fittedWc.capturePage();
+			assert.ok(switchFrame.getSize().width > 0 && switchFrame.getSize().height > 0, "Switched fitted tab must paint immediately");
+
+			// Switch back to the normal user tab and verify a parked offscreen command/screenshot of the hidden agent tab
+			// restores 1.0x zoom and parks at the stable 1440x900 bounds (not zoomed out by desktop-fit).
+			await selectTabHandler({ sender: shellWebContents }, { viewId: fitViewId, tabId: normalTabId });
+			const parkedShot = (await liveHost.execute(fitSession, "run", {
+				code: `
+					const vp = page.viewportSize();
+					const png = await page.screenshot({ type: "png" });
+					console.log(JSON.stringify({ vp, bytes: png.length }));
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(parkedShot.ok, true, `Parked offscreen check failed: ${JSON.stringify(parkedShot.error)}`);
+			assert.equal(fittedWc.getZoomFactor(), 1, "Parked 1440x900 agent tab must run at 1.0x zoom");
+			const parkedMetrics = JSON.parse(parkedShot.output) as {
+				vp: { width: number; height: number };
+				bytes: number;
+			};
+			assert.equal(parkedMetrics.vp.width, 1440, `Parked agent tab width must remain 1440, got ${JSON.stringify(parkedMetrics)}`);
+			assert.equal(parkedMetrics.vp.height, 900, `Parked agent tab height must remain 900, got ${JSON.stringify(parkedMetrics)}`);
+			assert.ok(parkedMetrics.bytes > 0, "Parked 1440x900 screenshot must return non-empty PNG bytes");
+			// Switch back to fitted tab and close the temporary normal tab before continuing.
+			await selectTabHandler({ sender: shellWebContents }, { viewId: fitViewId, tabId: fitTabBeforeSwitch });
+			await closeTabHandler({ sender: shellWebContents }, { viewId: fitViewId, tabId: normalTabId });
+			browserView = browserViews.get(fittedWc.id);
+			assert.ok(
+				Math.abs(fittedWc.getZoomFactor() - 500 / 1280) < 0.01,
+				`Fitted tab must re-apply desktop-fit after parked run, got ${fittedWc.getZoomFactor()}`,
+			);
+
+			// A sibling tab on the exact same origin + partition must keep zoom 1.0 (no same-site zoom leak).
+			const sameOriginSibling = new WebContentsView({
+				webPreferences: { session: fittedWc.session, contextIsolation: true, sandbox: true },
+			});
+			try {
+				await sameOriginSibling.webContents.loadURL(`http://127.0.0.1:${address.port}/destination`);
+				assert.equal(
+					sameOriginSibling.webContents.getZoomFactor(),
+					1,
+					"Same-origin sibling tab in the same partition must not inherit desktop-fit zoom",
+				);
+				// Navigating the fitted tab A -> B (127.0.0.1 -> localhost) then widening must not leave A stuck at ~0.39.
+				const fitNavB = (await liveHost.execute(fitSession, "run", {
+					code: `await page.goto(${JSON.stringify(`http://localhost:${address.port}/destination`)});`,
+				})) as { ok: boolean; error?: unknown };
+				assert.equal(fitNavB.ok, true, `Auto-fit nav A->B failed: ${JSON.stringify(fitNavB.error)}`);
+				assert.equal(
+					sameOriginSibling.webContents.getZoomFactor(),
+					1,
+					"Same-origin sibling tab must remain at 1.0 after fitted tab navigates A->B",
+				);
+
+				windowContentBounds = { x: 0, y: 0, width: 1024, height: 700 };
+				window.setContentSize(1024, 700);
+				setBounds(
+					{ sender: shellWebContents },
+					{
+						viewId: fitViewId,
+						revision: 2,
+						rect: { x: 0, y: 0, width: 1024, height: 700 },
+						visible: true,
+					},
+				);
+				assert.equal(fittedWc.getZoomMode(), "default", "Restoring desktop-fit must restore default zoom mode");
+				assert.equal(fittedWc.getZoomFactor(), 1);
+				await fittedWc.loadURL(fitURL);
+				assert.equal(
+					fittedWc.getZoomFactor(),
+					1,
+					"Origin A must not remain stuck at desktop-fit zoom after restoring on origin B",
+				);
+			} finally {
+				sameOriginSibling.webContents.close();
+			}
+			let widenedWidth = 0;
+			const widenDeadline = Date.now() + 1_000;
+			for (;;) {
+				widenedWidth = (await activeWebContents().executeJavaScript(
+					"window.innerWidth",
+				)) as number;
+				if (widenedWidth === 1024 || Date.now() >= widenDeadline) break;
+				await new Promise((resolve) => setTimeout(resolve, 15));
+			}
+			assert.equal(widenedWidth, 1024, `Expected native 1024px innerWidth after widening >= 960px, got ${widenedWidth}`);
+
+			await nativeCommand(fitSession, "__destroy-session");
+			process.stdout.write("browser panel REPL auto desktop-fit integration passed\n");
+
+			// Regression B1: A popup opened via window.open('') and written to after the 2s REPL_RUN_POPUP_GRACE_MS
+			// timer (at 2.5s) must stay open and expose 'Receipt 42' in tabs().
+			const delayedPopupURL = `http://127.0.0.1:${address.port}/delayed-popup`;
+			const delayedSession = "panel-repl-delayed-popup";
+			const delayedRun = (await liveHost.execute(delayedSession, "run", {
+				code: `
+					await page.goto(${JSON.stringify(delayedPopupURL)});
+					await page.getByRole("button", { name: "Open" }).click();
+					await sleep(3000);
+					const allTabs = await tabs();
+					const receiptText = allTabs.length >= 2
+						? await allTabs[1].evaluate(() => (document.body?.innerText || "").trim())
+						: "";
+					console.log(JSON.stringify({ count: allTabs.length, receiptText }));
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(delayedRun.ok, true, `Delayed document.write popup run failed: ${JSON.stringify(delayedRun.error)}`);
+			const delayedParsed = JSON.parse(delayedRun.output) as { count: number; receiptText: string };
+			assert.equal(delayedParsed.count, 2, `Expected delayed popup to stay open after 3s, got ${delayedRun.output}`);
+			assert.ok(
+				delayedParsed.receiptText.includes("Receipt 42"),
+				`Expected delayed popup to contain 'Receipt 42', got ${delayedRun.output}`,
+			);
+			await nativeCommand(delayedSession, "__destroy-session");
+			process.stdout.write("browser panel REPL delayed document.write popup integration passed\n");
+
+			// Regression B2: Clicking Open by hand in the Browser panel opens an about:blank popup that receives
+			// document.write('<h1>Receipt 42</h1>') at 2.5s; the panel must draw the popup's WebContentsView visibly
+			// (not leave it hidden behind AO's empty-page UI).
+			const manualPopupSession = "panel-manual-docwrite-popup";
+			const manualPopupViewId = (
+				(await ensure({ sender: shellWebContents }, manualPopupSession)) as {
+					viewId: string;
+				}
+			).viewId;
+			windowContentBounds = { x: 0, y: 0, width: 800, height: 600 };
+			window.setContentSize(800, 600);
+			setBounds(
+				{ sender: shellWebContents },
+				{
+					viewId: manualPopupViewId,
+					revision: 1,
+					rect: { x: 0, y: 0, width: 800, height: 600 },
+					visible: true,
+				},
+			);
+			const navigateHandler = ipcHandlers.get("browser:navigate");
+			assert.ok(navigateHandler, "browser:navigate handler missing");
+			await navigateHandler({ sender: shellWebContents }, { viewId: manualPopupViewId, url: delayedPopupURL });
+			const openerWc = activeWebContents();
+			const viewCountBeforePopup = browserViews.size;
+			await openerWc.executeJavaScript("document.querySelector('button').click()", true);
+			const popupDeadline = Date.now() + 3_000;
+			while (browserViews.size <= viewCountBeforePopup && Date.now() < popupDeadline) {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			assert.ok(browserViews.size > viewCountBeforePopup, "Manual click on Open did not create a popup view");
+			const popupView = browserView!;
+			assert.notEqual(popupView.webContents.id, openerWc.id, "Popup view must be distinct from opener");
+			// Wait for the 2.5s delayed document.write('<h1>Receipt 42</h1>') to populate the about:blank popup.
+			let popupBodyText = "";
+			const writeDeadline = Date.now() + 4_500;
+			while (Date.now() < writeDeadline) {
+				if (!popupView.webContents.isDestroyed()) {
+					popupBodyText = (await popupView.webContents.executeJavaScript(
+						"(document.body?.innerText || '').trim()",
+					)) as string;
+					if (popupBodyText.includes("Receipt 42")) break;
+				}
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			assert.ok(
+				popupBodyText.includes("Receipt 42"),
+				`Expected manual popup document to contain 'Receipt 42', got ${JSON.stringify(popupBodyText)}`,
+			);
+			const popupBounds = popupView.getBounds();
+			assert.equal(popupView.getVisible(), true, "Populated about:blank popup view must be visible in the panel");
+			assert.ok(
+				popupBounds.x >= 0 && popupBounds.width === 800 && popupBounds.height === 600,
+				`Expected popup view drawn at panel bounds (800x600), got ${JSON.stringify(popupBounds)}`,
+			);
+			const popupFrame = await popupView.webContents.capturePage();
+			assert.ok(
+				popupFrame.getSize().width > 0 && popupFrame.getSize().height > 0,
+				"Populated about:blank popup must paint a non-empty frame in the panel",
+			);
+			await nativeCommand(manualPopupSession, "__destroy-session");
+			process.stdout.write("browser panel manual document.write popup visibility integration passed\n");
 		}
 
 		process.stdout.write("browser action postcondition integration passed\n");

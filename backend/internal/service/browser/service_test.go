@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
@@ -20,7 +21,8 @@ func (f fakeSessions) Get(_ context.Context, _ domain.SessionID) (domain.Session
 }
 
 type fakeRuntime struct {
-	action string
+	action   string
+	canceled []domain.SessionID
 }
 
 func (f *fakeRuntime) Status() browserruntime.Status {
@@ -35,6 +37,11 @@ func (f *fakeRuntime) Execute(
 ) (browserruntime.Result, error) {
 	f.action = action
 	return browserruntime.Result{RequestID: "r1"}, nil
+}
+
+func (f *fakeRuntime) CancelSession(sessionID domain.SessionID) int {
+	f.canceled = append(f.canceled, sessionID)
+	return 1
 }
 
 func TestServiceRequiresOwningCapabilityAndLiveSession(t *testing.T) {
@@ -146,6 +153,37 @@ func TestAuthorityValidatesDurableVerifierAcrossDaemonReplacement(t *testing.T) 
 	}
 	if replacement.Valid("s2", token, verifier) || replacement.Valid("s1", verifier, verifier) {
 		t.Fatal("verifier authorized a different session or worked as a bearer token")
+	}
+}
+
+func TestServiceCancelSessionCancelsPanelAndChromeRuntimes(t *testing.T) {
+	var nilService *Service
+	nilService.CancelSession("s1")
+
+	panel := &fakeRuntime{}
+	service := New(fakeSessions{}, panel, NewAuthority())
+	service.CancelSession("")
+	if len(panel.canceled) != 0 {
+		t.Fatalf("empty session id canceled = %v", panel.canceled)
+	}
+
+	service.CancelSession("s1")
+	if len(panel.canceled) != 1 || panel.canceled[0] != "s1" {
+		t.Fatalf("panel canceled = %v, want [s1]", panel.canceled)
+	}
+
+	chrome := &fakeRuntime{}
+	targets, err := OpenTargetStore(filepath.Join(t.TempDir(), "browser-targets.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.UseChrome(chrome, targets, nil)
+	service.CancelSession("s2")
+	if len(panel.canceled) != 2 || panel.canceled[1] != "s2" {
+		t.Fatalf("panel canceled = %v, want [s1 s2]", panel.canceled)
+	}
+	if len(chrome.canceled) != 1 || chrome.canceled[0] != "s2" {
+		t.Fatalf("chrome canceled = %v, want [s2]", chrome.canceled)
 	}
 }
 

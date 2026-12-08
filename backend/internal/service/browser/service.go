@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
+const (
+	minRunTimeoutMS  = 1
+	maxRunTimeoutMS  = 120_000
+	maxRunTitleChars = 200
+)
+
 var actions = map[string]struct{}{
 	"open": {}, "snapshot": {}, "act": {}, "click": {}, "dblclick": {}, "focus": {}, "fill": {}, "type": {}, "press": {},
 	"hover": {}, "highlight": {}, "unhighlight": {}, "scrollintoview": {}, "drag": {}, "tabs": {}, "tab-new": {},
@@ -26,7 +33,7 @@ var actions = map[string]struct{}{
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
 	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
-	"fill-secret": {}, "login": {}, "app-highlight": {},
+	"fill-secret": {}, "login": {}, "run": {}, "app-highlight": {},
 }
 
 // AppHighlightTargets are the parts of the desktop app `ao app highlight` can
@@ -58,8 +65,9 @@ type Service struct {
 	targets *TargetStore
 	log     *slog.Logger
 
-	approvals       approvalGate
-	approvalTimeout time.Duration
+	approvals         approvalGate
+	approvalsDisabled bool
+	approvalTimeout   time.Duration
 	// describeTimeout caps how long a runtime may take to describe a target,
 	// so a stuck read (a hidden tab's capture) never delays the prompt.
 	describeTimeout time.Duration
@@ -161,12 +169,41 @@ func (s *Service) Execute(
 			nil,
 		)
 	}
+	if action == "run" && target == TargetChrome {
+		return browserruntime.Result{}, action, apierr.Invalid(
+			"BROWSER_REPL_CHROME_UNSUPPORTED",
+			"ao browser run currently supports the Orchestrator Browser panel; use ao browser batch or single commands in Chrome mode",
+			nil,
+		)
+	}
 	if target == TargetChrome {
 		// Chrome mode acts with the user's real identity; keep an audit line
 		// per command (never arguments, which can hold typed text).
 		s.log.Info("browser chrome command", "session", sessionID, "action", action)
 	}
 	rt := s.runtimeFor(target)
+	if action == "run" {
+		if status := rt.Status(); status.Connected && status.ProtocolVersion > 0 && status.ProtocolVersion < browserruntime.ProtocolVersion {
+			return browserruntime.Result{}, action, apierr.Unavailable(
+				"BROWSER_RUNTIME_UPGRADE_REQUIRED",
+				"Update or restart Orchestrator desktop to use ao browser run",
+			)
+		}
+		validated, err := validateAndStampRunArgs(session, args)
+		if err != nil {
+			return browserruntime.Result{}, action, err
+		}
+		// "run" skips top-level preflight because every consequential step inside
+		// the script is gated dynamically via browser.sock v4 approval-check.
+		result, err := rt.Execute(ctx, sessionID, action, validated)
+		if errors.Is(err, browserruntime.ErrProtocolUpgradeRequired) {
+			return browserruntime.Result{}, action, apierr.Unavailable(
+				"BROWSER_RUNTIME_UPGRADE_REQUIRED",
+				"Update or restart Orchestrator desktop to use ao browser run",
+			)
+		}
+		return result, action, err
+	}
 	// Consequential actions (pay, send, post, delete...) wait for the user.
 	args, err = s.preflight(ctx, sessionID, rt, action, args)
 	if err != nil {
@@ -225,6 +262,24 @@ type sessionDestroyer interface {
 	DestroySession(ctx context.Context, sessionID domain.SessionID) error
 }
 
+type sessionCanceller interface {
+	CancelSession(sessionID domain.SessionID) int
+}
+
+// CancelSession cancels any in-flight browser commands for sessionID across
+// both the panel runtime and the Chrome extension runtime when attached.
+func (s *Service) CancelSession(sessionID domain.SessionID) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	if canceller, ok := s.runtime.(sessionCanceller); ok {
+		canceller.CancelSession(sessionID)
+	}
+	if canceller, ok := s.chrome.(sessionCanceller); ok {
+		canceller.CancelSession(sessionID)
+	}
+}
+
 // Lifecycle tears down a session's browser state in every runtime and forgets
 // its target. It implements the session manager's browser lifecycle hook.
 type Lifecycle struct {
@@ -267,6 +322,80 @@ func (s *Service) authorizedSession(ctx context.Context, sessionID domain.Sessio
 		return domain.Session{}, apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
 	}
 	return session, nil
+}
+
+func validateAndStampRunArgs(session domain.Session, args map[string]interface{}) (map[string]interface{}, error) {
+	reset := false
+	if rawReset, ok := args["reset"]; ok && rawReset != nil {
+		b, ok := rawReset.(bool)
+		if !ok {
+			return nil, apierr.Invalid("INVALID_ARGUMENT", "reset must be a boolean", nil)
+		}
+		reset = b
+	}
+	code := ""
+	if rawCode, ok := args["code"]; ok && rawCode != nil {
+		s, ok := rawCode.(string)
+		if !ok {
+			return nil, apierr.Invalid("INVALID_ARGUMENT", "code must be a string", nil)
+		}
+		code = s
+	}
+	if !reset && strings.TrimSpace(code) == "" {
+		return nil, apierr.Invalid("INVALID_ARGUMENT", "code is required unless reset is true", nil)
+	}
+	stamped := make(map[string]interface{}, len(args)+2)
+	for key, value := range args {
+		if key == "_projectId" || key == "projectId" || key == "_artifactDir" || key == "artifactDir" || key == "title" {
+			continue
+		}
+		stamped[key] = value
+	}
+	if rawTitle, ok := args["title"]; ok && rawTitle != nil {
+		s, ok := rawTitle.(string)
+		if !ok {
+			return nil, apierr.Invalid("INVALID_ARGUMENT", "title must be a string", nil)
+		}
+		trimmed := strings.TrimSpace(s)
+		if utf8.RuneCountInString(trimmed) > maxRunTitleChars {
+			return nil, apierr.Invalid("INVALID_ARGUMENT", "title must be at most 200 characters", nil)
+		}
+		if trimmed != "" {
+			stamped["title"] = trimmed
+		}
+	}
+	if rawTimeout, ok := args["timeoutMs"]; ok && rawTimeout != nil {
+		ms, valid := parseRunTimeoutMS(rawTimeout)
+		if !valid || ms < minRunTimeoutMS || ms > maxRunTimeoutMS {
+			return nil, apierr.Invalid("INVALID_ARGUMENT", "timeoutMs must be between 1 and 120000 milliseconds", nil)
+		}
+		stamped["timeoutMs"] = ms
+	}
+	// Authoritative session scopes: never trust caller-supplied projectId or artifactDir.
+	stamped["_projectId"] = string(session.ProjectID)
+	if artifactDir := strings.TrimSpace(session.Metadata.ArtifactDir); artifactDir != "" {
+		stamped["_artifactDir"] = artifactDir
+	}
+	return stamped, nil
+}
+
+func parseRunTimeoutMS(value interface{}) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, true
+	case int64:
+		if v < math.MinInt || v > math.MaxInt {
+			return 0, false
+		}
+		return int(v), true
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
+			return 0, false
+		}
+		return int(v), true
+	default:
+		return 0, false
+	}
 }
 
 func validateAppHighlight(args map[string]interface{}) error {

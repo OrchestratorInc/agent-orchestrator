@@ -44,11 +44,11 @@ func remoteBrowserForward(getenv func(string) string, args []string) (*remoteBro
 	if len(args) == 0 || args[0] != "browser" {
 		return nil, nil, nil
 	}
-	// The remote service has no batch command: AO runs the batch itself and
-	// forwards each step on its own.
+	// The remote service has no batch or run command: AO runs batch itself
+	// (forwarding each step) and refuses run with guidance to use batch.
 	for _, arg := range args[1:] {
 		if !strings.HasPrefix(arg, "-") {
-			if arg == "batch" {
+			if arg == "batch" || arg == "run" {
 				return nil, nil, nil
 			}
 			break

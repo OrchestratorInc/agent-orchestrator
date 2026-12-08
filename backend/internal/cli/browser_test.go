@@ -339,6 +339,21 @@ func TestBrowserSnapshotDeltaFlags(t *testing.T) {
 	if _, _, err := executeCLI(t, deps, "browser", "snapshot", "--full"); err == nil {
 		t.Fatal("--full without --delta was accepted")
 	}
+	if _, _, err := executeCLI(t, deps, "browser", "snapshot", "--selector", "#modal"); err != nil {
+		t.Fatal(err)
+	}
+	if capture.body.Args["selector"] != "#modal" {
+		t.Fatalf("selector snapshot args = %#v", capture.body.Args)
+	}
+	if _, _, err := executeCLI(t, deps, "browser", "snapshot", "--ref", "e5", "--delta"); err != nil {
+		t.Fatal(err)
+	}
+	if capture.body.Args["ref"] != "e5" || capture.body.Args["delta"] != true {
+		t.Fatalf("ref snapshot args = %#v", capture.body.Args)
+	}
+	if _, _, err := executeCLI(t, deps, "browser", "snapshot", "--selector", "#modal", "--ref", "e5"); err == nil {
+		t.Fatal("--selector with --ref was accepted")
+	}
 }
 
 func TestBrowserSnapshotDeltaOutput(t *testing.T) {
@@ -377,6 +392,23 @@ func TestBrowserSnapshotDeltaOutput(t *testing.T) {
 				"add @e19 button \"Item 1\"\n" +
 				"replace 2 line(s) starting at 0-based line 19 with 1 line(s):\n" +
 				"  - button \"Item 1\" [ref=e19]\n" +
+				browserUntrustedEnd + "\n",
+		},
+		{
+			name: "delta with unifiedDiff",
+			result: map[string]any{
+				"kind": "delta", "baseRevision": float64(3), "revision": float64(4),
+				"changes": []any{
+					map[string]any{"op": "changed", "ref": "e2", "node": map[string]any{"role": "button", "name": "Checkout (2)"}},
+				},
+				"unifiedDiff": "@@ -2 +2 @@\n-- button \"Checkout\" [ref=e2]\n+- button \"Checkout (2)\" [ref=e2]\n",
+			},
+			want: "Snapshot delta from revision 3 to 4 (apply to the revision 3 tree, or rerun with --delta --full):\n" +
+				browserUntrustedBegin + "\n" +
+				"changed e2 button \"Checkout (2)\"\n" +
+				"@@ -2 +2 @@\n" +
+				"-- button \"Checkout\" [ref=e2]\n" +
+				"+- button \"Checkout (2)\" [ref=e2]\n" +
 				browserUntrustedEnd + "\n",
 		},
 		{

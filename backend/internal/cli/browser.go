@@ -122,6 +122,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 	})
 
 	var interactiveOnly, snapshotDelta, snapshotFull bool
+	var snapshotSelector, snapshotRef string
 	snapshot := &cobra.Command{
 		Use:   "snapshot",
 		Short: "Print a compact accessibility snapshot with actionable element refs",
@@ -134,6 +135,9 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			if snapshotFull && !snapshotDelta {
 				return usageError{errors.New("--full requires --delta")}
 			}
+			if strings.TrimSpace(snapshotSelector) != "" && strings.TrimSpace(snapshotRef) != "" {
+				return usageError{errors.New("choose at most one of --selector or --ref")}
+			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -144,12 +148,20 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			if snapshotFull {
 				args["full"] = true
 			}
+			if sel := strings.TrimSpace(snapshotSelector); sel != "" {
+				args["selector"] = sel
+			}
+			if ref := strings.TrimSpace(snapshotRef); ref != "" {
+				args["ref"] = ref
+			}
 			return ctx.runBrowserAction(cmd, "snapshot", args, jsonOutput)
 		},
 	}
 	snapshot.Flags().BoolVar(&interactiveOnly, "interactive", false, "include only actionable elements")
 	snapshot.Flags().BoolVar(&snapshotDelta, "delta", false, "return the full tree once, then only unchanged or the changes since your last snapshot")
 	snapshot.Flags().BoolVar(&snapshotFull, "full", false, "with --delta, return the full tree and reset the delta baseline")
+	snapshot.Flags().StringVar(&snapshotSelector, "selector", "", "scope the snapshot to the first element matching this CSS selector")
+	snapshot.Flags().StringVar(&snapshotRef, "ref", "", "scope the snapshot to an element ref from a previous snapshot")
 	cmd.AddCommand(snapshot)
 
 	var actVerb, actValue, actExpectURL, actExpectText string
@@ -714,6 +726,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newBrowserTargetCommand(ctx, &jsonOutput))
 	cmd.AddCommand(newBrowserChromeCommand(ctx, &jsonOutput))
 	cmd.AddCommand(newBrowserBatchCommand(ctx, &jsonOutput))
+	cmd.AddCommand(newBrowserRunCommand(ctx, &jsonOutput))
 
 	for _, action := range []string{"console", "errors"} {
 		cmd.AddCommand(&cobra.Command{
@@ -802,6 +815,10 @@ func browserProfileLine(profile browserProfileDTO) string {
 }
 
 func (c *commandContext) browserAction(ctx context.Context, action string, args map[string]any) (browserCommandResponseDTO, error) {
+	return c.browserActionWithTimeout(ctx, action, args, browserCommandTimeout)
+}
+
+func (c *commandContext) browserActionWithTimeout(ctx context.Context, action string, args map[string]any, timeout time.Duration) (browserCommandResponseDTO, error) {
 	sessionID, capability, err := currentBrowserIdentity()
 	if err != nil {
 		return browserCommandResponseDTO{}, err
@@ -814,7 +831,7 @@ func (c *commandContext) browserAction(ctx context.Context, action string, args 
 		browserCommandRequestDTO{SessionID: sessionID, Action: action, Args: args},
 		&out,
 		map[string]string{browserCapabilityHeader: capability},
-		browserCommandTimeout,
+		timeout,
 	)
 	return out, err
 }
@@ -993,7 +1010,9 @@ func writeBrowserSnapshotDelta(cmd *cobra.Command, kind string, result map[strin
 			}
 			body = append(body, line)
 		}
-		if tree, ok := result["treeChange"].(map[string]any); ok {
+		if unifiedDiff, ok := result["unifiedDiff"].(string); ok && unifiedDiff != "" {
+			body = append(body, strings.TrimSuffix(unifiedDiff, "\n"))
+		} else if tree, ok := result["treeChange"].(map[string]any); ok {
 			lines, _ := tree["lines"].([]any)
 			body = append(body, fmt.Sprintf("replace %d line(s) starting at 0-based line %d with %d line(s):",
 				numberInt(tree["deleteCount"]), numberInt(tree["startLine"]), len(lines)))

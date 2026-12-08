@@ -25,6 +25,8 @@ func setConfigEnv(t *testing.T) testConfig {
 	t.Setenv("AO_RUN_FILE", cfg.runFile)
 	t.Setenv("AO_DATA_DIR", filepath.Join(dir, "data"))
 	t.Setenv("AO_PORT", "3001")
+	t.Setenv("AO_BROWSER_CAPABILITY", "")
+	t.Setenv("AO_AGENT_BROWSER_URL", "")
 	return cfg
 }
 

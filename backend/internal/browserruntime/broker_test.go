@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestReadRuntimeToken(t *testing.T) {
@@ -233,7 +237,7 @@ func TestBrokerRejectsInvalidRuntimeToken(t *testing.T) {
 	}{
 		{"wrong token", `{"type":"hello","version":2,"token":"wrong-token"}`, "BROWSER_RUNTIME_TOKEN_REJECTED"},
 		{"missing token", `{"type":"hello","version":2}`, "BROWSER_RUNTIME_TOKEN_REJECTED"},
-		{"other protocol", `{"type":"hello","version":4,"token":"expected-token"}`, "BROWSER_RUNTIME_PROTOCOL_MISMATCH"},
+		{"other protocol", `{"type":"hello","version":5,"token":"expected-token"}`, "BROWSER_RUNTIME_PROTOCOL_MISMATCH"},
 		{"not a hello", `{"type":"result","requestId":"r1"}`, "BROWSER_RUNTIME_BAD_HELLO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -536,4 +540,1064 @@ func TestBrokerExclusiveKeepsFirstRuntime(t *testing.T) {
 	if got := broker.Status().ClientVersion; got != "first" {
 		t.Fatalf("connected runtime = %q, want first", got)
 	}
+}
+
+func TestBrokerV4ApprovalCheckRoundTripAndLazyImage(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var calls int
+	broker.SetApprovalHandler(func(_ context.Context, req ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		calls++
+		if req.Category != "dom" || req.Action != "locator.click" {
+			t.Errorf("unexpected req: %#v", req)
+		}
+		if req.HasRect && req.Image == "" {
+			return ApprovalCheckReply{Approved: false, NeedImage: true}, nil
+		}
+		if req.Image != "base64-crop" {
+			t.Errorf("expected image on second pass, got %q", req.Image)
+		}
+		return ApprovalCheckReply{Approved: true}, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+	if got := broker.Status().ProtocolVersion; got != ProtocolVersion {
+		t.Fatalf("ProtocolVersion = %d, want %d", got, ProtocolVersion)
+	}
+
+	resultCh := make(chan Result, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		res, execErr := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "await page.click('#pay')"})
+		if execErr != nil {
+			errCh <- execErr
+			return
+		}
+		resultCh <- res
+	}()
+
+	var cmd wireMessage
+	if err := dec.Decode(&cmd); err != nil {
+		t.Fatal(err)
+	}
+	// First pass: no image -> Go replies needImage: true.
+	if err := enc.Encode(map[string]any{
+		"type":       "approval-check",
+		"checkId":    "chk-1",
+		"requestId":  cmd.RequestID,
+		"sessionId":  "session-1",
+		"category":   "dom",
+		"action":     "locator.click",
+		"url":        "https://shop.example/checkout",
+		"hasRect":    true,
+		"identified": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reply1 approvalReplyWireMessage
+	if err := dec.Decode(&reply1); err != nil {
+		t.Fatal(err)
+	}
+	if reply1.Type != "approval-reply" || reply1.CheckID != "chk-1" || reply1.Approved || !reply1.NeedImage {
+		t.Fatalf("reply1 = %#v", reply1)
+	}
+
+	// Second pass: with image -> Go approves.
+	if err := enc.Encode(map[string]any{
+		"type":       "approval-check",
+		"checkId":    "chk-2",
+		"requestId":  cmd.RequestID,
+		"sessionId":  "session-1",
+		"category":   "dom",
+		"action":     "locator.click",
+		"url":        "https://shop.example/checkout",
+		"hasRect":    true,
+		"image":      "base64-crop",
+		"identified": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reply2 approvalReplyWireMessage
+	if err := dec.Decode(&reply2); err != nil {
+		t.Fatal(err)
+	}
+	if reply2.Type != "approval-reply" || reply2.CheckID != "chk-2" || !reply2.Approved || reply2.NeedImage {
+		t.Fatalf("reply2 = %#v", reply2)
+	}
+
+	if err := enc.Encode(wireMessage{
+		Type:      "result",
+		RequestID: cmd.RequestID,
+		OK:        true,
+		Result:    json.RawMessage(`{"ok":true}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-errCh:
+		t.Fatal(err)
+	case <-resultCh:
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("timed out waiting for command result")
+	}
+	if calls != 2 {
+		t.Fatalf("approval handler calls = %d, want 2", calls)
+	}
+}
+
+func TestBrokerV4ApprovalCheckDoesNotBlockLivenessPingPong(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	broker.liveness = livenessConfig{interval: 25 * time.Millisecond, stallLimit: 120 * time.Millisecond}
+
+	handlerEntered := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	broker.SetApprovalHandler(func(ctx context.Context, _ ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		close(handlerEntered)
+		select {
+		case <-releaseHandler:
+			return ApprovalCheckReply{Approved: true}, nil
+		case <-ctx.Done():
+			return ApprovalCheckReply{Approved: false}, ctx.Err()
+		}
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+
+	done := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "1"})
+		done <- execErr
+	}()
+
+	var cmd wireMessage
+	for {
+		if err := dec.Decode(&cmd); err != nil {
+			t.Fatal(err)
+		}
+		if cmd.Type == "ping" {
+			_ = enc.Encode(wireMessage{Type: "pong"})
+			continue
+		}
+		break
+	}
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-slow",
+		"requestId": cmd.RequestID,
+		"sessionId": "session-1",
+		"category":  "script",
+		"action":    "page.evaluate",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-handlerEntered
+
+	// While approval handler is blocked past stallLimit (120ms), answer pings so
+	// connection stays alive and healthy.
+	pongs := 0
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(80 * time.Millisecond))
+		var frame wireMessage
+		if err := dec.Decode(&frame); err != nil {
+			t.Fatalf("failed reading ping while approval blocked: %v", err)
+		}
+		if frame.Type == "ping" {
+			pongs++
+			if err := enc.Encode(wireMessage{Type: "pong"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if pongs < 3 {
+		t.Fatalf("expected >= 3 pings answered while approval blocked, got %d", pongs)
+	}
+	if !broker.Status().Connected {
+		t.Fatal("broker disconnected healthy peer during slow approval")
+	}
+
+	_ = conn.SetReadDeadline(time.Time{})
+	close(releaseHandler)
+	for {
+		var frame approvalReplyWireMessage
+		if err := dec.Decode(&frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Type == "ping" {
+			_ = enc.Encode(wireMessage{Type: "pong"})
+			continue
+		}
+		if frame.Type == "approval-reply" && frame.CheckID == "chk-slow" && frame.Approved {
+			break
+		}
+	}
+	if err := enc.Encode(wireMessage{Type: "result", RequestID: cmd.RequestID, OK: true, Result: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+}
+
+func TestBrokerV4CancelingParentCommandCancelsInFlightApproval(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handlerEntered := make(chan struct{})
+	handlerCanceled := make(chan struct{})
+	broker.SetApprovalHandler(func(ctx context.Context, _ ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		close(handlerEntered)
+		<-ctx.Done()
+		close(handlerCanceled)
+		return ApprovalCheckReply{}, ctx.Err()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+
+	cmdCtx, cmdCancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(cmdCtx, "session-1", "run", map[string]interface{}{"code": "1"})
+		errCh <- execErr
+	}()
+
+	var cmd wireMessage
+	if err := dec.Decode(&cmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-cancel",
+		"requestId": cmd.RequestID,
+		"sessionId": "session-1",
+		"category":  "script",
+		"action":    "page.evaluate",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-handlerEntered
+
+	cmdCancel()
+	select {
+	case <-handlerCanceled:
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("in-flight approval handler context was not canceled when parent command canceled")
+	}
+	if err := <-errCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Execute err = %v, want context.Canceled", err)
+	}
+}
+
+func TestBrokerV4RejectsUnsolicitedApprovalCheck(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handlerCalled := false
+	broker.SetApprovalHandler(func(_ context.Context, _ ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		handlerCalled = true
+		return ApprovalCheckReply{Approved: true}, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+
+	// No active command at all.
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-bogus",
+		"requestId": "missing-req",
+		"sessionId": "session-1",
+		"category":  "dom",
+		"action":    "locator.click",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reply approvalReplyWireMessage
+	if err := dec.Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Type != "approval-reply" || reply.CheckID != "chk-bogus" || reply.Approved || reply.Code != "BROWSER_APPROVAL_INVALID" {
+		t.Fatalf("unsolicited reply = %#v", reply)
+	}
+
+	// Active command belongs to session-1, check claims session-2.
+	done := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(context.Background(), "session-1", "run", nil)
+		done <- execErr
+	}()
+	var cmd wireMessage
+	if err := dec.Decode(&cmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-wrong-session",
+		"requestId": cmd.RequestID,
+		"sessionId": "session-2",
+		"category":  "dom",
+		"action":    "locator.click",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reply2 approvalReplyWireMessage
+	if err := dec.Decode(&reply2); err != nil {
+		t.Fatal(err)
+	}
+	if reply2.Approved || reply2.Code != "BROWSER_APPROVAL_INVALID" {
+		t.Fatalf("wrong-session reply = %#v", reply2)
+	}
+	if handlerCalled {
+		t.Fatal("approval handler must not be called for invalid checks")
+	}
+	_ = enc.Encode(wireMessage{Type: "result", RequestID: cmd.RequestID, OK: true, Result: json.RawMessage(`{}`)})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBrokerAcceptsV2AndV3PeersAndTracksProtocolVersion(t *testing.T) {
+	for _, version := range []int{2, 3, 4} {
+		broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(context.Background())
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		go func() { _ = broker.Serve(ctx, ln) }()
+		conn, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if err := json.NewEncoder(conn).Encode(wireMessage{Type: "hello", Version: version}); err != nil {
+			_ = conn.Close()
+			cancel()
+			t.Fatal(err)
+		}
+		var reply wireMessage
+		if err := json.NewDecoder(conn).Decode(&reply); err != nil || reply.Type != "hello-ok" {
+			_ = conn.Close()
+			cancel()
+			t.Fatalf("v%d hello reply = %#v, err=%v", version, reply, err)
+		}
+		waitConnected(t, broker)
+		if got := broker.Status().ProtocolVersion; got != version {
+			_ = conn.Close()
+			cancel()
+			t.Fatalf("v%d Status().ProtocolVersion = %d", version, got)
+		}
+		_ = conn.Close()
+		cancel()
+	}
+}
+
+func TestBrokerCancelSessionCancelsActiveCommandsSkipsDestroyAndCancelsApproval(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handlerEntered := make(chan struct{})
+	handlerCanceled := make(chan struct{})
+	broker.SetApprovalHandler(func(ctx context.Context, _ ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		close(handlerEntered)
+		<-ctx.Done()
+		close(handlerCanceled)
+		return ApprovalCheckReply{}, ctx.Err()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+
+	runErrCh := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "await sleep(60000)"})
+		runErrCh <- execErr
+	}()
+	destroyErrCh := make(chan error, 1)
+	go func() {
+		destroyErrCh <- broker.DestroySession(context.Background(), "session-1")
+	}()
+	otherErrCh := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(context.Background(), "session-2", "wait", nil)
+		otherErrCh <- execErr
+	}()
+
+	byKey := make(map[string]wireMessage, 3)
+	_ = conn.SetReadDeadline(time.Now().Add(browserRuntimeTestTimeout()))
+	for len(byKey) < 3 {
+		var cmd wireMessage
+		if err := dec.Decode(&cmd); err != nil {
+			t.Fatal(err)
+		}
+		if cmd.Type != "command" {
+			continue
+		}
+		byKey[string(cmd.SessionID)+":"+cmd.Action] = cmd
+	}
+	runCmd := byKey["session-1:run"]
+	destroyCmd := byKey["session-1:__destroy-session"]
+	otherCmd := byKey["session-2:wait"]
+	if runCmd.RequestID == "" || destroyCmd.RequestID == "" || otherCmd.RequestID == "" {
+		t.Fatalf("missing expected commands: %#v", byKey)
+	}
+
+	// Start a mid-script approval check bound to session-1's "run" cmdCtx.
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-session-cancel",
+		"requestId": runCmd.RequestID,
+		"sessionId": "session-1",
+		"category":  "script",
+		"action":    "page.evaluate",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-handlerEntered
+
+	// CancelSession must cancel only session-1's active "run", skipping
+	// __destroy-session and leaving session-2 untouched.
+	if got := broker.CancelSession("session-1"); got != 1 {
+		t.Fatalf("CancelSession(session-1) = %d, want 1", got)
+	}
+	if got := broker.CancelSession("session-1"); got != 0 {
+		t.Fatalf("second CancelSession(session-1) = %d, want 0", got)
+	}
+	if got := broker.CancelSession(domain.SessionID("")); got != 0 {
+		t.Fatalf("CancelSession('') = %d, want 0", got)
+	}
+
+	// Mid-script approval handler must unblock promptly.
+	select {
+	case <-handlerCanceled:
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("approval handler was not canceled by CancelSession")
+	}
+
+	// Runtime socket must receive a cancel frame for runCmd.RequestID.
+	var cancelMsg wireMessage
+	_ = conn.SetReadDeadline(time.Now().Add(browserRuntimeTestTimeout()))
+	if err := dec.Decode(&cancelMsg); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	if cancelMsg.Type != "cancel" || cancelMsg.RequestID != runCmd.RequestID {
+		t.Fatalf("cancel frame = %#v, want cancel for %q", cancelMsg, runCmd.RequestID)
+	}
+
+	// Execute for session-1 "run" must unblock with context.Canceled.
+	select {
+	case err := <-runErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("run Execute error = %v, want context.Canceled", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("run Execute did not unblock after CancelSession")
+	}
+
+	// Complete __destroy-session and session-2 normally; both must succeed.
+	if err := enc.Encode(wireMessage{Type: "result", RequestID: destroyCmd.RequestID, OK: true, Result: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(wireMessage{Type: "result", RequestID: otherCmd.RequestID, OK: true, Result: json.RawMessage(`{"ok":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-destroyErrCh:
+		if err != nil {
+			t.Fatalf("DestroySession failed: %v", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("DestroySession did not complete")
+	}
+	select {
+	case err := <-otherErrCh:
+		if err != nil {
+			t.Fatalf("session-2 Execute failed: %v", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("session-2 Execute did not complete")
+	}
+}
+
+type writeDetectConn struct {
+	net.Conn
+	wrote   bool
+	err     error
+	closed  bool
+	writeFn func([]byte) (int, error)
+}
+
+func (c *writeDetectConn) Write(p []byte) (int, error) {
+	c.wrote = true
+	if c.writeFn != nil {
+		return c.writeFn(p)
+	}
+	if c.err != nil {
+		return 0, c.err
+	}
+	return len(p), nil
+}
+
+func (c *writeDetectConn) Close() error {
+	c.closed = true
+	return c.Conn.Close()
+}
+
+func TestBrokerExecuteWriteFailureReturnsUnavailableAndDisconnects(t *testing.T) {
+	broker := New(slog.Default())
+	serverConn, clientConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+
+	failing := &writeDetectConn{Conn: serverConn, err: errors.New("broken pipe")}
+	broker.mu.Lock()
+	broker.conn = failing
+	broker.protocolVersion = ProtocolVersion
+	broker.mu.Unlock()
+
+	_, err := broker.Execute(context.Background(), "session-1", "tabs", nil)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Execute error = %v, want ErrUnavailable (connected=%v, closed=%v)", err, broker.Status().Connected, failing.closed)
+	}
+	if broker.Status().Connected {
+		t.Fatal("broker still reports connected after transport write failure")
+	}
+	if !failing.closed {
+		t.Fatal("failed connection was not closed")
+	}
+
+	// Genuine caller cancellation during write still returns context.Canceled.
+	broker2 := New(slog.Default())
+	sConn, cConn := net.Pipe()
+	defer func() {
+		_ = sConn.Close()
+		_ = cConn.Close()
+	}()
+	cmdCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	healthy := &writeDetectConn{Conn: sConn}
+	broker2.mu.Lock()
+	broker2.conn = healthy
+	broker2.protocolVersion = ProtocolVersion
+	broker2.mu.Unlock()
+	if _, err := broker2.Execute(cmdCtx, "session-1", "tabs", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Execute error = %v, want context.Canceled", err)
+	}
+	if !broker2.Status().Connected {
+		t.Fatal("broker disconnected on canceled write")
+	}
+}
+
+func TestBrokerExecuteCanceledWritePartialVsZeroBytes(t *testing.T) {
+	t.Run("zero-byte canceled write keeps connection open", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() {
+			_ = serverConn.Close()
+			_ = clientConn.Close()
+		}()
+
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		conn := &writeDetectConn{
+			Conn: serverConn,
+			writeFn: func(_ []byte) (int, error) {
+				cancel()
+				return 0, os.ErrDeadlineExceeded
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		if !broker.Status().Connected || conn.closed {
+			t.Fatalf("expected connection to stay open on zero-byte canceled write (connected=%v, closed=%v)", broker.Status().Connected, conn.closed)
+		}
+	})
+
+	t.Run("partial-frame canceled write closes connection", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() { _ = clientConn.Close() }()
+
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		conn := &writeDetectConn{
+			Conn: serverConn,
+			writeFn: func(_ []byte) (int, error) {
+				calls++
+				if calls == 1 {
+					cancel()
+					return 4, os.ErrDeadlineExceeded
+				}
+				return 0, errors.New("unexpected second write")
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		if broker.Status().Connected || !conn.closed {
+			t.Fatalf("broker kept corrupted connection open after partial-frame canceled write (connected=%v, closed=%v)", broker.Status().Connected, conn.closed)
+		}
+	})
+
+	t.Run("complete-frame canceled write sends cancel frame and keeps connection open", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() {
+			_ = serverConn.Close()
+			_ = clientConn.Close()
+		}()
+
+		var writes []string
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		conn := &writeDetectConn{
+			Conn: serverConn,
+			writeFn: func(p []byte) (int, error) {
+				writes = append(writes, string(p))
+				if len(writes) == 1 {
+					cancel()
+				}
+				return len(p), nil
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		if !broker.Status().Connected || conn.closed {
+			t.Fatalf("broker disconnected after complete-frame canceled write (connected=%v, closed=%v)", broker.Status().Connected, conn.closed)
+		}
+		if len(writes) != 2 || !strings.Contains(writes[0], `"type":"command"`) || !strings.Contains(writes[1], `"type":"cancel"`) {
+			t.Fatalf("writes = %q, want command frame followed by cancel frame", writes)
+		}
+	})
+}
+
+func TestBrokerWriteApprovalReplyFailureDisconnectsLiveCommand(t *testing.T) {
+	broker := New(slog.Default())
+	serverConn, clientConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+
+	conn := &writeDetectConn{
+		Conn: serverConn,
+		err:  errors.New("broken pipe"),
+	}
+	cmdCtx, cmdCancel := context.WithCancel(context.Background())
+	defer cmdCancel()
+	resultCh := make(chan pendingResult, 1)
+
+	broker.mu.Lock()
+	broker.conn = conn
+	broker.protocolVersion = ProtocolVersion
+	broker.pending["req-live"] = &pendingCommand{
+		ch:        resultCh,
+		conn:      conn,
+		sessionID: "session-1",
+		action:    "run",
+		ctx:       cmdCtx,
+		cancel:    cmdCancel,
+	}
+	broker.mu.Unlock()
+
+	broker.writeApprovalReply(cmdCtx, conn, "chk-1", ApprovalCheckReply{Approved: true})
+
+	if broker.Status().Connected || !conn.closed {
+		t.Fatalf("broker stayed connected after live approval-reply write failure (connected=%v, closed=%v)", broker.Status().Connected, conn.closed)
+	}
+	select {
+	case res := <-resultCh:
+		if !errors.Is(res.err, ErrUnavailable) {
+			t.Fatalf("pending command error = %v, want ErrUnavailable", res.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("live command was not settled after approval-reply write failure")
+	}
+
+	t.Run("ended command suppresses reply without disconnecting healthy connection", func(t *testing.T) {
+		broker2 := New(slog.Default())
+		sConn, cConn := net.Pipe()
+		defer func() {
+			_ = sConn.Close()
+			_ = cConn.Close()
+		}()
+		conn2 := &writeDetectConn{Conn: sConn}
+		broker2.mu.Lock()
+		broker2.conn = conn2
+		broker2.protocolVersion = ProtocolVersion
+		broker2.mu.Unlock()
+
+		endedCtx, endedCancel := context.WithCancel(context.Background())
+		endedCancel()
+		broker2.writeApprovalReply(endedCtx, conn2, "chk-ended", ApprovalCheckReply{Approved: true})
+
+		if conn2.wrote {
+			t.Fatal("wrote approval reply for already-ended command")
+		}
+		if !broker2.Status().Connected || conn2.closed {
+			t.Fatalf("disconnected healthy connection when suppressing reply for ended command (connected=%v, closed=%v)", broker2.Status().Connected, conn2.closed)
+		}
+	})
+}
+
+func TestBrokerWriteFrameClosesPartialConnBeforeReleasingWriteGate(t *testing.T) {
+	broker := New(slog.Default())
+	serverConn, clientConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+
+	inWriteA := make(chan struct{})
+	releaseWriteA := make(chan struct{})
+	var mu sync.Mutex
+	closed := false
+	writesAfterPartial := 0
+
+	cmdCtx, cancel := context.WithCancel(context.Background())
+	conn := &writeDetectConn{
+		Conn: serverConn,
+		writeFn: func(p []byte) (int, error) {
+			mu.Lock()
+			isClosed := closed
+			mu.Unlock()
+			if isClosed {
+				return 0, net.ErrClosed
+			}
+			select {
+			case <-inWriteA:
+				// Second writer reached conn.Write on an open socket!
+				mu.Lock()
+				writesAfterPartial++
+				mu.Unlock()
+				return len(p), nil
+			default:
+				close(inWriteA)
+				<-releaseWriteA
+				cancel()
+				return 4, os.ErrDeadlineExceeded
+			}
+		},
+	}
+	// Wrap Close via a tiny helper so we observe close state under mu.
+	tracked := &lockedCloseConn{
+		writeDetectConn: conn,
+		onClose: func() {
+			mu.Lock()
+			closed = true
+			mu.Unlock()
+		},
+	}
+
+	broker.mu.Lock()
+	broker.conn = tracked
+	broker.protocolVersion = ProtocolVersion
+	broker.mu.Unlock()
+
+	doneA := make(chan writeOutcome, 1)
+	go func() {
+		outcome, _ := broker.writeFrame(cmdCtx, tracked, wireMessage{Type: "command", RequestID: "r1", Action: "tabs"})
+		doneA <- outcome
+	}()
+	<-inWriteA
+
+	// Queue Writer B on writeGate while Writer A holds it.
+	doneB := make(chan error, 1)
+	go func() {
+		_, err := broker.writeFrame(context.Background(), tracked, wireMessage{Type: "ping"})
+		doneB <- err
+	}()
+	// Give Writer B a moment to park on <-b.writeGate.
+	time.Sleep(20 * time.Millisecond)
+
+	close(releaseWriteA)
+	if got := <-doneA; got != writePartial {
+		t.Fatalf("Writer A outcome = %v, want writePartial", got)
+	}
+	errB := <-doneB
+
+	mu.Lock()
+	gotWritesAfterPartial := writesAfterPartial
+	gotClosed := closed
+	mu.Unlock()
+	if gotWritesAfterPartial > 0 || errB == nil || !gotClosed {
+		t.Fatalf("Writer B appended onto partial stream before close (writesAfterPartial=%d, errB=%v, closed=%v, connected=%v)",
+			gotWritesAfterPartial, errB, gotClosed, broker.Status().Connected)
+	}
+
+	t.Run("partial transport write error still returns ErrUnavailable", func(t *testing.T) {
+		broker2 := New(slog.Default())
+		sConn, cConn := net.Pipe()
+		defer func() { _ = cConn.Close() }()
+
+		partialBroken := &writeDetectConn{
+			Conn: sConn,
+			writeFn: func(_ []byte) (int, error) {
+				return 4, errors.New("broken pipe")
+			},
+		}
+		broker2.mu.Lock()
+		broker2.conn = partialBroken
+		broker2.protocolVersion = ProtocolVersion
+		broker2.mu.Unlock()
+
+		_, err := broker2.Execute(context.Background(), "session-1", "tabs", nil)
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("partial transport write err = %v, want ErrUnavailable", err)
+		}
+		if broker2.Status().Connected || !partialBroken.closed {
+			t.Fatalf("expected disconnect and close after partial transport failure (connected=%v, closed=%v)", broker2.Status().Connected, partialBroken.closed)
+		}
+	})
+
+	t.Run("partial approval reply disconnects even when parent command cancels mid-write", func(t *testing.T) {
+		broker3 := New(slog.Default())
+		sConn, cConn := net.Pipe()
+		defer func() { _ = cConn.Close() }()
+
+		parentCtx, parentCancel := context.WithCancel(context.Background())
+		partialReply := &writeDetectConn{
+			Conn: sConn,
+			writeFn: func(_ []byte) (int, error) {
+				parentCancel()
+				return 6, os.ErrDeadlineExceeded
+			},
+		}
+		broker3.mu.Lock()
+		broker3.conn = partialReply
+		broker3.protocolVersion = ProtocolVersion
+		broker3.mu.Unlock()
+
+		broker3.writeApprovalReply(parentCtx, partialReply, "chk-partial", ApprovalCheckReply{Approved: true})
+		if broker3.Status().Connected || !partialReply.closed {
+			t.Fatalf("expected disconnect and close after partial approval reply (connected=%v, closed=%v)", broker3.Status().Connected, partialReply.closed)
+		}
+	})
+}
+
+type lockedCloseConn struct {
+	*writeDetectConn
+	onClose func()
+}
+
+func (c *lockedCloseConn) Close() error {
+	if c.onClose != nil {
+		c.onClose()
+	}
+	return c.writeDetectConn.Close()
+}
+
+func TestBrokerExecuteRunRequiresProtocolV4UnderLock(t *testing.T) {
+	for _, version := range []int{2, 3} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			broker := New(slog.Default())
+			serverConn, clientConn := net.Pipe()
+			defer func() {
+				_ = serverConn.Close()
+				_ = clientConn.Close()
+			}()
+
+			conn := &writeDetectConn{Conn: serverConn}
+			broker.mu.Lock()
+			broker.conn = conn
+			broker.protocolVersion = version
+			broker.mu.Unlock()
+
+			_, err := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "1"})
+			if !errors.Is(err, ErrProtocolUpgradeRequired) {
+				t.Fatalf("Execute(run) on v%d error = %v, want ErrProtocolUpgradeRequired", version, err)
+			}
+			if conn.wrote {
+				t.Fatalf("Execute(run) wrote to v%d peer", version)
+			}
+		})
+	}
+}
+
+func TestBrokerCancelWriteFailureDisconnects(t *testing.T) {
+	t.Run("occupied writeGate times out cancel frame with writeNone", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() { _ = clientConn.Close() }()
+
+		cmdDelivered := make(chan struct{})
+		var deliveredOnce sync.Once
+		var mu sync.Mutex
+		closed := false
+		conn := &lockedCloseConn{
+			writeDetectConn: &writeDetectConn{
+				Conn: serverConn,
+				writeFn: func(p []byte) (int, error) {
+					deliveredOnce.Do(func() { close(cmdDelivered) })
+					return len(p), nil
+				},
+			},
+			onClose: func() {
+				mu.Lock()
+				closed = true
+				mu.Unlock()
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		cmdCtx, cmdCancel := context.WithCancel(context.Background())
+		execErrCh := make(chan error, 1)
+		go func() {
+			_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+			execErrCh <- err
+		}()
+
+		<-cmdDelivered
+		// Hold writeGate across the 1s cancel write timeout so writeFrame returns
+		// (writeNone, context.DeadlineExceeded).
+		<-broker.writeGate
+		defer func() { broker.writeGate <- struct{}{} }()
+
+		cmdCancel()
+		err := <-execErrCh
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		mu.Lock()
+		gotClosed := closed
+		mu.Unlock()
+		if broker.Status().Connected || !gotClosed {
+			t.Fatalf("expected disconnect and close when cancel writeGate timed out (connected=%v, closed=%v)", broker.Status().Connected, gotClosed)
+		}
+	})
+
+	t.Run("zero-byte socket write error on cancel frame disconnects", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() { _ = clientConn.Close() }()
+
+		cmdDelivered := make(chan struct{})
+		var writes int
+		var mu sync.Mutex
+		closed := false
+		conn := &lockedCloseConn{
+			writeDetectConn: &writeDetectConn{
+				Conn: serverConn,
+				writeFn: func(p []byte) (int, error) {
+					writes++
+					if writes == 1 {
+						close(cmdDelivered)
+						return len(p), nil
+					}
+					return 0, errors.New("broken pipe")
+				},
+			},
+			onClose: func() {
+				mu.Lock()
+				closed = true
+				mu.Unlock()
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		cmdCtx, cmdCancel := context.WithCancel(context.Background())
+		execErrCh := make(chan error, 1)
+		go func() {
+			_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+			execErrCh <- err
+		}()
+
+		<-cmdDelivered
+		cmdCancel()
+		err := <-execErrCh
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		mu.Lock()
+		gotClosed := closed
+		mu.Unlock()
+		if broker.Status().Connected || !gotClosed {
+			t.Fatalf("expected disconnect and close on zero-byte cancel write error (connected=%v, closed=%v)", broker.Status().Connected, gotClosed)
+		}
+	})
 }

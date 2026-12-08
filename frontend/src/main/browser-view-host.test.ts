@@ -31,6 +31,59 @@ import type {
 	BrowserAnnotationSubmitPayload,
 } from "../shared/browser-annotations";
 import { parseAgentBrowserJSON } from "./agent-browser-runtime";
+import { PanelBrowserRuntime } from "@ao/browser-engine-optional/cdp";
+import { isBrowserEngineAvailable } from "./browser-host/repl-sessions";
+import type { CredentialFiller } from "./browser-vault-fill";
+
+const hasBrowserEngine = isBrowserEngineAvailable();
+
+// Lets engine-free tests stand in for a browser_run: with `fakeRun` on, a run
+// fits the active tab (or, with reset, releases every tab) through the same
+// dependencies the host hands the real REPL session manager.
+const replTestHooks = vi.hoisted(() => ({ fakeRun: false, replOptions: [] as unknown[] }));
+
+// Records the options each REPL session is built with (e.g. its approvalCheck).
+vi.mock("@ao/browser-engine-optional/repl", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@ao/browser-engine-optional/repl")>();
+	class CapturingBrowserReplSession extends actual.BrowserReplSession {
+		constructor(options: ConstructorParameters<typeof actual.BrowserReplSession>[0]) {
+			replTestHooks.replOptions.push(options);
+			super(options);
+		}
+	}
+	return { ...actual, BrowserReplSession: CapturingBrowserReplSession };
+});
+
+vi.mock("./browser-host/repl-sessions", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./browser-host/repl-sessions")>();
+	return {
+		...actual,
+		createReplSessionManager: (deps: import("./browser-host/repl-sessions").ReplSessionManagerDeps) => {
+			const manager = actual.createReplSessionManager(deps);
+			return {
+				...manager,
+				run: async (...args: Parameters<typeof manager.run>) => {
+					if (!replTestHooks.fakeRun) return manager.run(...args);
+					const [session, runArgs] = args;
+					if (runArgs.reset === true) {
+						for (const entry of session.tabs.values()) deps.releaseAutoDesktopFit?.(entry);
+					} else {
+						const entry = session.activeTabId ? session.tabs.get(session.activeTabId) : undefined;
+						if (entry) deps.syncAutoDesktopFit(session, entry);
+					}
+					return {
+						ok: true,
+						output: "",
+						logs: [],
+						truncated: false,
+						durationMs: 0,
+						untrustedExternalContent: true,
+					};
+				},
+			};
+		},
+	};
+});
 
 vi.mock("electron", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("electron")>();
@@ -3906,6 +3959,7 @@ describe("agent browser runtime", () => {
 			action: "tabs",
 			phase: "started",
 			commandId: expect.any(String),
+			tabId: "t1",
 		});
 		expect(activity[1]?.payload).toMatchObject({
 			viewId: "0:sess-1",
@@ -3914,6 +3968,85 @@ describe("agent browser runtime", () => {
 			phase: "finished",
 			commandId: (activity[0]?.payload as { commandId: string }).commandId,
 		});
+		expect(activity[1]?.payload).not.toHaveProperty("tabId");
+	});
+
+	it("tracks active agent tabId across tab switches and user tab selection, and clears on finish", async () => {
+		const runAction = vi.fn(async () => ({ ok: true }));
+		const runtime = {
+			runAction,
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const { host, invoke, sent } = setupHost(runtime);
+		try {
+			const ensured = (await invoke("browser:ensure", "sess-1")) as {
+				viewId: string;
+			};
+			await invoke("browser:openTab", {
+				viewId: ensured.viewId,
+				url: "https://two.example.test/",
+			});
+			// User switches back to t1 so activeTabId = t1 while t2 exists.
+			await invoke("browser:selectTab", {
+				viewId: ensured.viewId,
+				tabId: "t1",
+			});
+
+			sent.length = 0;
+			await host.execute("sess-1", "tab-select", { tabId: "t2" });
+
+			const selectActivity = sent
+				.filter((event) => event.channel === "browser:agentActivity")
+				.map((event) => event.payload as Record<string, unknown>);
+			expect(selectActivity).toHaveLength(3);
+			expect(selectActivity[0]).toMatchObject({
+				viewId: ensured.viewId,
+				active: true,
+				action: "tab-select",
+				phase: "started",
+				tabId: "t1",
+			});
+			expect(selectActivity[1]).toMatchObject({
+				viewId: ensured.viewId,
+				active: true,
+				action: "tab-select",
+				commandId: selectActivity[0]?.commandId,
+				tabId: "t2",
+			});
+			expect(selectActivity[1]).not.toHaveProperty("phase");
+			expect(selectActivity[2]).toMatchObject({
+				viewId: ensured.viewId,
+				active: false,
+				action: "tab-select",
+				phase: "finished",
+				commandId: selectActivity[0]?.commandId,
+			});
+			expect(selectActivity[2]).not.toHaveProperty("tabId");
+
+			// Selecting t2 again when agentTargetTabId is already t2 deduplicates mid-command tab updates,
+			// and still highlights t2 even though the user is viewing t1.
+			sent.length = 0;
+			await host.execute("sess-1", "tab-select", { tabId: "t2" });
+
+			const dedupedActivity = sent
+				.filter((event) => event.channel === "browser:agentActivity")
+				.map((event) => event.payload as Record<string, unknown>);
+			expect(dedupedActivity).toHaveLength(2);
+			expect(dedupedActivity[0]).toMatchObject({
+				active: true,
+				phase: "started",
+				tabId: "t2",
+			});
+			expect(dedupedActivity[1]).toMatchObject({
+				active: false,
+				phase: "finished",
+			});
+			expect(dedupedActivity[1]).not.toHaveProperty("tabId");
+		} finally {
+			await host.dispose();
+		}
 	});
 
 	it("waits for a new blank target before native automation starts", async () => {
@@ -4201,12 +4334,12 @@ describe("agent browser runtime", () => {
 		expect(views).toHaveLength(2);
 		// With no panel on screen to hide behind, the agent's never-shown tab was
 		// shown once under the app's own window layer (the bottom of the stack),
-		// then parked visible outside the window so it keeps drawing.
-		expect(views[1].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1280, height: 720 });
+		// then parked visible outside the window at the fixed 1440x900 viewport.
+		expect(views[1].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1440, height: 900 });
 		expect(addChildView).toHaveBeenCalledWith(views[1], 0);
 		expect(childViews.at(-1)).toBe(views[1]);
 		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1280, height: 720 });
+		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 		const ensured = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
 		emit("browser:setBounds", {
 			viewId: ensured.viewId,
@@ -4228,7 +4361,7 @@ describe("agent browser runtime", () => {
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
 		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
 		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 		await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({
 			code: "STALE_REFERENCE",
 		});
@@ -4471,20 +4604,24 @@ describe("agent browser runtime", () => {
 
 		await host.execute("sess-1", "get", { property: "url" });
 
-		// Visible, at the panel's size, outside the window, with a keepalive
-		// screencast so Chromium keeps drawing it.
+		// Visible, at the fixed 1440x900 desktop viewport, outside the window,
+		// with a keepalive screencast so Chromium keeps drawing it.
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 		expect(debuggerCommands).toContainEqual({
 			method: "Page.startScreencast",
 			params: expect.objectContaining({ maxWidth: 32, maxHeight: 32 }),
 		});
 		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(false);
 
-		// Brought to the front, it draws in the panel: the keepalive stops.
+		// Brought to the front, it draws in the panel at session.bounds: the keepalive stops.
 		await invoke("browser:selectTab", { viewId, tabId: "t1" });
 		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(true);
 		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+
+		// Switching away restores the fixed 1440x900 offscreen agent viewport.
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 	});
 
 	it("parks the tab the agent left and keeps only its new tab drawing", async () => {
@@ -4502,12 +4639,12 @@ describe("agent browser runtime", () => {
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
 		// The new tab was never on screen: shown for a moment right behind the
 		// person's tab, where they cannot see it, then parked visible outside
-		// the window. Never as a sliver at the window's edge.
+		// the window at 1440x900. Never as a sliver at the window's edge.
 		expect(childViews.indexOf(views[2])).toBe(childViews.indexOf(views[1]) - 1);
 		expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
 		expect(views[2].setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ x: 799 }));
 		expect(views[2].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 	});
 
 	it("describes the agent's tab for an approval, not the tab the person has in front", async () => {
@@ -4816,6 +4953,24 @@ describe("agent browser runtime", () => {
 
 		expect(addChildView).toHaveBeenCalledWith(views[2], 0);
 		expect(views[2].setBounds).not.toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+		// Must park offscreen BEFORE moving back above the shell, so the primed
+		// (0, 0, 1280x720) view never flashes on top of the app window.
+		const primeUnderOrder = addChildView.mock.invocationCallOrder[
+			addChildView.mock.calls.findIndex(([v, idx]) => v === views[2] && idx === 0)
+		]!;
+		const raiseCallIdx = addChildView.mock.calls.findIndex(
+			([v, idx], i) => v === views[2] && idx === undefined && addChildView.mock.invocationCallOrder[i]! > primeUnderOrder,
+		);
+		expect(raiseCallIdx).toBeGreaterThan(-1);
+		const raiseOrder = addChildView.mock.invocationCallOrder[raiseCallIdx]!;
+		const parkCallIdx = views[2].setBounds.mock.calls.findIndex(
+			([rect], i) =>
+				(rect as { x: number; y: number }).x <= -10_000 &&
+				(rect as { x: number; y: number }).y <= -10_000 &&
+				views[2].setBounds.mock.invocationCallOrder[i]! > primeUnderOrder,
+		);
+		expect(parkCallIdx).toBeGreaterThan(-1);
+		expect(views[2].setBounds.mock.invocationCallOrder[parkCallIdx]!).toBeLessThan(raiseOrder);
 	});
 
 	it("parks a priming agent tab at once when the person picks another tab", async () => {
@@ -4854,6 +5009,36 @@ describe("agent browser runtime", () => {
 		await opening;
 
 		expect(childViews.at(-1)).toBe(views[2]);
+	});
+
+	it("re-primes an offscreen agent tab after cross-origin navigation, but not on same-origin navigation", async () => {
+		const { childViews, host, views } = setupTabHost();
+		// First command primes t1 offscreen while still on about:blank (panel never shown).
+		await host.execute("sess-1", "snapshot");
+		const primeCallsFor = (view: (typeof views)[number]) =>
+			childViews.length >= 0 ? view.setBounds.mock.calls.filter(([rect]) => (rect as { x: number; y: number }).x === 0 && (rect as { x: number; y: number }).y === 0).length : 0;
+		expect(primeCallsFor(views[0]!)).toBe(1);
+
+		const navigate = async (url: string) => {
+			await (views[0]!.webContents.loadURL as unknown as (target: string) => Promise<void>)(url);
+			views[0]!.listeners.get("did-navigate")?.();
+		};
+
+		// Cross-origin navigation (about:blank -> https://first.example.test/) swaps renderer process:
+		// did-navigate invalidates painted state so the next offscreen command re-primes once.
+		await navigate("https://first.example.test/start");
+		await host.execute("sess-1", "snapshot");
+		expect(primeCallsFor(views[0]!)).toBe(2);
+
+		// Same-origin navigation keeps the same painted renderer: must NOT re-prime again.
+		await navigate("https://first.example.test/next");
+		await host.execute("sess-1", "snapshot");
+		expect(primeCallsFor(views[0]!)).toBe(2);
+
+		// Another cross-origin navigation (first -> second) re-primes again.
+		await navigate("https://second.example.test/");
+		await host.execute("sess-1", "snapshot");
+		expect(primeCallsFor(views[0]!)).toBe(3);
 	});
 
 	it("makes the agent's new tab its own before the page loads", async () => {
@@ -7604,6 +7789,40 @@ describe("browser snapshot deltas", () => {
 		});
 	});
 
+	it("forwards selector/ref, keys delta baselines on them, and preserves unifiedDiff", async () => {
+		const responses: NativeSnapshot[] = [
+			full(1),
+			{
+				kind: "delta",
+				baseRevision: 1,
+				revision: 2,
+				changes: [{ op: "changed", ref: "e1", node: { role: "button", name: "Submit" } }],
+				unifiedDiff: '@@ -1 +1 @@\n-- button "Save" [ref=e1]\n+- button "Submit" [ref=e1]',
+			},
+			full(3),
+			full(4),
+		];
+		const { host, snapshotCalls } = setupDeltaHost(() => responses.shift()!);
+
+		await host.execute("sess-1", "snapshot", { delta: true, selector: "#form" });
+		const diffed = await host.execute("sess-1", "snapshot", { delta: true, selector: "#form" });
+		await host.execute("sess-1", "snapshot", { delta: true, selector: "#footer" });
+		await host.execute("sess-1", "snapshot", { delta: true, ref: "e1" });
+
+		expect(diffed).toMatchObject({
+			kind: "delta",
+			baseRevision: 1,
+			revision: 2,
+			unifiedDiff: '@@ -1 +1 @@\n-- button "Save" [ref=e1]\n+- button "Submit" [ref=e1]',
+		});
+		expect(snapshotCalls()).toEqual([
+			{ interactive: false, selector: "#form", delta: true, full: true },
+			{ interactive: false, selector: "#form", delta: true },
+			{ interactive: false, selector: "#footer", delta: true, full: true },
+			{ interactive: false, ref: "e1", delta: true, full: true },
+		]);
+	});
+
 	it("keeps plain snapshots on the existing full-text contract", async () => {
 		const runtime = {
 			runAction: vi.fn(async () => ({ snapshot: '- button "Save" [ref=e1]', refs: {} })),
@@ -8348,5 +8567,2905 @@ describe("remote session partitions", () => {
 		expect(sessionBrowserPartition(profile, "h_box/1")).not.toBe(sessionBrowserPartition(profile, "h_box_1"));
 		expect(sessionBrowserPartition(profile)).toBe(browserProfilePartition(profile));
 		expect(sessionBrowserPartition(null, "h_box")).not.toContain("-host-");
+	});
+});
+
+describe("browser view host REPL runner (action: run)", () => {
+	function setupReplHost(opts?: {
+		credentialFiller?: CredentialFiller;
+		browserDownloadManager?: import("./browser-download-manager").BrowserDownloadManager;
+		replPopupGraceMs?: number;
+		enableApprovals?: boolean;
+		debuggerCommand?: (
+			method: string,
+			params: Record<string, unknown> | undefined,
+			viewState: { url: string; title: string },
+		) => unknown | Promise<unknown>;
+	}) {
+		const runtime = new PanelBrowserRuntime();
+		const handlers = new Map<string, InvokeHandler>();
+		const eventHandlers = new Map<string, EventHandler>();
+		const sessionEvents = new Map<string, Array<(...args: unknown[]) => void>>();
+		const mockElectronSession = {
+			on: (event: string, fn: (...args: unknown[]) => void) => {
+				const list = sessionEvents.get(event) ?? [];
+				list.push(fn);
+				sessionEvents.set(event, list);
+			},
+			removeListener: (event: string, fn: (...args: unknown[]) => void) => {
+				const list = sessionEvents.get(event);
+				if (!list) return;
+				const idx = list.indexOf(fn);
+				if (idx >= 0) list.splice(idx, 1);
+			},
+			downloadURL: vi.fn(),
+			emit: (event: string, ...args: unknown[]) => {
+				for (const fn of [...(sessionEvents.get(event) ?? [])]) fn(...args);
+			},
+		};
+		let nextViewId = 100;
+
+		type MockReplView = {
+			state: { url: string; title: string; loading: boolean; destroyed: boolean };
+			emit: (event: string, ...args: unknown[]) => void;
+			emitRaw: (event: string, ...args: unknown[]) => void;
+			emitDebuggerEvent: (method: string, params?: Record<string, unknown>) => void;
+			openWindow: (url: string, frameName?: string) => unknown;
+			debuggerSent: Array<{ method: string; params?: Record<string, unknown> }>;
+			webContents: Record<string, unknown>;
+			setBounds: ReturnType<typeof vi.fn>;
+			getBounds: () => { x: number; y: number; width: number; height: number };
+			setVisible: ReturnType<typeof vi.fn>;
+			setBorderRadius: ReturnType<typeof vi.fn>;
+		};
+
+		const views: MockReplView[] = [];
+		const makeView = (initialUrl = "about:blank", initialTitle = ""): MockReplView => {
+			const id = nextViewId++;
+			const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+			const dbgListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+			const debuggerSent: Array<{ method: string; params?: Record<string, unknown> }> = [];
+			let bounds = { x: 0, y: 0, width: 1440, height: 900 };
+			let zoomFactor = 1;
+			let attached = false;
+			let windowOpenHandler:
+				| ((details: { url: string; frameName?: string; referrer?: unknown; postBody?: unknown }) => {
+						action: string;
+						createWindow?: (opts: Record<string, unknown>) => unknown;
+				  })
+				| undefined;
+			let focusedVaultIndex = 1;
+			const state = { url: initialUrl, title: initialTitle, loading: false, destroyed: false };
+			const emit = (event: string, ...args: unknown[]) => {
+				for (const fn of [...(listeners.get(event) ?? [])]) fn({}, ...args);
+			};
+			const emitRaw = (event: string, ...args: unknown[]) => {
+				for (const fn of [...(listeners.get(event) ?? [])]) fn(...args);
+			};
+			const emitDebuggerEvent = (method: string, params: Record<string, unknown> = {}) => {
+				for (const fn of [...(dbgListeners.get("message") ?? [])]) fn({}, method, params);
+			};
+			const view: MockReplView = {
+				state,
+				emit,
+				emitRaw,
+				emitDebuggerEvent,
+				debuggerSent,
+				openWindow: (url: string, frameName?: string) => {
+					const res = windowOpenHandler?.({ url, ...(frameName !== undefined ? { frameName } : {}) });
+					if (res?.action === "allow" && res.createWindow) {
+						return res.createWindow({});
+					}
+					return null;
+				},
+				setBounds: vi.fn((rect: { x: number; y: number; width: number; height: number }) => {
+					bounds = { ...rect };
+				}),
+				getBounds: () => ({ ...bounds }),
+				setVisible: vi.fn(),
+				setBorderRadius: vi.fn(),
+				webContents: {
+					id,
+					canGoBack: () => false,
+					canGoForward: () => false,
+					capturePage: vi.fn(async () => ({
+						isEmpty: () => true,
+						toPNG: () => Buffer.alloc(0),
+						getSize: () => ({ width: 0, height: 0 }),
+					})),
+					clearHistory: vi.fn(),
+					debugger: {
+						isAttached: () => attached,
+						attach: () => {
+							attached = true;
+						},
+						detach: () => {
+							attached = false;
+						},
+						on: (event: string, fn: (...args: unknown[]) => void) => {
+							const list = dbgListeners.get(event) ?? [];
+							list.push(fn);
+							dbgListeners.set(event, list);
+						},
+						removeListener: (event: string, fn: (...args: unknown[]) => void) => {
+							const list = dbgListeners.get(event);
+							if (!list) return;
+							const idx = list.indexOf(fn);
+							if (idx >= 0) list.splice(idx, 1);
+						},
+						sendCommand: vi.fn(async (method: string, params?: Record<string, unknown>) => {
+							debuggerSent.push({ method, params });
+							if (opts?.debuggerCommand) {
+								const custom = await opts.debuggerCommand(method, params, state);
+								if (custom !== undefined) return custom;
+							}
+							if (method === "Page.getFrameTree") {
+								return { frameTree: { frame: { id: `frame-${id}`, url: state.url } } };
+							}
+							if (method === "Page.createIsolatedWorld") {
+								return { executionContextId: 1 };
+							}
+							if (method === "Runtime.evaluate") {
+								const expr = String(params?.expression ?? "");
+								if (expr.includes("ao-vault:find")) {
+									return { result: { value: { username: 0, password: 1 } } };
+								}
+								if (expr.includes("ao-vault:focus:0")) {
+									focusedVaultIndex = 0;
+									return { result: { value: true } };
+								}
+								if (expr.includes("ao-vault:focus:1")) {
+									focusedVaultIndex = 1;
+									return { result: { value: true } };
+								}
+								if (expr.includes("ao-vault:probe")) {
+									return {
+										result: {
+											value: {
+												tag: "INPUT",
+												type: focusedVaultIndex === 0 ? "text" : "password",
+											},
+										},
+									};
+								}
+								if (expr.includes("ao-vault:filled-values")) {
+									return { result: { value: ["Repl-Secret-99!"] } };
+								}
+								if (expr.includes("ao-vault:")) {
+									return { result: { value: true } };
+								}
+								if (expr.includes("bodyExists")) {
+									return {
+										result: {
+											value: {
+												bodyExists: true,
+												interactiveCount: 2,
+												landmarkCount: 1,
+												textChars: 120,
+											},
+										},
+									};
+								}
+								if (expr.includes("readyState")) {
+									return { result: { value: "complete" } };
+								}
+								return { result: { value: "evaluated-ok" } };
+							}
+							return {};
+						}),
+					},
+					executeJavaScript: vi.fn(async () => undefined),
+					executeJavaScriptInIsolatedWorld: vi.fn(async () => true),
+					focus: vi.fn(),
+					findInPage: vi.fn(() => 1),
+					mainFrame: { frames: [] },
+					getTitle: () => state.title,
+					getURL: () => state.url,
+					getZoomFactor: () => zoomFactor,
+					setZoomFactor: vi.fn((factor: number) => {
+						zoomFactor = factor;
+					}),
+					goBack: vi.fn(),
+					goForward: vi.fn(),
+					isAudioMuted: () => false,
+					isLoading: () => state.loading,
+					insertCSS: vi.fn(async () => "css-1"),
+					loadURL: vi.fn(async (url: string) => {
+						state.url = url;
+						if (url !== "about:blank" && !state.title) {
+							state.title = `Title for ${url}`;
+						}
+						emit("did-navigate", url);
+						emit("dom-ready");
+						emit("did-finish-load");
+					}),
+					on: (event: string, fn: (...args: unknown[]) => void) => {
+						const list = listeners.get(event) ?? [];
+						list.push(fn);
+						listeners.set(event, list);
+					},
+					off: (event: string, fn: (...args: unknown[]) => void) => {
+						const list = listeners.get(event);
+						if (!list) return;
+						const idx = list.indexOf(fn);
+						if (idx >= 0) list.splice(idx, 1);
+					},
+					once: (event: string, fn: (...args: unknown[]) => void) => {
+						const wrapped = (...args: unknown[]) => {
+							const list = listeners.get(event);
+							if (list) {
+								const idx = list.indexOf(wrapped);
+								if (idx >= 0) list.splice(idx, 1);
+							}
+							fn(...args);
+						};
+						const list = listeners.get(event) ?? [];
+						list.push(wrapped);
+						listeners.set(event, list);
+					},
+					reload: vi.fn(),
+					removeInsertedCSS: vi.fn(async () => undefined),
+					send: vi.fn(),
+					sendInputEvent: vi.fn(),
+					setAudioMuted: vi.fn(),
+					setWindowOpenHandler: (fn: typeof windowOpenHandler) => {
+						windowOpenHandler = fn;
+					},
+					stop: vi.fn(),
+					stopFindInPage: vi.fn(),
+					close: vi.fn(() => {
+						state.destroyed = true;
+						emit("destroyed");
+					}),
+					isDestroyed: () => state.destroyed,
+					downloadURL: vi.fn(),
+					session: mockElectronSession,
+					setBackgroundThrottling: vi.fn(),
+				},
+			};
+			views.push(view);
+			return view;
+		};
+
+		const shellSend = vi.fn();
+		const host = createBrowserViewHost({
+			agentTabPrimeMs: 0,
+			replPopupGraceMs: opts?.replPopupGraceMs ?? 40,
+			enableApprovals: opts?.enableApprovals,
+			agentBrowserRuntime: runtime,
+			credentialFiller: opts?.credentialFiller,
+			browserDownloadManager: opts?.browserDownloadManager,
+			mainWindow: {
+				contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+				getContentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+				webContents: { id: 1, send: shellSend },
+			} as never,
+			ipcMain: {
+				handle: (channel: string, fn: InvokeHandler) => handlers.set(channel, fn),
+				on: (channel: string, fn: EventHandler) => eventHandlers.set(channel, fn),
+				removeHandler: () => undefined,
+				off: () => undefined,
+			} as never,
+			shell: { openExternal: vi.fn(async () => undefined) },
+			WebContentsView: function () {
+				return makeView();
+			} as never,
+			annotatePreloadPath: "/preload.js",
+			rendererOrigin: "http://localhost:5173",
+		});
+
+		return { host, runtime, views, handlers, eventHandlers, shellSend, mockElectronSession };
+	}
+
+	it.runIf(!hasBrowserEngine)(
+		"rejects action: run with typed BROWSER_ENGINE_UNAVAILABLE in OSS builds while keeping normal panel actions working",
+		async () => {
+			const { host, views, handlers, eventHandlers } = setupReplHost();
+			const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+			try {
+				await expect(
+					host.execute("oss-s1", "run", { code: "console.log(1)" }),
+				).rejects.toMatchObject({ code: "BROWSER_ENGINE_UNAVAILABLE" });
+				await expect(
+					host.execute("oss-s1", "run", { reset: true }),
+				).rejects.toMatchObject({ code: "BROWSER_ENGINE_UNAVAILABLE" });
+
+				// Normal panel ensure + bounds still work without the optional engine, and
+				// the user's own narrow tab is never desktop-fitted.
+				const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "oss-s1")) as {
+					viewId: string;
+				};
+				const narrowView = views[views.length - 1]!;
+				const getZoom = narrowView.webContents.getZoomFactor as () => number;
+				eventHandlers.get("browser:setBounds")!(fakeEvent, {
+					viewId: ensured.viewId,
+					revision: 1,
+					rect: { x: 0, y: 0, width: 500, height: 600 },
+					visible: true,
+				});
+				expect(getZoom()).toBe(1);
+			} finally {
+				await host.dispose();
+			}
+		},
+	);
+
+	it("does not fall back to the agent tab when an explicit vault/guard targetId is stale", async () => {
+		const { resolveExplicitOrAgentTab } = await import("./browser-host/repl-sessions");
+		const tabA = { tabId: "tab-a" } as never;
+		const tabB = { tabId: "tab-b" } as never;
+		const liveSession = {
+			sessionId: "s-target",
+			tabs: new Map([
+				["tab-a", tabA],
+				["tab-b", tabB],
+			]),
+			activeTabId: "tab-a",
+			agentTabId: "tab-a",
+		} as never;
+
+		// Explicit live targetId selects that exact tab even when another tab is the agent tab.
+		expect(resolveExplicitOrAgentTab(liveSession, "tab-b")).toBe(tabB);
+		// Stale/closed explicit targetId must return undefined rather than falling back to tab-a.
+		expect(resolveExplicitOrAgentTab(liveSession, "tab-closed")).toBeUndefined();
+		// Omitted or empty targetId keeps the agent-tab fallback when tabs exist.
+		expect(resolveExplicitOrAgentTab(liveSession, undefined)).toBe(tabA);
+		expect(resolveExplicitOrAgentTab(liveSession, "")).toBe(tabA);
+		// Empty session returns undefined when no targetId is given.
+		const emptySession = {
+			sessionId: "s-empty",
+			tabs: new Map(),
+			activeTabId: "",
+			agentTabId: null,
+		} as never;
+		expect(resolveExplicitOrAgentTab(emptySession, undefined)).toBeUndefined();
+	});
+
+	it("excludes popups opened from unrelated user tabs from REPL cleanup even while a run is active", async () => {
+		const { shouldTrackReplPopup } = await import("./browser-host/repl-sessions");
+		// User opens popup from tab-b while agent targets tab-a (fromAgent=false): must NOT be tracked or auto-closed.
+		expect(
+			shouldTrackReplPopup({ fromAgent: false, agentTargetTabId: "tab-a", openerTabId: "tab-b" }),
+		).toBe(false);
+		expect(
+			shouldTrackReplPopup({ fromAgent: false, agentTargetTabId: undefined, openerTabId: "tab-b" }),
+		).toBe(false);
+		// Agent-owned tab popups (fromAgent=true or opener === agentTargetTabId) remain tracked.
+		expect(
+			shouldTrackReplPopup({ fromAgent: true, agentTargetTabId: "tab-a", openerTabId: "tab-a" }),
+		).toBe(true);
+		expect(
+			shouldTrackReplPopup({ fromAgent: false, agentTargetTabId: "tab-a", openerTabId: "tab-a" }),
+		).toBe(true);
+	});
+
+	it("bounds deferred executeJavaScript calls and retry sleeps by deadline and cancellation", async () => {
+		const { evaluateWithDeadline, sleepWithSignal } = await import("./browser-host/repl-sessions");
+		// Fast resolution returns the evaluated width before the deadline.
+		const fast = await evaluateWithDeadline(async () => 1280, Date.now() + 200);
+		expect(fast).toEqual({ timedOut: false, value: 1280 });
+
+		// Rejected evaluation settles cleanly without timing out.
+		const failed = await evaluateWithDeadline(async () => {
+			throw new Error("context destroyed");
+		}, Date.now() + 200);
+		expect(failed).toEqual({ timedOut: false, value: undefined });
+
+		// Deferred/stalled evaluation times out at the deadline instead of blocking past 250ms.
+		const start = Date.now();
+		const stalled = await evaluateWithDeadline(
+			() => new Promise<number>(() => undefined),
+			start + 30,
+		);
+		expect(stalled).toEqual({ timedOut: true });
+		expect(Date.now() - start).toBeLessThan(200);
+
+		// Cancellation aborts a pending evaluation immediately without waiting for the deadline.
+		const evalAbort = new AbortController();
+		const evalAbortStart = Date.now();
+		setTimeout(() => evalAbort.abort(), 10);
+		const abortedEval = await evaluateWithDeadline(
+			() => new Promise<number>(() => undefined),
+			evalAbortStart + 5000,
+			evalAbort.signal,
+		);
+		expect(abortedEval).toEqual({ timedOut: true });
+		expect(Date.now() - evalAbortStart).toBeLessThan(250);
+
+		// Already-aborted signal returns immediately without invoking fn.
+		const invoked = vi.fn(async () => 1280);
+		const preAborted = await evaluateWithDeadline(invoked, Date.now() + 5000, evalAbort.signal);
+		expect(preAborted).toEqual({ timedOut: true });
+		expect(invoked).not.toHaveBeenCalled();
+
+		// Retry sleep wakes immediately when cancelled and returns true when completed normally.
+		expect(await sleepWithSignal(5)).toBe(true);
+		const sleepAbort = new AbortController();
+		const sleepAbortStart = Date.now();
+		setTimeout(() => sleepAbort.abort(), 10);
+		expect(await sleepWithSignal(5000, sleepAbort.signal)).toBe(false);
+		expect(Date.now() - sleepAbortStart).toBeLessThan(250);
+	});
+
+	it("serializes concurrent browser_run admission per session without blocking other sessions or aborted waiters", async () => {
+		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
+		const serialize = createSessionRunSerializer();
+		const events: string[] = [];
+		let releaseFirst!: () => void;
+		const firstStarted = new Promise<void>((resolve) => {
+			void serialize("s-1", undefined, async () => {
+				events.push("s1-start-1");
+				resolve();
+				await new Promise<void>((r) => {
+					releaseFirst = r;
+				});
+				events.push("s1-end-1");
+				return "first";
+			});
+		});
+		await firstStarted;
+
+		const abortQueued = new AbortController();
+		const abortedRun = serialize("s-1", abortQueued.signal, async () => {
+			events.push("s1-aborted-should-not-run");
+			return "never";
+		});
+		const secondRun = serialize("s-1", undefined, async () => {
+			events.push("s1-start-2");
+			return "second";
+		});
+		// Different session runs immediately without waiting for s-1.
+		const otherSession = await serialize("s-2", undefined, async () => {
+			events.push("s2-run");
+			return "other";
+		});
+		expect(otherSession).toBe("other");
+
+		abortQueued.abort();
+		await expect(abortedRun).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+		expect(events).toEqual(["s1-start-1", "s2-run"]);
+
+		releaseFirst();
+		expect(await secondRun).toBe("second");
+		expect(events).toEqual(["s1-start-1", "s2-run", "s1-end-1", "s1-start-2"]);
+	});
+
+	it("keeps the session lock active when the sole queued waiter is canceled before a later caller arrives", async () => {
+		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
+		const serialize = createSessionRunSerializer();
+		const events: string[] = [];
+		let releaseFirst!: () => void;
+		let firstDone!: Promise<string>;
+		const firstStarted = new Promise<void>((resolve) => {
+			firstDone = serialize("s-sole", undefined, async () => {
+				events.push("run1-start");
+				resolve();
+				await new Promise<void>((r) => {
+					releaseFirst = r;
+				});
+				events.push("run1-end");
+				return "run1";
+			});
+		});
+		await firstStarted;
+
+		// Queue a sole waiter and cancel it while Run 1 is still active (no Run 3 queued yet).
+		const soleAbort = new AbortController();
+		const soleWaiter = serialize("s-sole", soleAbort.signal, async () => {
+			events.push("run2-should-not-run");
+			return "never";
+		});
+		soleAbort.abort();
+		await expect(soleWaiter).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+
+		// A later Run 3 arriving while Run 1 is still running MUST wait for Run 1 to finish.
+		const thirdRun = serialize("s-sole", undefined, async () => {
+			events.push("run3-start");
+			return "run3";
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		expect(events).toEqual(["run1-start"]);
+
+		releaseFirst();
+		expect(await firstDone).toBe("run1");
+		expect(await thirdRun).toBe("run3");
+		expect(events).toEqual(["run1-start", "run1-end", "run3-start"]);
+	});
+
+	it("cleans up staged download directories after item release while preserving saved destinations", async () => {
+		const { existsSync } = await import("node:fs");
+		const { mkdir, mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { cleanupStagedDownloadRecord } = await import("./browser-host/repl-sessions");
+		const root = await mkdtemp(path.join(os.tmpdir(), "ao-repl-dl-clean-"));
+		try {
+			// 1. Completed download whose file was copied to a final destination:
+			//    cleanup removes .downloads/<guid>/ while preserving the saved file.
+			const completedStageDir = path.join(root, ".downloads", "guid-completed");
+			const savedFile = path.join(root, "saved", "invoice.txt");
+			await mkdir(completedStageDir, { recursive: true });
+			await mkdir(path.dirname(savedFile), { recursive: true });
+			await writeFile(path.join(completedStageDir, "invoice.txt"), "invoice-data");
+			await writeFile(savedFile, "invoice-data");
+
+			await cleanupStagedDownloadRecord({
+				stageDir: completedStageDir,
+				cancelItem: vi.fn(),
+				done: true,
+				deleted: false,
+				itemReleased: true,
+				itemReleasedPromise: Promise.resolve(),
+				resolveDone: vi.fn(),
+			});
+			expect(existsSync(completedStageDir)).toBe(false);
+			expect(existsSync(savedFile)).toBe(true);
+			expect(await readFile(savedFile, "utf8")).toBe("invoice-data");
+
+			// 2. In-flight download: cleanup cancels the item and waits for its
+			//    `done` release before removing the staging directory.
+			const inFlightStageDir = path.join(root, ".downloads", "guid-inflight");
+			await mkdir(inFlightStageDir, { recursive: true });
+			await writeFile(path.join(inFlightStageDir, "partial.bin"), "partial");
+
+			let releaseItem!: () => void;
+			const itemReleasedPromise = new Promise<void>((resolve) => {
+				releaseItem = resolve;
+			});
+			const resolveDone = vi.fn();
+			const cancelItem = vi.fn();
+			const rec = {
+				stageDir: inFlightStageDir,
+				cancelItem,
+				done: false,
+				deleted: false,
+				itemReleased: false,
+				itemReleasedPromise,
+				resolveDone,
+			};
+
+			const cleanupP = cleanupStagedDownloadRecord(rec, 500);
+			await new Promise((r) => setTimeout(r, 20));
+			// Item has been canceled, but stageDir must wait until Electron releases it.
+			expect(cancelItem).toHaveBeenCalledOnce();
+			expect(resolveDone).toHaveBeenCalledWith({ ok: false, error: "Download canceled" });
+			expect(existsSync(inFlightStageDir)).toBe(true);
+
+			rec.itemReleased = true;
+			releaseItem();
+			await cleanupP;
+			expect(existsSync(inFlightStageDir)).toBe(false);
+
+			// 3. Stalled item that never emits `done`: cleanup bounds the wait and still removes stageDir.
+			const stalledStageDir = path.join(root, ".downloads", "guid-stalled");
+			await mkdir(stalledStageDir, { recursive: true });
+			await writeFile(path.join(stalledStageDir, "hung.bin"), "hung");
+			const start = Date.now();
+			await cleanupStagedDownloadRecord(
+				{
+					stageDir: stalledStageDir,
+					cancelItem: vi.fn(),
+					done: false,
+					deleted: false,
+					itemReleased: false,
+					itemReleasedPromise: new Promise<void>(() => undefined),
+					resolveDone: vi.fn(),
+				},
+				30,
+			);
+			expect(Date.now() - start).toBeLessThan(250);
+			expect(existsSync(stalledStageDir)).toBe(false);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it("prevents activeRun overlap across a browser.sock disconnect and fast reconnect while Run 1 unwinds", async () => {
+		const net = await import("node:net");
+		const { connectBrowserRuntime } = await import("./browser-runtime-link");
+		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
+
+		const serialize = createSessionRunSerializer();
+
+		let inFlight = 0;
+		let maxInFlight = 0;
+		let activeRunId: string | null = null;
+		let overwriteDetected = false;
+		let run1StartedResolve!: () => void;
+		const run1Started = new Promise<void>((r) => (run1StartedResolve = r));
+		let run1DoneResolve!: () => void;
+		const run1Done = new Promise<void>((r) => (run1DoneResolve = r));
+		let run2ResultResolve!: () => void;
+		const run2Result = new Promise<void>((r) => (run2ResultResolve = r));
+		const connections: import("node:net").Socket[] = [];
+
+		const server = net.createServer((socket) => {
+			const connIdx = connections.length + 1;
+			connections.push(socket);
+			let buf = "";
+			socket.on("data", (chunk) => {
+				buf += chunk.toString("utf8");
+				let idx: number;
+				while ((idx = buf.indexOf("\n")) >= 0) {
+					const line = buf.slice(0, idx).trim();
+					buf = buf.slice(idx + 1);
+					if (!line) continue;
+					const msg = JSON.parse(line) as { type: string; version?: number; requestId?: string };
+					if (msg.type === "hello") {
+						socket.write(`${JSON.stringify({ type: "hello-ok", version: msg.version })}\n`);
+						if (connIdx === 1) {
+							socket.write(
+								`${JSON.stringify({ type: "command", requestId: "req-1", sessionId: "s-1", action: "run", args: { code: "run1" } })}\n`,
+							);
+						} else if (connIdx === 2) {
+							socket.write(
+								`${JSON.stringify({ type: "command", requestId: "req-2", sessionId: "s-1", action: "run", args: { code: "run2" } })}\n`,
+							);
+						}
+					} else if (msg.type === "result" && msg.requestId === "req-2") {
+						run2ResultResolve();
+					}
+				}
+			});
+		});
+
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		const addr = server.address() as import("node:net").AddressInfo;
+		const link = connectBrowserRuntime(
+			{ host: addr.address, port: addr.port },
+			{
+				token: "test-token",
+				execute: (command, signal) =>
+					serialize(command.sessionId, signal, async () => {
+						inFlight += 1;
+						maxInFlight = Math.max(maxInFlight, inFlight);
+						if (activeRunId !== null) overwriteDetected = true;
+						activeRunId = command.requestId;
+						try {
+							if (command.requestId === "req-1") {
+								run1StartedResolve();
+								await new Promise<void>((r) => {
+									if (signal.aborted) r();
+									else signal.addEventListener("abort", () => r(), { once: true });
+								});
+								// Outlast connectBrowserRuntime's 200ms reconnect backoff so Run #2 arrives while Run #1 unwinds.
+								await new Promise<void>((r) => setTimeout(r, 320));
+								return { ok: true };
+							}
+							return { ok: true };
+						} finally {
+							if (activeRunId === command.requestId) activeRunId = null;
+							inFlight -= 1;
+							if (command.requestId === "req-1") run1DoneResolve();
+						}
+					}),
+			},
+		);
+
+		try {
+			await run1Started;
+			connections[0]!.destroy();
+			await Promise.all([run1Done, run2Result]);
+			expect(maxInFlight).toBe(1);
+			expect(overwriteDetected).toBe(false);
+		} finally {
+			link.dispose();
+			for (const s of connections) s.destroy();
+			await new Promise<void>((r) => server.close(() => r()));
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("runs stateful JS across calls, supports --reset, and disposes workers on __destroy-session", async () => {
+		const { host } = setupReplHost();
+		try {
+			const first = (await host.execute("repl-s1", "run", {
+				code: "const counter = 10; console.log('v1=' + counter);",
+			})) as { ok: boolean; output: string; untrustedExternalContent: boolean };
+			expect(first.ok).toBe(true);
+			expect(first.output).toBe("v1=10");
+			expect(first.untrustedExternalContent).toBe(true);
+
+			const second = (await host.execute("repl-s1", "run", {
+				code: "console.log('v2=' + (counter + 5));",
+			})) as { ok: boolean; output: string };
+			expect(second.ok).toBe(true);
+			expect(second.output).toBe("v2=15");
+
+			const resetOnly = (await host.execute("repl-s1", "run", {
+				reset: true,
+			})) as { ok: boolean; reset: boolean; output: string };
+			expect(resetOnly.ok).toBe(true);
+			expect(resetOnly.reset).toBe(true);
+			expect(resetOnly.output).toBe("");
+
+			const afterReset = (await host.execute("repl-s1", "run", {
+				code: "console.log(typeof counter);",
+			})) as { ok: boolean; output: string };
+			expect(afterReset.ok).toBe(true);
+			expect(afterReset.output).toBe("undefined");
+
+			await host.execute("repl-s1", "run", { code: "const survive = 99;" });
+			await host.execute("repl-s1", "__destroy-session");
+
+			const freshAfterDestroy = (await host.execute("repl-s1", "run", {
+				code: "console.log(typeof survive);",
+			})) as { ok: boolean; output: string };
+			expect(freshAfterDestroy.ok).toBe(true);
+			expect(freshAfterDestroy.output).toBe("undefined");
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("rejects action: run with BROWSER_REPL_UNAVAILABLE on legacy non-Panel runtimes", async () => {
+		const legacyRuntime = {
+			runAction: vi.fn(async () => ({})),
+			screenshot: vi.fn(async () => ({
+				data: "",
+				width: 1,
+				height: 1,
+				untrustedExternalContent: true as const,
+			})),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const { host } = setupHost(legacyRuntime);
+		try {
+			await expect(
+				host.execute("legacy-s1", "run", { code: "console.log(1)" }),
+			).rejects.toMatchObject({ code: "BROWSER_REPL_UNAVAILABLE" });
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("emits popup [system] steering, keeps blank popups open without blank notices, and warns at >= 5 open tabs", async () => {
+		const { host, views } = setupReplHost({ replPopupGraceMs: 40 });
+		try {
+			await host.execute("repl-popup", "run", { code: "const init = 1;" });
+
+			// Trigger a real navigated popup while a run is active.
+			const popupRun = (await host.execute("repl-popup", "run", {
+				code: "await sleep(25); console.log('clicked');",
+			})) as { ok: boolean; output: string };
+			expect(popupRun.ok).toBe(true);
+
+			// Open a real popup within the grace window right after run end, then run again.
+			views[0]!.openWindow("https://auth.example.com/oauth");
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			const withPopupNotice = (await host.execute("repl-popup", "run", {
+				code: "console.log('after-popup');",
+			})) as { ok: boolean; output: string };
+			expect(withPopupNotice.ok).toBe(true);
+			expect(withPopupNotice.output).toContain("[system] popup opened:");
+			expect(withPopupNotice.output).toContain("https://auth.example.com/oauth");
+			expect(withPopupNotice.output).toContain("tabs[1]");
+
+			// A blank about:blank popup opened from the agent's active tab is NOT auto-closed on the grace timer
+			// (it may be populated via document.write() later), and skips emitting a misleading blank notice.
+			const tabsBeforeBlank = ((await host.execute("repl-popup", "tabs")) as BrowserTabsState).tabs.length;
+			views[1]!.openWindow("about:blank");
+			await new Promise((resolve) => setTimeout(resolve, 90));
+			const tabsAfterBlank = ((await host.execute("repl-popup", "tabs")) as BrowserTabsState).tabs.length;
+			expect(tabsAfterBlank).toBe(tabsBeforeBlank + 1);
+			const afterBlankRun = (await host.execute("repl-popup", "run", {
+				code: "console.log('no-blank-notice');",
+			})) as { ok: boolean; output: string };
+			expect(afterBlankRun.ok).toBe(true);
+			expect(afterBlankRun.output).not.toContain("[system] popup opened:");
+
+			// Opening enough tabs to reach >= 5 emits the tab hygiene warning.
+			const manyTabs = (await host.execute("repl-popup", "run", {
+				code: `
+					await openTab("https://example.com/a");
+					await openTab("https://example.com/b");
+					console.log("opened");
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+			expect(manyTabs.ok).toBe(true);
+			expect(manyTabs.output).toContain("[warning] 5 tabs are open. Close tabs you do not need as you work.");
+			expect(manyTabs.logs.some((entry) => entry.level === "warn" && entry.text.includes("5 tabs are open"))).toBe(true);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("enforces credentialFiller secret-field lock, scrubs REPL output, and forwards v4 approvals", async () => {
+		const { mkdtemp } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { VaultStore } = await import("./browser-vault-store");
+		const { createCredentialFiller } = await import("./browser-vault-fill");
+		const SECRET = "Repl-Secret-99!";
+		const ORIGIN = "http://localhost:4173";
+		const store = new VaultStore({
+			dir: await mkdtemp(path.join(os.tmpdir(), "ao-repl-vault-")),
+			protector: { available: () => true, encrypt: (d) => Buffer.from(d), decrypt: (d) => Buffer.from(d) },
+		});
+		const item = await store.save({
+			origins: [ORIGIN],
+			username: "alice",
+			password: SECRET,
+			allowedProjects: ["proj-1"],
+		});
+		const filler = createCredentialFiller({ store });
+		const { host, views } = setupReplHost({ credentialFiller: filler });
+		try {
+			await host.execute("repl-vault", "tabs");
+			views[0]!.state.url = `${ORIGIN}/login`;
+			views[0]!.state.title = "Login";
+
+			const approvalCalls: Array<{ category: string; action: string }> = [];
+			const requestApproval = vi.fn(async (req) => {
+				approvalCalls.push({ category: req.category, action: req.action });
+				if (req.category === "vault") {
+					return {
+						approved: true,
+						vault: {
+							approvedOrigin: ORIGIN,
+							origin: ORIGIN,
+							itemId: item.id,
+							projectId: "proj-1",
+						},
+					};
+				}
+				return { approved: true };
+			});
+
+			// 0. Approvals are enabled by default: page.evaluate runs without approval round-trips,
+			//    while activation keyboard.press forwards a v4 approval-check request.
+			const evalRun = (await host.execute(
+				"repl-vault",
+				"run",
+				{
+					_projectId: "proj-1",
+					code: `
+						await page.evaluate(() => document.title);
+						await page.keyboard.press("Enter");
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean };
+			expect(evalRun.ok).toBe(true);
+			expect(approvalCalls).not.toContainEqual({ category: "script", action: "page.evaluate" });
+			expect(approvalCalls).toContainEqual({ category: "dom", action: "keyboard.press" });
+
+			// 1. Run vault.login() inside the REPL: fills via filler, gets v4 vault approval, never returns secret.
+			const loginRun = (await host.execute(
+				"repl-vault",
+				"run",
+				{
+					_projectId: "proj-1",
+					code: `
+						const res = await vault.login();
+						console.log("filled=" + res.filled.join(",") + " leaked=" + ${JSON.stringify(SECRET)});
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(loginRun.ok).toBe(true);
+			expect(loginRun.output).toContain("filled=username,password");
+			expect(loginRun.output).not.toContain(SECRET);
+			expect(loginRun.output).toContain("••••");
+			expect(approvalCalls).toContainEqual({ category: "vault", action: "vault.login" });
+
+			// 2. While the document holds a filled secret, page.evaluate is refused by documentGuard.
+			const lockedRun = (await host.execute(
+				"repl-vault",
+				"run",
+				{
+					_projectId: "proj-1",
+					code: `await page.evaluate(() => document.title);`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; error?: { code: string; message: string } };
+			expect(lockedRun.ok).toBe(false);
+			expect(lockedRun.error?.message).toMatch(/refused|secret|password/i);
+
+			// 3. While screenshotBlocked is active, display() images are refused with BROWSER_SECRET_FIELD_LOCKED.
+			const tinyPng = [
+				0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+				0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+			];
+			const spyBlocked = vi
+				.spyOn(filler, "screenshotBlocked")
+				.mockResolvedValueOnce("A saved password is revealed on screen.");
+			try {
+				await expect(
+					host.execute("repl-vault", "run", {
+						_projectId: "proj-1",
+						code: `display(new Uint8Array(${JSON.stringify(tinyPng)}));`,
+					}),
+				).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+			} finally {
+				spyBlocked.mockRestore();
+			}
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("returns display() images over browser.sock and downscales oversized images via nativeImage", async () => {
+		const { processReplOutputImages } = await import("./browser-host/repl-sessions");
+		const { host } = setupReplHost();
+		try {
+			const tinyPng = [
+				0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+				0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+				0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02,
+			];
+			const res = (await host.execute("repl-display", "run", {
+				code: `
+					display(new Uint8Array(${JSON.stringify(tinyPng)}));
+					console.log("shown");
+				`,
+			})) as {
+				ok: boolean;
+				output: string;
+				images?: Array<{ mimeType: string; data: string; width?: number; height?: number; note?: string }>;
+			};
+			expect(res.ok).toBe(true);
+			expect(res.output).toBe("shown");
+			expect(res.images).toHaveLength(1);
+			expect(res.images![0]).toMatchObject({
+				mimeType: "image/png",
+				data: Buffer.from(tinyPng).toString("base64"),
+				width: 4,
+				height: 2,
+			});
+
+			// Oversized image (> 1600px long edge) is proportionally downscaled with a coordinate-mapping note.
+			const resizedBytes = Buffer.from(tinyPng);
+			const resizeSpy = vi.fn(({ width, height }: { width?: number; height?: number }) => ({
+				isEmpty: () => false,
+				getSize: () => ({ width: width ?? 1600, height: height ?? 800 }),
+				resize: resizeSpy,
+				toPNG: () => resizedBytes,
+				toJPEG: () => resizedBytes,
+			}));
+			const mockNativeImage = {
+				createFromBuffer: () => ({
+					isEmpty: () => false,
+					getSize: () => ({ width: 2400, height: 1200 }),
+					resize: resizeSpy,
+					toPNG: () => resizedBytes,
+					toJPEG: () => resizedBytes,
+				}),
+			};
+			const processed = processReplOutputImages(
+				[{ mimeType: "image/png", data: Buffer.from(tinyPng).toString("base64") }],
+				mockNativeImage,
+			);
+			expect(resizeSpy).toHaveBeenCalledWith({ width: 1600, height: 800, quality: "good" });
+			expect(processed.warnings).toEqual([]);
+			expect(processed.images).toHaveLength(1);
+			expect(processed.images[0]).toMatchObject({
+				mimeType: "image/png",
+				width: 1600,
+				height: 800,
+				note: "[Image: original 2400x1200, displayed at 1600x800. Multiply coordinates by 1.50 to map to original image.]",
+			});
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("desktop-fits narrow visible tabs (<960px) only once a run drives them (never manual user tabs), yields to explicit page.setViewportSize, and restores zoom on park/widen/reset/dispose", async () => {
+		const { host, views, handlers, eventHandlers } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			// 1. Parked/hidden tab (not visible on screen): untouched (zoom stays 1).
+			await host.execute("repl-parked", "run", { code: "console.log('parked');" });
+			expect((views[0]!.webContents.getZoomFactor as () => number)()).toBe(1);
+
+			// 2. A user tab revealed at 500x600 keeps zoom 1 until a browser_run drives it.
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-narrow")) as {
+				viewId: string;
+			};
+			const narrowView = views[views.length - 1]!;
+			const getZoom = narrowView.webContents.getZoomFactor as () => number;
+			const setZoom = narrowView.webContents.setZoomFactor as (z: number) => void;
+			expect(getZoom()).toBe(1);
+
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBe(1);
+
+			await host.execute("repl-narrow", "run", { code: "console.log('drive');" });
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// Very narrow panel clamps zoom floor to 0.25.
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 2,
+				rect: { x: 0, y: 0, width: 240, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(0.25, 5);
+
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 3,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// Re-applies desktop-fit zoom across the zoom resets a navigation causes.
+			narrowView.emitRaw("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+			setZoom(1);
+			narrowView.emit("did-navigate", "https://tickets.example.com/shows");
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			setZoom(1);
+			narrowView.emit("dom-ready");
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			narrowView.emit("did-stop-loading");
+
+			// A manual user '+' tab opened on a narrow visible panel keeps zoom 1,
+			// Opening a second manual user tab keeps it at 1.0, while the previously active
+			// fitted tab keeps its isolated desktop-fit zoom while hidden so switching back
+			// paints the first frame at the fitted zoom without a 1.0x flash.
+			const initialTabs = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
+				activeTabId: string;
+			};
+			const afterManualOpen = (await handlers.get("browser:openTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+			})) as { activeTabId: string };
+			const manualTabView = views[views.length - 1]!;
+			expect((manualTabView.webContents.getZoomFactor as () => number)()).toBe(1);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// Switch back to the first tab: it is already desktop-fitted (zero flash); the manual tab stays at 1.0.
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: initialTabs.activeTabId,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			expect((manualTabView.webContents.getZoomFactor as () => number)()).toBe(1);
+			await handlers.get("browser:closeTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: afterManualOpen.activeTabId,
+			});
+
+			// REPL sees the desktop-fit ~1280px CSS viewportSize.
+			const run1 = (await host.execute("repl-narrow", "run", {
+				code: "console.log(JSON.stringify(page.viewportSize()));",
+			})) as { ok: boolean; output: string };
+			expect(run1.ok).toBe(true);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			expect(JSON.parse(run1.output)).toEqual({ width: 1280, height: 1536 });
+
+			// Hiding the panel restores zoom to 1.0; showing it narrow again re-applies desktop-fit.
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 4,
+				rect: { x: 0, y: 0, width: 0, height: 0 },
+				visible: false,
+			});
+			expect(getZoom()).toBe(1);
+
+			// 3. Widening the panel to >= 960px keeps zoom at 1.0.
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 5,
+				rect: { x: 0, y: 0, width: 1024, height: 700 },
+				visible: true,
+			});
+			expect(getZoom()).toBe(1);
+
+			const runWide = (await host.execute("repl-narrow", "run", {
+				code: "console.log(JSON.stringify(page.viewportSize()));",
+			})) as { ok: boolean; output: string };
+			expect(runWide.ok).toBe(true);
+			expect(getZoom()).toBe(1);
+			expect(JSON.parse(runWide.output)).toEqual({ width: 1024, height: 700 });
+
+			// 4. Narrow again -> explicit page.setViewportSize overrides desktop-fit (restores zoom to 1 first).
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 6,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			const runExplicit = (await host.execute("repl-narrow", "run", {
+				code: `
+					await page.setViewportSize({ width: 1100, height: 800 });
+					console.log(JSON.stringify(page.viewportSize()));
+				`,
+			})) as { ok: boolean; output: string };
+			expect(runExplicit.ok).toBe(true);
+			expect(getZoom()).toBe(1);
+			expect(JSON.parse(runExplicit.output)).toEqual({ width: 1100, height: 800 });
+			expect(
+				narrowView.debuggerSent.some(
+					(c) => c.method === "Emulation.setDeviceMetricsOverride" && c.params?.width === 1100,
+				),
+			).toBe(true);
+
+			// Next run in the same session respects the explicit override (does NOT re-apply desktop-fit).
+			const runFollowup = (await host.execute("repl-narrow", "run", {
+				code: "console.log(JSON.stringify(page.viewportSize()));",
+			})) as { ok: boolean; output: string };
+			expect(runFollowup.ok).toBe(true);
+			expect(getZoom()).toBe(1);
+			expect(JSON.parse(runFollowup.output)).toEqual({ width: 1100, height: 800 });
+
+			// Clearing via page.setViewportSize(null) immediately re-applies desktop-fit on narrow visible panel.
+			const runClearNull = (await host.execute("repl-narrow", "run", {
+				code: "await page.setViewportSize(null);",
+			})) as { ok: boolean };
+			expect(runClearNull.ok).toBe(true);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// 5. Re-set explicit override, then reset: clears override and hands the tab back at zoom 1;
+			//    the next run fits it again, widening >= 960 restores 1.0, narrowing re-applies, and dispose restores 1.0.
+			await host.execute("repl-narrow", "run", {
+				code: "await page.setViewportSize({ width: 1100, height: 800 });",
+			});
+			expect(getZoom()).toBe(1);
+
+			const resetRes = (await host.execute("repl-narrow", "run", { reset: true })) as {
+				ok: boolean;
+				reset: boolean;
+			};
+			expect(resetRes.ok).toBe(true);
+			expect(
+				narrowView.debuggerSent.some((c) => c.method === "Emulation.clearDeviceMetricsOverride"),
+			).toBe(true);
+			expect(getZoom()).toBe(1);
+
+			await host.execute("repl-narrow", "run", { code: "console.log('drive again');" });
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 7,
+				rect: { x: 0, y: 0, width: 960, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBe(1);
+
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 8,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			await host.dispose();
+			expect(getZoom()).toBe(1);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it("scales full-viewport display() images to 1:1 CSS viewport px and computes downscale multipliers against viewportWidth for page.mouse.click", async () => {
+		const { processReplOutputImages } = await import("./browser-host/repl-sessions");
+		const tinyPng = Buffer.from([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+			0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+			0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02,
+		]);
+		const makeMockImageApi = (origW: number, origH: number) => {
+			const resizeSpy = vi.fn(({ width, height }: { width?: number; height?: number }) => ({
+				isEmpty: () => false,
+				getSize: () => ({ width: width ?? origW, height: height ?? origH }),
+				resize: resizeSpy,
+				toPNG: () => tinyPng,
+				toJPEG: () => tinyPng,
+			}));
+			return {
+				resizeSpy,
+				api: {
+					createFromBuffer: () => ({
+						isEmpty: () => false,
+						getSize: () => ({ width: origW, height: origH }),
+						resize: resizeSpy,
+						toPNG: () => tinyPng,
+						toJPEG: () => tinyPng,
+					}),
+				},
+			};
+		};
+
+		// 1. Narrow auto-fit Retina capture (raw 1000x1200 PNG for 1280x1536 CSS viewport)
+		//    -> scaled 1:1 to 1280x1536 CSS px with NO multiplier note.
+		const zoomed = makeMockImageApi(1000, 1200);
+		const zoomedOut = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: tinyPng.toString("base64"),
+					viewportWidth: 1280,
+					viewportHeight: 1536,
+				},
+			],
+			zoomed.api,
+		);
+		expect(zoomed.resizeSpy).toHaveBeenCalledWith({ width: 1280, height: 1536, quality: "good" });
+		expect(zoomedOut.images[0]).toMatchObject({ width: 1280, height: 1536 });
+		expect(zoomedOut.images[0]?.note).toBeUndefined();
+
+		// 2. 2x Retina desktop capture (raw 2560x1600 PNG for 1280x800 CSS viewport)
+		//    -> scaled 1:1 to 1280x800 CSS px with NO multiplier note.
+		const retina = makeMockImageApi(2560, 1600);
+		const retinaOut = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: tinyPng.toString("base64"),
+					viewportWidth: 1280,
+					viewportHeight: 800,
+				},
+			],
+			retina.api,
+		);
+		expect(retina.resizeSpy).toHaveBeenCalledWith({ width: 1280, height: 800, quality: "good" });
+		expect(retinaOut.images[0]).toMatchObject({ width: 1280, height: 800 });
+		expect(retinaOut.images[0]?.note).toBeUndefined();
+
+		// 3. Large 2x Retina viewport (raw 3840x2160 PNG for 1920x1080 CSS viewport)
+		//    -> capped at 1600x900; multiplier computed from CSS viewportWidth/finalW (1920/1600 = 1.20),
+		//       NOT raw PNG width (3840/1600 = 2.40).
+		const wide = makeMockImageApi(3840, 2160);
+		const wideOut = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: tinyPng.toString("base64"),
+					viewportWidth: 1920,
+					viewportHeight: 1080,
+				},
+			],
+			wide.api,
+		);
+		expect(wide.resizeSpy).toHaveBeenCalledWith({ width: 1600, height: 900, quality: "good" });
+		expect(wideOut.images[0]).toMatchObject({
+			width: 1600,
+			height: 900,
+			note: "[Image: viewport 1920x1080, displayed at 1600x900. Multiply coordinates by 1.20 to map to page.mouse.click(x, y).]",
+		});
+
+		// 4. Tall narrow desktop-fit viewport (1280x1800 -> capped at 1138x1600; 1280/1138 = 1.12).
+		const tall = makeMockImageApi(1000, 1406);
+		const tallOut = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: tinyPng.toString("base64"),
+					viewportWidth: 1280,
+					viewportHeight: 1800,
+				},
+			],
+			tall.api,
+		);
+		expect(tall.resizeSpy).toHaveBeenCalledWith({ width: 1138, height: 1600, quality: "good" });
+		expect(tallOut.images[0]).toMatchObject({
+			width: 1138,
+			height: 1600,
+			note: "[Image: viewport 1280x1800, displayed at 1138x1600. Multiply coordinates by 1.12 to map to page.mouse.click(x, y).]",
+		});
+	});
+
+	it("keeps desktop-fit zoom when the user focuses, clicks, or selects a driven tab on a narrow panel", async () => {
+		const { host, views, handlers, eventHandlers } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		replTestHooks.fakeRun = !hasBrowserEngine;
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-keep-fit")) as {
+				viewId: string;
+			};
+			const narrowView = views[views.length - 1]!;
+			const getZoom = narrowView.webContents.getZoomFactor as () => number;
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBe(1);
+
+			await host.execute("repl-keep-fit", "run", { code: "console.log('done');" });
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// Focusing, clicking, or selecting the tab while idle must keep desktop-fit zoom (never snap to 1.0).
+			narrowView.emit("focus");
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			narrowView.emit("before-mouse-event", { type: "mouseDown" });
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			const tabsState = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
+				activeTabId: string;
+			};
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: tabsState.activeTabId,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+		} finally {
+			replTestHooks.fakeRun = false;
+			await host.dispose();
+		}
+	});
+
+	it("desktop-fits only tabs a run drove, re-fits after navigation resets, keeps a user zoom, and restores on reset", async () => {
+		const { host, views, handlers, eventHandlers } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		replTestHooks.fakeRun = true;
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-driven-only")) as {
+				viewId: string;
+			};
+			const view = views[views.length - 1]!;
+			const getZoom = view.webContents.getZoomFactor as () => number;
+			const setZoom = view.webContents.setZoomFactor as (z: number) => void;
+			let revision = 0;
+			const setWidth = (width: number) =>
+				eventHandlers.get("browser:setBounds")!(fakeEvent, {
+					viewId: ensured.viewId,
+					revision: ++revision,
+					rect: { x: 0, y: 0, width, height: 600 },
+					visible: true,
+				});
+			const navigate = (url: string, resetZoom: () => void = () => setZoom(1)) => {
+				view.emitRaw("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+				resetZoom();
+				view.emit("did-navigate", url);
+				view.emit("dom-ready");
+				view.emit("did-stop-loading");
+			};
+
+			// The user's own narrow tab is never zoomed: not on reveal, resize, or navigation.
+			setWidth(500);
+			expect(getZoom()).toBe(1);
+			navigate("https://user.example.com/", () => undefined);
+			setWidth(480);
+			expect(getZoom()).toBe(1);
+
+			// Once a run drives it, it is desktop-fitted and re-fitted after Chromium's navigation zoom reset.
+			await host.execute("repl-driven-only", "run", { code: "console.log(1)" });
+			expect(getZoom()).toBeCloseTo(480 / 1280, 5);
+			navigate("https://other.example.com/");
+			expect(getZoom()).toBeCloseTo(480 / 1280, 5);
+
+			// A resize while loading does not turn the later commit reset into a "user zoom".
+			view.emitRaw("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+			setWidth(500);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			setZoom(1);
+			view.emit("did-navigate", "https://third.example.com/");
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			view.emit("did-stop-loading");
+
+			// Reset hands the tab back at its old zoom and stops fitting it.
+			await host.execute("repl-driven-only", "run", { reset: true });
+			expect(getZoom()).toBe(1);
+			setWidth(480);
+			expect(getZoom()).toBe(1);
+
+			// A zoom the user sets on a driven tab wins over resize, navigation, and later runs.
+			await host.execute("repl-driven-only", "run", { code: "console.log(2)" });
+			expect(getZoom()).toBeCloseTo(480 / 1280, 5);
+			setZoom(0.8);
+			setWidth(500);
+			expect(getZoom()).toBe(0.8);
+			navigate("https://fourth.example.com/", () => undefined);
+			await host.execute("repl-driven-only", "run", { code: "console.log(3)" });
+			expect(getZoom()).toBe(0.8);
+			await host.execute("repl-driven-only", "run", { reset: true });
+			expect(getZoom()).toBe(0.8);
+		} finally {
+			replTestHooks.fakeRun = false;
+			await host.dispose();
+		}
+	});
+
+	it("allows about:blank and blob: will-redirect in subframes and popups, and only sets Unsupported browser URL on main-frame redirects", async () => {
+		const { host, views, handlers, shellSend } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-redirects")) as {
+				viewId: string;
+			};
+			const mainView = views[views.length - 1]!;
+			shellSend.mockClear();
+
+			// 1. Subframe redirects to about:blank and blob: are allowed without error.
+			const subframeBlankPrevent = vi.fn();
+			mainView.emitRaw(
+				"will-redirect",
+				{ preventDefault: subframeBlankPrevent, url: "about:blank", isMainFrame: false },
+				"about:blank",
+				false,
+				false,
+			);
+			expect(subframeBlankPrevent).not.toHaveBeenCalled();
+
+			const subframeBlobPrevent = vi.fn();
+			mainView.emitRaw(
+				"will-redirect",
+				{
+					preventDefault: subframeBlobPrevent,
+					url: "blob:https://tickets.example.com/1234",
+					isMainFrame: false,
+				},
+				"blob:https://tickets.example.com/1234",
+				false,
+				false,
+			);
+			expect(subframeBlobPrevent).not.toHaveBeenCalled();
+
+			// 2. Disallowed subframe redirect (file://) is still blocked, but does NOT set tab error.
+			const subframeFilePrevent = vi.fn();
+			mainView.emitRaw(
+				"will-redirect",
+				{ preventDefault: subframeFilePrevent, url: "file:///etc/passwd", isMainFrame: false },
+				"file:///etc/passwd",
+				false,
+				false,
+			);
+			expect(subframeFilePrevent).toHaveBeenCalledTimes(1);
+			const subframeErrors = shellSend.mock.calls.filter(
+				([channel, payload]) =>
+					channel === "browser:navState" &&
+					(payload as { error?: string } | undefined)?.error === "Unsupported browser URL",
+			);
+			expect(subframeErrors).toHaveLength(0);
+
+			// 3. Popup main-frame redirects to about:blank and blob: are allowed without error.
+			mainView.openWindow("https://tickets.example.com/checkout");
+			const popupView = views[views.length - 1]!;
+			expect(popupView).not.toBe(mainView);
+			const popupBlankPrevent = vi.fn();
+			popupView.emitRaw(
+				"will-redirect",
+				{ preventDefault: popupBlankPrevent, url: "about:blank", isMainFrame: true },
+				"about:blank",
+				false,
+				true,
+			);
+			expect(popupBlankPrevent).not.toHaveBeenCalled();
+
+			const popupBlobPrevent = vi.fn();
+			popupView.emitRaw(
+				"will-redirect",
+				{
+					preventDefault: popupBlobPrevent,
+					url: "blob:https://tickets.example.com/receipt",
+					isMainFrame: true,
+				},
+				"blob:https://tickets.example.com/receipt",
+				false,
+				true,
+			);
+			expect(popupBlobPrevent).not.toHaveBeenCalled();
+
+			// 4. Main-frame redirect to disallowed file:// scheme is blocked AND sets tab error.
+			const mainFilePrevent = vi.fn();
+			mainView.emitRaw(
+				"will-redirect",
+				{ preventDefault: mainFilePrevent, url: "file:///etc/passwd", isMainFrame: true },
+				"file:///etc/passwd",
+				false,
+				true,
+			);
+			expect(mainFilePrevent).toHaveBeenCalledTimes(1);
+			const mainErrors = shellSend.mock.calls.filter(
+				([channel, payload]) =>
+					channel === "browser:navState" &&
+					(payload as { viewId?: string; error?: string } | undefined)?.viewId === ensured.viewId &&
+					(payload as { error?: string } | undefined)?.error === "Unsupported browser URL",
+			);
+			expect(mainErrors.length).toBeGreaterThanOrEqual(1);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("denies approval checks that arrive after their run ended, and keeps them working during a run", async () => {
+		type ApprovalCheck = (request: Record<string, unknown>) => Promise<{ approved: boolean; reason?: string }>;
+		const request = { category: "dom", action: "locator.click", url: "https://shop.example.test/checkout" };
+		let check: ApprovalCheck | undefined;
+		let duringRun: { approved: boolean; reason?: string } | undefined;
+		const { host } = setupReplHost({
+			debuggerCommand: async (method, params) => {
+				if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("trigger-approval")) {
+					duringRun = await check!(request);
+					return { result: { value: "checked" } };
+				}
+				return undefined;
+			},
+		});
+		try {
+			replTestHooks.replOptions.length = 0;
+			const requestApproval = vi.fn(async () => ({ approved: true }));
+			const first = (await host.execute("repl-late-approval", "run", { code: "console.log(1)" }, undefined, {
+				requestApproval,
+			})) as { ok: boolean; output: string };
+			expect(first.ok, first.output).toBe(true);
+			check = (replTestHooks.replOptions.at(-1) as { approvalCheck?: ApprovalCheck }).approvalCheck;
+			expect(check).toBeTypeOf("function");
+
+			// After the run ended (e.g. a call still in progress when its run timed out): refused,
+			// and the finished run's approval channel is not asked.
+			await expect(check!(request)).resolves.toEqual({ approved: false, reason: "no active run" });
+			expect(requestApproval).not.toHaveBeenCalled();
+
+			// During a run with an approval channel, the check is forwarded to it.
+			const withChannel = (await host.execute(
+				"repl-late-approval",
+				"run",
+				{ code: 'await page.evaluate("trigger-approval"); console.log("ok");' },
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(withChannel.ok, withChannel.output).toBe(true);
+			expect(requestApproval).toHaveBeenCalledOnce();
+			expect(duringRun).toMatchObject({ approved: true });
+
+			// During a run without an approval channel, behaviour is unchanged (approved).
+			duringRun = undefined;
+			const withoutChannel = (await host.execute("repl-late-approval", "run", {
+				code: 'await page.evaluate("trigger-approval"); console.log("ok");',
+			})) as { ok: boolean; output: string };
+			expect(withoutChannel.ok, withoutChannel.output).toBe(true);
+			expect(duringRun).toEqual({ approved: true });
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("enables selective REPL requestApproval round-trips by default (skipping JS eval, benign keys, and canvas clicks) and allows disabling via enableApprovals: false", async () => {
+		const { host } = setupReplHost({
+			debuggerCommand: (method, params) => {
+				if (
+					method === "Runtime.evaluate" &&
+					typeof params?.expression === "string" &&
+					params.expression.includes("formHasPayment")
+				) {
+					if (params.expression.includes('"x":25,"y":30')) {
+						return {
+							result: {
+								value: {
+									facts: {
+										role: "",
+										name: "",
+										tag: "canvas",
+										isSubmit: false,
+										formHasPayment: false,
+										formHasPassword: false,
+										formHasNewPassword: false,
+									},
+									viewport: { width: 1440, height: 900 },
+								},
+							},
+						};
+					}
+					if (params.expression.includes('"x":120,"y":80')) {
+						return {
+							result: {
+								value: {
+									facts: {
+										role: "button",
+										name: "Place order",
+										tag: "button",
+										isSubmit: true,
+										formHasPayment: false,
+										formHasPassword: false,
+										formHasNewPassword: false,
+									},
+									viewport: { width: 1440, height: 900 },
+								},
+							},
+						};
+					}
+				}
+				return undefined;
+			},
+		});
+		try {
+			const requestApproval = vi.fn(async () => ({ approved: true }));
+			// Ungated actions: page.evaluate, non-activation press, and <canvas> mouse.click trigger 0 IPC round-trips.
+			const benign = (await host.execute(
+				"repl-default-approvals",
+				"run",
+				{
+					code: `
+						await page.evaluate(() => 1 + 1);
+						await page.keyboard.press("Escape");
+						await page.mouse.click(25, 30);
+						console.log("benign-zero-ipc");
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(benign.ok).toBe(true);
+			expect(benign.output).toBe("benign-zero-ipc");
+			expect(requestApproval).not.toHaveBeenCalled();
+
+			// Consequential mouse.click on a risky button forwards requestApproval by default.
+			const risky = (await host.execute(
+				"repl-default-approvals",
+				"run",
+				{
+					code: `
+						await page.mouse.click(120, 80);
+						console.log("risky-checked");
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(risky.ok).toBe(true);
+			expect(risky.output).toBe("risky-checked");
+			expect(requestApproval).toHaveBeenCalledWith(
+				expect.objectContaining({
+					category: "dom",
+					action: "mouse.click",
+					identified: true,
+					target: expect.objectContaining({ role: "button", name: "Place order", tag: "button" }),
+				}),
+				expect.any(AbortSignal),
+			);
+		} finally {
+			await host.dispose();
+		}
+
+		// Explicit enableApprovals: false skips both requestApproval and element-describe scripts.
+		const { host: disabledHost, views } = setupReplHost({ enableApprovals: false });
+		try {
+			const requestApproval = vi.fn(async () => ({ approved: true }));
+			const res = (await disabledHost.execute(
+				"repl-disabled-approvals",
+				"run",
+				{
+					code: `
+						await page.keyboard.press("Enter");
+						await page.mouse.click(120, 80);
+						console.log("ran-disabled");
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(res.ok).toBe(true);
+			expect(res.output).toBe("ran-disabled");
+			expect(requestApproval).not.toHaveBeenCalled();
+			const describeCalls = views[0]!.debuggerSent.filter(
+				(cmd) =>
+					cmd.method === "Runtime.evaluate" &&
+					typeof cmd.params?.expression === "string" &&
+					cmd.params.expression.includes("formHasPayment"),
+			);
+			expect(describeCalls).toHaveLength(0);
+		} finally {
+			await disabledHost.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("aborts in-flight REPL async sleep and tight sync loops on cancel signal and recovers on the next run without reset", async () => {
+		const { host } = setupReplHost();
+		try {
+			const seeded = (await host.execute("repl-cancel-recover", "run", {
+				code: `const token = "kept-across-cancel";`,
+			})) as { ok: boolean };
+			expect(seeded.ok).toBe(true);
+
+			// 1. Abort an async sleep(60000) mid-run and recover immediately on the next call.
+			const acSleep = new AbortController();
+			setTimeout(() => acSleep.abort(), 40);
+			const sleepCancelled = (await host.execute(
+				"repl-cancel-recover",
+				"run",
+				{ code: `await sleep(60000); console.log("should-not-print");` },
+				acSleep.signal,
+			)) as { ok: boolean; error?: { code?: string } };
+			expect(sleepCancelled.ok).toBe(false);
+			expect(sleepCancelled.error?.code).toBe("BROWSER_COMMAND_CANCELED");
+
+			const afterSleep = (await host.execute("repl-cancel-recover", "run", {
+				code: `console.log("post-sleep:" + token);`,
+			})) as { ok: boolean; output: string };
+			expect(afterSleep.ok).toBe(true);
+			expect(afterSleep.output).toBe("post-sleep:kept-across-cancel");
+
+			// 2. Abort a tight sync infinite loop and recover immediately on the next call without reset.
+			const acLoop = new AbortController();
+			setTimeout(() => acLoop.abort(), 40);
+			const loopCancelled = (await host.execute(
+				"repl-cancel-recover",
+				"run",
+				{ code: `while (true) {}` },
+				acLoop.signal,
+			)) as { ok: boolean; error?: { code?: string } };
+			expect(loopCancelled.ok).toBe(false);
+			expect(loopCancelled.error?.code).toBe("BROWSER_COMMAND_CANCELED");
+
+			const afterLoop = (await host.execute("repl-cancel-recover", "run", {
+				code: `console.log("post-loop:" + token);`,
+			})) as { ok: boolean; output: string };
+			expect(afterLoop.ok).toBe(true);
+			expect(afterLoop.output).toBe("post-loop:kept-across-cancel");
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("scopes REPL screenshot/pdf output paths to _artifactDir, redirects /tmp with [WARN], blocks traversal/symlink escapes, and locks page.cookies on secret pages", async () => {
+		const { mkdir, mkdtemp, readFile, rm, symlink } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { writeReplOutputFile } = await import("./browser-host/repl-sessions");
+		const { VaultStore } = await import("./browser-vault-store");
+		const { createCredentialFiller } = await import("./browser-vault-fill");
+
+		const sandboxRoot = await mkdtemp(path.join(os.tmpdir(), "ao-repl-art-"));
+		const artifactDir = path.join(sandboxRoot, "artifacts");
+		const outsideDir = path.join(sandboxRoot, "outside");
+		await mkdir(artifactDir, { recursive: true });
+		await mkdir(outsideDir, { recursive: true });
+
+		const tinyPngBytes = Buffer.from([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+			0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+			0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		]);
+		const fakePdfBytes = Buffer.from("%PDF-1.4\n%%EOF\n");
+
+		try {
+			// Direct symlink & traversal escape tests on writeReplOutputFile
+			await symlink(outsideDir, path.join(artifactDir, "escape-dir"));
+			await symlink(path.join(outsideDir, "existing.bin"), path.join(artifactDir, "broken-leaf.bin"));
+			const { writeFile } = await import("node:fs/promises");
+			await writeFile(path.join(outsideDir, "real-outside.bin"), "secret");
+			await symlink(path.join(outsideDir, "real-outside.bin"), path.join(artifactDir, "live-leaf.bin"));
+
+			for (const badPath of [
+				"../outside/escape.png",
+				path.join(outsideDir, "abs-escape.png"),
+				"/tmp",
+				"/tmp/",
+				"/tmp/../escape.png",
+				"nested/dir/",
+				"escape-dir/nested.png",
+				"broken-leaf.bin",
+				"live-leaf.bin",
+			]) {
+				await expect(
+					writeReplOutputFile(artifactDir, badPath, tinyPngBytes, "page.screenshot"),
+				).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+			}
+			// Verify live outside file was not overwritten
+			expect(await readFile(path.join(outsideDir, "real-outside.bin"), "utf8")).toBe("secret");
+
+			// Absolute path strictly inside artifactDir succeeds without warning (even if artifactDir lives under /tmp)
+			const inRootAbs = path.join(artifactDir, "abs-sub", "direct.png");
+			const absRes = await writeReplOutputFile(artifactDir, inRootAbs, tinyPngBytes, "page.screenshot");
+			expect(absRes.warning).toBeUndefined();
+			expect(await readFile(absRes.path)).toEqual(tinyPngBytes);
+
+			// End-to-end REPL test: page.screenshot({ path }) relative + /tmp redirect + page.pdf({ path }) + traversal error
+			const ORIGIN = "http://localhost:4173";
+			const SECRET = "Cookie-Lock-Secret-42!";
+			const store = new VaultStore({
+				dir: path.join(sandboxRoot, "vault"),
+				protector: { available: () => true, encrypt: (d) => Buffer.from(d), decrypt: (d) => Buffer.from(d) },
+			});
+			const item = await store.save({
+				origins: [ORIGIN],
+				username: "alice",
+				password: SECRET,
+				allowedProjects: ["proj-1"],
+			});
+			const filler = createCredentialFiller({ store });
+
+			const { host, views } = setupReplHost({
+				credentialFiller: filler,
+				enableApprovals: true,
+				debuggerCommand: async (method) => {
+					if (method === "Page.captureScreenshot") {
+						return { data: tinyPngBytes.toString("base64") };
+					}
+					if (method === "Page.printToPDF") {
+						return { data: fakePdfBytes.toString("base64") };
+					}
+					if (method === "Network.getCookies") {
+						return {
+							cookies: [
+								{
+									name: "session",
+									value: "tok-1",
+									domain: "localhost",
+									path: "/",
+									expires: -1,
+									httpOnly: true,
+									secure: false,
+								},
+							],
+						};
+					}
+					return undefined;
+				},
+			});
+
+			try {
+				await host.execute("repl-art", "tabs");
+				views[0]!.state.url = `${ORIGIN}/dashboard`;
+				views[0]!.state.title = "Dashboard";
+
+				const saveRes = (await host.execute("repl-art", "run", {
+					_artifactDir: artifactDir,
+					code: `
+						const s1 = await page.screenshot({ path: "screens/home.png" });
+						const s2 = await page.screenshot({ path: "/tmp/quick.png" });
+						const p1 = await page.pdf({ format: "A4", path: "pdfs/report.pdf" });
+						const cookies = await page.cookies();
+						let escapeCode = "";
+						try {
+							await page.screenshot({ path: "../outside/nope.png" });
+						} catch (e) {
+							escapeCode = e.code || e.message;
+						}
+						console.log(JSON.stringify({
+							s1Len: s1.byteLength,
+							s2Len: s2.byteLength,
+							p1Len: p1.byteLength,
+							cookieNames: cookies.map((c) => c.name),
+							escapeCode,
+						}));
+					`,
+				})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+
+				expect(saveRes.ok).toBe(true);
+				expect(saveRes.output).toContain("[WARN] Use ");
+				expect(saveRes.output).toContain("instead of /tmp. Saved it to");
+				const payload = JSON.parse(
+					saveRes.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+				) as {
+					s1Len: number;
+					s2Len: number;
+					p1Len: number;
+					cookieNames: string[];
+					escapeCode: string;
+				};
+				expect(payload).toEqual({
+					s1Len: tinyPngBytes.byteLength,
+					s2Len: tinyPngBytes.byteLength,
+					p1Len: fakePdfBytes.byteLength,
+					cookieNames: ["session"],
+					escapeCode: "INVALID_ARGUMENT",
+				});
+				expect(await readFile(path.join(artifactDir, "screens", "home.png"))).toEqual(tinyPngBytes);
+				expect(await readFile(path.join(artifactDir, "tmp", "quick.png"))).toEqual(tinyPngBytes);
+				expect(await readFile(path.join(artifactDir, "pdfs", "report.pdf"))).toEqual(fakePdfBytes);
+
+				// After vault.login() fills a secret on the page, page.cookies() is refused by documentGuard.
+				const requestApproval = vi.fn(async (req) => {
+					if (req.category === "vault") {
+						return {
+							approved: true,
+							vault: {
+								approvedOrigin: ORIGIN,
+								origin: ORIGIN,
+								itemId: item.id,
+								projectId: "proj-1",
+							},
+						};
+					}
+					return { approved: true };
+				});
+				const fillRes = (await host.execute(
+					"repl-art",
+					"run",
+					{
+						_projectId: "proj-1",
+						code: `await vault.login();`,
+					},
+					undefined,
+					{ requestApproval },
+				)) as { ok: boolean };
+				expect(fillRes.ok).toBe(true);
+
+				const lockedCookies = (await host.execute(
+					"repl-art",
+					"run",
+					{
+						_projectId: "proj-1",
+						code: `await page.cookies();`,
+					},
+					undefined,
+					{ requestApproval },
+				)) as { ok: boolean; error?: { code: string; message: string } };
+				expect(lockedCookies.ok).toBe(false);
+				expect(lockedCookies.error?.code).toBe("BROWSER_SECRET_FIELD_LOCKED");
+			} finally {
+				await host.dispose();
+			}
+		} finally {
+			await rm(sandboxRoot, { recursive: true, force: true });
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("claims Electron downloads only while a tab has a REPL download listener, stages in artifactDir/.downloads, enforces saveAs confinement, and emits Electron popup/crash/close events", async () => {
+		const { EventEmitter } = await import("node:events");
+		const { mkdir, mkdtemp, readFile, rm, symlink } = await import("node:fs/promises");
+		const { existsSync, writeFileSync } = await import("node:fs");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { createBrowserDownloadManager } = await import("./browser-download-manager");
+
+		const sandboxRoot = await mkdtemp(path.join(os.tmpdir(), "ao-repl-dl-"));
+		const artifactDir = path.join(sandboxRoot, "artifacts");
+		const outsideDir = path.join(sandboxRoot, "outside");
+		const downloadsDirectory = path.join(sandboxRoot, "Downloads");
+		const historyPath = path.join(sandboxRoot, "downloads.json");
+		await mkdir(artifactDir, { recursive: true });
+		await mkdir(outsideDir, { recursive: true });
+		await symlink(outsideDir, path.join(artifactDir, "sym-escape"));
+
+		const downloadManager = createBrowserDownloadManager({
+			downloadsDirectory,
+			historyPath,
+			shell: {
+				openPath: vi.fn(async () => ""),
+				showItemInFolder: vi.fn(),
+				trashItem: vi.fn(async () => undefined),
+			},
+			notify: vi.fn(),
+		});
+
+		const makeFakeDownloadItem = (filename: string, url: string, body: string) => {
+			const emitter = new EventEmitter();
+			let savedPath = "";
+			const item = Object.assign(emitter, {
+				getFilename: () => filename,
+				getURL: () => url,
+				getURLChain: () => [url],
+				getReceivedBytes: () => Buffer.byteLength(body),
+				getTotalBytes: () => Buffer.byteLength(body),
+				isPaused: () => false,
+				canResume: () => false,
+				pause: vi.fn(),
+				resume: vi.fn(),
+				cancel: vi.fn(),
+				setSavePath: vi.fn((dest: string) => {
+					savedPath = dest;
+					writeFileSync(dest, body);
+				}),
+				complete: () => emitter.emit("done", {}, "completed"),
+				getSavedPath: () => savedPath,
+			});
+			return item;
+		};
+
+		const claimedEv = { preventDefault: vi.fn() };
+		const claimedItem = makeFakeDownloadItem("invoice.txt", "https://files.example.test/invoice.txt", "invoice-contents");
+		let triggerHook: (() => void) | undefined;
+
+		const { host, views, mockElectronSession } = setupReplHost({
+			browserDownloadManager: downloadManager,
+			debuggerCommand: async (method, params) => {
+				if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("trigger-hook")) {
+					triggerHook?.();
+					return { result: { value: "triggered" } };
+				}
+				return undefined;
+			},
+		});
+		try {
+			await host.execute("repl-dl", "tabs");
+			views[0]!.state.url = "https://files.example.test/";
+			views[0]!.state.title = "Files";
+
+			// 1. Without a REPL download listener, will-download is blocked by BrowserDownloadManager as usual.
+			const blockedEv = { preventDefault: vi.fn() };
+			const blockedItem = makeFakeDownloadItem("unclaimed.txt", "https://files.example.test/unclaimed.txt", "nope");
+			mockElectronSession.emit("will-download", blockedEv, blockedItem, views[0]!.webContents);
+			expect(blockedEv.preventDefault).toHaveBeenCalledOnce();
+			expect(downloadManager.list().downloads).toHaveLength(1);
+			expect(downloadManager.list().downloads[0]?.status).toBe("blocked");
+
+			// 2. Borrowed user tab (views[0]) MUST NOT claim downloads even during an active run with a download listener.
+			const borrowedEv = { preventDefault: vi.fn() };
+			const borrowedItem = makeFakeDownloadItem("user-tab.txt", "https://files.example.test/user-tab.txt", "user-file");
+			triggerHook = () => {
+				mockElectronSession.emit("will-download", borrowedEv, borrowedItem, views[0]!.webContents);
+			};
+			const borrowedRes = (await host.execute("repl-dl", "run", {
+				_artifactDir: artifactDir,
+				code: `
+					let gotOnBorrowed = false;
+					page.on("download", () => { gotOnBorrowed = true; });
+					await page.evaluate("trigger-hook");
+					await sleep(20);
+					console.log(JSON.stringify({ gotOnBorrowed }));
+				`,
+			})) as { ok: boolean; output: string };
+			expect(borrowedRes.ok).toBe(true);
+			expect(borrowedRes.output).toContain('"gotOnBorrowed":false');
+			expect(borrowedEv.preventDefault).toHaveBeenCalledOnce();
+			expect(downloadManager.list().downloads).toHaveLength(2);
+
+			// 3. On an agent-opened tab with an active REPL download listener, will-download IS claimed,
+			//    staged under .downloads/<guid>/<name>, and saveAs enforces artifactDir confinement.
+			triggerHook = () => {
+				const agentWc = views.at(-1)!.webContents;
+				mockElectronSession.emit("will-download", claimedEv, claimedItem, agentWc);
+				claimedItem.complete();
+			};
+			const dlRes = (await host.execute("repl-dl", "run", {
+				_artifactDir: artifactDir,
+				code: `
+					const agentPage = await openTab("https://files.example.test/agent");
+					const dlP = agentPage.waitForEvent("download", { timeout: 5000 });
+					await agentPage.evaluate("trigger-hook");
+					const dl = await dlP;
+					const stagedPath = await dl.path();
+					const fail = await dl.failure();
+					await dl.saveAs("saved/invoice.txt");
+					await dl.saveAs("/tmp/invoice-copy.txt");
+					let traversalCode = "";
+					try { await dl.saveAs("../outside/nope.txt"); } catch (e) { traversalCode = e.code || e.message; }
+					let symlinkCode = "";
+					try { await dl.saveAs("sym-escape/nope.txt"); } catch (e) { symlinkCode = e.code || e.message; }
+					await dl.delete();
+					let deletedMsg = "";
+					try { await dl.path(); } catch (e) { deletedMsg = e.message; }
+					console.log(JSON.stringify({
+						filename: dl.suggestedFilename(),
+						url: dl.url(),
+						stagedPath,
+						fail,
+						traversalCode,
+						symlinkCode,
+						deletedMsg,
+					}));
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+
+			expect(dlRes.ok).toBe(true);
+			expect(claimedEv.preventDefault).not.toHaveBeenCalled();
+			// Blocked downloads list remained unchanged (still only the initial unclaimed + borrowed downloads)
+			expect(downloadManager.list().downloads).toHaveLength(2);
+			expect(dlRes.output).toContain("[WARN] Use ");
+			const dlOut = JSON.parse(
+				dlRes.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+			) as Record<string, unknown>;
+			expect(dlOut).toMatchObject({
+				filename: "invoice.txt",
+				url: "https://files.example.test/invoice.txt",
+				fail: null,
+				traversalCode: "INVALID_ARGUMENT",
+				symlinkCode: "INVALID_ARGUMENT",
+				deletedMsg: "Download has been deleted.",
+			});
+			expect(String(dlOut.stagedPath)).toContain(`${path.sep}.downloads${path.sep}`);
+			expect(await readFile(path.join(artifactDir, "saved", "invoice.txt"), "utf8")).toBe("invoice-contents");
+			expect(await readFile(path.join(artifactDir, "tmp", "invoice-copy.txt"), "utf8")).toBe("invoice-contents");
+			// Staged file was removed by download.delete()
+			expect(existsSync(String(dlOut.stagedPath))).toBe(false);
+
+			// 4. After waitForEvent unsubscribed, subsequent downloads on the agent tab block again.
+			const afterEv = { preventDefault: vi.fn() };
+			const afterItem = makeFakeDownloadItem("again.txt", "https://files.example.test/again.txt", "blocked-again");
+			mockElectronSession.emit("will-download", afterEv, afterItem, views.at(-1)!.webContents);
+			expect(afterEv.preventDefault).toHaveBeenCalledOnce();
+			expect(downloadManager.list().downloads).toHaveLength(3);
+
+			// 5. Electron-native popup (openWindow), crash (render-process-gone), and close (closeTab) events reach REPL listeners.
+			const agentTabView = views.at(-1)!;
+			triggerHook = () => {
+				agentTabView.openWindow("https://files.example.test/oauth", "oauthPopup");
+				agentTabView.emit("render-process-gone", { reason: "crashed" });
+			};
+			const lifecycleRes = (await host.execute("repl-dl", "run", {
+				code: `
+					const events = [];
+					const popupP = agentPage.waitForEvent("popup", { timeout: 5000 });
+					const crashP = agentPage.waitForEvent("crash", { timeout: 5000 });
+					await agentPage.evaluate("trigger-hook");
+					const pop = await popupP;
+					await crashP;
+					events.push("popup:" + pop.url + ":" + pop.windowName);
+					events.push("crash");
+					const extra = await openTab("https://files.example.test/closable");
+					const closeP = extra.waitForEvent("close", { timeout: 5000 });
+					await closeTab(extra);
+					await closeP;
+					events.push("close");
+					console.log(JSON.stringify(events));
+				`,
+			})) as {
+				ok: boolean;
+				output: string;
+				logs: Array<{ level: string; text: string }>;
+			};
+			expect(lifecycleRes.ok).toBe(true);
+			expect(
+				JSON.parse(lifecycleRes.logs.find((l) => l.level === "log" && l.text.startsWith("["))!.text),
+			).toEqual(["popup:https://files.example.test/oauth:oauthPopup", "crash", "close"]);
+		} finally {
+			await host.dispose();
+			await rm(sandboxRoot, { recursive: true, force: true });
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("after a run ends, claims downloads only in agent-opened tabs within the grace window, never in the user's own tab", async () => {
+		const { EventEmitter } = await import("node:events");
+		const { mkdir, mkdtemp, rm } = await import("node:fs/promises");
+		const { writeFileSync } = await import("node:fs");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { createBrowserDownloadManager } = await import("./browser-download-manager");
+
+		const sandboxRoot = await mkdtemp(path.join(os.tmpdir(), "ao-repl-dl-late-"));
+		const artifactDir = path.join(sandboxRoot, "artifacts");
+		await mkdir(artifactDir, { recursive: true });
+		const downloadManager = createBrowserDownloadManager({
+			downloadsDirectory: path.join(sandboxRoot, "Downloads"),
+			historyPath: path.join(sandboxRoot, "downloads.json"),
+			shell: {
+				openPath: vi.fn(async () => ""),
+				showItemInFolder: vi.fn(),
+				trashItem: vi.fn(async () => undefined),
+			},
+			notify: vi.fn(),
+		});
+		const makeItem = (filename: string) => {
+			const url = `https://files.example.test/${filename}`;
+			return Object.assign(new EventEmitter(), {
+				getFilename: () => filename,
+				getURL: () => url,
+				getURLChain: () => [url],
+				getReceivedBytes: () => 1,
+				getTotalBytes: () => 1,
+				isPaused: () => false,
+				canResume: () => false,
+				pause: vi.fn(),
+				resume: vi.fn(),
+				cancel: vi.fn(),
+				setSavePath: vi.fn((dest: string) => writeFileSync(dest, "x")),
+				getSavedPath: () => "",
+			});
+		};
+
+		const graceMs = 300;
+		const { host, views, mockElectronSession } = setupReplHost({
+			browserDownloadManager: downloadManager,
+			replPopupGraceMs: graceMs,
+		});
+		const download = (view: (typeof views)[number], filename: string) => {
+			const ev = { preventDefault: vi.fn() };
+			mockElectronSession.emit("will-download", ev, makeItem(filename), view.webContents);
+			// The normal Downloads flow blocks it (preventDefault); a REPL claim lets it through.
+			return ev.preventDefault.mock.calls.length === 0 ? "claimed" : "downloads";
+		};
+		try {
+			await host.execute("repl-dl-late", "tabs");
+			const userView = views[0]!;
+
+			// A run leaves persistent download listeners on the user's tab and on a tab it opened.
+			const res = (await host.execute("repl-dl-late", "run", {
+				_artifactDir: artifactDir,
+				code: `
+					page.on("download", () => {});
+					const agentTab = await openTab("https://agent.example.test/");
+					agentTab.on("download", () => {});
+					console.log("listening");
+				`,
+			})) as { ok: boolean; output: string };
+			expect(res.ok, res.output).toBe(true);
+			const agentView = views[views.length - 1]!;
+			expect(agentView).not.toBe(userView);
+
+			// Right after the run: the agent's tab may still catch its last download; the user's tab never.
+			expect(download(userView, "user-file.txt")).toBe("downloads");
+			expect(download(agentView, "export.csv")).toBe("claimed");
+
+			// Once the grace window passes, the leftover listener claims nothing.
+			await new Promise((resolve) => setTimeout(resolve, graceMs + 100));
+			expect(download(agentView, "later.csv")).toBe("downloads");
+			expect(download(userView, "user-later.txt")).toBe("downloads");
+		} finally {
+			await host.dispose();
+			await rm(sandboxRoot, { recursive: true, force: true });
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("wires non-destructive tab borrowing, ownership tagging, and viewport cleanup in the Browser panel", async () => {
+		const { host, handlers, views } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			// User opens initial tab t1 and a second user tab t2 (activeTabId = t2).
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-borrow")) as {
+				viewId: string;
+			};
+			const initialTabs = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
+				activeTabId: string;
+			};
+			expect(initialTabs.activeTabId).toBe("t1");
+			await handlers.get("browser:navigate")!(fakeEvent, {
+				viewId: ensured.viewId,
+				url: "https://user-one.example.test/home",
+			});
+			const openedSecond = (await handlers.get("browser:openTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				url: "https://user-two.example.test/docs",
+			})) as { activeTabId: string; tabs: Array<{ id: string }> };
+			expect(openedSecond.activeTabId).toBe("t2");
+
+			const t1View = views[0]!;
+			const t2View = views[1]!;
+			const t1Focus = t1View.webContents.focus as ReturnType<typeof vi.fn>;
+			const t2Focus = t2View.webContents.focus as ReturnType<typeof vi.fn>;
+			t1Focus.mockClear();
+			t2Focus.mockClear();
+
+			// 1. listBrowserTabs shows both user tabs as borrowed; attachBrowserTab("t1") attaches
+			//    without switching visible panel activeTabId or focusing; closing borrowed tabs detaches
+			//    without closing/destroying them and clears viewport override.
+			const res1 = (await host.execute("repl-borrow", "run", {
+				code: `
+					const openBefore = await listBrowserTabs();
+					const p1 = await attachBrowserTab("t1");
+					const lookup1 = getTabByTargetId("t1") === p1;
+					await p1.setViewportSize({ width: 1100, height: 700 });
+					await p1.close();
+					const afterFirstDetach = {
+						activeId: page ? page.targetId : null,
+						tabsLen: tabs.length,
+						open: await listBrowserTabs(),
+					};
+					await closeTab(page);
+					const afterSecondDetach = {
+						isNull: page === null,
+						tabsLen: tabs.length,
+						open: await listBrowserTabs(),
+					};
+					const reattached = await attachActiveBrowserTab();
+					console.log(JSON.stringify({
+						openBefore: openBefore.map((t) => [t.targetId, t.active, t.attached, t.ownership]),
+						lookup1,
+						afterFirstDetach: {
+							activeId: afterFirstDetach.activeId,
+							tabsLen: afterFirstDetach.tabsLen,
+							open: afterFirstDetach.open.map((t) => [t.targetId, t.attached, t.ownership]),
+						},
+						afterSecondDetach: {
+							isNull: afterSecondDetach.isNull,
+							tabsLen: afterSecondDetach.tabsLen,
+							open: afterSecondDetach.open.map((t) => [t.targetId, t.attached, t.ownership]),
+						},
+						reattachedId: reattached.targetId,
+					}));
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+
+			expect(res1.ok, res1.output).toBe(true);
+			expect(res1.output).toContain(
+				"detached from this session; the original browser tab remains open and is still listed in `listBrowserTabs()`, so attaching and closing it again only detaches it again.",
+			);
+			expect(t1View.webContents.close).not.toHaveBeenCalled();
+			expect(t2View.webContents.close).not.toHaveBeenCalled();
+			expect(t1Focus).not.toHaveBeenCalled();
+			expect(t2Focus).not.toHaveBeenCalled();
+			const tabsAfterAttachAndDetach = (await handlers.get("browser:getTabs")!(
+				fakeEvent,
+				ensured.viewId,
+			)) as { activeTabId: string; tabs: Array<{ id: string }> };
+			expect(tabsAfterAttachAndDetach.activeTabId).toBe("t2");
+			expect(tabsAfterAttachAndDetach.tabs.map((t) => t.id)).toEqual(["t1", "t2"]);
+			expect(
+				t1View.debuggerSent.some((c) => c.method === "Emulation.clearDeviceMetricsOverride"),
+			).toBe(true);
+
+			const out1 = JSON.parse(
+				res1.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+			) as Record<string, unknown>;
+			expect(out1).toEqual({
+				openBefore: [
+					["t1", false, true, "borrowed"],
+					["t2", true, true, "borrowed"],
+				],
+				lookup1: true,
+				afterFirstDetach: {
+					activeId: "t2",
+					tabsLen: 1,
+					open: [
+						["t1", false, "borrowed"],
+						["t2", true, "borrowed"],
+					],
+				},
+				afterSecondDetach: {
+					isNull: true,
+					tabsLen: 0,
+					open: [
+						["t1", false, "borrowed"],
+						["t2", false, "borrowed"],
+					],
+				},
+				reattachedId: "t2",
+			});
+
+			// 2. openTab creates an "owned" tab; popups inherit ownership from their opener;
+			//    closing an owned tab closes it in the panel while closing a user-tab popup detaches it.
+			const res2 = (await host.execute("repl-borrow", "run", {
+				code: `
+					const agentTab = await openTab("https://agent-owned.example.test/start");
+					const openWithAgent = await listBrowserTabs();
+					console.log(JSON.stringify({
+						agentTabId: agentTab.targetId,
+						openWithAgent: openWithAgent.map((t) => [t.targetId, t.ownership]),
+					}));
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+			expect(res2.ok, res2.output).toBe(true);
+			const out2 = JSON.parse(
+				res2.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+			) as { agentTabId: string; openWithAgent: Array<[string, string]> };
+			expect(out2.openWithAgent).toContainEqual([out2.agentTabId, "owned"]);
+
+			// Spawn a popup from the owned agent tab (views[2]) and a popup from user tab t2 (views[1]).
+			const agentView = views[2]!;
+			agentView.openWindow("https://agent-owned.example.test/popup", "ownedPop");
+			t2View.openWindow("https://user-two.example.test/popup", "borrowedPop");
+
+			const res3 = (await host.execute("repl-borrow", "run", {
+				code: `
+					const openWithPopups = await listBrowserTabs();
+					const ownedTab = getTabByTargetId(${JSON.stringify(out2.agentTabId)});
+					await ownedTab.close();
+					const openAfterOwnedClose = await listBrowserTabs();
+					console.log(JSON.stringify({
+						openWithPopups: openWithPopups.map((t) => [t.targetId, t.ownership]),
+						openAfterOwnedClose: openAfterOwnedClose.map((t) => [t.targetId, t.ownership]),
+					}));
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+			expect(res3.ok, res3.output).toBe(true);
+			const out3 = JSON.parse(
+				res3.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+			) as {
+				openWithPopups: Array<[string, string]>;
+				openAfterOwnedClose: Array<[string, string]>;
+			};
+			expect(out3.openWithPopups).toEqual([
+				["t1", "borrowed"],
+				["t2", "borrowed"],
+				["t3", "owned"],
+				["t4", "owned"],
+				["t5", "borrowed"],
+			]);
+			// Owned agent tab t3 was actually closed and removed from open tabs.
+			expect(out3.openAfterOwnedClose.map(([id]) => id)).not.toContain("t3");
+			expect(agentView.webContents.close).toHaveBeenCalledOnce();
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("emits deduplicated tabId updates on browser:agentActivity during browser_run", async () => {
+		const { host, handlers, shellSend } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-activity-tab")) as {
+				viewId: string;
+			};
+			await handlers.get("browser:openTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				url: "https://two.example.test/",
+			});
+			// User views t1 while agent switches between tabs inside a single browser_run call.
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: "t1",
+			});
+
+			shellSend.mockClear();
+			const res = (await host.execute("repl-activity-tab", "run", {
+				code: `
+					await attachBrowserTab("t2");
+					await attachBrowserTab("t2");
+					const opened = await openTab("https://three.example.test/");
+					console.log(opened.targetId);
+				`,
+			})) as { ok: boolean; output: string };
+			expect(res.ok, res.output).toBe(true);
+
+			const activity = shellSend.mock.calls
+				.filter((call) => call[0] === "browser:agentActivity")
+				.map((call) => call[1] as Record<string, unknown>);
+			expect(activity[0]).toMatchObject({
+				viewId: ensured.viewId,
+				active: true,
+				action: "run",
+				phase: "started",
+				tabId: "t1",
+			});
+			const midRunTabIds = activity
+				.slice(1, -1)
+				.map((event) => event.tabId);
+			expect(midRunTabIds).toEqual(["t2", "t3"]);
+			expect(activity.at(-1)).toMatchObject({
+				viewId: ensured.viewId,
+				active: false,
+				action: "run",
+				phase: "finished",
+				commandId: activity[0]?.commandId,
+			});
+			expect(activity.at(-1)).not.toHaveProperty("tabId");
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("emulates focus for unfocused active tabs before and after navigation, and skips while a JS dialog is open", async () => {
+		const { host, handlers, eventHandlers, views } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-focus-emu")) as {
+				viewId: string;
+			};
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 1024, height: 700 },
+				visible: true,
+			});
+			const view = views[0]!;
+			// Simulate an unfocused Electron WebContents (background window or focus in chat pane).
+			(view.webContents as unknown as { isFocused?: () => boolean }).isFocused = () => false;
+
+			const res = (await host.execute("repl-focus-emu", "run", {
+				code: `await page.goto("https://example.test/focus");`,
+			})) as { ok: boolean; error?: unknown };
+			expect(res.ok, JSON.stringify(res.error)).toBe(true);
+
+			const focusCalls = view.debuggerSent.filter(
+				(c) => c.method === "Emulation.setFocusEmulationEnabled" && c.params?.enabled === true,
+			);
+			// Called both on initial entry prep and re-applied after page.goto().
+			expect(focusCalls.length).toBeGreaterThanOrEqual(2);
+
+			// While a JS dialog is pending on the tab, preparation must not send renderer-blocking
+			// CDP commands (DOM.enable / Emulation.setFocusEmulationEnabled) before failing fast.
+			view.debuggerSent.length = 0;
+			view.emitDebuggerEvent("Page.javascriptDialogOpening", {
+				type: "alert",
+				message: "blocked",
+			});
+			const blocked = (await host.execute("repl-focus-emu", "run", {
+				code: `console.log(await page.title());`,
+			})) as { ok: boolean; error?: { code?: string } };
+			expect(blocked.ok).toBe(false);
+			expect(blocked.error?.code).toBe("BROWSER_DIALOG_OPEN");
+			expect(
+				view.debuggerSent.some(
+					(c) => c.method === "Emulation.setFocusEmulationEnabled" || c.method === "DOM.enable",
+				),
+			).toBe(false);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("isolates desktop-fit zoom mode per WebContents and disposes REPL session on destroy(viewId)", async () => {
+		const { host, handlers, eventHandlers, views } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-group1")) as {
+				viewId: string;
+			};
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			const view = views[0]!;
+			let zoomMode: "default" | "isolated" | "manual" | "disabled" = "default";
+			const zoomModeCalls: Array<{ mode: string; zoomAtCall: number }> = [];
+			const wc = view.webContents as unknown as {
+				getZoomFactor: () => number;
+				getZoomMode?: () => "default" | "isolated" | "manual" | "disabled";
+				setZoomMode?: (mode: "default" | "isolated" | "manual" | "disabled") => void;
+			};
+			wc.getZoomMode = () => zoomMode;
+			wc.setZoomMode = (mode) => {
+				zoomModeCalls.push({ mode, zoomAtCall: wc.getZoomFactor() });
+				zoomMode = mode;
+			};
+
+			const r1 = (await host.execute("repl-group1", "run", {
+				code: "const leakSentinel = 42; console.log(leakSentinel);",
+			})) as { ok: boolean; output: string };
+			expect(r1.ok).toBe(true);
+			expect(r1.output).toBe("42");
+			// Desktop-fit switched to isolated BEFORE changing zoom factor (zoomAtCall was still 1).
+			expect(zoomMode).toBe("isolated");
+			expect(zoomModeCalls[0]).toEqual({ mode: "isolated", zoomAtCall: 1 });
+			expect(wc.getZoomFactor()).toBeCloseTo(500 / 1280, 5);
+
+			// Widening >= 960 restores zoom factor to 1 while still isolated, then restores default mode.
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 2,
+				rect: { x: 0, y: 0, width: 1024, height: 600 },
+				visible: true,
+			});
+			expect(zoomMode).toBe("default");
+			expect(zoomModeCalls.at(-1)).toEqual({ mode: "default", zoomAtCall: 1 });
+
+			// Closing the panel via destroy(viewId) must dispose the REPL session so a later run starts fresh.
+			host.destroy(ensured.viewId);
+			const r2 = (await host.execute("repl-group1", "run", {
+				code: "console.log(typeof leakSentinel);",
+			})) as { ok: boolean; output: string };
+			expect(r2.ok).toBe(true);
+			expect(r2.output).toBe("undefined");
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("keeps populated or still-loading about:blank popups open and removes settlement listeners", async () => {
+		const { host, views } = setupReplHost({ replPopupGraceMs: 40 });
+		try {
+			await host.execute("repl-popup-keep", "run", { code: "const ready = 1;" });
+
+			// 1. Populated about:blank popup (e.g. window.open('') + document.write()) must stay open and emit notice.
+			views[0]!.openWindow("about:blank");
+			const writtenPopup = views.at(-1)!;
+			const offSpy = vi.spyOn(writtenPopup.webContents as { off: (...args: unknown[]) => void }, "off");
+			(writtenPopup.webContents.executeJavaScript as ReturnType<typeof vi.fn>).mockResolvedValueOnce(true);
+			writtenPopup.state.title = "Receipt Preview";
+
+			await new Promise((resolve) => setTimeout(resolve, 90));
+			const tabsAfterWrite = (await host.execute("repl-popup-keep", "tabs")) as BrowserTabsState;
+			expect(tabsAfterWrite.tabs.length).toBe(2);
+			expect(writtenPopup.webContents.close).not.toHaveBeenCalled();
+			const removedEvents = new Set(offSpy.mock.calls.map((call) => call[0]));
+			expect(removedEvents).toEqual(new Set(["did-navigate", "did-finish-load", "dom-ready", "destroyed"]));
+
+			const followup = (await host.execute("repl-popup-keep", "run", {
+				code: "console.log('checked');",
+			})) as { ok: boolean; output: string };
+			expect(followup.ok).toBe(true);
+			expect(followup.output).toContain("[system] popup opened: Receipt Preview");
+
+			// 2. Still-loading about:blank popup (slow fetch/redirect) must not be killed after grace.
+			views[0]!.openWindow("about:blank");
+			const loadingPopup = views.at(-1)!;
+			loadingPopup.state.loading = true;
+			await new Promise((resolve) => setTimeout(resolve, 90));
+			const tabsAfterLoading = (await host.execute("repl-popup-keep", "tabs")) as BrowserTabsState;
+			expect(tabsAfterLoading.tabs.length).toBe(3);
+			expect(loadingPopup.webContents.close).not.toHaveBeenCalled();
+
+			// 3. Delayed document.write() popup (still blank at grace timeout, populated later) must stay open.
+			views[0]!.openWindow("about:blank");
+			const delayedPopup = views.at(-1)!;
+			(delayedPopup.webContents.executeJavaScript as ReturnType<typeof vi.fn>).mockResolvedValueOnce(false);
+			await new Promise((resolve) => setTimeout(resolve, 90));
+			const tabsAfterDelayed = (await host.execute("repl-popup-keep", "tabs")) as BrowserTabsState;
+			expect(tabsAfterDelayed.tabs.length).toBe(4);
+			expect(delayedPopup.webContents.close).not.toHaveBeenCalled();
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("keeps isolated desktop-fit zoom across tab switches without flash and draws about:blank popups in the panel", async () => {
+		const { host, handlers, eventHandlers, views } = setupReplHost({ replPopupGraceMs: 40 });
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-switch-popup")) as {
+				viewId: string;
+			};
+			const fittedView = views[0]!;
+			let fittedZoomMode: "default" | "isolated" | "manual" | "disabled" = "default";
+			const fittedWc = fittedView.webContents as unknown as {
+				getZoomMode?: () => "default" | "isolated" | "manual" | "disabled";
+				setZoomMode?: (mode: "default" | "isolated" | "manual" | "disabled") => void;
+			};
+			fittedWc.getZoomMode = () => fittedZoomMode;
+			fittedWc.setZoomMode = (mode) => {
+				fittedZoomMode = mode;
+			};
+			fittedView.state.url = "https://shop.example.com/item";
+			fittedView.state.title = "Shop";
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 500, height: 700 },
+				visible: true,
+			});
+
+			// Drive tab 1 via browser_run so desktop-fit applies (~500/1280).
+			const drive = (await host.execute("repl-switch-popup", "run", {
+				code: "console.log('fitted');",
+			})) as { ok: boolean };
+			expect(drive.ok).toBe(true);
+			const expectedZoom = 500 / 1280;
+			expect((fittedView.webContents.getZoomFactor as () => number)()).toBeCloseTo(expectedZoom, 5);
+			expect(fittedZoomMode).toBe("isolated");
+
+			// Open a normal user tab, navigate it, and verify tab 1 never snapped back to 1.0 while hidden.
+			const initialTabs = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
+				activeTabId: string;
+			};
+			const zoomLog: Array<{ op: string; value: number | boolean }> = [];
+			const origSetZoom = fittedView.webContents.setZoomFactor as (z: number) => void;
+			fittedView.webContents.setZoomFactor = vi.fn((z: number) => {
+				zoomLog.push({ op: "zoom", value: z });
+				origSetZoom(z);
+			});
+			fittedView.setVisible.mockImplementation((v: boolean) => {
+				zoomLog.push({ op: "visible", value: v });
+			});
+
+			const userTab = (await handlers.get("browser:openTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+			})) as { activeTabId: string };
+			const userView = views.at(-1)!;
+			// Empty user-opened tab stays hidden behind AO's empty-page UI.
+			expect(userView.setVisible.mock.calls.at(-1)?.[0]).toBe(false);
+			userView.state.url = "https://docs.example.com/";
+			expect((userView.webContents.getZoomFactor as () => number)()).toBe(1);
+			// Fitted tab kept its isolated zoom (never reset to 1.0) and panel width offscreen.
+			expect((fittedView.webContents.getZoomFactor as () => number)()).toBeCloseTo(expectedZoom, 5);
+			expect(fittedView.getBounds().width).toBe(500);
+			expect(zoomLog.some((e) => e.op === "zoom" && e.value === 1)).toBe(false);
+
+			// Resize panel slightly while tab 1 is hidden, then switch back: zoom must update BEFORE setVisible(true).
+			zoomLog.length = 0;
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 2,
+				rect: { x: 0, y: 0, width: 640, height: 700 },
+				visible: true,
+			});
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: initialTabs.activeTabId,
+			});
+			const firstZoomIdx = zoomLog.findIndex((e) => e.op === "zoom" && Math.abs(Number(e.value) - 640 / 1280) < 1e-4);
+			const firstShowIdx = zoomLog.findIndex((e) => e.op === "visible" && e.value === true);
+			expect(firstZoomIdx).toBeGreaterThanOrEqual(0);
+			expect(firstShowIdx).toBeGreaterThan(firstZoomIdx);
+			expect((fittedView.webContents.getZoomFactor as () => number)()).toBeCloseTo(640 / 1280, 5);
+
+			// Manual popup on about:blank (window.open('') + document.write()) must be drawn visibly in the panel,
+			// not left hidden behind AO's empty-page UI.
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: userTab.activeTabId,
+			});
+			userView.openWindow("about:blank");
+			const popupView = views.at(-1)!;
+			await new Promise((resolve) => setImmediate(resolve));
+			expect(popupView.setVisible.mock.calls.at(-1)?.[0]).toBe(true);
+			expect(popupView.getBounds().width).toBe(640);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it("confines REPL upload input paths to artifactDir and rejects symlink escapes in .downloads staging", async () => {
+		const { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { prepareStagedDownloadPath, resolveReplInputFilePath } = await import("./browser-host/repl-sessions");
+
+		const sandbox = await mkdtemp(path.join(os.tmpdir(), "ao-repl-sec-"));
+		const artifactDir = path.join(sandbox, "artifacts");
+		const outsideDir = path.join(sandbox, "outside");
+		try {
+			await mkdir(path.join(artifactDir, "nested"), { recursive: true });
+			await mkdir(outsideDir, { recursive: true });
+			const allowedFile = path.join(artifactDir, "nested", "upload.txt");
+			const secretFile = path.join(outsideDir, "secret.pem");
+			await writeFile(allowedFile, "hello-upload");
+			await writeFile(secretFile, "top-secret");
+			await symlink(secretFile, path.join(artifactDir, "escaped-link.pem"));
+			await symlink(outsideDir, path.join(artifactDir, "escaped-dir"));
+
+			// Allowed relative & absolute paths inside artifactDir resolve to canonical realpath.
+			const realAllowed = await realpath(allowedFile);
+			expect(await resolveReplInputFilePath(artifactDir, "nested/upload.txt")).toBe(realAllowed);
+			expect(await resolveReplInputFilePath(artifactDir, allowedFile)).toBe(realAllowed);
+
+			// Absolute paths outside artifactDir, ../.. traversal, symlinks, directories, and missing artifactDir all fail.
+			await expect(resolveReplInputFilePath(artifactDir, secretFile)).rejects.toThrow(/escapes the session artifact directory/);
+			await expect(resolveReplInputFilePath(artifactDir, "../outside/secret.pem")).rejects.toThrow(/escapes the session artifact directory/);
+			await expect(resolveReplInputFilePath(artifactDir, "escaped-link.pem")).rejects.toThrow(/escapes the session artifact directory via symlink/);
+			await expect(resolveReplInputFilePath(artifactDir, "escaped-dir/secret.pem")).rejects.toThrow(/escapes the session artifact directory via symlink/);
+			await expect(resolveReplInputFilePath(artifactDir, "nested")).rejects.toThrow(/directory/);
+			await expect(resolveReplInputFilePath(undefined, "nested/upload.txt")).rejects.toThrow(/requires a session artifact directory/);
+
+			// Harshit [P2]: pre-existing .downloads symlink pointing outside artifactDir is rejected before mkdir/write.
+			await symlink(outsideDir, path.join(artifactDir, ".downloads"));
+			expect(() => prepareStagedDownloadPath(artifactDir, "guid-1", "evil.txt")).toThrow(/\.downloads/);
+			expect(await readdir(outsideDir)).toEqual(["secret.pem"]);
+
+			// With a real .downloads directory, staging succeeds strictly inside realpath(artifactDir)/.downloads/<guid>.
+			await rm(path.join(artifactDir, ".downloads"));
+			const staged = prepareStagedDownloadPath(artifactDir, "guid-2", "ok.txt");
+			const realArtifacts = await realpath(artifactDir);
+			expect(staged.stageDir).toBe(path.join(realArtifacts, ".downloads", "guid-2"));
+			expect(staged.stagePath).toBe(path.join(realArtifacts, ".downloads", "guid-2", "ok.txt"));
+		} finally {
+			await rm(sandbox, { recursive: true, force: true });
+		}
+	});
+
+	it("binds approvalCheck to the originating run and denies stale or aborted calls after a later run starts", async () => {
+		const { createReplSessionManager } = await import("./browser-host/repl-sessions");
+
+		let capturedApprovalCheck:
+			| ((req: {
+					sessionId: string;
+					category: "interact";
+					action: string;
+					url: string;
+					signal?: AbortSignal;
+			  }) => Promise<boolean | { approved: boolean; reason?: string }>)
+			| undefined;
+
+		const run1EngineController = new AbortController();
+		const run1RetiredController = new AbortController();
+		const run2EngineController = new AbortController();
+		let runCount = 0;
+		let run2EnteredResolve!: () => void;
+		const run2Entered = new Promise<void>((resolve) => {
+			run2EnteredResolve = resolve;
+		});
+		let releaseRun2!: () => void;
+		const run2Hold = new Promise<void>((resolve) => {
+			releaseRun2 = resolve;
+		});
+
+		const fakeRuntime = {
+			getFrameManager: () => ({} as never),
+			getActiveTargetId: () => undefined,
+			setActiveTargetId: () => {},
+			runAction: async () => ({}),
+		} as unknown as NonNullable<
+			import("./browser-host/repl-sessions").ReplSessionManagerDeps["options"]["agentBrowserRuntime"]
+		>;
+
+		const manager = createReplSessionManager({
+			options: { agentBrowserRuntime: fakeRuntime } as unknown as import("./browser-host/repl-sessions").ReplSessionManagerDeps["options"],
+			agentBrowserTargets: () =>
+				({
+					listTargets: () => [],
+					createTarget: async () => {
+						throw new Error("unused");
+					},
+					activateTarget: () => {},
+					closeTarget: () => {},
+				}) as unknown as ReturnType<
+					import("./browser-host/repl-sessions").ReplSessionManagerDeps["agentBrowserTargets"]
+				>,
+			queueNativeOperation: async (_session, op) => op(),
+			keepAgentTabPainted: async () => {},
+			closeTab: () => {},
+			syncAutoDesktopFit: () => null,
+			setExplicitViewport: () => {},
+			createSandbox: (opts) => {
+				capturedApprovalCheck = opts.approvalCheck as typeof capturedApprovalCheck;
+				return {
+					sessionId: "sess-run-bind",
+					disposed: false,
+					run: async (_code: string, runOpts?: { signal?: AbortSignal }) => {
+						runCount += 1;
+						if (runCount === 1) {
+							// Simulate Run 1 binding its signal via an approval call, then ending.
+							const res = await capturedApprovalCheck!({
+								sessionId: "sess-run-bind",
+								category: "interact",
+								action: "click",
+								url: "https://example.test/one",
+								signal: run1RetiredController.signal,
+							});
+							expect(res).toEqual({ approved: true });
+							return { ok: true, output: "run1", logs: [], truncated: false, durationMs: 1 };
+						}
+						// Simulate Run 2 staying active while stale Run 1 callbacks arrive.
+						run2EnteredResolve();
+						await run2Hold;
+						expect(runOpts?.signal?.aborted).toBe(false);
+						return { ok: true, output: "run2", logs: [], truncated: false, durationMs: 1 };
+					},
+					reset: async () => {},
+					dispose: async () => {},
+					emitPageEvent: () => {},
+				} as unknown as ReturnType<
+					NonNullable<import("./browser-host/repl-sessions").ReplSessionManagerDeps["createSandbox"]>
+				>;
+			},
+		});
+
+		const fakeSession = {
+			sessionId: "sess-run-bind",
+			tabs: new Map(),
+			agentRetargetPending: false,
+		} as unknown as Parameters<typeof manager.run>[0];
+
+		const run1Approval = vi.fn(async () => ({ approved: true }));
+		const run2Approval = vi.fn(async () => ({ approved: true }));
+
+		await manager.run(fakeSession, { code: "run1" }, undefined, { requestApproval: run1Approval }, () => {});
+		expect(run1Approval).toHaveBeenCalledTimes(1);
+
+		const run2Promise = manager.run(
+			fakeSession,
+			{ code: "run2" },
+			undefined,
+			{ requestApproval: run2Approval },
+			() => {},
+		);
+		await run2Entered;
+
+		// 1. Aborted signal from a timed-out/cancelled Run 1 is denied without invoking Run 2's requestApproval.
+		run1EngineController.abort("timeout");
+		const staleAborted = await capturedApprovalCheck!({
+			sessionId: "sess-run-bind",
+			category: "interact",
+			action: "click",
+			url: "https://example.test/stale-aborted",
+			signal: run1EngineController.signal,
+		});
+		expect(staleAborted).toEqual({ approved: false, reason: "run aborted" });
+
+		// 2. Non-aborted retired signal from completed Run 1 is also denied without invoking Run 2's requestApproval.
+		const staleRetired = await capturedApprovalCheck!({
+			sessionId: "sess-run-bind",
+			category: "interact",
+			action: "click",
+			url: "https://example.test/stale-retired",
+			signal: run1RetiredController.signal,
+		});
+		expect(staleRetired).toEqual({ approved: false, reason: "stale run" });
+		expect(run2Approval).not.toHaveBeenCalled();
+
+		// 3. Run 2's own fresh signal succeeds and binds to Run 2; a different rogue signal while Run 2 is bound is denied.
+		const run2Allowed = await capturedApprovalCheck!({
+			sessionId: "sess-run-bind",
+			category: "interact",
+			action: "click",
+			url: "https://example.test/two",
+			signal: run2EngineController.signal,
+		});
+		expect(run2Allowed).toEqual({ approved: true });
+		expect(run2Approval).toHaveBeenCalledTimes(1);
+
+		const mismatchedDuringRun2 = await capturedApprovalCheck!({
+			sessionId: "sess-run-bind",
+			category: "interact",
+			action: "click",
+			url: "https://example.test/rogue",
+			signal: new AbortController().signal,
+		});
+		expect(mismatchedDuringRun2).toEqual({ approved: false, reason: "stale run" });
+		expect(run2Approval).toHaveBeenCalledTimes(1);
+
+		releaseRun2();
+		await run2Promise;
+		await manager.disposeAll();
 	});
 });
