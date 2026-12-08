@@ -17,6 +17,7 @@ import {
 	defaultProductUITranslator,
 	getDisplayStatusLabel,
 	getKanbanColumnView,
+	sessionAwaitsDecision,
 	getSessionStatusView,
 	toKanbanColumn,
 	type KanbanColumnView,
@@ -202,10 +203,14 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 	renderSessionCard: (session: TSession) => ReactNode;
 	sessions: TSession[];
 }) {
+	// A card waiting on a person's decision leads its lane, as its sidebar row
+	// leads the sidebar (sessionAwaitsDecision decides both); then cards that
+	// need attention; then the newest.
 	const ordered = [...sessions].sort((left, right) => {
+		const decisionPriority = Number(sessionAwaitsDecision(right)) - Number(sessionAwaitsDecision(left));
 		const attentionPriority =
 			Number(boardSessionNeedsAttention(right)) - Number(boardSessionNeedsAttention(left));
-		return attentionPriority || right.updatedAt.localeCompare(left.updatedAt);
+		return decisionPriority || attentionPriority || right.updatedAt.localeCompare(left.updatedAt);
 	});
 	return (
 		<section

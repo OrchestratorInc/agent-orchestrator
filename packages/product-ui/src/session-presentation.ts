@@ -230,6 +230,27 @@ export function getAgentActivityView(
 	};
 }
 
+/**
+ * The agent has stopped on a decision for a person: a question or permission
+ * prompt on screen, or a question or stuck report it has not moved past (the
+ * daemon then says Needs input or Blocked). The sidebar marks such a session
+ * with a question mark and lists it first, and the board puts it first in its
+ * lane: one predicate, so the mark and the order never disagree.
+ */
+export function sessionAwaitsDecision(session: {
+	activity?: SessionActivity | null;
+	displayStatus?: string;
+	status: string;
+}): boolean {
+	return (
+		session.status === "needs_input" ||
+		session.activity?.state === "waiting_input" ||
+		session.activity?.state === "blocked" ||
+		session.displayStatus === "Blocked" ||
+		session.displayStatus === "Needs input"
+	);
+}
+
 export function isAgentActivityWorking(activity?: SessionActivity | null): boolean {
 	return activity?.state === "active";
 }

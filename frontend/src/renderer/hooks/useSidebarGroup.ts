@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pruneGroupOrder, readyFirst } from "../lib/sidebar-order";
+import { decisionsFirst, EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pruneGroupOrder, readyFirst } from "../lib/sidebar-order";
 import { getSessionRowIndicator, type SessionRowIndicator } from "../lib/session-presentation";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 
@@ -53,10 +53,11 @@ export function useSidebarGroup(visible: readonly WorkspaceSession[], limit: num
 					else other.push(session);
 				}
 			}
-			// Without the user's own order, a session ready to merge leads the
-			// rest, below any that just arrived.
+			// Without the user's own order, a session waiting on the user's
+			// decision leads the rest, then one ready to merge, below any that
+			// just arrived.
 			const settled = [...flagged, ...other];
-			return [...newest, ...(manualOrder ? settled : readyFirst(settled))];
+			return [...newest, ...(manualOrder ? settled : decisionsFirst(readyFirst(settled)))];
 		});
 		const pinnedCount = sessions.findIndex((session) => !isPinnedWorker(session));
 		const sessionLimit = Math.max(limit, pinnedCount < 0 ? sessions.length : pinnedCount + Number(arrivals.size > 0));

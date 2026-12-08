@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, readyFirst, readyFirstTree, splitGroupOrder, stepSessionNav } from "./sidebar-order";
+import { buildSidebarSessionOrder, decisionsFirst, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, readyFirst, readyFirstTree, splitGroupOrder, stepSessionNav } from "./sidebar-order";
+import { asksForDecision, getSessionRowIndicator } from "./session-presentation";
 import { sessionUiKey } from "./hosts";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
@@ -157,5 +158,37 @@ describe("readyFirstTree", () => {
 	it("keeps a tree with no ready session as it was", () => {
 		const rows = [{ session: row("a"), depth: 0 }, { session: row("a1"), depth: 1 }, { session: row("b"), depth: 0 }];
 		expect(readyFirstTree(rows)).toEqual(rows);
+	});
+});
+
+// A session whose row shows the question mark (the agent waits on a decision)
+// sorts first, ahead of ready to merge, which leads the rest.
+describe("decisionsFirst", () => {
+	const ready = (id: string) => ({ ...row(id), status: "mergeable" as const, kanbanColumn: "ready" as const, activity: { state: "idle" as const, lastActivityAt: "2026-06-30T00:00:00Z" } });
+	const asking = (id: string) => ({ ...row(id), status: "needs_input" as const, activity: { state: "waiting_input" as const, lastActivityAt: "2026-06-30T00:00:00Z" } });
+	const reported = (id: string) => ({ ...row(id), status: "idle" as const, displayStatus: "Needs input", activity: { state: "idle" as const, lastActivityAt: "2026-06-30T00:00:00Z" } });
+
+	it("puts a decision ahead of ready to merge, ahead of the rest, each in its order", () => {
+		const sessions = [row("a"), ready("r1"), asking("q1"), row("b"), reported("q2"), ready("r2")];
+		expect(decisionsFirst(readyFirst(sessions)).map((session) => session.id)).toEqual(["q1", "q2", "r1", "r2", "a", "b"]);
+	});
+
+	it("reads the same check that draws the question mark", () => {
+		const sessions = [row("a"), ready("r1"), asking("q1"), reported("q2"), { ...asking("busy"), activity: { state: "active" as const, lastActivityAt: "2026-06-30T00:00:00Z" } }];
+		for (const session of sessions) {
+			expect(asksForDecision(session)).toBe(getSessionRowIndicator(session) === "input");
+		}
+		expect(sessions.filter(asksForDecision).map((session) => session.id)).toEqual(["q1", "q2"]);
+	});
+
+	it("bubbles a decision anywhere below a parent above a ready subtree, under the pins", () => {
+		const rows = [
+			{ session: ready("r"), depth: 0 },
+			{ session: row("a"), depth: 0 },
+			{ session: row("a1"), depth: 1 },
+			{ session: asking("a1q"), depth: 2 },
+			{ session: row("p", "2026-06-30T03:00:00Z"), depth: 0 },
+		];
+		expect(readyFirstTree(rows).map((entry) => `${entry.session.id}@${entry.depth}`)).toEqual(["p@0", "a@0", "a1@1", "a1q@2", "r@0"]);
 	});
 });

@@ -91,6 +91,7 @@ import {
 } from "../types/workspace";
 import { KanbanColumnGlyph, kanbanColumnGlyphLabel } from "@aoagents/product-ui";
 import {
+	asksForDecision,
 	getSessionRowIndicator,
 	isSessionRowWorkingIndicator,
 	productUITranslator,
@@ -701,6 +702,16 @@ export function SessionStatusDot({ session }: { session: WorkspaceSession }) {
 		if (previous.current !== column && column) setPopped(true);
 		previous.current = column;
 	}, [column]);
+	// A session waiting on the user's decision shows the question mark instead
+	// of its lane, and sorts first (asksForDecision decides both).
+	if (asksForDecision(session)) {
+		const label = [t("displayStatus.needsInput"), session.nextStep].filter(Boolean).join(" · ");
+		return (
+			<span aria-label={label} className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5" role="img" title={label}>
+				<SessionMarkerIcon data-session-status={session.status} data-session-unread={unread ? "" : undefined} marker="input" />
+			</span>
+		);
+	}
 	const translate = productUITranslator(t);
 	const workingLabel = working ? kanbanColumnGlyphLabel("building", session.nextStep, translate) : undefined;
 	return (

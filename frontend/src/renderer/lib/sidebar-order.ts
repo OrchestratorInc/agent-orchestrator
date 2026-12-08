@@ -11,6 +11,7 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 import { sessionUiKey } from "./hosts";
+import { asksForDecision } from "./session-presentation";
 
 /**
  * Items listed in `order` keep that order; items it has never seen are placed
@@ -113,17 +114,28 @@ export function readyFirst(sessions: WorkspaceSession[]): WorkspaceSession[] {
 }
 
 /**
+ * Sessions whose row shows the question mark (asksForDecision) first, the
+ * others in the order they had. Applied after readyFirst, a decision leads a
+ * session ready to merge.
+ */
+export function decisionsFirst(sessions: WorkspaceSession[]): WorkspaceSession[] {
+	const asking = sessions.filter(asksForDecision);
+	if (asking.length === 0 || asking.length === sessions.length) return sessions;
+	return [...asking, ...sessions.filter((session) => !asksForDecision(session))];
+}
+
+/**
  * A tree's rows (depth-first, each with its depth) with every set of siblings
  * reordered: a subtree holding a pinned session first, then one holding a
- * session ready to merge, so a ready child lifts its parent; otherwise the
- * order they had.
+ * session that asks for a decision, then one holding a session ready to merge,
+ * so such a child lifts its parent; otherwise the order they had.
  */
 export function readyFirstTree<T extends { session: WorkspaceSession; depth: number }>(rows: T[]): T[] {
-	type Node = { row: T; children: Node[]; pinned: boolean; ready: boolean };
+	type Node = { row: T; children: Node[]; pinned: boolean; asking: boolean; ready: boolean };
 	const roots: Node[] = [];
 	const path: Node[] = [];
 	for (const row of rows) {
-		const node: Node = { row, children: [], pinned: false, ready: false };
+		const node: Node = { row, children: [], pinned: false, asking: false, ready: false };
 		path.length = Math.min(path.length, row.depth);
 		(path.at(-1)?.children ?? roots).push(node);
 		path.push(node);
@@ -131,12 +143,15 @@ export function readyFirstTree<T extends { session: WorkspaceSession; depth: num
 	const mark = (node: Node) => {
 		for (const child of node.children) mark(child);
 		node.pinned = isPinnedWorker(node.row.session) || node.children.some((child) => child.pinned);
+		node.asking = asksForDecision(node.row.session) || node.children.some((child) => child.asking);
 		node.ready = isReadyToMerge(node.row.session) || node.children.some((child) => child.ready);
 	};
 	roots.forEach(mark);
 	const out: T[] = [];
 	const walk = (siblings: Node[]) => {
-		const sorted = [...siblings].sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(b.ready) - Number(a.ready));
+		const sorted = [...siblings].sort(
+			(a, b) => Number(b.pinned) - Number(a.pinned) || Number(b.asking) - Number(a.asking) || Number(b.ready) - Number(a.ready),
+		);
 		for (const node of sorted) {
 			out.push(node.row);
 			walk(node.children);
