@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import { MOBILE_REFLOW_CSS } from "./chat/renderFrameModel";
 import { describe, expect, it } from "vitest";
 import { BASE_PAGE_CSS, formatVersionTime, parseVersion, parseVersionSummaries, restoredNote, versionAuthor, versionPageHtml, type ArtifactVersionSummary } from "./artifactVersions";
+import { MOBILE_REFLOW_CSS } from "./chat/renderFrameModel";
 
 describe("parseVersionSummaries", () => {
 	it("keeps well-formed versions in the daemon's order", () => {
