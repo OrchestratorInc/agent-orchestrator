@@ -5911,6 +5911,28 @@ describe("release candidate channel", () => {
     expect(h.autoUpdater.autoInstallOnAppQuit).toBe(true);
   });
 
+  it("records a promoted Stable downloaded after the check as Stable, so leaving RC keeps it", async () => {
+    serveReleases([release("v0.15.10", false, ["latest"]), release("v0.15.10-rc.1", true, ["rc"])]);
+    const h = await rcHarness("0.15.9");
+    h.updateUpdateSettings.mockImplementation(async (_dir, update) => {
+      const next = await update(await h.readUpdateSettings());
+      const coerced = next.channel === "rc" && next.macDifferentialUpdates !== true ? { ...next, channel: "latest" as const } : next;
+      await h.writeUpdateSettings(_dir, coerced);
+      return coerced;
+    });
+    h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+      h.updaterEvents.get("update-available")?.({ version: "0.15.10" });
+      return { isUpdateAvailable: true, updateInfo: { version: "0.15.10" } };
+    });
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(h.autoUpdater.channel).toBe("rc");
+    // The manual Download action completes from the cached Stable offer.
+    h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
+    await h.module.setMacDifferentialUpdates(stateDir, false);
+    expect(h.module.getUpdateStatus()).toMatchObject({ staged: { version: "0.15.10" } });
+    expect(h.autoUpdater.autoInstallOnAppQuit).toBe(true);
+  });
+
   it("returns to Stable from a newer RC without downgrading", async () => {
     serveReleases([]);
     const h = await rcHarness("0.15.11-rc.1");

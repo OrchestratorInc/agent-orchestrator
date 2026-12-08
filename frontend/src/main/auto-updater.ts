@@ -1491,6 +1491,14 @@ type UpdateMetadataExecutor = {
 // example an unreadable-feed error) before the check rejects.
 let checkDeadlineHit = false;
 
+/**
+ * Manifest channel of the offer electron-updater will download. It caches the
+ * provider only when a check finds an update, and a later download (manual or
+ * forced) reuses it after this module restored autoUpdater.channel: RC resolving
+ * to a promoted Stable is offered from "latest" while the channel reads "rc".
+ */
+let offeredDownloadChannel: string | undefined;
+
 async function checkForUpdatesWithDeadline(): Promise<UpdateCheckOutcome> {
   const executor = (autoUpdater as typeof autoUpdater & { httpExecutor: UpdateMetadataExecutor }).httpExecutor;
   const request = executor.request;
@@ -1528,7 +1536,10 @@ async function checkForUpdatesWithDeadline(): Promise<UpdateCheckOutcome> {
   }, UPDATE_CHECK_TIMEOUT_MS);
   timer.unref?.();
   try {
-    return await autoUpdater.checkForUpdates();
+    const channel = autoUpdater.channel ?? undefined;
+    const result = await autoUpdater.checkForUpdates();
+    if (result?.isUpdateAvailable === true) offeredDownloadChannel = channel;
+    return result;
   } catch (err) {
     throw timedOut ? new Error(UPDATE_CHECK_TIMEOUT_MESSAGE) : err;
   } finally {
@@ -2321,7 +2332,7 @@ function wireUpdaterEvents(): void {
     recordUpdateDiagnostic("archive-downloaded", { targetVersion: info?.version });
     clearDownloadStallWatchdog();
     downloadStalled = false;
-    const downloadedChannel = autoUpdater.channel ?? undefined;
+    const downloadedChannel = offeredDownloadChannel ?? autoUpdater.channel ?? undefined;
     if (requestedChannelChange && downloadedChannel !== undefined &&
         !stagedChannelFits(downloadedChannel, requestedChannelChange.settings)) {
       // Left this channel while it downloaded. Nothing valid is installable
@@ -2357,7 +2368,7 @@ function wireUpdaterEvents(): void {
       );
       beginNativePreparation(stagedVersion, archiveBytes || undefined);
     }
-    stagedChannel = autoUpdater.channel ?? undefined;
+    stagedChannel = downloadedChannel;
     stagedReleaseNotes =
       normalizeReleaseNotes(info?.releaseNotes) ??
       (info?.version === offeredUpdateVersion ? offeredReleaseNotes : undefined) ??
