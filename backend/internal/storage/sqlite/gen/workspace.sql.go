@@ -12,21 +12,21 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const deleteScannedWorkspaceReposByProject = `-- name: DeleteScannedWorkspaceReposByProject :exec
+DELETE FROM workspace_repos WHERE project_id = ? AND origin = 'scan'
+`
+
+func (q *Queries) DeleteScannedWorkspaceReposByProject(ctx context.Context, projectID domain.ProjectID) error {
+	_, err := q.db.ExecContext(ctx, deleteScannedWorkspaceReposByProject, projectID)
+	return err
+}
+
 const deleteSessionWorktrees = `-- name: DeleteSessionWorktrees :exec
 DELETE FROM session_worktrees WHERE session_id = ?
 `
 
 func (q *Queries) DeleteSessionWorktrees(ctx context.Context, sessionID domain.SessionID) error {
 	_, err := q.db.ExecContext(ctx, deleteSessionWorktrees, sessionID)
-	return err
-}
-
-const deleteWorkspaceReposByProject = `-- name: DeleteWorkspaceReposByProject :exec
-DELETE FROM workspace_repos WHERE project_id = ?
-`
-
-func (q *Queries) DeleteWorkspaceReposByProject(ctx context.Context, projectID domain.ProjectID) error {
-	_, err := q.db.ExecContext(ctx, deleteWorkspaceReposByProject, projectID)
 	return err
 }
 
@@ -99,7 +99,7 @@ func (q *Queries) ListSessionWorktrees(ctx context.Context, sessionID domain.Ses
 }
 
 const listWorkspaceRepos = `-- name: ListWorkspaceRepos :many
-SELECT project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status
+SELECT project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status, source_path, setup, origin
 FROM workspace_repos
 WHERE project_id = ?
 ORDER BY name
@@ -113,6 +113,9 @@ type ListWorkspaceReposRow struct {
 	DefaultBranch string
 	RegisteredAt  time.Time
 	GitStatus     string
+	SourcePath    string
+	Setup         string
+	Origin        string
 }
 
 func (q *Queries) ListWorkspaceRepos(ctx context.Context, projectID domain.ProjectID) ([]ListWorkspaceReposRow, error) {
@@ -132,6 +135,9 @@ func (q *Queries) ListWorkspaceRepos(ctx context.Context, projectID domain.Proje
 			&i.DefaultBranch,
 			&i.RegisteredAt,
 			&i.GitStatus,
+			&i.SourcePath,
+			&i.Setup,
+			&i.Origin,
 		); err != nil {
 			return nil, err
 		}
@@ -204,14 +210,17 @@ func (q *Queries) UpsertSessionWorktree(ctx context.Context, arg UpsertSessionWo
 }
 
 const upsertWorkspaceRepo = `-- name: UpsertWorkspaceRepo :exec
-INSERT INTO workspace_repos (project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO workspace_repos (project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status, source_path, setup, origin)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (project_id, name) DO UPDATE SET
     relative_path = excluded.relative_path,
     repo_origin_url = excluded.repo_origin_url,
     default_branch = excluded.default_branch,
     registered_at = excluded.registered_at,
-    git_status = excluded.git_status
+    git_status = excluded.git_status,
+    source_path = excluded.source_path,
+    setup = excluded.setup
+WHERE workspace_repos.origin = excluded.origin
 `
 
 type UpsertWorkspaceRepoParams struct {
@@ -222,8 +231,12 @@ type UpsertWorkspaceRepoParams struct {
 	DefaultBranch string
 	RegisteredAt  time.Time
 	GitStatus     string
+	SourcePath    string
+	Setup         string
+	Origin        string
 }
 
+// A scanned row never replaces an added row of the same name.
 func (q *Queries) UpsertWorkspaceRepo(ctx context.Context, arg UpsertWorkspaceRepoParams) error {
 	_, err := q.db.ExecContext(ctx, upsertWorkspaceRepo,
 		arg.ProjectID,
@@ -233,6 +246,9 @@ func (q *Queries) UpsertWorkspaceRepo(ctx context.Context, arg UpsertWorkspaceRe
 		arg.DefaultBranch,
 		arg.RegisteredAt,
 		arg.GitStatus,
+		arg.SourcePath,
+		arg.Setup,
+		arg.Origin,
 	)
 	return err
 }

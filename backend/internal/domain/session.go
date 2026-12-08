@@ -465,6 +465,8 @@ type SessionRecord struct {
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	OwnerID         string    `json:"-"`
 	OwnerName       string    `json:"ownerName,omitempty"`
+	// WorkspaceLayout is the folder shape the session was created with.
+	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`

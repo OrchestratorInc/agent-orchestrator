@@ -1,0 +1,34 @@
+-- +goose Up
+-- Room for repos added from anywhere on disk and for roots Orchestrator owns.
+-- Every column has a default that means what an existing row meant before.
+ALTER TABLE workspace_repos ADD COLUMN source_path TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspace_repos ADD COLUMN setup TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(setup));
+ALTER TABLE workspace_repos ADD COLUMN origin TEXT NOT NULL DEFAULT 'scan'
+    CHECK (origin IN ('scan', 'added'));
+ALTER TABLE projects ADD COLUMN root_managed INTEGER NOT NULL DEFAULT 0
+    CHECK (root_managed IN (0, 1));
+ALTER TABLE sessions ADD COLUMN workspace_layout TEXT NOT NULL DEFAULT ''
+    CHECK (workspace_layout IN ('', 'single', 'nested', 'scratch'));
+ALTER TABLE app_settings ADD COLUMN orchestrator_mode TEXT NOT NULL DEFAULT 'v1'
+    CHECK (orchestrator_mode IN ('v1', 'v2'));
+
+-- +goose Down
+-- +goose StatementBegin
+-- Refuse while an added repo or an owned root exists, so a downgrade never
+-- drops one silently.
+CREATE TEMP TABLE project_repos_down_guard (
+    added_repos INTEGER CHECK (added_repos = 0),
+    owned_roots INTEGER CHECK (owned_roots = 0)
+);
+INSERT INTO project_repos_down_guard
+SELECT
+    (SELECT COUNT(*) FROM workspace_repos WHERE origin = 'added'),
+    (SELECT COUNT(*) FROM projects WHERE root_managed = 1);
+DROP TABLE project_repos_down_guard;
+-- +goose StatementEnd
+ALTER TABLE app_settings DROP COLUMN orchestrator_mode;
+ALTER TABLE sessions DROP COLUMN workspace_layout;
+ALTER TABLE projects DROP COLUMN root_managed;
+ALTER TABLE workspace_repos DROP COLUMN origin;
+ALTER TABLE workspace_repos DROP COLUMN setup;
+ALTER TABLE workspace_repos DROP COLUMN source_path;

@@ -1,18 +1,22 @@
--- name: DeleteWorkspaceReposByProject :exec
-DELETE FROM workspace_repos WHERE project_id = ?;
+-- name: DeleteScannedWorkspaceReposByProject :exec
+DELETE FROM workspace_repos WHERE project_id = ? AND origin = 'scan';
 
 -- name: UpsertWorkspaceRepo :exec
-INSERT INTO workspace_repos (project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+-- A scanned row never replaces an added row of the same name.
+INSERT INTO workspace_repos (project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status, source_path, setup, origin)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (project_id, name) DO UPDATE SET
     relative_path = excluded.relative_path,
     repo_origin_url = excluded.repo_origin_url,
     default_branch = excluded.default_branch,
     registered_at = excluded.registered_at,
-    git_status = excluded.git_status;
+    git_status = excluded.git_status,
+    source_path = excluded.source_path,
+    setup = excluded.setup
+WHERE workspace_repos.origin = excluded.origin;
 
 -- name: ListWorkspaceRepos :many
-SELECT project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status
+SELECT project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status, source_path, setup, origin
 FROM workspace_repos
 WHERE project_id = ?
 ORDER BY name;
