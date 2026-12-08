@@ -743,4 +743,10 @@ describe("ranCommand", () => {
 			expect(ranCommand({ command, rawCommand })).toBe(rawCommand);
 		}
 	});
+
+	it("keeps the shell wrapper around a quoted script with positional arguments", () => {
+		const command = `'printf "%s" "$1"' ignored hello`;
+		const rawCommand = `bash -c ${command}`;
+		expect(ranCommand({ command, rawCommand })).toBe(rawCommand);
+	});
 });

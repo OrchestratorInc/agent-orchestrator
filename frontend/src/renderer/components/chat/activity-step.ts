@@ -79,6 +79,7 @@ export function activityCommandStep(activity: ConversationActivity): CommandStep
  * no command line, only a summary, so that case is read from the summary.
  */
 const CHAINED_OR_WRAPPED_SHELL = /(?:&&|\|\||\n)|^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+/;
+const QUOTED_SHELL_WRAPPER_START = /^(?:\S*\/)?(?<shell>(?:ba|z|da|k|fi)?sh)[ \t]+-[A-Za-z]*c[ \t]+(?<terminator>--[ \t]+)?(?<quote>['"])/;
 const WEB_SEARCH_SUMMARY = /^Searched the web(?:\s+for\s+([\s\S]+))?$/i;
 
 function describeActivityCommandStep(activity: ConversationActivity): CommandStep {
@@ -139,9 +140,9 @@ export function ranCommand(detail: { command?: string; rawCommand?: string } | u
 	const raw = detail?.rawCommand?.trim();
 	if (raw) {
 		const script = unwrapShellCommand(raw);
-		// The daemon can unwrap unquoted scripts. A leading standalone -- can
-		// be left over from stripping the wrapper, so keep the raw invocation.
-		if (script !== raw || !command || /^--(?:\s|$)/.test(command)) return script;
+		// The daemon can unwrap unquoted scripts. Keep the original when a
+		// quoted wrapper cannot be read whole or its normalized text starts with --.
+		if (script !== raw || !command || QUOTED_SHELL_WRAPPER_START.test(raw) || /^--(?:\s|$)/.test(command)) return script;
 	}
 	return command ? unwrapShellCommand(command) : undefined;
 }
@@ -161,10 +162,12 @@ export function unwrapShellCommand(command: string): string {
 }
 
 function unwrapQuotedShellScript(text: string, requireTerminator = false): string | undefined {
-	const wrapper = /^(?:\S*\/)?(?<shell>(?:ba|z|da|k|fi)?sh)[ \t]+-[A-Za-z]*c[ \t]+(?<terminator>--[ \t]+)?(?<quote>['"])(?<script>[\s\S]*)\k<quote>$/.exec(text)?.groups;
-	if (!wrapper) return undefined;
-	const { shell, terminator, quote, script } = wrapper;
+	const wrapper = QUOTED_SHELL_WRAPPER_START.exec(text);
+	if (!wrapper?.groups) return undefined;
+	const { shell, terminator, quote } = wrapper.groups;
 	if ((requireTerminator && !terminator) || (terminator && shell === "fish")) return undefined;
+	if (wrapper[0].length === text.length || !text.endsWith(quote)) return undefined;
+	const script = text.slice(wrapper[0].length, -1);
 	if (quote === "'") {
 		// A single-quoted script can only hold a quote as '\''.
 		if (script.replace(/'\\''/g, "").includes("'")) return undefined;
