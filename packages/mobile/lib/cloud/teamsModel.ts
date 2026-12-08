@@ -40,16 +40,37 @@ export const TEAMS_COPY = {
 	noneHere: "No teams in this workspace yet.",
 	nothingShared: "Nothing is shared with this team yet.",
 	nothingSharedManage: "Nothing is shared with this team yet. Share a session from its Share button.",
+	undo: "Undo",
+	undoFailed: "Couldn't restore access. Check your connection and share again.",
 } as const;
 
-export function workspaceOf(name: string): string {
-	return `${name} workspace`;
+/**
+ * The person a personal workspace is named after, when Cloud names it by its
+ * owner's email: the part before the @, which reads as a handle and keeps the
+ * row from running out of room on the address.
+ */
+function personalOwner(name: string): string | undefined {
+	return /^([^\s@]+)@[^\s@]+\.[^\s@]+$/.exec(name.trim())?.[1];
 }
 
-/** A team from another workspace in the list: its workspace and size. */
+export function workspaceOf(name: string): string {
+	const owner = personalOwner(name);
+	return owner ? `${owner}'s workspace` : `${name} workspace`;
+}
+
+/** Non-breaking spaces, so a wrapped line breaks between parts and never inside one ("4 / people"). */
+function keepTogether(text: string): string {
+	return text.replace(/ /g, "\u00a0");
+}
+
+/**
+ * A team from another workspace in the list: its workspace and size. Each
+ * part stays whole, so when the row wraps it breaks at the separator.
+ */
 export function elsewhereSubtitle(team: Pick<CloudTeam, "orgName" | "memberCount">): string {
-	const people = peopleCount(team.memberCount);
-	return team.orgName ? `${team.orgName} · ${people}` : people;
+	const people = keepTogether(peopleCount(team.memberCount));
+	if (!team.orgName) return people;
+	return `${keepTogether(personalOwner(team.orgName) ? workspaceOf(team.orgName) : team.orgName)} · ${people}`;
 }
 
 export function sharedWithTitle(team: string): string {
@@ -61,6 +82,11 @@ export function shareRowText(entry: Pick<CloudShareEntry, "scope" | "sessionName
 	const by = entry.sharedByName || TEAMS_COPY.someone;
 	if (entry.scope === "session") return { title: entry.sessionName || entry.projectName, subtitle: `${entry.projectName} · shared by ${by}` };
 	return { title: entry.projectName, subtitle: `Whole project · shared by ${by}` };
+}
+
+/** The same session (or whole project) shared, whichever grant carries it. */
+export function sameShare(a: Pick<CloudShareEntry, "projectId" | "scope" | "sessionId">, b: Pick<CloudShareEntry, "projectId" | "scope" | "sessionId">): boolean {
+	return a.projectId === b.projectId && a.scope === b.scope && (a.sessionId ?? "") === (b.sessionId ?? "");
 }
 
 export function stopSharingWith(team: string): string {

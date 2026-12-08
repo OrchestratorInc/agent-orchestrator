@@ -16,6 +16,7 @@ const fixtures = vi.hoisted(() => ({
 	cloud: undefined as unknown as Record<string, unknown>,
 	candidates: [] as CloudShareCandidate[],
 	toasts: [] as string[],
+	toastAction: undefined as { label: string; run: () => void } | undefined,
 }));
 
 function host(name: string) {
@@ -48,7 +49,16 @@ vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../ui", () => ({ Button: "Button", EmptyState: "EmptyState" }));
 vi.mock("../Toast", () => ({ ToastHost: "ToastHost" }));
-vi.mock("../useToast", () => ({ useToast: () => ({ current: undefined, show: (text: string) => fixtures.toasts.push(text), hide: () => {} }) }));
+vi.mock("../useToast", () => ({
+	useToast: () => ({
+		current: undefined,
+		show: (text: string, options?: { action?: { label: string; run: () => void } }) => {
+			fixtures.toasts.push(text);
+			fixtures.toastAction = options?.action;
+		},
+		hide: () => {},
+	}),
+}));
 vi.mock("../haptics", () => ({ haptics: new Proxy({}, { get: () => () => {} }) }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
 vi.mock("./CloudProvider", () => ({ useCloud: () => fixtures.cloud }));
@@ -110,6 +120,9 @@ function fakeClient(start: CloudTeamDetail) {
 		getMyTeam: vi.fn(async () => current),
 		updateShareEntry: vi.fn(async (_org: string, _project: string, grantId: string, body: { role: CloudShareEntry["role"]; modeCap?: CloudShareEntry["modeCap"] }) => ({ entry: { ...share(grantId), ...body } })),
 		revokeShareGrant: vi.fn(async () => undefined),
+		createShareGrants: vi.fn(async (_org: string, projectId: string, body: { sessionId?: string; role: CloudShareEntry["role"]; modeCap?: CloudShareEntry["modeCap"] }) => ({
+			entries: [share("g9", { projectId, scope: body.sessionId ? "session" : "project", sessionId: body.sessionId, role: body.role, modeCap: body.modeCap })],
+		})),
 		deleteTeam: vi.fn(async () => undefined),
 		updateTeamMember: vi.fn(async (_org: string, _team: string, memberId: string, role: "owner" | "member") => {
 			current = { ...current, members: (current.members ?? []).map((m) => (m.id === memberId ? { ...m, role } : m)) };
@@ -140,6 +153,7 @@ beforeEach(() => {
 	fixtures.alerts.length = 0;
 	fixtures.candidates = [];
 	fixtures.toasts.length = 0;
+	fixtures.toastAction = undefined;
 	fixtures.router.push.mockReset();
 	fixtures.router.back.mockReset();
 	client = fakeClient(detail());
@@ -184,7 +198,7 @@ describe("TeamsScreen: teams in other workspaces", () => {
 		// The workspace's own team isn't listed twice.
 		expect(renderer!.root.findAll((node) => node.props.testID === "teams-row-t1" && typeof node.type === "string")).toHaveLength(1);
 		const row = byTestId("teams-row-x1");
-		expect(row.props.accessibilityLabel).toBe("Partners, Acme · 4 people, Member");
+		expect(row.props.accessibilityLabel).toBe("Partners, Acme · 4\u00a0people, Member");
 		await act(async () => row.props.onPress());
 		expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/settings/cloud/teams/[team]", params: { team: "x1", org: "o2" } });
 	});
@@ -249,6 +263,31 @@ describe("TeamScreen: what's shared with the team", () => {
 		await act(async () => {});
 		expect(byTestId("team-share-g2").props.label).toBe("Can start sessions · Trusted");
 		expect(byTestId("team-error").props.children).toBe("offline");
+	});
+
+	it("offers Undo after stopping, which shares it with the team again with the same access", async () => {
+		client.getTeam.mockResolvedValue(withShares());
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-share-g2").props.onSelect("stop"));
+		expect(fixtures.toastAction?.label).toBe("Undo");
+
+		await act(async () => fixtures.toastAction!.run());
+		expect(client.createShareGrants).toHaveBeenCalledWith("o1", "p1", { subjects: [{ teamId: "t1" }], role: "editor", modeCap: "trusted" });
+		// Back where it was, now carried by the grant Cloud made.
+		const rows = renderer!.root.findAll((node) => typeof node.props.testID === "string" && node.props.testID.startsWith("team-share-row-") && (node.type as unknown) === "Row");
+		expect(rows.map((row) => row.props.testID)).toEqual(["team-share-row-g1", "team-share-row-g9"]);
+	});
+
+	it("takes the row away again and says so when Undo can't restore access", async () => {
+		client.getTeam.mockResolvedValue(withShares());
+		client.createShareGrants.mockRejectedValueOnce(new Error("offline"));
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-share-g1").props.onSelect("stop"));
+		await act(async () => fixtures.toastAction!.run());
+		await act(async () => {});
+		expect(client.createShareGrants).toHaveBeenCalledWith("o1", "p1", { sessionId: "s-g1", subjects: [{ teamId: "t1" }], role: "viewer", modeCap: "read-only" });
+		expect(renderer!.root.findAll((node) => node.props.testID === "team-share-g1")).toHaveLength(0);
+		expect(byTestId("team-error").props.children).toBe("Couldn't restore access. Check your connection and share again.");
 	});
 
 	it("shows shares without controls to someone who can't manage the team, and says when there are none", async () => {

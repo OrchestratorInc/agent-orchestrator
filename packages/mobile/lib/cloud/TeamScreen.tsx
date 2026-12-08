@@ -22,7 +22,7 @@ import { Card, makeShareStyles, OptionRow, PeopleSearchField, PersonAvatar, Row,
 import { shareOptions } from "./sharePeople";
 import {
 	confirmBody, confirmHead, memberActionsLabel, memberName, memberSubtitle, peopleTitle, roleBlockText, roleForLabel, roleText, sharedWithTitle,
-	shareRowText, stoppedSharing, stopSharingWith, teamErrorText, TEAMS_COPY, workspaceOf, type TeamConfirm,
+	sameShare, shareRowText, stoppedSharing, stopSharingWith, teamErrorText, TEAMS_COPY, workspaceOf, type TeamConfirm,
 } from "./teamsModel";
 import type { CloudShareEntry, CloudShareModeCap, CloudShareRole, CloudTeamDetail, CloudTeamImpact, CloudTeamMember } from "./types";
 import { useShareCandidates } from "./useShareCandidates";
@@ -174,7 +174,7 @@ export function TeamScreen({ teamId, externalOrgId }: { teamId: string; external
 		withShares((shares) => shares.filter((other) => other.grantId !== entry.grantId));
 		cloud.client.revokeShareGrant(orgId, entry.projectId, entry.grantId).then(() => {
 			haptics.success();
-			toast.show(stoppedSharing(entry, team.name), { tone: "success" });
+			toast.show(stoppedSharing(entry, team.name), { tone: "success", action: { label: TEAMS_COPY.undo, run: () => restoreShare(entry, index) } });
 		}, (failure: unknown) => {
 			haptics.error();
 			withShares((shares) => {
@@ -184,6 +184,36 @@ export function TeamScreen({ teamId, externalOrgId }: { teamId: string; external
 				return next;
 			});
 			setError(teamErrorText(failure, TEAMS_COPY.saveFailed));
+		});
+	};
+
+	/**
+	 * Undo for a stopped share: shares it with the team again with the same
+	 * access. Back in the list at once; the new grant takes its place when Cloud
+	 * makes it, and it leaves again if Cloud refuses.
+	 */
+	const restoreShare = (entry: CloudShareEntry, index: number) => {
+		haptics.select();
+		setError(undefined);
+		withShares((shares) => {
+			if (shares.some((other) => sameShare(other, entry))) return shares;
+			const next = [...shares];
+			next.splice(Math.min(Math.max(index, 0), next.length), 0, entry);
+			return next;
+		});
+		cloud.client.createShareGrants(orgId, entry.projectId, {
+			...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
+			subjects: [{ teamId: team.id }],
+			role: entry.role,
+			modeCap: entry.modeCap ?? defaultCap(entry.role),
+			...(entry.deniedCommands?.length ? { deniedCommands: entry.deniedCommands } : {}),
+		}).then((answer) => {
+			const made = answer?.entries?.find((other) => sameShare(other, entry));
+			if (made) withShares((shares) => shares.map((other) => (other.grantId === entry.grantId ? { ...entry, ...made } : other)));
+		}, () => {
+			haptics.error();
+			withShares((shares) => shares.filter((other) => other.grantId !== entry.grantId));
+			setError(TEAMS_COPY.undoFailed);
 		});
 	};
 

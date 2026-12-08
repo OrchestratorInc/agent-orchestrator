@@ -822,4 +822,5 @@ export type CloudCreateShareGrantsRequest = {
 	subjects: Array<{ teamId: string } | { email: string }>;
 	role: CloudShareRole;
 	modeCap?: CloudShareModeCap;
+	deniedCommands?: string[];
 };

@@ -109,6 +109,8 @@ export function TeamsScreen() {
 								key={team.id}
 								team={team}
 								subtitle={elsewhereSubtitle(team)}
+								// Two lines, so a long workspace name wraps rather than hiding the team's size.
+								subtitleLines={2}
 								first={index === 0}
 								onPress={() => openTeam(team.id, { orgId: team.orgId ?? "" })}
 							/>
@@ -120,7 +122,7 @@ export function TeamsScreen() {
 	);
 }
 
-function TeamRow({ team, subtitle, first, onPress }: { team: CloudTeam; subtitle: string; first: boolean; onPress: () => void }) {
+function TeamRow({ team, subtitle, first, onPress, subtitleLines = 1 }: { team: CloudTeam; subtitle: string; first: boolean; onPress: () => void; subtitleLines?: number }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeShareStyles);
 	const role = roleText(team.yourRole);
@@ -136,7 +138,7 @@ function TeamRow({ team, subtitle, first, onPress }: { team: CloudTeam; subtitle
 			<TeamTile />
 			<View style={styles.rowText}>
 				<Text style={styles.rowTitle} numberOfLines={1}>{team.name}</Text>
-				<Text style={styles.rowSubtitle} numberOfLines={1}>{subtitle}</Text>
+				<Text style={styles.rowSubtitle} numberOfLines={subtitleLines}>{subtitle}</Text>
 			</View>
 			{role ? <Text style={styles.value}>{role}</Text> : null}
 			<AppSymbol name="chevronForward" size={iconSize.sm} color={t.textTertiary} />

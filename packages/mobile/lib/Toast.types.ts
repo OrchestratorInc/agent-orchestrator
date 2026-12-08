@@ -16,7 +16,15 @@ export type ToastDuration = "short" | "long";
  */
 export type ToastTone = "neutral" | "success" | "warning";
 
+/**
+ * One button on the message, for taking back what just happened: "Undo".
+ * Android draws it as the snackbar's action; iOS as a tappable label at the
+ * end of the HUD. Either way the message goes once it is pressed.
+ */
+export type ToastAction = { label: string; run: () => void };
+
 export type ToastOptions = {
+	/** Defaults to `long` when the message has an action, so there is time to reach it. */
 	duration?: ToastDuration;
 	tone?: ToastTone;
 	/**
@@ -26,6 +34,7 @@ export type ToastOptions = {
 	 * anyway.
 	 */
 	dismissible?: boolean;
+	action?: ToastAction;
 };
 
 export type ToastMessage = {
@@ -35,6 +44,7 @@ export type ToastMessage = {
 	duration: ToastDuration;
 	tone: ToastTone;
 	dismissible: boolean;
+	action?: ToastAction;
 };
 
 export type ToastController = {

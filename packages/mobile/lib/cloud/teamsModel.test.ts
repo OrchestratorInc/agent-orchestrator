@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isLastTeamOwner, teamImpactSentence, teamLeave, teamMemberActions, teamRenameValue, teamRoleChoices, teamsMissingFromCloud, TEAM_NAME_MAX, withTeamRole } from "../../../shared/teams/team-rules";
 import { CloudError } from "./errors";
-import { confirmBody, confirmHead, elsewhereSubtitle, listNames, lostText, memberName, memberSubtitle, roleBlockText, shareRowText, stoppedSharing, teamErrorText, teamSubtitle } from "./teamsModel";
+import { confirmBody, confirmHead, elsewhereSubtitle, workspaceOf, listNames, lostText, memberName, memberSubtitle, roleBlockText, shareRowText, stoppedSharing, teamErrorText, teamSubtitle } from "./teamsModel";
 import type { CloudTeamDetail, CloudTeamMember } from "./types";
 import { teamsElsewhere, teamsReadFailure, withoutMember, withTeamAnswer } from "./useTeams";
 
@@ -146,8 +146,19 @@ describe("teams elsewhere and shares", () => {
 	it("keeps only other workspaces' teams, each with its workspace", () => {
 		const mine = [{ id: "a", name: "A", memberCount: 2, orgId: "o1" }, { id: "b", name: "B", memberCount: 1, orgId: "o2", orgName: "Acme" }, { id: "c", name: "C", memberCount: 1 }];
 		expect(teamsElsewhere(mine, "o1").map((team) => team.id)).toEqual(["b"]);
-		expect(elsewhereSubtitle(mine[1]!)).toBe("Acme · 1 person");
-		expect(elsewhereSubtitle({ memberCount: 3 })).toBe("3 people");
+		expect(elsewhereSubtitle(mine[1]!)).toBe("Acme · 1\u00a0person");
+		expect(elsewhereSubtitle({ memberCount: 3 })).toBe("3\u00a0people");
+	});
+
+	it("names a personal workspace after its owner rather than spelling out their email", () => {
+		// Each part stays whole, so a wrapped row breaks at the separator.
+		expect(elsewhereSubtitle({ orgName: "asha.k2004@example.com", memberCount: 4 })).toBe("asha.k2004's\u00a0workspace · 4\u00a0people");
+		expect(workspaceOf("asha.k2004@example.com")).toBe("asha.k2004's workspace");
+		expect(workspaceOf("Acme")).toBe("Acme workspace");
+		// Not an address: kept as named.
+		expect(elsewhereSubtitle({ orgName: "R&D @ Acme", memberCount: 2 })).toBe("R&D\u00a0@\u00a0Acme · 2\u00a0people");
+		expect(workspaceOf("@acme")).toBe("@acme workspace");
+		expect(workspaceOf("R&D @ acme.io")).toBe("R&D @ acme.io workspace");
 	});
 
 	it("names a share the way the desktop's rows do", () => {
