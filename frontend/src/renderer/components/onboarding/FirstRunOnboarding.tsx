@@ -1011,7 +1011,7 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 			)}
 			{/* The local email/password dialog is only mounted by the cloud gate. */}
 			{localAuth.available && !cloudEnabled ? <CloudLocalSignInDialog /> : null}
-			{/* Continue once logged in, else Skip beside Create account: one row with
+			{/* Continue once logged in, else Not now beside Create account: one row with
 			    Back, the way past the step quieter than the primary. */}
 			<StepAction>
 				{account ? (
@@ -1027,7 +1027,7 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 								onSkip();
 							}}
 						>
-							{t("firstRun.skip")}
+							{t("firstRun.notNow")}
 						</Button>
 						<NextButton onClick={signIn} disabled={browserWaiting} busy={browserWaiting}>
 							{t("firstRun.signInBrowser")}
