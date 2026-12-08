@@ -346,10 +346,13 @@ export function SessionCardView({
 				: (statusPresentation?.label ??
 					session.prMix?.lead ??
 					(session.displayStatus ? getDisplayStatusLabel(session.displayStatus, translate) : badge.label));
-	const statusDetail =
-		session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation
-			? [session.prMix?.detail, session.nextStep].filter(Boolean).join(" · ") || undefined
-			: undefined;
+	const statusSpeaks = session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation;
+	// What happens next gets its own line on a full card, so a narrow lane
+	// does not cut it off the status; the dense archive card keeps it inline.
+	const nextStepLine = statusSpeaks && !compact ? session.nextStep : undefined;
+	const statusDetail = statusSpeaks
+		? [session.prMix?.detail, compact ? session.nextStep : undefined].filter(Boolean).join(" · ") || undefined
+		: undefined;
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
 	// ("terminated", or "merged" with isTerminated true -- a live session can
@@ -582,6 +585,11 @@ export function SessionCardView({
 					<div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground">
 						{metrics}
 					</div>
+					{nextStepLine ? (
+						<div className="col-span-2 min-w-0 text-2xs text-muted-foreground" data-testid="session-next-step">
+							{nextStepLine}
+						</div>
+					) : null}
 					{pullRequestProgressLabel ? (
 						<div
 							className="col-span-2 min-w-0 truncate text-caption text-muted-foreground"
