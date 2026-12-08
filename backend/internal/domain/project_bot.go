@@ -18,7 +18,7 @@ const MaxProjectBotObjectiveLength = 4000
 // DefaultProjectBotColor is the color a bot shows before the user picks one.
 const DefaultProjectBotColor = "blue"
 
-var projectBotColorPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+var projectBotColorPattern = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,31}$`)
 
 // ProjectBot is how Orchestrator V2 shows a project: a bot with its own name,
 // color and objective. V1 ignores it. Only the bot endpoint writes it.

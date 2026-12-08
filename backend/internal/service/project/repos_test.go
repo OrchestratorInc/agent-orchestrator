@@ -211,11 +211,11 @@ func TestBotIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 		t.Fatalf("default bot names = %+v / %+v, want Web and Web-2", list[0].Bot, list[1].Bot)
 	}
 
-	p, err := f.mgr.SetBot(ctx, "web", project.SetBotInput{Name: ptr("Ops"), Color: ptr("green"), Objective: ptr("Keep CI green."), SetUp: boolPtr(true)})
+	p, err := f.mgr.SetBot(ctx, "web", project.SetBotInput{Name: ptr("Ops"), Color: ptr("green.tuner"), Objective: ptr("Keep CI green."), SetUp: boolPtr(true)})
 	if err != nil {
 		t.Fatalf("set bot: %v", err)
 	}
-	if p.Bot == nil || p.Bot.Name != "Ops" || p.Bot.Color != "green" || p.Bot.Objective != "Keep CI green." || !p.Bot.SetUp {
+	if p.Bot == nil || p.Bot.Name != "Ops" || p.Bot.Color != "green.tuner" || p.Bot.Objective != "Keep CI green." || !p.Bot.SetUp {
 		t.Fatalf("bot = %+v", p.Bot)
 	}
 	_, err = f.mgr.SetBot(ctx, "web2", project.SetBotInput{Name: ptr("OPS")})
