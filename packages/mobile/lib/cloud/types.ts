@@ -357,10 +357,44 @@ export type CloudArtifactShare = {
 	viewerUrl?: string;
 	/** A revoked link serves nothing. */
 	revokedAt?: string;
+	size?: number;
+	updatedAt?: string;
+	/** Who the link opens for; absent on a control plane without private links (anyone). */
+	access?: CloudArtifactShareAccess;
+	/** How many people it is shared with. */
+	grantCount?: number;
 };
 
+/** restricted: only its owner and the people it is shared with, signed in; anyone: everyone with the link. */
+export type CloudArtifactShareAccess = "restricted" | "anyone";
+
 /** The person's links, and how many their plan allows. */
-export type CloudArtifactShareList = { shares: CloudArtifactShare[]; limit: number; used: number; unlimited?: boolean };
+export type CloudArtifactShareList = {
+	shares: CloudArtifactShare[];
+	limit: number;
+	used: number;
+	unlimited?: boolean;
+	/** Links may be private: the viewer has sign-in. */
+	privateLinks?: boolean;
+};
+
+/** An upload started for a link's file, or one file an HTML page uses (contract: ArtifactShareUpload). */
+export type CloudArtifactShareUpload = { uploadToken: string; expiresAt: string; partSize: number; partCount: number };
+
+/** Where to PUT one part (contract: ArtifactSharePresignedParts). */
+export type CloudArtifactSharePresignedPart = { partNumber: number; method: string; url: string; headers: Record<string, string>; size: number };
+
+/** One part sent, for finishing its upload. */
+export type CloudArtifactShareCompletedPart = { partNumber: number; sha256: string; etag: string };
+
+/** What publishing did (contract: ArtifactSharePublishResult). */
+export type CloudArtifactSharePublishResult = { share: CloudArtifactShare; replaced: boolean };
+
+/** What the control plane did with the files a Cloud session's page listed. */
+export type CloudSessionPageFilesResult = { included: number; refusedVideos?: string[]; tooLargeVideos?: string[]; missing?: string[] };
+
+/** A file a Cloud session's page uses: where the link serves it, its path in the session, and the version listed. */
+export type CloudSessionShareFile = { path: string; artifactPath: string; sha256: string };
 
 /** A signed prefix the session's artifact files load from with no header, for ten minutes. */
 export type CloudArtifactAccess = { filesPrefix: string; expiresAt: string };

@@ -7,7 +7,15 @@ import { CloudAuthError, CloudError, isPlanRefusal } from "./errors";
 import type {
 	CloudArtifact,
 	CloudArtifactAccess,
+	CloudArtifactShareAccess,
+	CloudArtifactShareCompletedPart,
 	CloudArtifactShareList,
+	CloudArtifactSharePresignedPart,
+	CloudArtifactSharePublishResult,
+	CloudArtifactShareUpload,
+	CloudSessionPageFilesResult,
+	CloudSessionShareFile,
+	CloudArtifactShare,
 	CloudArtifactVersionSummary,
 	CloudAttachment,
 	CloudBillingSummary,
@@ -111,6 +119,8 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const ARTIFACT_SHA256_HEADER = "X-AO-Artifact-SHA256";
 // The ticket route waits up to 8s for the agent terminal; the model list asks the live worker.
 const WORKER_TIMEOUT_MS = 45_000;
+/** Finalizing a link, or copying a Cloud session's file into one: Cloud may be moving a large file. */
+const SHARE_PUBLISH_TIMEOUT_MS = 15 * 60_000;
 // Until the event stream's headers arrive; the stream itself runs under its signal.
 const STREAM_OPEN_TIMEOUT_MS = 30_000;
 /**
@@ -594,6 +604,36 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The person's public links to files; 404 where the control plane serves none. */
 		listArtifactShares: (signal?: AbortSignal) =>
 			json<CloudArtifactShareList>("GET", "/me/artifact-shares", { signal }),
+
+		// ---- Publishing a file as a share link. Only a person publishes: these
+		// run on a tap in the Share page, with the person's own sign-in. A
+		// machine's file is uploaded by its daemon to the presigned URLs these
+		// return (lib/artifactPublish.ts); the daemon never sees this token.
+		/** Starts a link's upload: a new document (project, feature, name) or an update of shareId. */
+		startArtifactShareUpload: (input: { name: string; size: number; sha256: string; project?: string; feature?: string; shareId?: string }, signal?: AbortSignal) =>
+			json<CloudArtifactShareUpload>("POST", "/me/artifact-shares/uploads", { body: input, signal }),
+		/** Starts one file an HTML page uses, under the page's upload. 404 where the control plane predates them. */
+		startArtifactShareFileUpload: (input: { uploadToken: string; path: string; size: number; sha256: string }, signal?: AbortSignal) =>
+			json<CloudArtifactShareUpload>("POST", "/me/artifact-shares/uploads/files", { body: input, signal }),
+		/** Presigns up to 100 parts; each URL signs its part's length and SHA-256. */
+		presignArtifactShareParts: (input: { uploadToken: string; parts: Array<{ partNumber: number; sha256: string }> }, signal?: AbortSignal) =>
+			json<{ parts: CloudArtifactSharePresignedPart[]; expiresAt: string }>("POST", "/me/artifact-shares/uploads/parts", { body: input, signal }),
+		completeArtifactShareFileUpload: (input: { uploadToken: string; parts: CloudArtifactShareCompletedPart[] }, signal?: AbortSignal) =>
+			json<{ fileToken: string; path: string; expiresAt: string }>("POST", "/me/artifact-shares/uploads/files/complete", { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		/** Finishes the upload and publishes it: the link goes live here. */
+		finalizeArtifactShare: (input: { uploadToken: string; parts: CloudArtifactShareCompletedPart[]; access?: CloudArtifactShareAccess; files?: Array<{ fileToken: string }> }, signal?: AbortSignal) =>
+			json<CloudArtifactSharePublishResult>("POST", "/me/artifact-shares/finalize", { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		/** Discards an upload that was never finalized. */
+		abortArtifactShareUpload: (uploadToken: string) =>
+			send("POST", "/me/artifact-shares/uploads/abort", { body: { uploadToken } }).then(() => undefined),
+		/** Publishes a Cloud session's committed file: Cloud copies it, nothing is uploaded. Creator only. */
+		shareSessionArtifact: (orgId: string, sessionId: string, input: { path: string; sha256: string; shareId?: string; access?: CloudArtifactShareAccess; files?: CloudSessionShareFile[] }, signal?: AbortSignal) =>
+			json<CloudArtifactSharePublishResult & { pageFiles?: CloudSessionPageFilesResult }>("POST", `${session(orgId, sessionId)}/artifacts/share`, { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		setArtifactShareAccess: (shareId: string, access: CloudArtifactShareAccess) =>
+			json<CloudArtifactShare>("PATCH", `/me/artifact-shares/${seg(shareId)}`, { body: { access } }),
+		/** Unpublishes a link: it stops serving at once. */
+		deleteArtifactShare: (shareId: string) =>
+			send("DELETE", `/me/artifact-shares/${seg(shareId)}`).then(() => undefined),
 		/** The signed prefix the session's artifact files load from, with no header. */
 		createArtifactAccess: (orgId: string, sessionId: string) =>
 			json<CloudArtifactAccess>("POST", `${session(orgId, sessionId)}/artifacts/access`),

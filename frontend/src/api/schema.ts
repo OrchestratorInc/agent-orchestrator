@@ -4076,6 +4076,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/artifact-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy and hash one artifact file, and the files an HTML page uses, for a client publishing it as a share link */
+        post: operations["prepareArtifactSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a prepared artifact snapshot and its upload progress */
+        get: operations["getArtifactSnapshot"];
+        put?: never;
+        post?: never;
+        /** Discard a prepared artifact snapshot and stop its uploads */
+        delete: operations["discardArtifactSnapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/part-hashes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hash one file of a snapshot in parts of the size its upload was started with */
+        post: operations["artifactSnapshotPartHashes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send parts of one file of a snapshot to presigned https storage URLs; carries no credential */
+        post: operations["uploadArtifactSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/artifact-versions": {
         parameters: {
             query?: never;
@@ -7847,6 +7916,91 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        ArtifactSnapshot: {
+            /** @description For an HTML page, the files it uses that go beside it. */
+            files: components["schemas"]["ArtifactSnapshotFile"][];
+            /** @description The file's size and modification time when it was copied, as the desktop's share flow names a version. */
+            fingerprint: string;
+            id: string;
+            name: string;
+            /** @description The file's path in the session's artifact directory once its symlinks are followed. */
+            path: string;
+            /** Format: int64 */
+            sentBytes: number;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+            /** @description For an HTML page, the files it uses that were left out. */
+            skipped: components["schemas"]["ArtifactSnapshotSkip"][];
+            /** Format: int64 */
+            totalBytes: number;
+            uploads: components["schemas"]["ArtifactSnapshotUpload"][];
+        };
+        ArtifactSnapshotFile: {
+            /** @description Its path in the session's artifact directory. */
+            artifactPath: string;
+            /** @description Where the page's link serves it, relative to its root. */
+            path: string;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+        };
+        ArtifactSnapshotPart: {
+            /** @description Why the part failed. */
+            error?: string;
+            /** @description The ETag storage returned, once done. */
+            etag?: string;
+            partNumber: number;
+            /** @enum {string} */
+            state: "pending" | "sending" | "done" | "failed";
+        };
+        ArtifactSnapshotPartHash: {
+            partNumber: number;
+            sha256: string;
+        };
+        ArtifactSnapshotPartHashesRequest: {
+            /** @description Empty for the published file, else a page file's path. */
+            file?: string;
+            /**
+             * Format: int64
+             * @description The part size the upload was started with.
+             */
+            partSize: number;
+        };
+        ArtifactSnapshotPartHashesResponse: {
+            parts: components["schemas"]["ArtifactSnapshotPartHash"][];
+        };
+        ArtifactSnapshotPresignedPart: {
+            headers: {
+                [key: string]: string;
+            } | null;
+            /** @description PUT. */
+            method: string;
+            partNumber: number;
+            /** Format: int64 */
+            size: number;
+            /** @description An https storage URL that signs this part's length and SHA-256. */
+            url: string;
+        };
+        ArtifactSnapshotResponse: {
+            snapshot: components["schemas"]["ArtifactSnapshot"];
+        };
+        ArtifactSnapshotSkip: {
+            /**
+             * @description Why it was left out.
+             * @enum {string}
+             */
+            reason: "outside" | "unservable" | "missing" | "limit" | "svg_use" | "video";
+            /** @description The reference as the page writes it. */
+            reference: string;
+        };
+        ArtifactSnapshotUpload: {
+            /** @description Empty for the published file, else a page file's path. */
+            file: string;
+            /** Format: int64 */
+            partSize: number;
+            parts: components["schemas"]["ArtifactSnapshotPart"][];
+        };
         ArtifactVersionResponse: {
             /** @description The version's UTF-8 text content, cut short when truncated is set. */
             content: string;
@@ -11132,6 +11286,10 @@ export interface components {
             ok: boolean;
             url: string;
         };
+        PrepareArtifactSnapshotRequest: {
+            /** @description The file's path in the session's artifact directory, slash-separated. */
+            path: string;
+        };
         PrepareTaskResponse: {
             ok: boolean;
             taskPreparation?: string;
@@ -13059,6 +13217,11 @@ export interface components {
             content: string;
             expectedFileFingerprint: string;
             path: string;
+        };
+        UploadArtifactSnapshotRequest: {
+            /** @description Empty for the published file, else a page file's path. */
+            file?: string;
+            parts: components["schemas"]["ArtifactSnapshotPresignedPart"][];
         };
         UsageHookMetadata: {
             /** @enum {string} */
@@ -28614,6 +28777,310 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    prepareArtifactSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareArtifactSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSnapshotResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getArtifactSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description The snapshot's ID, from prepareArtifactSnapshot. */
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSnapshotResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    discardArtifactSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description The snapshot's ID, from prepareArtifactSnapshot. */
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    artifactSnapshotPartHashes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description The snapshot's ID, from prepareArtifactSnapshot. */
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactSnapshotPartHashesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSnapshotPartHashesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    uploadArtifactSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description The snapshot's ID, from prepareArtifactSnapshot. */
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadArtifactSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSnapshotResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

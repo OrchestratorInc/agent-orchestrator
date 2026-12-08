@@ -83,6 +83,7 @@ const ROUTES: Record<string, Surface> = {
 	"artifacts/[sessionId]": "artifacts",
 	"artifact/[sessionId]": "artifact",
 	"artifact-version/[sessionId]": "artifact",
+	"artifact-share/[sessionId]": "artifact",
 	"shared-artifact": "artifact",
 	"sheets/artifact-history": "artifact_history",
 	render: "render",
