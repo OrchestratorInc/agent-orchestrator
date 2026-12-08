@@ -240,7 +240,10 @@ jobs:
       # The receipt tool comes from this workflow's own pinned commit, never from
       # inputs.ref: a release candidate built from an older stable source ref
       # predates the tool and must still get receipts.
+      # Every receipt-only step is strict for release candidates and can never
+      # fail the platform job (and with it the artifact upload) otherwise.
       - name: Check out packaging receipt tool
+        continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
         uses: actions/checkout@v4
         with:
           ref: ${{ github.workflow_sha }}
@@ -294,6 +297,7 @@ jobs:
           rm -rf "$work"
       - name: Upload packaging receipt
         if: steps.receipt.outcome == 'success'
+        continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: receipt-${{ matrix.platform }}
