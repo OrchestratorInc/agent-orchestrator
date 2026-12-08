@@ -1119,6 +1119,15 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
 		c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+	case update.CurrentModeUpdate != nil:
+		// The agent switched modes itself, as when it leaves Plan.
+		mode := string(update.CurrentModeUpdate.CurrentModeId)
+		c.mu.Lock()
+		legacyMode := c.legacyMode
+		c.mu.Unlock()
+		if offered, _ := c.configOptionOffers("mode", mode); legacyMode && offered {
+			c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
+		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
 		// provider may discover project commands after session setup or remove one
