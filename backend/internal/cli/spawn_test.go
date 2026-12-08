@@ -1651,6 +1651,19 @@ func TestSpawnWithAnAgentTokenStaysOnThisMachine(t *testing.T) {
 	}
 }
 
+func TestSpawnWithAnAgentTokenRefusesAnotherMachineBeforeReadingTheAccount(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"h_c"}]}`}
+	startPool(t, local, &poolDaemon{hostID: "h_b"})
+	carol := addCarolAfterSignIn(t, 1)
+	t.Setenv(agentTokenEnv, "aoa_test")
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "carol")
+	if code := ExitCode(err); code != exitRefused || len(carol.requests) != 0 {
+		t.Fatalf("exit = %d (%v), carol calls %v; want %d before any account read", code, err, carol.requests, exitRefused)
+	}
+}
+
 func TestSessionListShowsThePoolMachinesSessions(t *testing.T) {
 	local := &poolDaemon{hostID: "h_a", config: twoMachinePool}
 	box := &poolDaemon{hostID: "h_b", liveWorkers: 1}

@@ -211,6 +211,11 @@ func lockWorkerPlacement(ctx context.Context) (func(), error) {
 	return func() { _ = lock.Release() }, nil
 }
 
+// errTokenRemotePlacement refuses a worker on another machine to an agent
+// token caller. A --host call runs as the signed-in account, so it would not
+// run as the token.
+var errTokenRemotePlacement = exitError{code: exitRefused, err: errors.New("starting a worker on another machine is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
+
 // placeWorker picks the machine a new worker starts on. requested is --host:
 // empty or auto uses the project's pool, local keeps it here, and a name
 // picks that machine whether or not the pool lists it.
@@ -239,14 +244,18 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 			return workerPlacement{}, usageError{fmt.Errorf("--host auto: project %s has no worker host pool; set one with `ao project set-config %s --worker-host <name>`", project.ID, project.ID)}
 		}
 	default:
+		// Refused before resolving the name: no account read can make it
+		// allowed.
+		if os.Getenv(agentTokenEnv) != "" {
+			return workerPlacement{}, errTokenRemotePlacement
+		}
 		entry, err := c.poolEntry(ctx, pool, requested)
 		if err != nil {
 			return workerPlacement{}, fmt.Errorf("--host %s: %w", requested, err)
 		}
 		pool = []workerHostConfig{entry}
 	}
-	// A --host call runs as the signed-in account, so an agent token caller
-	// may only place on this machine.
+	// An agent token caller may only place on this machine.
 	if os.Getenv(agentTokenEnv) != "" {
 		local := make([]workerHostConfig, 0, 1)
 		for _, entry := range pool {
@@ -255,7 +264,7 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 			}
 		}
 		if len(local) == 0 {
-			return workerPlacement{}, exitError{code: exitRefused, err: errors.New("starting a worker on another machine is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
+			return workerPlacement{}, errTokenRemotePlacement
 		}
 		pool = local
 	}
