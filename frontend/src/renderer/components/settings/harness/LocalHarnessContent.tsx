@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
 import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, followsSavedAccount } from "../../../hooks/useAgentAccounts";
+import { useAncestorsUntilFlag } from "../../../hooks/useElementFlag";
 import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth } from "../../../hooks/useAgentAuth";
 import { agentModelsQueryOptions, invalidateAgentModelCatalogs, refreshAgentModels } from "../../../hooks/useAgentModelsQuery";
 import { CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
@@ -982,6 +983,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		body.addEventListener("scroll", toTop);
 		return () => body.removeEventListener("scroll", toTop);
 	}, []);
+
+	useAncestorsUntilFlag(layoutRef, ".settings-thin-scrollbar", "data-harness-detail-ancestor", true);
 
 	return (
 		<>

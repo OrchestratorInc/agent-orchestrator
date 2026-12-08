@@ -3,11 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/timestamps"
 )
@@ -26,7 +26,7 @@ func normalizeSessionGuardTimes(ctx context.Context, db gen.DBTX, id domain.Sess
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read session timestamp guards: %w", err)
+		return errors.Errorf("read session timestamp guards: %w", err)
 	}
 	var sets, checks []string
 	var args, before []any
@@ -49,7 +49,7 @@ func normalizeSessionGuardTimes(ctx context.Context, db gen.DBTX, id domain.Sess
 		var revision int64
 		query := strings.Join([]string{"UPDATE sessions SET", strings.Join(sets, ","), "WHERE id=? AND", strings.Join(checks, " AND "), "RETURNING revision"}, " ")
 		if err := db.QueryRowContext(ctx, query, args...).Scan(&revision); err != nil {
-			return 0, fmt.Errorf("normalize session timestamp guards: %w", err)
+			return 0, errors.Errorf("normalize session timestamp guards: %w", err)
 		}
 		result, err := db.ExecContext(ctx, `UPDATE sessions SET revision=? WHERE id=? AND revision<>?`, revision, id, revision)
 		if err != nil {

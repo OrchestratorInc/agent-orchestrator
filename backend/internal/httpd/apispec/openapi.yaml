@@ -16186,6 +16186,181 @@ paths:
       summary: Mark a session terminated and tear down runtime/workspace resources
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/media:
+    post:
+      operationId: publishSessionMedia
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishMediaRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishMediaResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Post an agent's photo or video inline in its chat thread
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/media/{mediaId}:
+    get:
+      operationId: getSessionMedia
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Media identifier returned when the photo or video was posted.
+        in: path
+        name: mediaId
+        required: true
+        schema:
+          description: Media identifier returned when the photo or video was posted.
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+        "206":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: Partial Content
+        "304":
+          description: Not Modified
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "416":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Requested Range Not Satisfiable
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Serve a posted photo or video with HTTP Range support
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/media/{mediaId}/artifact:
+    post:
+      operationId: saveSessionMediaArtifact
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Media identifier returned when the photo or video was posted.
+        in: path
+        name: mediaId
+        required: true
+        schema:
+          description: Media identifier returned when the photo or video was posted.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveMediaArtifactRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveMediaArtifactResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Keep a posted photo or video as a session artifact
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/memory/file:
     get:
       operationId: getSessionMemoryFile
@@ -22091,6 +22266,8 @@ components:
         device:
           type: boolean
         email:
+          type: string
+        harness:
           type: string
         id:
           type: string
@@ -32024,6 +32201,65 @@ components:
       - conversationId
       - latestSequence
       type: object
+    PublishMediaRequest:
+      properties:
+        artifact:
+          description: Also keep the photo or video as a session artifact.
+          type: boolean
+        caption:
+          description: Optional caption displayed beneath the photo or video.
+          maxLength: 500
+          type: string
+        data:
+          description: Base64-encoded photo or video bytes for small direct requests.
+            Mutually exclusive with uploadId.
+          type: string
+        filename:
+          description: Original file name, used as a default title and format hint.
+          maxLength: 255
+          type: string
+        title:
+          description: Optional short title for the photo or video.
+          maxLength: 200
+          type: string
+        uploadId:
+          description: Pending upload identifier from POST /api/v1/attachment-uploads.
+            Preferred for streaming files of any size.
+          type: string
+      type: object
+    PublishMediaResponse:
+      properties:
+        activityId:
+          type: string
+        artifactError:
+          description: 'With artifact: why the media file was not kept. The media
+            is still posted.'
+          type: string
+        artifactPath:
+          description: 'With artifact: the absolute path of the kept media file.'
+          type: string
+        bytes:
+          format: int64
+          type: integer
+        kind:
+          enum:
+          - image
+          - video
+          type: string
+        mediaId:
+          type: string
+        mimeType:
+          type: string
+        path:
+          type: string
+      required:
+      - mediaId
+      - activityId
+      - kind
+      - mimeType
+      - bytes
+      - path
+      type: object
     PublishRenderRequest:
       properties:
         artifact:
@@ -32921,6 +33157,27 @@ components:
       required:
       - ok
       - sessionId
+      type: object
+    SaveMediaArtifactRequest:
+      properties:
+        title:
+          description: Name for the file. Characters a file system refuses are replaced.
+          maxLength: 200
+          minLength: 1
+          type: string
+      required:
+      - title
+      type: object
+    SaveMediaArtifactResponse:
+      properties:
+        name:
+          type: string
+        path:
+          description: The file, relative to the session's artifact directory.
+          type: string
+      required:
+      - path
+      - name
       type: object
     SaveProviderKeyRequest:
       properties:

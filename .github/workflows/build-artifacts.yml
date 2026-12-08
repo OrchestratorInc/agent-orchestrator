@@ -3,8 +3,10 @@ name: Desktop build artifacts
 
 # Dispatchable unsigned desktop build for an external release conductor.
 # Builds the Electron app for all four platforms at a pinned ref with a
-# caller-supplied version, plus the headless Linux arm64 host package
-# (linux-arm64-host.yml), uploads each as a short-lived run
+# caller-supplied version, plus the headless host packages that
+# scripts/install.sh installs (linux-arm64-host.yml for Linux arm64,
+# host-packages.yml for macOS arm64/x64 and Linux x64), uploads each as a
+# short-lived run
 # artifact, and emits a digests.json artifact (a flat JSON object mapping
 # each artifact filename to its sha256 hex string) that the conductor reads
 # to verify hashes before signing. Creates no release, references no secrets.
@@ -266,7 +268,9 @@ jobs:
           if-no-files-found: error
       # The conductor uploads these to the ao-electron Sentry project with
       # `sentry-cli sourcemaps upload`; debug IDs match them to the shipped
-      # bundles. This workflow holds no Sentry token.
+      # bundles. This workflow holds no Sentry token. .vite/build holds main and
+      # the three preloads (preload, annotate-preload, privacy-guide-preload);
+      # the renderer assets include the diff-parser worker.
       - name: Upload Sentry source maps
         uses: actions/upload-artifact@v4
         with:
@@ -293,10 +297,17 @@ jobs:
       ref: ${{ inputs.ref }}
       version: ${{ inputs.version }}
 
+  # Headless host packages for macOS (unsigned, like the app) and Linux x64.
+  host-packages:
+    uses: ./.github/workflows/host-packages.yml
+    with:
+      ref: ${{ inputs.ref }}
+      version: ${{ inputs.version }}
+
   # Merge the per-platform digest fragments into one digests.json artifact so
   # a downstream consumer reads every expected hash from a single file.
   digests:
-    needs: [build, host-linux-arm64]
+    needs: [build, host-linux-arm64, host-packages]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
