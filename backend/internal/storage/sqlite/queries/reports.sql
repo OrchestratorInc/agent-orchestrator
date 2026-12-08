@@ -150,8 +150,11 @@ RETURNING unacknowledged_attempts;
 -- session) do not answer it. A message counts from when it reached the
 -- session: its turn's start, or for one drained into a running turn, when its
 -- own turn was settled; one queued while the agent was busy may predate the
--- report and still answer it. The newest such message is read from the end of
--- the conversation, so the scan stops at the first.
+-- report and still answer it. Another session's message answers it only when
+-- sent to that session alone: a broadcast, its sender messaging five or more
+-- other sessions within a minute either side (an orchestrator nudging every
+-- agent after a restart), answers no one's question. The newest such message
+-- is read from the end of the conversation, so the scan stops at the first.
 WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
@@ -173,7 +176,16 @@ SELECT r.session_id, r.state, r.note, r.created_at,
         WHERE c.session_id = r.session_id
           AND m.role = 'user'
           AND (m.origin = 'human' OR m.authored_by_user = 1
-               OR (COALESCE(m.sender_session_id, '') <> '' AND m.sender_session_id <> r.session_id))
+               OR (COALESCE(m.sender_session_id, '') <> '' AND m.sender_session_id <> r.session_id
+                   AND (
+                       SELECT COUNT(DISTINCT o.conversation_id)
+                       FROM conversation_messages o
+                       WHERE o.sender_session_id = m.sender_session_id
+                         AND o.sender_session_id <> ''
+                         AND o.conversation_id <> m.conversation_id
+                         AND o.created_at >= datetime(substr(m.created_at, 1, 19), '-60 seconds')
+                         AND o.created_at < datetime(substr(m.created_at, 1, 19), '+61 seconds')
+                   ) < 5))
         ORDER BY m.sequence DESC
         LIMIT 1
     ), '') > r.created_at ELSE 0 END AS INTEGER) AS answered
