@@ -702,6 +702,8 @@ func TestListPRFactsReportsWhetherChecksExist(t *testing.T) {
 	}
 	write("pr/none", 1, nil)
 	write("pr/cancelled", 2, []domain.PullRequestCheck{{Name: "build", CommitHash: "head1", Status: domain.PRCheckCancelled, CreatedAt: now}})
+	// Checks of an earlier head are kept, but say nothing about this one.
+	write("pr/older", 3, []domain.PullRequestCheck{{Name: "build", CommitHash: "head0", Status: domain.PRCheckPassed, CreatedAt: now}})
 	for name, read := range map[string]func() ([]domain.PRFacts, error){
 		"single": func() ([]domain.PRFacts, error) { return s.ListPRFactsForSession(ctx, r.ID) },
 		"batch": func() ([]domain.PRFacts, error) {
@@ -717,8 +719,8 @@ func TestListPRFactsReportsWhetherChecksExist(t *testing.T) {
 		for _, f := range facts {
 			got[f.URL] = f.HasChecks
 		}
-		if got["pr/none"] || !got["pr/cancelled"] {
-			t.Fatalf("%s: has checks = %v, want only the cancelled run", name, got)
+		if got["pr/none"] || !got["pr/cancelled"] || got["pr/older"] {
+			t.Fatalf("%s: has checks = %v, want only the cancelled run on the current head", name, got)
 		}
 	}
 }
