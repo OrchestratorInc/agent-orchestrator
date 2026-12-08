@@ -474,6 +474,7 @@ func TestCommandDuringTakeoverNeverReachesTheOldMac(t *testing.T) {
 	waitServing(t, l, KindScreen, "MacBook Pro")
 	sent := make(chan error, 1)
 	l.OnScreen(func() {
+		l.Serving(KindScreen)
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		_, err := l.Execute(ctx, "s1", "__computer-use-call", nil)
@@ -503,5 +504,39 @@ func TestCommandDuringTakeoverNeverReachesTheOldMac(t *testing.T) {
 	case action := <-commands:
 		t.Fatalf("old Mac received %q after the new Mac's record was saved", action)
 	default:
+	}
+}
+
+func TestFailedTakeoverSaveKeepsTheServingMac(t *testing.T) {
+	dir := t.TempDir()
+	l := New(dir, nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindScreen)
+	waitServing(t, l, KindScreen, "MacBook Pro")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	air := dialMac(t, server, "h-air", "MacBook Air", "1")
+	_ = air.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{KindScreen}})
+	if code, _ := air.closeStatus(t); code != websocket.StatusInternalError {
+		t.Fatalf("new Mac closed with %d; want an internal error", code)
+	}
+	if mac, on := l.Serving(KindScreen); !on || mac != "MacBook Pro" {
+		t.Fatalf("Serving = %q %v; want MacBook Pro still serving", mac, on)
+	}
+	go func() {
+		var cmd map[string]any
+		if pro.dec.Decode(&cmd) == nil {
+			_ = pro.enc.Encode(map[string]any{"type": "result", "requestId": cmd["requestId"], "ok": true, "result": "clicked"})
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, err := l.Execute(ctx, "s1", "__computer-use-call", nil)
+	if err != nil || result.Value != "clicked" {
+		t.Fatalf("Execute on the serving Mac = %v, %v", result.Value, err)
 	}
 }

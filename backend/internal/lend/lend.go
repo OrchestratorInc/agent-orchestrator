@@ -141,21 +141,17 @@ func (l *Lender) admit(conn net.Conn, rows []string) bool {
 		l.mu.Unlock()
 		return false
 	}
-	old, oldMac := l.current, l.curMac
-	if l.conn != nil {
-		l.broker.Detach(l.conn)
-	}
 	if len(rows) > 0 {
 		if err := l.commit(recordFor(next.mac, rows)); err != nil {
-			l.current, l.conn, l.curMac = nil, nil, Record{}
 			l.mu.Unlock()
 			l.log.Error("lend: save record; refusing the Mac", "err", err)
 			_ = next.ws.Close(websocket.StatusInternalError, "could not save the lending record")
-			if old != nil {
-				_ = old.Close(websocket.StatusInternalError, "could not save the lending record")
-			}
 			return false
 		}
+	}
+	old, oldMac := l.current, l.curMac
+	if l.conn != nil {
+		l.broker.Detach(l.conn)
 	}
 	l.current, l.conn, l.curMac = next.ws, conn, next.mac
 	l.mu.Unlock()

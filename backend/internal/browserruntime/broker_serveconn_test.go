@@ -193,8 +193,18 @@ func TestQueuedCommandIsNotWrittenAfterDetach(t *testing.T) {
 			t.Fatal("command never queued")
 		}
 	}
-	broker.Detach(server)
+	detached := make(chan struct{})
+	go func() {
+		broker.Detach(server)
+		close(detached)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); broker.Status().Connected; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("Detach never took the connection out of dispatch")
+		}
+	}
 	broker.writeGate <- struct{}{}
+	<-detached
 	if err := <-done; !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("Execute = %v; want ErrUnavailable", err)
 	}
@@ -202,5 +212,39 @@ func TestQueuedCommandIsNotWrittenAfterDetach(t *testing.T) {
 	case msg := <-commands:
 		t.Fatalf("detached connection received %+v", msg)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestDetachWaitsForAnInterruptedWrite(t *testing.T) {
+	broker := New(nil, "")
+	server, client := net.Pipe()
+	defer client.Close()
+	go broker.ServeConn(context.Background(), server)
+	lentHello(t, client, []string{"screen"})
+	waitConnected(t, broker)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := broker.Execute(context.Background(), "s1", "click", nil)
+		done <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		broker.mu.Lock()
+		writing := broker.writing == server
+		broker.mu.Unlock()
+		if writing {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("command never started writing")
+		}
+	}
+	started := time.Now()
+	broker.Detach(server)
+	if waited := time.Since(started); waited > 2*time.Second {
+		t.Fatalf("Detach waited %v for a stuck write", waited)
+	}
+	if err := <-done; !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Execute = %v; want ErrUnavailable", err)
 	}
 }

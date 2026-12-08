@@ -161,6 +161,7 @@ type Broker struct {
 	connectedAt       time.Time
 	pending           map[string]chan pendingResult
 	writeGate         chan struct{}
+	writing           net.Conn
 	connectionChanged chan struct{}
 	token             string
 	transport         string
@@ -509,15 +510,20 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 	case <-b.writeGate:
 	}
 	defer func() { b.writeGate <- struct{}{} }()
+	b.mu.Lock()
 	if msg.Type == "command" {
-		b.mu.Lock()
-		_, queued := b.pending[msg.RequestID]
-		current := b.conn == conn
-		b.mu.Unlock()
-		if !queued || !current {
+		if _, queued := b.pending[msg.RequestID]; !queued || b.conn != conn {
+			b.mu.Unlock()
 			return ErrUnavailable
 		}
 	}
+	b.writing = conn
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.writing = nil
+		b.mu.Unlock()
+	}()
 
 	deadline := time.Now().Add(30 * time.Second)
 	if requested, ok := ctx.Deadline(); ok && requested.Before(deadline) {
@@ -650,7 +656,8 @@ func (b *Broker) resolve(msg wireMessage) {
 }
 
 // Detach stops sending commands to conn and fails the ones in flight on it,
-// without closing it, so its owner can close it with its own status.
+// without closing it, so its owner can close it with its own status. A write
+// under way on conn is cut short, and Detach returns only once it has ended.
 func (b *Broker) Detach(conn net.Conn) bool {
 	b.mu.Lock()
 	if b.conn != conn {
@@ -663,8 +670,14 @@ func (b *Broker) Detach(conn net.Conn) bool {
 	b.clientVersion = ""
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
+	writing := b.writing == conn
 	b.mu.Unlock()
 	failPending(pending, ErrUnavailable)
+	if writing {
+		_ = conn.SetWriteDeadline(time.Now())
+	}
+	<-b.writeGate
+	b.writeGate <- struct{}{}
 	return true
 }
 
