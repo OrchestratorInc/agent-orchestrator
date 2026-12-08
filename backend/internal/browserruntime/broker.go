@@ -517,6 +517,14 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 			return ErrUnavailable
 		}
 	}
+	deadline := time.Now().Add(30 * time.Second)
+	if requested, ok := ctx.Deadline(); ok && requested.Before(deadline) {
+		deadline = requested
+	}
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		b.mu.Unlock()
+		return err
+	}
 	b.writing = conn
 	b.mu.Unlock()
 	defer func() {
@@ -524,14 +532,6 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 		b.writing = nil
 		b.mu.Unlock()
 	}()
-
-	deadline := time.Now().Add(30 * time.Second)
-	if requested, ok := ctx.Deadline(); ok && requested.Before(deadline) {
-		deadline = requested
-	}
-	if err := conn.SetWriteDeadline(deadline); err != nil {
-		return err
-	}
 	interruptDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.SetWriteDeadline(time.Now())

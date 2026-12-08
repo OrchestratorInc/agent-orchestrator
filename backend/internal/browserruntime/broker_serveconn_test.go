@@ -248,3 +248,53 @@ func TestDetachWaitsForAnInterruptedWrite(t *testing.T) {
 		t.Fatalf("Execute = %v; want ErrUnavailable", err)
 	}
 }
+
+type pausedDeadlineConn struct {
+	net.Conn
+	once    sync.Once
+	paused  chan struct{}
+	release chan struct{}
+}
+
+func (c *pausedDeadlineConn) SetWriteDeadline(t time.Time) error {
+	if time.Until(t) > time.Second {
+		c.once.Do(func() {
+			close(c.paused)
+			<-c.release
+		})
+	}
+	return c.Conn.SetWriteDeadline(t)
+}
+
+func TestDetachDuringWriteSetupStillInterruptsTheWrite(t *testing.T) {
+	broker := New(nil, "")
+	pipe, client := net.Pipe()
+	defer client.Close()
+	server := &pausedDeadlineConn{Conn: pipe, paused: make(chan struct{}), release: make(chan struct{})}
+	go broker.ServeConn(context.Background(), server)
+	lentHello(t, client, []string{"screen"})
+	waitConnected(t, broker)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := broker.Execute(context.Background(), "s1", "click", nil)
+		done <- err
+	}()
+	<-server.paused
+	detached := make(chan time.Duration, 1)
+	go func() {
+		started := time.Now()
+		broker.Detach(server)
+		detached <- time.Since(started)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(server.release)
+	select {
+	case <-detached:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Detach waited for the full write deadline")
+	}
+	if err := <-done; !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Execute = %v; want ErrUnavailable", err)
+	}
+}
