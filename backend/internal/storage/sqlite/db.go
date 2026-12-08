@@ -2474,7 +2474,7 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 		// 'fake' on a fresh database. Remove it the same way and append it
 		// again after Mastra Code.
 		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''pax'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
-			return fmt.Errorf("schema repair: normalize Pax constraint: %w", err)
+			return errors.Errorf("schema repair: normalize Pax constraint: %w", err)
 		}
 		needsPax = true
 	}
@@ -2704,7 +2704,7 @@ WHERE type = 'table' AND name = 'sessions'`,
 		return errors.Errorf("schema repair: sessions harness constraint is missing Mastra Code")
 	}
 	if !strings.Contains(schema, "'pax'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Pax")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Pax")
 	}
 	return nil
 }
