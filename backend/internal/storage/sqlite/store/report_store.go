@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"sort"
 	"time"
 
@@ -81,6 +82,30 @@ func (s *Store) ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]
 		return nil, errors.Errorf("list reported PR URLs for %s: %w", id, err)
 	}
 	return urls, nil
+}
+
+// ListLatestClaims returns, for each listed session that made one, its newest
+// report that makes a claim (done, needs input, stuck, a checkpoint): the
+// state, the note and when. The board reads it to say what a stopped agent
+// left. Sessions with no such report are absent.
+func (s *Store) ListLatestClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportRecord, error) {
+	out := make(map[domain.SessionID]domain.ReportRecord)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, errors.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.ListLatestClaimsBySessions(ctx, string(encoded))
+	if err != nil {
+		return nil, errors.Errorf("list latest report claims: %w", err)
+	}
+	for _, r := range rows {
+		id := domain.SessionID(r.SessionID)
+		out[id] = domain.ReportRecord{SessionID: id, State: domain.ReportState(r.State), Note: r.Note, CreatedAt: r.CreatedAt}
+	}
+	return out, nil
 }
 
 // ListReportsByProject is the read-only persisted report projection. Consumers

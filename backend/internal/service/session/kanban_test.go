@@ -689,7 +689,7 @@ func TestKanbanFactsCarryHumanPromptAndSettleTimes(t *testing.T) {
 		{name: "only a session message is not a human prompt", md: domain.SessionMetadata{LatestInteractionAt: message}, want: time.Time{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := toContractKanbanSessionFacts(domain.SessionRecord{Metadata: tt.md}, false, true).HumanPromptAt
+			got := toContractKanbanSessionFacts(domain.SessionRecord{Metadata: tt.md}, false, domain.ReportRecord{}, true).HumanPromptAt
 			if !got.Equal(tt.want) {
 				t.Fatalf("HumanPromptAt = %v, want %v", got, tt.want)
 			}
@@ -709,5 +709,38 @@ func TestKanbanFactsCarryHumanPromptAndSettleTimes(t *testing.T) {
 		if !pr.SettledAt.Equal(want) {
 			t.Fatalf("%s SettledAt = %v, want %v (from StateChangedAt, never UpdatedAt)", pr.URL, pr.SettledAt, want)
 		}
+	}
+}
+
+// A stopped agent's report reaches its card on both reads: a done task is
+// finished, and a question says what it asked.
+func TestSessionKanbanReadsTheAgentsLatestReport(t *testing.T) {
+	st := newFakeStore()
+	idle := domain.Activity{State: domain.ActivityIdle}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: idle}
+	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Activity: idle}
+	at := time.Now().Add(-time.Hour)
+	st.claims = map[domain.SessionID]domain.ReportRecord{
+		"mer-1": {State: domain.ReportDone, Note: "Shipped the fix", CreatedAt: at},
+		"mer-2": {State: domain.ReportNeedsInput, Note: "A or B?", CreatedAt: at},
+	}
+	svc := &Service{store: st}
+	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[domain.SessionID]domain.Session{}
+	for _, s := range list {
+		byID[s.ID] = s
+	}
+	if got := byID["mer-1"]; got.KanbanColumn != domain.KanbanFinished || !strings.HasSuffix(got.NextStep, ": Shipped the fix") {
+		t.Fatalf("done session = %s %q, want finished with its note", got.KanbanColumn, got.NextStep)
+	}
+	got, err := svc.Get(context.Background(), "mer-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.KanbanColumn != domain.KanbanNeedsAttention || got.NextStep != "Waiting on your answer: A or B?" {
+		t.Fatalf("asking session = %s %q, want its question", got.KanbanColumn, got.NextStep)
 	}
 }

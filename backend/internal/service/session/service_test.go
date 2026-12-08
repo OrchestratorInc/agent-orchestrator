@@ -86,6 +86,7 @@ type fakeStore struct {
 	commentsErr         error
 	reviewRuns          map[domain.SessionID][]domain.CurrentHeadReviewRun
 	interrupted         map[domain.SessionID]bool
+	claims              map[domain.SessionID]domain.ReportRecord
 	listPRFactsCalls    int
 	listReviewRunsCalls int
 	num                 int
@@ -723,6 +724,16 @@ func (f *fakeStore) ListInterruptedSessions(_ context.Context, ids []domain.Sess
 	for _, id := range ids {
 		if f.interrupted[id] {
 			out[id] = true
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ListLatestClaims(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportRecord, error) {
+	out := make(map[domain.SessionID]domain.ReportRecord, len(ids))
+	for _, id := range ids {
+		if claim, ok := f.claims[id]; ok {
+			out[id] = claim
 		}
 	}
 	return out, nil
@@ -6130,7 +6141,7 @@ func TestToSessionWithFactsRemapsTransferredAliasReviewRuns(t *testing.T) {
 		CreatedAt: rec.UpdatedAt,
 	}}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportRecord{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6188,7 +6199,7 @@ func TestToSessionWithFactsCanonicalAliasRunSupersedesOlderAliasRun(t *testing.T
 		},
 	}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportRecord{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}

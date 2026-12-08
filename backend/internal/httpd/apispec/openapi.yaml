@@ -28225,6 +28225,7 @@ components:
           - Mergeable
           - Approved
           - Merged
+          - Done
           - Closed without merge
           - Terminated
           type: string

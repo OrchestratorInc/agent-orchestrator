@@ -2,6 +2,7 @@ package contract
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -34,8 +35,9 @@ const (
 	// times on the same head, review threads the agent answered that are
 	// still unresolved, a draft with nothing else left, or a session with no
 	// live PR whose agent stopped (idle, waiting on a person, blocked, exited,
-	// or silent), including one whose output is files waiting on a review. A
-	// person has to look.
+	// or silent) without reporting its task done, including one whose output
+	// is files waiting on a review. Nothing automated picks these up: a person
+	// has to look, and each card's NextStep says what for.
 	KanbanNeedsAttention KanbanColumn = "needs_attention"
 	// KanbanNeedsReview is no longer emitted: KanbanReady absorbed it. Older
 	// daemons placed PRs whose next turn was a person's here, so clients keep
@@ -48,7 +50,9 @@ const (
 	// owns the next step. A clean PR stacked on another open PR is ready too
 	// and says Waiting on base PR: it merges once its parent lands.
 	KanbanReady KanbanColumn = "ready"
-	// KanbanFinished is a session whose PRs all merged or closed.
+	// KanbanFinished is a session whose PRs all merged or closed, or one with
+	// no PR whose stopped agent reported its task done since a person last
+	// prompted it.
 	KanbanFinished KanbanColumn = "finished"
 	// KanbanArchive is a terminated session.
 	KanbanArchive KanbanColumn = "archive"
@@ -76,6 +80,28 @@ type KanbanSessionFacts struct {
 	// changes such as PR polls, CI results, previews and artifact writes never
 	// move it. Zero when unknown.
 	HumanPromptAt time.Time
+	// LastReport is the newest claim the agent made in a report; zero when it
+	// never made one.
+	LastReport KanbanReport
+}
+
+// ReportState is the claim a worker's report makes about its task.
+type ReportState string
+
+// ReportState values a worker reports.
+const (
+	ReportCheckpoint ReportState = "checkpoint"
+	ReportNeedsInput ReportState = "needs_input"
+	ReportStuck      ReportState = "stuck"
+	ReportDone       ReportState = "done"
+)
+
+// KanbanReport is a claim the agent made in a report: the state, its note, and
+// when.
+type KanbanReport struct {
+	State ReportState
+	Note  string
+	At    time.Time
 }
 
 // KanbanReviewRunFacts summarize AO's own review passes against one PR's
@@ -406,6 +432,8 @@ const (
 	DisplayAwaitingReview  DisplayStatus = "Awaiting review"
 	// Finished.
 	DisplayMerged DisplayStatus = "Merged"
+	// DisplayDone is a session with no PR whose agent reported its task done.
+	DisplayDone   DisplayStatus = "Done"
 	DisplayClosed DisplayStatus = "Closed without merge"
 	// Archive.
 	DisplayTerminated DisplayStatus = "Terminated"
@@ -453,21 +481,10 @@ func DeriveKanbanPresentation(
 	if workingNow(session.SessionFacts, now, noSignalGrace) {
 		return KanbanPresentation{Column: KanbanBuilding, DisplayStatus: workingDisplayStatus(session, prs)}
 	}
-	// Files waiting on a review are a person's turn, like a stopped agent's
-	// work with no PR.
-	if len(prs) == 0 && session.HasArtifactOutput {
-		return KanbanPresentation{
-			Column:        KanbanNeedsAttention,
-			DisplayStatus: artifactDisplayStatus(session, now, noSignalGrace),
-		}
-	}
-	// With no PR to report on, an agent that stopped leaves the next step to a
-	// person: answer it, unblock it, or look at what it did.
+	// With no PR to report on, the agent's own report says where a stopped
+	// session stands. Files it wrote count as its output.
 	if len(prs) == 0 {
-		return KanbanPresentation{
-			Column:        KanbanNeedsAttention,
-			DisplayStatus: stoppedDisplayStatus(session, now, noSignalGrace),
-		}
+		return stoppedPresentation(session, session.HasArtifactOutput, now, noSignalGrace)
 	}
 	// A terminal PR must not hide a live one still moving through either loop;
 	// merged/closed placements count only once nothing is live.
@@ -481,10 +498,7 @@ func DeriveKanbanPresentation(
 		// resumed work did, so honouring it would park every resumed session
 		// with older files in Validating.
 		if resumedAfterPRsSettled(session, prs) {
-			return KanbanPresentation{
-				Column:        KanbanNeedsAttention,
-				DisplayStatus: stoppedDisplayStatus(session, now, noSignalGrace),
-			}
+			return stoppedPresentation(session, false, now, noSignalGrace)
 		}
 		pool = prs
 	}
@@ -520,6 +534,10 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 		return fmt.Sprintf("Reminded %d times, needs you", FollowUpLimit)
 	case !pr.FollowUpDueAt.IsZero():
 		return followUpStep(pr, now)
+	// In Needs attention, a conflict or failing CI is the person's to fix,
+	// whatever CI is doing on the head meanwhile.
+	case column == KanbanNeedsAttention && mergeBlockedByPR(pr) && !session.AutoInjectCI:
+		return "Auto-fix is off, needs you"
 	case !ciFinishedGreen(pr, now) && pr.CI != CIFailing:
 		if pr.CIChangedAt.IsZero() {
 			return "Waiting on CI"
@@ -577,6 +595,89 @@ func clockTime(t, now time.Time) string {
 		return t.Format("15:04")
 	}
 	return t.Format("Jan 2 15:04")
+}
+
+// stoppedPresentation places a session whose agent stopped with no live PR to
+// report on. Its newest report since a person last prompted it decides: a task
+// reported done is finished; anything else waits on a person, and since nothing
+// automated picks it up, the card says what the agent left them.
+func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Time, noSignalGrace time.Duration) KanbanPresentation {
+	claim, superseded := currentClaim(session)
+	if claim.State == ReportDone && !askingPerson(session) {
+		return KanbanPresentation{
+			Column:        KanbanFinished,
+			DisplayStatus: DisplayDone,
+			NextStep:      "Done " + claim.At.Local().Format("Jan 2") + ": " + shortNote(claim.Note),
+		}
+	}
+	status := stoppedDisplayStatus(session, now, noSignalGrace)
+	if artifact {
+		status = artifactDisplayStatus(session, now, noSignalGrace)
+	}
+	return KanbanPresentation{
+		Column:        KanbanNeedsAttention,
+		DisplayStatus: status,
+		NextStep:      stoppedStep(session, claim, superseded, artifact, now),
+	}
+}
+
+// currentClaim is the agent's newest report claim, unless a person prompted
+// it since: that prompt is new work the claim says nothing about.
+func currentClaim(session KanbanSessionFacts) (claim KanbanReport, superseded bool) {
+	claim = session.LastReport
+	if claim.State == "" {
+		return KanbanReport{}, false
+	}
+	if session.HumanPromptAt.After(claim.At) {
+		return KanbanReport{}, true
+	}
+	return claim, false
+}
+
+// askingPerson reports an agent waiting on a person's answer right now.
+func askingPerson(session KanbanSessionFacts) bool {
+	return session.Activity == ActivityWaitingInput || session.Activity == ActivityBlocked
+}
+
+// stoppedStep says what a stopped agent with no live PR left a person: its
+// question, what it is stuck on, its last checkpoint, or that it stopped
+// without a word.
+func stoppedStep(session KanbanSessionFacts, claim KanbanReport, superseded, artifact bool, now time.Time) string {
+	switch {
+	case claim.State == ReportNeedsInput:
+		return "Waiting on your answer: " + shortNote(claim.Note)
+	case claim.State == ReportStuck:
+		return "Stuck: " + shortNote(claim.Note)
+	case askingPerson(session):
+		return "Waiting on your answer to the agent"
+	case claim.State == ReportCheckpoint:
+		return "Stopped mid-task" + whenStopped(session, now) + "; last checkpoint: " + shortNote(claim.Note)
+	case superseded:
+		return "Stopped" + whenStopped(session, now) + ", no report since your message"
+	case artifact:
+		return "Files waiting on your review"
+	default:
+		return "Stopped" + whenStopped(session, now) + " without a report"
+	}
+}
+
+// whenStopped is " 14:05" for the agent's last activity, or nothing when that
+// is unknown.
+func whenStopped(session KanbanSessionFacts, now time.Time) string {
+	if session.LastActivityAt.IsZero() {
+		return ""
+	}
+	return " " + clockTime(session.LastActivityAt, now)
+}
+
+// shortNote fits a report note on a card's line: one line, at most 100
+// characters.
+func shortNote(note string) string {
+	note = strings.Join(strings.Fields(note), " ")
+	if runes := []rune(note); len(runes) > 100 {
+		return strings.TrimSpace(string(runes[:100])) + "…"
+	}
+	return note
 }
 
 // resumedAfterPRsSettled reports a session whose PRs are all merged or closed
