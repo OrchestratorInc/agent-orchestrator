@@ -70,10 +70,10 @@ func TestReconcileHookDropsGroupsEmptiedByMove(t *testing.T) {
 	}
 }
 
-func TestManagerPreservesUnknownUserHookFields(t *testing.T) {
+func TestManagerPreservesUnknownUserHookFieldsWithBOM(t *testing.T) {
 	workspace := t.TempDir()
 	hooksPath := filepath.Join(workspace, "hooks.json")
-	original := []byte(`{
+	original := []byte("\xef\xbb\xbf" + `{
   "customTop": {"keep": true},
   "hooks": {
     "Notification": [{

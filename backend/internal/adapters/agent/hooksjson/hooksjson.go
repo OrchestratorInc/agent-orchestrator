@@ -12,6 +12,7 @@
 package hooksjson
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -368,6 +369,8 @@ func readHooksFile(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", hooksPath, err)
 	}
+	// Some editors prepend a UTF-8 BOM, which encoding/json rejects.
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	if strings.TrimSpace(string(data)) == "" {
 		return topLevel, rawHooks, nil
 	}
