@@ -470,6 +470,9 @@ describe("UiUsageRuntime", () => {
 		runtime.attachmentAdded("drop");
 		runtime.draftDiscarded();
 		runtime.modelChanged();
+		// Steering a message that was already queued is not another send.
+		runtime.queuedMessageSteered();
+		runtime.queuedMessageSteered();
 		click(document.getElementById("home")!);
 		runtime.errorShown("toast", "toast");
 		runtime.errorShown("chat_turn_failed", "inline", "chat", "AUTH_REQUIRED");
@@ -480,6 +483,7 @@ describe("UiUsageRuntime", () => {
 			send_button_count: 2,
 			steer_count: 1,
 			queue_count: 1,
+			queued_steer_count: 2,
 			send_with_attachment_count: 1,
 			attachment_add_paste_count: 1,
 			attachment_add_drop_count: 1,

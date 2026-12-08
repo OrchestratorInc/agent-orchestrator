@@ -334,6 +334,7 @@ export const USAGE_SUMMARY_COUNTERS = [
 	"send_button_count",
 	"steer_count",
 	"queue_count",
+	"queued_steer_count",
 	"send_with_attachment_count",
 	"attachment_add_paste_count",
 	"attachment_add_drop_count",

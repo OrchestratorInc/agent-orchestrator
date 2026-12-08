@@ -736,6 +736,17 @@ export class UiUsageRuntime {
 		if (withAttachment) this.bumpCounter("send_with_attachment_count");
 	}
 
+	/**
+	 * A message already waiting in the queue was steered into the running turn,
+	 * from its row's Steer or the empty chat box's shortcut. It was counted as a
+	 * queued send when it was written, so this is not another send.
+	 */
+	queuedMessageSteered(): void {
+		if (this.optedOut()) return;
+		this.bumpCounter("queued_steer_count");
+		this.featureUsed("steer");
+	}
+
 	attachmentAdded(source: AttachmentSource): void {
 		if (this.optedOut()) return;
 		this.bumpCounter(`attachment_add_${source}_count`);
@@ -887,7 +898,7 @@ export class UiUsageRuntime {
 		}
 		return {
 			// 2: shortcut_count counts app shortcuts by id, not every key chord.
-			// 3: dead clicks in a zoned surface name their zone (dead_click_zones).
+			// 3: dead clicks in a zoned surface name their zone (dead_click_zones), and a queued message steered into the running turn is counted (queued_steer_count).
 			measurement_schema_version: 3,
 			window_id: state.windowId,
 			window_duration_seconds: Math.round((now - state.windowStartedAt) / 1000),
@@ -1029,6 +1040,7 @@ let runtime: UiUsageRuntime | null = null;
 export const uiUsage = {
 	sessionViewed: (key: string | undefined) => runtime?.sessionViewed(key),
 	messageSent: (input: SendInput, mode: "send" | "steer" | "queue", withAttachment: boolean) => runtime?.messageSent(input, mode, withAttachment),
+	queuedMessageSteered: () => runtime?.queuedMessageSteered(),
 	attachmentAdded: (source: AttachmentSource) => runtime?.attachmentAdded(source),
 	draftDiscarded: () => runtime?.draftDiscarded(),
 	modelChanged: () => runtime?.modelChanged(),
