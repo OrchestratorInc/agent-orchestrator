@@ -716,12 +716,12 @@ describe("send keys", () => {
 
 	it("insets the draft and the toolbar's ends the same from both sides", () => {
 		const { field } = renderComposer();
-		// Equal padding on both sides, and any classic scrollbar's gutter reserved on both edges.
-		expect(field).toHaveClass("px-[7px]", "[scrollbar-gutter:stable_both-edges]");
+		// Equal padding on both sides, with any classic scrollbar gutter reserved only on the scrollbar edge.
+		expect(field).toHaveClass("px-[7px]", "[scrollbar-gutter:stable]");
 		expect(field.className).not.toMatch(/(^|\s)(pl|pr|ps|pe)-/);
 		// The placeholder reserves the same gutter, so typing starts where it began.
 		const placeholder = field.parentElement?.querySelector<HTMLElement>(".pointer-events-none.text-muted-foreground");
-		expect(placeholder).toHaveClass("px-[7px]", "overflow-hidden", "chat-composer-scrollbar", "[scrollbar-gutter:stable_both-edges]");
+		expect(placeholder).toHaveClass("px-[7px]", "overflow-hidden", "chat-composer-scrollbar", "[scrollbar-gutter:stable]");
 		// The send circle sits on the form padding like the + does, so its right and bottom insets match.
 		expect(screen.getByRole("group", { name: "Send message controls" }).className).not.toMatch(/(^|\s)(me|mr|pe|pr)-/);
 	});
