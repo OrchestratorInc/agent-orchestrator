@@ -530,11 +530,7 @@ func DeriveKanbanPresentation(
 	// An agent waiting on a person's answer leaves its live PR work to that
 	// person, whatever the PR says: AO sends it no follow-ups meanwhile.
 	if hold, held := heldForPerson(session); held && !chosen.Merged && !chosen.Closed {
-		status := stoppedDisplayStatus(session, now, noSignalGrace)
-		if prNeedsFixing(chosen) || chosen.UnresolvedThreads || chosen.Draft {
-			status = needsAttentionDisplayStatus(session, chosen, now, noSignalGrace)
-		}
-		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: status, NextStep: holdStep(hold)}
+		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold)}
 	}
 	presentation := KanbanPresentation{
 		Column:        column,
@@ -653,6 +649,16 @@ func heldForPerson(session KanbanSessionFacts) (KanbanReport, bool) {
 	return OpenReportHold(session.LastReport, session.LastHold, session.HumanPromptAt)
 }
 
+// holdStatus is a held agent's display status: Needs input for a question,
+// Blocked for what it is stuck on. Clients mark both as a decision for a
+// person, as they do an agent asking on screen.
+func holdStatus(hold KanbanReport) DisplayStatus {
+	if hold.State == ReportStuck {
+		return DisplayBlocked
+	}
+	return DisplayNeedsInput
+}
+
 // holdStep says what a held agent left a person.
 func holdStep(hold KanbanReport) string {
 	if hold.State == ReportStuck {
@@ -671,7 +677,7 @@ func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Tim
 		status = artifactDisplayStatus(session, now, noSignalGrace)
 	}
 	if hold, held := heldForPerson(session); held {
-		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: status, NextStep: holdStep(hold)}
+		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold)}
 	}
 	claim, superseded := currentClaim(session)
 	if claim.State == ReportDone && !askingPerson(session) {

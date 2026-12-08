@@ -1837,14 +1837,14 @@ func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {
 			name:     "needs input says the question",
 			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportNeedsInput, "Use A or B for the folder?")},
 			column:   contract.KanbanNeedsAttention,
-			status:   contract.DisplayIdle,
+			status:   contract.DisplayNeedsInput,
 			nextStep: "Waiting on your answer: Use A or B for the folder?",
 		},
 		{
 			name:     "stuck says on what",
 			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportStuck, "No access to the tenant")},
 			column:   contract.KanbanNeedsAttention,
-			status:   contract.DisplayIdle,
+			status:   contract.DisplayBlocked,
 			nextStep: "Stuck: No access to the tenant",
 		},
 		{
@@ -1901,7 +1901,7 @@ func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {
 			name:     "a long note is cut to one line",
 			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportStuck, strings.Repeat("word ", 40))},
 			column:   contract.KanbanNeedsAttention,
-			status:   contract.DisplayIdle,
+			status:   contract.DisplayBlocked,
 			nextStep: "Stuck: " + strings.TrimSpace(strings.Repeat("word ", 20)) + "…",
 		},
 	}
@@ -2008,7 +2008,7 @@ func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T
 			session:  held(nil),
 			pr:       failing,
 			column:   contract.KanbanNeedsAttention,
-			status:   contract.DisplayCIFailing,
+			status:   contract.DisplayNeedsInput,
 			nextStep: "Waiting on your answer: Push held: it would publish to QA Manager. Push?",
 		},
 		{
@@ -2038,7 +2038,7 @@ func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T
 			}),
 			pr:       ready,
 			column:   contract.KanbanNeedsAttention,
-			status:   contract.DisplayIdle,
+			status:   contract.DisplayBlocked,
 			nextStep: "Stuck: No QA access",
 		},
 		{
