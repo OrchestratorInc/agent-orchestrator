@@ -268,6 +268,8 @@ export function ArtifactBrowseDialog({ open, onOpenChange, sessionId, projectId,
 }
 
 function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }: { sessionId?: string; knownProjectId?: string; room: number; onAdd: AddArtifacts; onClose: () => void }) {
+	// @tanstack/react-virtual's useVirtualizer mutates its returned instance in place.
+	"use no memo";
 	const { t } = useTranslation();
 	const { ranked, projectId, loading } = useRankedArtifacts(sessionId, knownProjectId);
 	const read = useArtifactFileReader();

@@ -48,6 +48,8 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
+import { SidebarV2 } from "../components/SidebarV2";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -85,7 +87,7 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
-import { applyWindowTranslucency } from "../lib/window-translucency";
+import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
 import { handleModifierLinkClick } from "../lib/external-link-policy";
 import { recordProjectOpened } from "../lib/project-history";
@@ -413,6 +415,8 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
+	// Developer Mode's "Left sidebar v2" swaps the whole left sidebar; both take the same props.
+	const LeftSidebar = useLeftSidebarV2Enabled() ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
@@ -796,7 +800,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the row below the current one on screen.
-	const sidebarSessionOrder = useCallback(() => {
+	const sidebarSessionOrder = useCallback((includeHidden = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
 			workspaces: workspacesRef.current,
@@ -804,6 +808,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			projectOrder,
 			pinnedProjectIds,
 			sessionOrders,
+			includeHidden,
 		});
 	}, []);
 	const openNavSession = useCallback(
@@ -818,7 +823,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
 			const target = stepSessionNav(
-				sidebarSessionOrder(),
+				// An attention jump also reaches sessions inside a collapsed folder.
+				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
@@ -1389,6 +1395,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// translucent plate over the native vibrancy blur (styles.css, "macOS window
 	// transparency").
 	const windowTranslucent = isMac && windowTranslucency;
+	const windowTranslucencyRestartRequired = useWindowTranslucencyRestartRequired();
+	const activeWindowTranslucent = windowTranslucent && !windowTranslucencyRestartRequired;
 
 	// Match the native window background to the sidebar fill, following both the
 	// mode and the color theme. Deferred a frame so data-theme and
@@ -1396,13 +1404,13 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// window paints no background, and the read forces a whole-document style
 	// recalc mid-switch, so it is skipped there.
 	useEffect(() => {
-		if (windowTranslucent) return;
+		if (activeWindowTranslucent) return;
 		const frame = requestAnimationFrame(() => {
 			const color = resolveCssColorToHex("--sidebar");
 			if (color) void aoBridge.theme?.setWindowBackground(color);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
@@ -1818,7 +1826,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					sidebarDragStripRef={sidebarDragStripRef}
 					onOpenChange={handleSidebarOpenChange}
 					sidebar={
-						<Sidebar
+						<LeftSidebar
 							underTopbar={isMac || isWindows || isLinux}
 							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 							onCloneProject={cloneProject}

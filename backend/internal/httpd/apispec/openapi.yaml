@@ -4642,6 +4642,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -4673,6 +4679,76 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Change a bot's name, color or settings
+      tags:
+      - bots
+  /api/v1/bots/{botId}/objective:
+    put:
+      operationId: setBotObjective
+      parameters:
+      - description: Bot identifier.
+        in: path
+        name: botId
+        required: true
+        schema:
+          description: Bot identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetBotObjectiveRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace a bot's objective. Rewrites the home session's OBJECTIVE.md.
+        An agent may call it only when the user lets the bot change its objective
       tags:
       - bots
   /api/v1/bots/{botId}/repos:
@@ -24665,6 +24741,10 @@ components:
           type: string
         name:
           type: string
+        objective:
+          description: 'The objective the bot works toward: settings.objective, or
+            the default objective when that is empty.'
+          type: string
         repos:
           items:
             $ref: '#/components/schemas/BotRepoResponse'
@@ -24681,6 +24761,7 @@ components:
       - name
       - color
       - settings
+      - objective
       - runtime
       - repos
       - createdAt
@@ -24699,6 +24780,13 @@ components:
           - "null"
           - boolean
         autoReview:
+          type: boolean
+        objective:
+          description: What the bot works toward, at most 8000 bytes of UTF-8 (not
+            characters). Empty means the default objective.
+          maxLength: 8000
+          type: string
+        objectiveEditable:
           type: boolean
         orchestrator:
           $ref: '#/components/schemas/RoleOverride'
@@ -34629,6 +34717,14 @@ components:
           description: Opaque identity of an AO-authored semantic prompt accepted
             by the native agent.
           type: string
+        createdPRs:
+          description: Pull or merge request URLs the finished tool call opened (gh
+            pr create, glab mr create). AO attaches each to the session in the background
+            and never takes one from another active session.
+          items:
+            type: string
+          maxItems: 16
+          type: array
         entrypoint:
           description: Provider process-kind marker (Claude's CLAUDE_CODE_ENTRYPOINT)
             of the process that fired the hook.
@@ -34772,6 +34868,16 @@ components:
           type: string
       required:
       - path
+      type: object
+    SetBotObjectiveRequest:
+      properties:
+        objective:
+          description: The bot's whole new objective, at most 8000 bytes of UTF-8
+            (not characters). Required; an empty string goes back to the default objective.
+          maxLength: 8000
+          type: string
+      required:
+      - objective
       type: object
     SetBrowserRemoteAccessRequest:
       properties:

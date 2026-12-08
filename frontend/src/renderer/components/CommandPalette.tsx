@@ -9,7 +9,6 @@ import { openBotOnboarding } from "../stores/bot-onboarding-store";
 import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } from "../../shared/shortcuts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -176,7 +175,6 @@ function BotCreationEntry({ startRef }: { startRef: { current: () => Promise<voi
  * Radix Dialog) only mounts while open or finishing its close transition.
  */
 export const CommandPalette = memo(function CommandPalette() {
-	const enabled = useCommandPaletteEnabled();
 	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
 	const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	const [mounted, setMounted] = useState(isOpen);
@@ -217,7 +215,6 @@ export const CommandPalette = memo(function CommandPalette() {
 			setMounted(true);
 			setOpen(true);
 		},
-		enabled,
 	);
 
 	useAppShortcut(
@@ -235,10 +232,9 @@ export const CommandPalette = memo(function CommandPalette() {
 			setMounted(true);
 			setOpen(true);
 		},
-		enabled,
 	);
 
-	if (!enabled || !mounted) return null;
+	if (!mounted) return null;
 	return (
 		<CommandPaletteBody
 			dismissRef={dismissRef}
@@ -264,7 +260,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	returnFocusRef: { current: Element | null };
 }) {
 	const { i18n, t } = useTranslation();
-	const enabled = useCommandPaletteEnabled();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const cloud = useCloudCp();
@@ -1353,7 +1348,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 
 	// Digits belong to the palette's own list while it is open.
 	useEffect(() => {
-		if (!enabled || !isOpen) return;
+		if (!isOpen) return;
 		const swallowIndexedChords = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && /^[1-9]$/.test(event.key)) {
 				event.preventDefault();
@@ -1362,7 +1357,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		};
 		window.addEventListener("keydown", swallowIndexedChords, true);
 		return () => window.removeEventListener("keydown", swallowIndexedChords, true);
-	}, [enabled, isOpen]);
+	}, [isOpen]);
 
 
 	const keybindingOverrides = useKeybindingsStore((store) => store.overrides);
@@ -1370,8 +1365,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		const binding = effectiveShortcutBindings(id, isMac, keybindingOverrides)[0];
 		return binding ? shortcutBindingKeys(binding, isMac) : undefined;
 	}, [keybindingOverrides]);
-
-	if (!enabled) return null;
 
 	const fileSearchSession = view.mode === "file-search"
 		? workspaces

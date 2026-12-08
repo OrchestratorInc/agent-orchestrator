@@ -272,6 +272,9 @@ function DiffView({
 	truncated?: boolean;
 	wrap: boolean;
 }) {
+	// @tanstack/react-virtual's useVirtualizer mutates its returned instance in place;
+	// React Compiler would otherwise memoize virtualizer.getVirtualItems() to an empty list.
+	"use no memo";
 	const { t } = useTranslation();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [hasSelection, setHasSelection] = useState(false);

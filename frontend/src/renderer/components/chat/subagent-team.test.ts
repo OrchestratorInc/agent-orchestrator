@@ -702,6 +702,24 @@ describe("latestSubagentLine", () => {
 		});
 		expect(latestSubagentLine([edit])).toEqual({ kind: "edit", running: false, path: "page.tsx" });
 	});
+
+	it("preserves remaining-count suffixes and live tense on failed subagent steps", () => {
+		const grep = step("a1", "tool-a", {
+			activityKind: "mcp_tool",
+			status: "completed",
+			summary: "Grep",
+			detail: { providerToolName: "Grep", toolKind: "search", input: { pattern: "ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow" } },
+		});
+		expect(latestSubagentLine([grep])).toEqual({ kind: "tool", running: false, name: "Searched for ActivityRow +3" });
+
+		const failedEdit = step("a2", "tool-a", {
+			activityKind: "mcp_tool",
+			status: "failed",
+			summary: "Edit README.md",
+			detail: { providerToolName: "Edit", toolKind: "edit", input: { file_path: "README.md" } },
+		});
+		expect(latestSubagentLine([failedEdit])).toEqual({ kind: "tool", running: false, name: "Editing README.md" });
+	});
 });
 
 // The shape the ACP driver records for Qwen's default background agent: the launch

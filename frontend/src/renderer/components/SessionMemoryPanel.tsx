@@ -105,6 +105,7 @@ function usePressureFacts(projectId?: string) {
  * tooltip holds the machine figures, the window behind it everything else.
  */
 export function AppMemoryIndicator() {
+	"use no memo";
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const memory = useAppMemory();
@@ -467,6 +468,7 @@ export function CpuSection() {
  * appears once the graphs have scrolled away.
  */
 export function DiagnosticsBody({ projectId, scroller, underToolbar }: { projectId?: string; scroller?: RefObject<HTMLElement | null>; underToolbar?: boolean }) {
+	"use no memo";
 	const { t } = useTranslation();
 	const appMemory = useAppMemory().data;
 	const workspaces = useWorkspaceQuery().data ?? EMPTY_WORKSPACES;
@@ -553,6 +555,7 @@ export function SessionMemoryPanel({
 	open: boolean;
 	projectId?: string;
 }) {
+	"use no memo";
 	const { t } = useTranslation();
 	useDocumentFlag("data-diagnostics-overlay-open", open);
 	useFastMemorySampling();
