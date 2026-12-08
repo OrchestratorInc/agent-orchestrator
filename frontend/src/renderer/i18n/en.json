@@ -1643,7 +1643,6 @@
 	"inspector.started": "Started",
 	"inspector.startedFromPrompt": "Started from saved prompt",
 	"inspector.summary": "Summary",
-	"inspector.newTab": "New tab",
 	"inspector.closeTab": "Close {{tab}}",
 	"inspector.launcherAria": "Open a panel",
 	"inspector.archive": "Archive session",

@@ -20,7 +20,6 @@ import {
 	CheckIcon,
 	ChevronIcon,
 	GitPullRequestIcon,
-	LayoutGridIcon,
 	MoreHorizontalIcon,
 	PlusIcon,
 	XIcon,
@@ -239,17 +238,10 @@ export function SessionInspectorShellView({
 	filesView,
 	headerActions,
 	isVisible = true,
-	launcherAriaLabel,
-	launcherOpen: launcherOpenProp,
 	launcherTabs,
 	loadingText,
-	newTabIcon,
-	newTabLabel,
-	newTabOpen: newTabOpenProp,
+	addTabLabel,
 	onCloseTab,
-	onLauncherOpenChange,
-	onNewTabOpenChange,
-	onOpenLauncherTab,
 	renderAddTab,
 	onReorderTabs,
 	onTabDragStart,
@@ -277,24 +269,15 @@ export function SessionInspectorShellView({
 	filesView?: ReactNode;
 	headerActions?: ReactNode;
 	isVisible?: boolean;
-	launcherAriaLabel?: string;
-	launcherOpen?: boolean;
-	/** Modular panels offered when clicking the `+` new-tab button. */
+	/** Modular panels the host offers from the `+` button. Given, the strip is modular. */
 	launcherTabs?: InspectorLauncherItem[];
 	loadingText?: string;
-	/** Optional leading icon for the temporary "New tab" tab (defaults to a grid icon). */
-	newTabIcon?: ReactNode;
-	newTabLabel?: string;
-	/** Whether the temporary "New tab" tab is present in the modular tab strip. */
-	newTabOpen?: boolean;
+	/** Names the `+` button. */
+	addTabLabel?: string;
 	onCloseTab?: (view: InspectorView) => void;
-	onLauncherOpenChange?: (open: boolean) => void;
-	onNewTabOpenChange?: (open: boolean) => void;
-	onOpenLauncherTab?: (view: InspectorView) => void;
 	/**
-	 * Wraps the `+` button, so the host can open its own menu of panels from it.
-	 * Given, `+` no longer opens the New tab page; the page still stands in when
-	 * the last tab closes.
+	 * Wraps the `+` button in the host's menu of panels. Without it there is no
+	 * `+`: the shell has no panel picker of its own.
 	 */
 	renderAddTab?: (button: ReactElement) => ReactNode;
 	/** Reorders open modular tabs when dragged horizontally in the tab strip. */
@@ -314,64 +297,10 @@ export function SessionInspectorShellView({
 	/** Optional second-row toolbar (Browser address bar, Files filter/actions) beneath modular tabs. */
 	toolbar?: ReactNode;
 }) {
-	const [internalLauncherOpen, setInternalLauncherOpen] = useState(false);
-	const [internalNewTabOpen, setInternalNewTabOpen] = useState(false);
 	const [draggingTab, setDraggingTab] = useState(false);
 	const prefersReducedMotion = Boolean(useReducedMotion());
 	const modular = launcherTabs !== undefined;
 	const activeKind = inspectorViewKind(activeView);
-	const launcherOpen = modular && (launcherOpenProp ?? internalLauncherOpen);
-	const newTabOpen = modular && ((newTabOpenProp ?? internalNewTabOpen) || launcherOpen);
-	const setLauncherOpen = (next: boolean) => {
-		setInternalLauncherOpen(next);
-		onLauncherOpenChange?.(next);
-	};
-	const setNewTabOpen = (next: boolean) => {
-		setInternalNewTabOpen(next);
-		onNewTabOpenChange?.(next);
-	};
-	const openNewTab = () => {
-		setNewTabOpen(true);
-		setLauncherOpen(true);
-	};
-	const shellRef = useRef<HTMLElement>(null);
-	const closeNewTab = () => {
-		// Closing removes the focused New tab control; hand focus to the tab that
-		// becomes selected, unless focus already sits outside the inspector.
-		const shell = shellRef.current;
-		const active = typeof document === "undefined" ? null : document.activeElement;
-		const focusInside = Boolean(shell && active && shell.contains(active));
-		setNewTabOpen(false);
-		setLauncherOpen(false);
-		if (focusInside) {
-			requestAnimationFrame(() => {
-				shell?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-			});
-		}
-	};
-	const closeNewTabRef = useRef(closeNewTab);
-	closeNewTabRef.current = closeNewTab;
-
-	useEffect(() => {
-		if (!isVisible || !launcherOpen) return;
-		const onKeyDown = (event: globalThis.KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			if (document.querySelector("[role='dialog'], [role='menu'], [data-radix-popper-content-wrapper]")) return;
-			const active = document.activeElement as HTMLElement | null;
-			if (
-				active
-				&& !shellRef.current?.contains(active)
-				&& (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
-			) {
-				return;
-			}
-			event.preventDefault();
-			closeNewTabRef.current();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [isVisible, launcherOpen]);
-
 	if (loadingText) {
 		return (
 			<aside className={inspectorShellClass} aria-label={ariaLabel}>
@@ -382,7 +311,7 @@ export function SessionInspectorShellView({
 		);
 	}
 
-	const totalTabCount = tabs.length + (modular && newTabOpen ? 1 : 0);
+	const totalTabCount = tabs.length;
 	const selectAdjacentTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
 		let nextIndex: number;
 		switch (event.key) {
@@ -402,17 +331,7 @@ export function SessionInspectorShellView({
 				return;
 		}
 		event.preventDefault();
-		if (modular && newTabOpen && nextIndex === tabs.length) {
-			setLauncherOpen(true);
-		} else {
-			const nextId = tabs[nextIndex].id;
-			if (launcherOpen) {
-				setLauncherOpen(false);
-				if (nextId !== activeView) onViewChange(nextId);
-			} else {
-				onViewChange(nextId);
-			}
-		}
+		onViewChange(tabs[nextIndex].id);
 		event.currentTarget
 			.closest('[role="tablist"]')
 			?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
@@ -421,11 +340,11 @@ export function SessionInspectorShellView({
 	};
 
 	const hasHiddenBadge = modular && launcherTabs.some((item) => item.badge && !item.isOpen);
-	const showToolbar = Boolean(toolbar) && !launcherOpen;
-	const resolvedNewTabLabel = newTabLabel ?? "New tab";
+	const showToolbar = Boolean(toolbar);
+	const resolvedAddTabLabel = addTabLabel ?? "Open a panel";
 
 	return (
-		<aside className={inspectorShellClass} aria-label={ariaLabel} data-tab-dock-body="sidebar" ref={shellRef}>
+		<aside className={inspectorShellClass} aria-label={ariaLabel} data-tab-dock-body="sidebar">
 			<div
 				className={cn(
 					"session-inspector__topbar flex h-inspector-tabs shrink-0 items-center border-b border-border-strong",
@@ -447,7 +366,7 @@ export function SessionInspectorShellView({
 						>
 							{(() => {
 								const renderModularTab = (tab: InspectorTab, index: number) => {
-									const selected = !launcherOpen && activeView === tab.id;
+									const selected = activeView === tab.id;
 									const closable = Boolean(tab.closable && onCloseTab);
 									return (
 										<span
@@ -475,13 +394,7 @@ export function SessionInspectorShellView({
 													"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 outline-none in-data-dragging:cursor-grabbing!",
 													closable ? "pl-2 pr-1.5" : "px-2",
 												)}
-												onClick={() => {
-													if (launcherOpen) {
-														setLauncherOpen(false);
-														if (tab.id === activeView) return;
-													}
-													onViewChange(tab.id);
-												}}
+												onClick={() => onViewChange(tab.id)}
 												onKeyDown={(event) => selectAdjacentTab(event, index)}
 												role="tab"
 												tabIndex={selected ? 0 : -1}
@@ -573,73 +486,16 @@ export function SessionInspectorShellView({
 									</div>
 								));
 							})()}
-							{newTabOpen ? (
-								<div className="inline-flex h-full shrink-0 items-center [-webkit-app-region:no-drag]" data-terminal-tab-key="__new-tab__" key="__new-tab__">
-									<span
-										className={cn(
-											"session-inspector__modular-tab group relative inline-flex h-full min-w-0 max-w-shell-tab-max shrink-0 self-stretch items-center border-r border-border",
-											launcherOpen
-												? "bg-overlay text-foreground"
-												: "text-passive hover:bg-raised hover:text-foreground has-[:focus-visible]:bg-raised has-[:focus-visible]:text-foreground",
-										)}
-										data-active={launcherOpen || undefined}
-										data-terminal-tab-frame=""
-										data-testid="inspector-tab-new"
-										onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
-										onAuxClick={(event) => {
-											if (event.button !== 1) return;
-											event.preventDefault();
-											closeNewTab();
-										}}
-									>
-										<button
-											aria-label={resolvedNewTabLabel}
-											aria-selected={launcherOpen}
-											className="inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2 pr-1.5 text-control leading-4 outline-none"
-											onClick={() => setLauncherOpen(true)}
-											onKeyDown={(event) => selectAdjacentTab(event, tabs.length)}
-											role="tab"
-											tabIndex={launcherOpen ? 0 : -1}
-											title={resolvedNewTabLabel}
-											type="button"
-										>
-											<span className="pointer-events-none relative grid size-icon-base shrink-0 place-items-center [&_svg]:size-3.5">
-												{newTabIcon ?? <LayoutGridIcon />}
-											</span>
-											<span className="truncate">{resolvedNewTabLabel}</span>
-										</button>
-										<span className="mr-2 grid size-icon-base shrink-0 place-items-center" data-terminal-tab-action="">
-											<button
-												aria-label={closeTabLabel ? closeTabLabel(resolvedNewTabLabel) : resolvedNewTabLabel}
-												className={cn(
-													"relative isolate grid size-icon-base cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
-													!launcherOpen && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
-												)}
-												data-testid="inspector-close-tab-new"
-												onClick={(event) => {
-													event.stopPropagation();
-													closeNewTab();
-												}}
-												onDoubleClick={(event) => event.stopPropagation()}
-												type="button"
-											>
-												<XIcon className="size-icon-sm" />
-											</button>
-										</span>
-									</span>
-								</div>
-							) : null}
 						</div>
-						{launcherTabs.length > 0 ? (
+						{launcherTabs.length > 0 && renderAddTab ? (
 							<div className="workspace-topbar-actions flex shrink-0 items-center pl-(--gap-topbar-control)" data-tab-strip-action="">
 								{(() => {
 									const addTab = (
 									<button
-										aria-label={resolvedNewTabLabel}
+										aria-label={resolvedAddTabLabel}
 										className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
 										data-testid="inspector-add-tab"
-										onClick={renderAddTab ? undefined : openNewTab}
-										title={resolvedNewTabLabel}
+										title={resolvedAddTabLabel}
 										type="button"
 									>
 										<PlusIcon className="size-icon-md" />
@@ -654,7 +510,7 @@ export function SessionInspectorShellView({
 										) : null}
 									</button>
 									);
-									return renderAddTab ? renderAddTab(addTab) : addTab;
+									return renderAddTab(addTab);
 								})()}
 							</div>
 						) : null}
@@ -733,84 +589,31 @@ export function SessionInspectorShellView({
 				className={cn(
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
-					launcherOpen && "flex flex-col overflow-y-auto p-0",
-					!launcherOpen && activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && inspectorScrollableBodyClass,
+					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
-					!launcherOpen && (activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
+					(activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
-					!launcherOpen && (activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr") && "p-0 overflow-hidden",
-					!launcherOpen && activeView === "browser" &&
+					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr") && "p-0 overflow-hidden",
+					activeView === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
-					!launcherOpen && activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
+					activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
 				)}
 				inert={!isVisible}
 				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeKind]}`}
 			>
-				{launcherOpen ? (
-					<div
-						aria-label={launcherAriaLabel}
-						className="flex h-full min-h-0 flex-1 flex-col items-center px-6 py-8 select-none"
-						data-testid="inspector-tab-launcher"
-						role="region"
-					>
-						{/* my-auto centers the list when it fits and starts it at the top when it
-						    overflows, so the first entries stay reachable by scrolling. */}
-						<div className="my-auto flex w-full max-w-[232px] flex-col gap-0.5">
-							{launcherTabs.map((item) => (
-								<button
-									className="group/launcher flex w-full cursor-pointer items-center justify-between gap-4 rounded-md px-2.5 py-2 text-left text-sm text-foreground/90 outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-									data-inspector-launcher-item=""
-									data-testid={`inspector-launcher-item-${item.id}`}
-									key={item.id}
-									onClick={() => {
-										// Open first: closing the New tab when it stands alone closes the sidebar.
-										if (onOpenLauncherTab) onOpenLauncherTab(item.id);
-										else onViewChange(item.id);
-										closeNewTab();
-									}}
-									type="button"
-								>
-									<span className="inline-flex min-w-0 items-center gap-2.5">
-										<span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground group-hover/launcher:text-foreground [&_svg]:size-4">
-											{item.icon}
-										</span>
-										<span className="truncate">{item.label}</span>
-										{item.badge ? (
-											<span
-												aria-hidden="true"
-												className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary"
-											/>
-										) : null}
-									</span>
-									<span className="inline-flex shrink-0 items-center gap-2 text-xs text-passive">
-										{item.count ? (
-											<span className="font-mono tabular-nums">{item.count > 99 ? "99+" : item.count}</span>
-										) : null}
-										{item.shortcut ? (
-											<span className="tracking-wide" data-inspector-launcher-shortcut="">{item.shortcut}</span>
-										) : null}
-									</span>
-								</button>
-							))}
-						</div>
-					</div>
-				) : (
-					<>
-						{activeView === "summary" ? summaryView : null}
-						{activeView === "reviews" ? reviewsView : null}
-						{activeView === "browser" ? browserView : null}
-						{activeView === "device" ? deviceView : null}
-						{activeView === "sideChat" ? sideChatView : null}
-						{activeView === "subagents" ? subagentsView : null}
-						{activeView === "files" ? filesView : null}
-						{activeView === "artifacts" ? artifactsView : null}
-						{activeView === "canvas" ? canvasView : null}
-						{activeView === "task" ? taskView : null}
-						{activeView === "computerUse" ? computerUseView : null}
-						{activeKind === "pr" ? prView : null}
-					</>
-				)}
+				{activeView === "summary" ? summaryView : null}
+				{activeView === "reviews" ? reviewsView : null}
+				{activeView === "browser" ? browserView : null}
+				{activeView === "device" ? deviceView : null}
+				{activeView === "sideChat" ? sideChatView : null}
+				{activeView === "subagents" ? subagentsView : null}
+				{activeView === "files" ? filesView : null}
+				{activeView === "artifacts" ? artifactsView : null}
+				{activeView === "canvas" ? canvasView : null}
+				{activeView === "task" ? taskView : null}
+				{activeView === "computerUse" ? computerUseView : null}
+				{activeKind === "pr" ? prView : null}
 			</div>
 		</aside>
 	);

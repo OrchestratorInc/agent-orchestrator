@@ -1647,7 +1647,6 @@
 	"inspector.started": "開始",
 	"inspector.startedFromPrompt": "保存済みプロンプトから開始",
 	"inspector.summary": "サマリー",
-	"inspector.newTab": "新しいタブ",
 	"inspector.closeTab": "{{tab}}を閉じる",
 	"inspector.launcherAria": "パネルを開く",
 	"inspector.archive": "セッションをアーカイブ",
