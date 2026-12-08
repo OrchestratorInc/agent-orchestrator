@@ -471,7 +471,7 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 	reportsTo := "the active project orchestrator"
 	if parentID != "" {
 		reportsTo = "the session that started you (`" + parentID + "`)"
-		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report"
+		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
 	}
 	return workerPromptText(workerScope{
 		owner:        "project",
