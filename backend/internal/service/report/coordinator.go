@@ -356,16 +356,16 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, lane domain.ReportLane, 
 }
 
 func (c *Coordinator) deliverLane(ctx context.Context, lane domain.ReportLane) error {
-	target, ok, err := c.recipient(ctx, lane)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return errors.Errorf("project %s has no active orchestrator", lane.ProjectID)
-	}
 	batch, err := c.claim(ctx, lane)
 	if err != nil || len(batch.Reports) == 0 {
 		return err
+	}
+	target, ok, err := c.recipient(ctx, lane)
+	if err != nil {
+		return c.release(ctx, batch, err)
+	}
+	if !ok {
+		return c.backOff(ctx, batch, c.retryDelay, errors.Errorf("project %s has no active orchestrator", lane.ProjectID))
 	}
 	// Terminal orchestrators queue typed input during a turn, and a Ctrl-C
 	// there cancels the running turn or a prompt that was just submitted, so
@@ -397,13 +397,7 @@ func (c *Coordinator) deliverLane(ctx context.Context, lane domain.ReportLane) e
 	}
 	if err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey()); err != nil {
 		if errors.Is(err, ErrOrchestratorBusy) {
-			if c.isExpired(batch) {
-				return c.fail(ctx, batch, err)
-			}
-			// Released, the batch would stay the earliest due and every retry would
-			// stop RunDue before any other project's reports. Back off instead.
-			_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(OrchestratorBusyRetry), err.Error())
-			return deferErr
+			return c.backOff(ctx, batch, OrchestratorBusyRetry, err)
 		}
 		return c.retryLater(ctx, batch, err)
 	}
@@ -551,6 +545,17 @@ func (c *Coordinator) ReleasePiggyback(ctx context.Context, batch PreparedBatch,
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.release(ctx, batch, cause)
+}
+
+// backOff defers a batch that cannot be delivered yet. Released, the batch
+// would stay the earliest due and every retry would stop RunDue before any
+// other lane's reports.
+func (c *Coordinator) backOff(ctx context.Context, batch PreparedBatch, wait time.Duration, cause error) error {
+	if c.isExpired(batch) {
+		return c.fail(ctx, batch, cause)
+	}
+	_, err := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(wait), cause.Error())
+	return err
 }
 
 func (c *Coordinator) release(ctx context.Context, batch PreparedBatch, cause error) error {
