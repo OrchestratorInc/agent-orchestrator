@@ -2191,7 +2191,9 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // supervisors can capture it separately from any structured stdout protocol
 // added later, and, from when openFile is called, to $AO_DATA_DIR/daemon.log so
 // the log outlives the process that read it. Run opens the file only after it
-// holds the data-dir lock (see deferredLogFile).
+// holds the data-dir lock (see deferredLogFile). It is also slog's default, so
+// packages that log through slog.Default() (lifecycle, among others) reach
+// daemon.log, not only stderr.
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
 	// The level is debug, as it always was, so support keeps the detail of every
@@ -2203,6 +2205,7 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 		Level:       logLevelFromEnv(os.Getenv("AO_LOG_LEVEL")),
 		ReplaceAttr: nameTraceLevel,
 	}))
+	slog.SetDefault(log)
 	return log, func(dataDir string) {
 		rotating, err := openRotatingLogFile(filepath.Join(dataDir, daemonLogName), maxDaemonLogBytes)
 		if err != nil {

@@ -28,6 +28,7 @@ func runPRFollowUpSweep(ctx context.Context, sweeper prFollowUpSweeper, sessions
 		_, err := sessions.ResumeAgentAutomatically(ctx, id)
 		return sweepResumeErr(err)
 	}
+	log.Info("PR follow-up sweep started", "interval", prFollowUpSweepTick)
 	ticker := time.NewTicker(prFollowUpSweepTick)
 	defer ticker.Stop()
 	for {
