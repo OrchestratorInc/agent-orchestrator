@@ -224,11 +224,14 @@ export default function FleetScreen() {
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry actions that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
+	//
+	// Both belong to the board they started on: a pull or Retry on a machine
+	// that is not answering must not keep spinning on the next chip.
 	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(async () => {
 		if (selectedHost) await refreshHost(selectedHost.hostId);
 		else if (cloudSelected) await refreshHost(CLOUD_HOST_ID);
 		else await refreshAll();
-	});
+	}, { scope: boardIdentityKey });
 
 	// Unpaired only once the stored config has been read: until then an empty
 	// store means "still finding the machine", and the board shows its spinner.
