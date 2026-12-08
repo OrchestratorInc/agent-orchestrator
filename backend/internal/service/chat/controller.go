@@ -4040,14 +4040,14 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}, now); err != nil {
 			return err
 		}
-		if event.Kind == ports.ChatEventActivityCompleted && event.ActivityStatus == domain.ActivityStatusCompleted &&
-			event.ActivityKind == domain.ActivityKindCommand {
-			if c.prChanged != nil && commandDetailMayChangePR(event.Detail) {
+		if event.Kind == ports.ChatEventActivityCompleted && event.ActivityKind == domain.ActivityKindCommand &&
+			ctx.Value(nativeHistoryImportKey{}) == nil {
+			// A worktree merge like `gh pr merge --delete-branch` can succeed on
+			// the provider before exiting non-zero on local branch cleanup.
+			if c.prChanged != nil && event.ActivityStatus != domain.ActivityStatusCancelled && commandDetailMayChangePR(event.Detail) {
 				c.prChanged(c.sessionID)
 			}
-			// Only a worker session owns PRs, and only for a command that just
-			// finished: replayed history would re-claim PRs from long ago.
-			if c.prCreated != nil && c.reviewID == "" && ctx.Value(nativeHistoryImportKey{}) == nil {
+			if c.prCreated != nil && event.ActivityStatus == domain.ActivityStatusCompleted && c.reviewID == "" {
 				if urls := commandDetailCreatedPRs(event.Detail); len(urls) > 0 {
 					c.prCreated(c.sessionID, urls)
 				}

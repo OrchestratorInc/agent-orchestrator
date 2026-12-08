@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-var prChangingCommand = regexp.MustCompile(`\b(?:gh(?:\.exe)?\s+pr\s+(?:merge|close|ready|review|create|new|edit)|glab(?:\.exe)?\s+mr\s+(?:create|new)|git\s+push)\b`)
+var prChangingCommand = regexp.MustCompile(`\b(?:gh(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+pr\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest)|git\s+push)\b`)
 
 // CommandMayChangePR reports whether a shell command an agent ran probably
 // changed a pull request on the provider. It is only a hint for an early

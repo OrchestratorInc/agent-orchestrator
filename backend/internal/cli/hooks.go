@@ -1057,9 +1057,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			}
 		}
 	}
-	prMayHaveChanged := event == "post-tool-use" && hookCommandMayChangePR(payload)
+	prMayHaveChanged := (event == "post-tool-use" || event == "post-tool-use-failure") && hookCommandMayChangePR(payload)
 	var createdPRs []string
-	if prMayHaveChanged {
+	if event == "post-tool-use" && prMayHaveChanged {
 		createdPRs = hookCreatedPRURLs(payload)
 	}
 	if !hasActivity && agentSessionID == "" && usage == nil && subagentID == "" && !prMayHaveChanged {

@@ -259,6 +259,7 @@ type Manager struct {
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
+	deferredWG           sync.WaitGroup
 	// reviewThreads is late-bound because the SCM observer itself depends on
 	// this lifecycle reducer. Nil relays review feedback from the stored threads.
 	reviewThreads reviewThreadReader
@@ -1206,6 +1207,9 @@ retryProjection:
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
 	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
 		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
+	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
+		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited) &&
+		!next.IsTerminated && next.TerminateOnPRMerge && m.completionTerminator != nil
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1236,7 +1240,33 @@ retryProjection:
 	}
 	m.emitNotification(ctx, intent)
 	m.resolveNotifications(ctx, resolutions...)
+	if quiescedWithMergePolicy {
+		if done, err := m.sessionComplete(ctx, id); err == nil && done {
+			m.deferredWG.Add(1)
+			go m.terminateDeferredMerge(context.WithoutCancel(ctx), id)
+		}
+	}
 	return nil
+}
+
+func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID) {
+	defer m.deferredWG.Done()
+	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	rec, ok, err := m.store.GetSession(checkCtx, id)
+	if err != nil || !ok || rec.IsTerminated || !rec.TerminateOnPRMerge {
+		return
+	}
+	if rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
+		return
+	}
+	done, err := m.sessionComplete(checkCtx, id)
+	if err != nil || !done {
+		return
+	}
+	if err := m.terminateCompletedSession(checkCtx, id); err != nil {
+		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)
+	}
 }
 
 // toolFlight tracks one session's in-flight tool executions and the pending

@@ -19,6 +19,7 @@ func TestPostToolUseHookFlagsPRChangingCommands(t *testing.T) {
 		want           bool
 	}{
 		{"post-tool-use", `"gh pr merge --squash"`, true},
+		{"post-tool-use-failure", `"gh pr merge --squash --delete-branch"`, true},
 		{"post-tool-use", `["bash","-lc","git push"]`, true},
 		{"post-tool-use", `"gh pr view 3"`, false},
 		{"pre-tool-use", `"gh pr merge --squash"`, false},
