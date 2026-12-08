@@ -4,7 +4,7 @@ import { WebSocket } from "ws";
 import { remoteBrowserSessionId } from "./browser-host/utils";
 import { connectBrowserRuntime, type BrowserRuntimeCommand, type BrowserRuntimeLinkHandle } from "./browser-runtime-link";
 import { webSocketTunnelStream } from "./remote-proxy";
-import { readRemoteIdentity } from "./remote-request";
+import { readRemoteIdentity, remoteUrl } from "./remote-request";
 import type { RemoteEntry } from "./remotes-store";
 
 type Kind = "browser" | "screen";
@@ -107,7 +107,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 	const dial = (link: Link) => {
 		const { url, headers } = deps.connection(link.host);
 		const me = deps.identity();
-		const target = new URL(`${(url.includes("://") ? url : `http://${url}`).replace(/\/+$/, "")}/api/v1/lend`);
+		const target = remoteUrl({ url }, "/api/v1/lend");
 		target.protocol = target.protocol === "https:" ? "wss:" : "ws:";
 		target.searchParams.set("macHostId", me.hostId);
 		target.searchParams.set("macName", me.name);

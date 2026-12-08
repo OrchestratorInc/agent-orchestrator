@@ -138,6 +138,14 @@ func (l *Lender) admit(conn net.Conn, rows []string) bool {
 		l.mu.Unlock()
 		return false
 	}
+	if len(rows) > 0 {
+		if err := l.save(recordFor(next.mac, rows)); err != nil {
+			l.mu.Unlock()
+			l.log.Error("lend: save record; refusing the Mac", "err", err)
+			_ = next.ws.Close(websocket.StatusInternalError, "could not save the lending record")
+			return false
+		}
+	}
 	old, oldMac := l.current, l.curMac
 	l.current, l.conn, l.curMac = next.ws, conn, next.mac
 	l.mu.Unlock()
@@ -167,28 +175,38 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 		go func(ws *websocket.Conn) { _ = ws.Close(CloseStopped, "stopped") }(l.current)
 		return
 	}
-	previous := l.record
-	l.record = Record{
-		MacHostID: l.curMac.MacHostID,
-		MacName:   l.curMac.MacName,
+	if err := l.save(recordFor(l.curMac, rows)); err != nil {
+		l.log.Error("lend: save record; refusing the rows", "err", err)
+		go func(ws *websocket.Conn) {
+			_ = ws.Close(websocket.StatusInternalError, "could not save the lending record")
+		}(l.current)
+	}
+}
+
+func recordFor(mac Record, rows []string) Record {
+	return Record{
+		MacHostID: mac.MacHostID,
+		MacName:   mac.MacName,
 		Browser:   slices.Contains(rows, KindBrowser),
 		Screen:    slices.Contains(rows, KindScreen),
 	}
-	data, _ := json.Marshal(l.record)
+}
+
+func (l *Lender) save(record Record) error {
+	if record == l.record && !l.damaged {
+		return nil
+	}
+	data, _ := json.Marshal(record)
 	tmp := l.path + ".tmp"
 	err := os.WriteFile(tmp, data, 0o600)
 	if err == nil {
 		err = os.Rename(tmp, l.path)
 	}
 	if err != nil {
-		l.log.Error("lend: save record; refusing the rows", "err", err)
-		l.record = previous
-		go func(ws *websocket.Conn) {
-			_ = ws.Close(websocket.StatusInternalError, "could not save the lending record")
-		}(l.current)
-		return
+		return err
 	}
-	l.damaged = false
+	l.record, l.damaged = record, false
+	return nil
 }
 
 // Serving reports the Mac that serves kind and whether its row is on.

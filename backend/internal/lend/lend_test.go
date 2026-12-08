@@ -361,9 +361,13 @@ func TestRowsThatCannotBeSavedAreRefused(t *testing.T) {
 	server := httptest.NewServer(l)
 	defer server.Close()
 	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
-	closed := pro.closeStatusAsync(t)
 	_ = pro.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{KindBrowser}})
-	if code, _ := closed(); code != websocket.StatusInternalError {
+	_ = pro.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var reply map[string]any
+	if err := pro.dec.Decode(&reply); err == nil && reply["type"] == "hello-ok" {
+		t.Fatal("the Mac was told its rows were accepted before they were saved")
+	}
+	if code, _ := pro.closeStatus(t); code != websocket.StatusInternalError {
 		t.Fatalf("closed with %d; want an internal error for the unsaved row", code)
 	}
 	if _, on := l.Serving(KindBrowser); on {

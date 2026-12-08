@@ -87,14 +87,11 @@ func (s *Service) ClearRemoteTarget(context.Context) (RemoteSettings, error) {
 	})
 }
 
-// UpdateRemoteTarget gives the stored target a new address and credential
-// when it names hostID, after the user changed them for that host.
+// UpdateRemoteTarget gives the stored target a new absolute http(s) address
+// and credential when it names hostID, after the user changed them for that
+// host.
 func (s *Service) UpdateRemoteTarget(_ context.Context, hostID, address, credential string) (RemoteSettings, error) {
-	address = strings.TrimSpace(address)
-	if !strings.Contains(address, "://") {
-		address = "http://" + address
-	}
-	parsed, err := url.Parse(address)
+	parsed, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
 		return RemoteSettings{}, apierr.Invalid("COMPUTER_USE_REMOTE_INVALID", "The address must be an http or https URL without a user name or password.", nil)
 	}

@@ -1013,10 +1013,10 @@ describe("registerRemotesIpc", () => {
 				localDaemonBase: () => "http://127.0.0.1:3001",
 				daemonFetch: daemonWithTarget(calls, "h_workbox"),
 			});
-			await expect(ipc.invoke("remotes:update", "http://192.0.2.1:1", { url: "https://moved.example" })).resolves.toBe("online");
+			await expect(ipc.invoke("remotes:update", "http://192.0.2.1:1", { url: "192.0.2.9:8080" })).resolves.toBe("online");
 			const patch = calls.find((call) => call.init.method === "PATCH");
 			expect(patch?.url).toBe(TARGET);
-			expect(JSON.parse(String(patch?.init.body))).toMatchObject({ hostId: "h_workbox", url: "https://moved.example" });
+			expect(JSON.parse(String(patch?.init.body))).toMatchObject({ hostId: "h_workbox", url: "http://192.0.2.9:8080" });
 			expect(deletes(calls)).toEqual([]);
 		});
 

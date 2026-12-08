@@ -256,17 +256,17 @@ func TestLentScreenIsARestoredChatsTarget(t *testing.T) {
 	}
 }
 
-func TestUpdateRemoteTargetStoresAnAbsoluteHTTPURL(t *testing.T) {
+func TestUpdateRemoteTargetAcceptsOnlyAnAbsoluteHTTPURL(t *testing.T) {
 	s := New(&fakeDriver{daemonUp: true}, t.TempDir())
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
 	setTarget(t, s, "http://old:3011")
-	if _, err := s.UpdateRemoteTarget(context.Background(), "host-mac", "192.168.1.10:8080", "aod_new"); err != nil {
+	if _, err := s.UpdateRemoteTarget(context.Background(), "host-mac", "http://192.168.1.10:8080", "aod_new"); err != nil {
 		t.Fatal(err)
 	}
 	if state, _ := s.remoteState(); state.Target.URL != "http://192.168.1.10:8080" {
 		t.Fatalf("target URL = %q; want http://192.168.1.10:8080", state.Target.URL)
 	}
-	for _, bad := range []string{"ftp://box:21", "http://user:pw@box", "http://"} {
+	for _, bad := range []string{"192.168.1.10:8080", "box:8080", "ftp://box:21", "http://user:pw@box", "http://"} {
 		if _, err := s.UpdateRemoteTarget(context.Background(), "host-mac", bad, "aod_new"); err == nil {
 			t.Fatalf("UpdateRemoteTarget(%q) succeeded", bad)
 		}
