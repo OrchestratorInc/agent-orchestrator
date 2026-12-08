@@ -1,11 +1,12 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrInvalidChangeRequestURL reports an unsupported or malformed PR/MR URL.

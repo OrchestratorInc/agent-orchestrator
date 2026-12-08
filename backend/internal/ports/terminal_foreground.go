@@ -2,7 +2,8 @@ package ports
 
 import (
 	"context"
-	"errors"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // TerminalForeground is a reading of the program that owns a terminal: its

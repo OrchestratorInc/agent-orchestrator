@@ -2,7 +2,8 @@ package ports
 
 import (
 	"context"
-	"errors"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // Steering: guidance delivered INTO a turn that is already running.

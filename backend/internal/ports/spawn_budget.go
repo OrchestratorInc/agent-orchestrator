@@ -2,9 +2,10 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 type spawnRequestBudgetKey struct{}
