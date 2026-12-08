@@ -1431,6 +1431,10 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// PTY as real, so a fit only proposes from a laid-out host.
 		const proposeGrid = () => (host.clientWidth > 0 && host.clientHeight > 0 ? fit.proposeDimensions() : undefined);
 		let pendingReplayWrites = 0;
+		// Bumped by abandonReplayWrites. A settlement from an abandoned replay
+		// batch must not change the counter: it would eat one of the recovered
+		// writes' slots and open a window where history replies reach the PTY.
+		let replayWriteGeneration = 0;
 		let usesSynchronizedOutput = false;
 		let resizeGeneration = 0;
 		let coveredResizeGeneration = 0;
@@ -2108,11 +2112,18 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				// stuck over a live pane.
 				const outputResizeGeneration = resizeGeneration;
 				if (source === "replay") pendingReplayWrites++;
+				const replayGeneration = replayWriteGeneration;
 				let settled = false;
 				const settle = () => {
 					if (settled) return;
 					settled = true;
-					if (source === "replay") pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+					if (source === "replay") {
+						// A settlement from an abandoned generation must not change the
+						// counter: recovery re-dispatched that history with fresh
+						// accounting, and a stale decrement would reach zero while the
+						// recovered history is still parsing.
+						if (replayGeneration === replayWriteGeneration) pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+					}
 					else didParseResizeOutput(outputResizeGeneration);
 					scheduleScrollbarUpdate();
 					done?.();
@@ -2137,6 +2148,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			// write whose callback never arrives gates colour replies and
 			// clipboard writes for the rest of this terminal's life.
 			abandonReplayWrites: () => {
+				replayWriteGeneration++;
 				pendingReplayWrites = 0;
 			},
 			prepareForActivation,
