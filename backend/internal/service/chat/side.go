@@ -2270,7 +2270,7 @@ func (m *sideManager) deleteRegisteredForkOnce(ctx context.Context, side domain.
 			m.service.log.Warn("side provider cleanup failed", "side", side.ID, "error", err)
 		}
 	}
-	if err := m.completeForkCleanup(ctx, side, id); err != nil {
+	if err := m.completeForkCleanup(context.WithoutCancel(ctx), side, id); err != nil {
 		m.service.log.Warn("side fork cleanup record removal failed", "side", side.ID, "error", err)
 	}
 }

@@ -166,3 +166,21 @@ func TestFailedForkCleanupDoesNotExportDuplicateOrDeletedChild(t *testing.T) {
 		t.Fatalf("deleted child exported: %v", records)
 	}
 }
+
+func TestTimedOutForkDeleteStillDropsRecord(t *testing.T) {
+	dir := t.TempDir()
+	svc := New(Options{DataDir: dir, AppRunID: "launch"})
+	side := domain.SideConversation{MainConversationID: "main", ID: "side", AppRunID: "launch", SessionID: "parent", ProviderHostID: "btw-launch-side", Harness: domain.HarnessClaudeCode}
+	if err := svc.sides.writeForkRecord(t.Context(), side, "child", false); err != nil {
+		t.Fatal(err)
+	}
+	parent := &sideCleanupTestConversation{deleteErr: context.DeadlineExceeded}
+	svc.controllers["parent"] = &Controller{conv: parent, harness: domain.HarnessClaudeCode}
+	expired, cancel := context.WithCancel(t.Context())
+	cancel()
+	svc.sides.deleteRegisteredForkOnce(expired, side, "child")
+	files, err := filepath.Glob(filepath.Join(dir, "side-forks", "*.json"))
+	if err != nil || len(parent.deleted) != 1 || len(files) != 0 {
+		t.Fatalf("deleted=%v files=%v err=%v", parent.deleted, files, err)
+	}
+}
