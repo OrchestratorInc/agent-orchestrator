@@ -652,6 +652,14 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 		wantColumn contract.KanbanColumn
 		want       contract.DisplayStatus
 	}{
+		// GitLab records a reviewer's changes request on the merge request's
+		// status, not as a review of its own, so only the aggregate says it.
+		{
+			name:       "a changes request only the provider's aggregate decision carries holds the pr",
+			pr:         contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Review: contract.ReviewChangesRequest, Mergeability: contract.MergeBlocked},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayChangesRequested,
+		},
 		// Validating: the AO-driven loop.
 		{
 			name:       "a draft with nothing else to say is a draft",
