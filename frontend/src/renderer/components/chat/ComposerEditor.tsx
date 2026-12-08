@@ -1505,6 +1505,7 @@ function FadingPlaceholder({ text }: { text: string }) {
 	}, [text, shown]);
 	return (
 		<span
+			data-slot="composer-placeholder"
 			className="transition-opacity ease-out motion-reduce:transition-none"
 			style={{ opacity: text === shown ? 1 : 0, transitionDuration: `${PLACEHOLDER_FADE_MS}ms` }}
 		>

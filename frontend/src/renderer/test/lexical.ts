@@ -122,7 +122,7 @@ export function drawnComposerPlaceholder(field: HTMLElement): string | null {
 	if (!box) return null;
 	const suggestion = box.querySelector('[data-testid="prompt-suggestion"]');
 	if (suggestion) return `suggestion: ${suggestion.textContent}`;
-	const hint = box.querySelector<HTMLElement>('span[aria-hidden="false"] > span');
+	const hint = box.querySelector<HTMLElement>('[data-slot="composer-placeholder"]');
 	if (!hint) return null;
 	return hint.style.opacity === "0" ? `fading: ${hint.textContent}` : hint.textContent;
 }
