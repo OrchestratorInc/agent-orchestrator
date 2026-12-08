@@ -15,6 +15,8 @@ vi.mock("react-native", async () => {
 	return {
 		AccessibilityInfo: { announceForAccessibility: fixtures.announce },
 		Platform: { OS: "ios" },
+		Pressable: ({ children, ...props }: { children?: React.ReactNode | ((state: { pressed: boolean }) => React.ReactNode) }) =>
+			React.createElement("Pressable", props, typeof children === "function" ? children({ pressed: false }) : children),
 		StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.33 },
 		Text: host("Text"),
 		View: host("View"),
@@ -139,6 +141,20 @@ describe("ToastHost on iOS", () => {
 		render(<Screen />);
 		expect(renderer!.root.findAllByType("View" as never)[0].props.pointerEvents).toBe("none");
 	});
+
+	it("gives an action a button that runs it and takes the message down, keeping it up long enough to reach", () => {
+		const run = vi.fn();
+		render(<Screen />);
+		act(() => toast.show("Stopped sharing Fix login with Core", { tone: "success", action: { label: "Undo", run } }));
+		expect(renderer!.root.findAllByType("View" as never)[0].props.pointerEvents).toBe("box-none");
+		expect(fixtures.announce).toHaveBeenCalledExactlyOnceWith("Stopped sharing Fix login with Core. Undo available.");
+		expect(toast.current?.duration).toBe("long");
+		const button = renderer!.root.find((node) => node.props.testID === "toast-action");
+		expect(button.props.accessibilityLabel).toBe("Undo");
+		act(() => button.props.onPress());
+		expect(run).toHaveBeenCalledOnce();
+		expect(toast.current).toBeUndefined();
+	});
 });
 
 describe("ToastHost on Android", () => {
@@ -184,6 +200,17 @@ describe("ToastHost on Android", () => {
 		expect(anchor().props.pointerEvents).toBe("box-none");
 		await act(async () => finish("dismissed"));
 		expect(anchor().props.pointerEvents).toBe("none");
+	});
+
+	it("puts an action on the snackbar's own button and runs it only when it is pressed", async () => {
+		const run = vi.fn();
+		fixtures.showSnackbar.mockResolvedValueOnce("actionPerformed").mockResolvedValueOnce("dismissed");
+		render(<Screen android />);
+		await act(async () => toast.show("Stopped sharing Fix login with Core", { action: { label: "Undo", run } }));
+		expect(fixtures.showSnackbar).toHaveBeenCalledExactlyOnceWith({ message: "Stopped sharing Fix login with Core", duration: "long", withDismissAction: false, actionLabel: "Undo" });
+		expect(run).toHaveBeenCalledOnce();
+		await act(async () => toast.show("Stopped sharing web with Core", { action: { label: "Undo", run } }));
+		expect(run).toHaveBeenCalledOnce();
 	});
 
 	it("leaves a newer message alone when an older snackbar finishes", async () => {

@@ -10,9 +10,10 @@ import { CloudError, cloudErrorMessage } from "../../../lib/cloud/errors";
 import { installGitHubApp } from "../../../lib/cloud/githubInstall";
 import { cloudAgentsOffered, cloudPlanView, freePlanSummary, PLAN_DESKTOP_NOTE } from "../../../lib/cloud/plan";
 import { useCloudPlan, type CloudPlanState } from "../../../lib/cloud/planStore";
+import { SHARE_FEATURE } from "../../../lib/cloud/sessionMenu";
 import type { CloudGitHubInstallation, CloudOffering, CloudProviderConnection } from "../../../lib/cloud/types";
 import { haptics } from "../../../lib/haptics";
-import { SettingsButtonRow, SettingsForm, SettingsMeterRow, SettingsSection, SettingsStatusRow, SettingsValueRow, type SettingsTone } from "../../../lib/SettingsForm";
+import { SettingsButtonRow, SettingsForm, SettingsLinkRow, SettingsMeterRow, SettingsSection, SettingsStatusRow, SettingsValueRow, type SettingsTone } from "../../../lib/SettingsForm";
 import { Spinner } from "../../../lib/Spinner";
 import { useTheme } from "../../../lib/ThemeProvider";
 import { rowIconWidth } from "../../../lib/tokens";
@@ -151,7 +152,8 @@ function useGitHubAccess(client: CloudClient, orgId: string | undefined) {
 /**
  * Orchestrator Cloud's page, opened from its row in Settings' machine list:
  * the organization it works in, the coding agents it can run with the
- * person's own credentials, and the repositories it can reach on GitHub.
+ * person's own credentials, its teams, and the repositories it can reach on
+ * GitHub.
  * Signing in and out stays in Settings' Account section.
  */
 export default function CloudSettingsScreen() {
@@ -225,6 +227,13 @@ export default function CloudSettingsScreen() {
 								/>
 							);
 						})}
+					</SettingsSection>
+				) : null}
+
+				{/* Teams share sessions and projects, so they're where the workspace can share, as the desktop's Settings › Teams. */}
+				{org.offering?.features.includes(SHARE_FEATURE) ? (
+					<SettingsSection>
+						<SettingsLinkRow icon="shared" label="Teams" onPress={() => router.push("/settings/cloud/teams")} testID="cloud-settings-teams" />
 					</SettingsSection>
 				) : null}
 

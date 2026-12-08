@@ -21,10 +21,11 @@ import { useShareCandidates } from "./useShareCandidates";
 const MAX_NAME = 80;
 
 /**
- * A new team, from "New team…" under the Share page's people field: a name
- * and the people in it, as the desktop's New team dialog asks. Whoever makes
- * it owns it. Made, it goes back to the Share page in place of the people
- * picked there; renaming and changing its people stay on the desktop.
+ * A new team, from "New team…" under the Share page's people field or on
+ * Orchestrator Cloud › Teams: a name and the people in it, as the desktop's
+ * New team dialog asks. Whoever makes it owns it. Made, it goes back to the
+ * page that asked: the Share page puts it in place of the people picked
+ * there, and Teams opens its page, where it is renamed and its people changed.
  */
 export function NewTeamScreen({ orgId, requestId }: { orgId: string; requestId?: string }) {
 	const t = useTheme();

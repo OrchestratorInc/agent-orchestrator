@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { CloudCpError, type CloudCpShareCandidate, type CloudCpTeam, type CloudCpTeamDetail } from "../lib/cloud-cp";
+import { teamsMissingFromCloud } from "../../../../packages/shared/teams/team-rules";
 import { useCloudCp } from "./useCloudCp";
 
 /**
@@ -20,7 +21,7 @@ export function retryCloudRead(failureCount: number, error: unknown): boolean {
  * only (for that dialog, or for every other one in the app run).
  */
 export function teamsUnavailable(error: unknown): boolean {
-	return error instanceof CloudCpError && error.status === 404 && !error.code;
+	return error instanceof CloudCpError && teamsMissingFromCloud(error);
 }
 
 /** The workspace's teams. */

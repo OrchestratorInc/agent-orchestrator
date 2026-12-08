@@ -20,7 +20,14 @@ export function useToast(): ToastController {
 		lastId.current += 1;
 		// A warning toast says an action failed or only partly worked.
 		if (options.tone === "warning") reportErrorShown("toast", "action_failed");
-		setCurrent({ id: lastId.current, text, duration: options.duration ?? "short", tone: options.tone ?? "neutral", dismissible: options.dismissible ?? false });
+		setCurrent({
+			id: lastId.current,
+			text,
+			duration: options.duration ?? (options.action ? "long" : "short"),
+			tone: options.tone ?? "neutral",
+			dismissible: options.dismissible ?? false,
+			...(options.action ? { action: options.action } : {}),
+		});
 	}, []);
 	// A message that times out after a newer one replaced it must not take the
 	// newer one down with it, so the host hides by id.

@@ -78,6 +78,34 @@ describe("cloud client", () => {
 		expect(JSON.parse(String(calls[3]!.init.body))).toEqual({ sessionId: "s1", subjects: [{ email: "ann@example.com" }, { teamId: "t1" }], role: "editor", modeCap: "standard" });
 	});
 
+	it("manages a workspace's teams on the desktop's routes", async () => {
+		const { client, calls } = harness((call) => (call.init.method === "DELETE" ? new Response(null, { status: 204 }) : ok({ teams: [], team: { id: "t1", name: "Core", memberCount: 1 }, people: 0, sessions: 0, projects: 0, keeps: [] })));
+		await client.listTeams("o 1");
+		await client.getTeam("o1", "t/1");
+		await client.renameTeam("o1", "t1", "Platform");
+		await client.addTeamMembers("o1", "t1", [{ email: "ann@example.com" }]);
+		await client.teamMemberImpact("o1", "t1", "m 1");
+		await expect(client.removeTeamMember("o1", "t1", "m 1")).resolves.toBeUndefined();
+		await client.teamImpact("o1", "t1");
+		await expect(client.deleteTeam("o1", "t1")).resolves.toBeUndefined();
+		await client.updateTeamMember("o1", "t1", "m 1", "owner");
+		await client.leaveTeamImpact("t 1");
+		await expect(client.leaveTeam("t 1")).resolves.toBeUndefined();
+		expect(calls.map((call) => `${call.init.method} ${call.url} ${call.init.body ?? ""}`.trim())).toEqual([
+			"GET https://api.example.test/api/cloud/v1/orgs/o%201/teams",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/teams/t%2F1",
+			"PATCH https://api.example.test/api/cloud/v1/orgs/o1/teams/t1 {\"name\":\"Platform\"}",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/teams/t1/members {\"members\":[{\"email\":\"ann@example.com\"}]}",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/teams/t1/members/m%201/impact",
+			"DELETE https://api.example.test/api/cloud/v1/orgs/o1/teams/t1/members/m%201",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/teams/t1/impact",
+			"DELETE https://api.example.test/api/cloud/v1/orgs/o1/teams/t1",
+			"PATCH https://api.example.test/api/cloud/v1/orgs/o1/teams/t1/members/m%201 {\"role\":\"owner\"}",
+			"GET https://api.example.test/api/cloud/v1/teams/t%201/leave-impact",
+			"POST https://api.example.test/api/cloud/v1/teams/t%201/leave",
+		]);
+	});
+
 	// A plain revoke, or an older control plane, answers 204; removing who joined says how many grants that changed.
 	it("turns a link off, removing who joined only when asked", async () => {
 		const { client, calls } = harness((call) => (call.init.body ? ok({ removedGrants: 3 }) : new Response(null, { status: 204 })));

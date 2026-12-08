@@ -55,7 +55,7 @@ export function PeopleSearchField({ value, onChange, placeholder, loading, autoF
 }
 
 /** The last suggestion under the people field: make a team of the people picked. */
-export function NewTeamRow({ first, onPress }: { first: boolean; onPress: () => void }) {
+export function NewTeamRow({ first, onPress, testID = "share-new-team" }: { first: boolean; onPress: () => void; testID?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	return (
@@ -63,7 +63,7 @@ export function NewTeamRow({ first, onPress }: { first: boolean; onPress: () => 
 			accessibilityRole="button"
 			onPress={onPress}
 			style={({ pressed }) => [styles.row, !first && styles.divided, pressed && styles.pressed]}
-			testID="share-new-team"
+			testID={testID}
 		>
 			<View style={styles.teamTile}><AppSymbol name="add" size={16} color={t.textSecondary} /></View>
 			<View style={styles.rowText}>
@@ -169,11 +169,17 @@ export function TeamTile() {
 	return <View style={styles.teamTile}><AppSymbol name="shared" size={16} color={t.textSecondary} /></View>;
 }
 
-export function OptionRow({ option, first, onPress }: { option: ShareOption; first: boolean; onPress: () => void }) {
+export function OptionRow({ option, first, onPress, listedLabel = SHARE_COPY.alreadyHere }: {
+	option: ShareOption;
+	first: boolean;
+	onPress: () => void;
+	/** What a pick already listed says: "Already has access" on the Share page, "In the team" on a team's. */
+	listedLabel?: string;
+}) {
 	const styles = useThemedStyles(makeStyles);
 	const blocked = option.blocked === "you" ? SHARE_COPY.you.replace(/[()]/g, "")
 		: option.blocked === "workspace" ? SHARE_COPY.workspaceMember
-			: option.blocked === "listed" ? SHARE_COPY.alreadyHere
+			: option.blocked === "listed" ? listedLabel
 				: undefined;
 	const recipient = option.recipient;
 	const title = option.blocked === undefined && recipient.kind === "person" && !recipient.name && option.subtitle === undefined ? SHARE_COPY.addEmail(option.title) : option.title;

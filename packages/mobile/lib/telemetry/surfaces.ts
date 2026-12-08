@@ -53,6 +53,8 @@ export const SURFACES = [
 	"settings_theme",
 	"settings_machine",
 	"settings_cloud",
+	"settings_cloud_teams",
+	"settings_cloud_team",
 	// A link to a route the app does not have, or expo-router's sitemap.
 	"not_found",
 	"other",
@@ -111,6 +113,8 @@ const ROUTES: Record<string, Surface> = {
 	"settings/machine/[id]/edit": "settings_machine",
 	"settings/cloud": "settings_cloud",
 	"settings/cloud/agent/[agent]": "settings_cloud",
+	"settings/cloud/teams": "settings_cloud_teams",
+	"settings/cloud/teams/[team]": "settings_cloud_team",
 	"+not-found": "not_found",
 	_sitemap: "not_found",
 };

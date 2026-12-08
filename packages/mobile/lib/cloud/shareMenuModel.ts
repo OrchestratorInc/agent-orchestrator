@@ -33,11 +33,19 @@ export function shareMenuActions(groups: readonly ShareMenuGroup[], { headings =
 }
 
 /** The menu that sets a level and, for writing, the agent's permissions; Remove access last when the row can be stopped. */
-export function accessMenuGroups({ role, modeCap, caps = ALL_CAPS, removable = false }: { role: ShareRole; modeCap: ShareModeCap; caps?: readonly ShareModeCap[]; removable?: boolean }): ShareMenuGroup[] {
+export function accessMenuGroups({ role, modeCap, caps = ALL_CAPS, removable = false, scope = "session", stopLabel = SHARE_COPY.removeAccess }: {
+	role: ShareRole;
+	modeCap: ShareModeCap;
+	caps?: readonly ShareModeCap[];
+	removable?: boolean;
+	/** A whole project's writing level reads "Can start sessions". */
+	scope?: "session" | "project";
+	stopLabel?: string;
+}): ShareMenuGroup[] {
 	return [
-		{ items: (["viewer", "editor"] as const).map((level) => ({ id: `role:${level}`, title: roleLabel(level), checked: role === level })) },
+		{ items: (["viewer", "editor"] as const).map((level) => ({ id: `role:${level}`, title: roleLabel(level, scope), checked: role === level })) },
 		...(role === "editor" ? [{ title: SHARE_COPY.modeCap, items: caps.map((cap) => ({ id: `cap:${cap}`, title: capLabel(cap), checked: modeCap === cap })) }] : []),
-		...(removable ? [{ items: [{ id: "stop", title: SHARE_COPY.removeAccess, destructive: true }] }] : []),
+		...(removable ? [{ items: [{ id: "stop", title: stopLabel, destructive: true }] }] : []),
 	];
 }
 

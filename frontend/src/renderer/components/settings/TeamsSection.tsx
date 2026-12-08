@@ -30,6 +30,7 @@ import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
+import { isLastTeamOwner, teamImpactSentence, teamLeave, teamRoleChoices } from "../../../../../packages/shared/teams/team-rules";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -473,7 +474,6 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 		);
 	}
 	const manage = data.team.canManage;
-	const owners = data.members.filter((member) => member.role === "owner").length;
 	const members = showAll ? data.members : data.members.slice(0, MEMBERS_SHOWN);
 	const hidden = data.members.length - members.length;
 	const inTeam = new Set(data.members.flatMap((member) => (member.email ? [`email:${member.email.toLowerCase()}`] : [])));
@@ -532,14 +532,14 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 									{data.team.yourRole ? (
 										// The last owner can't leave (a team needs an owner), so it says why instead of asking.
 										<DropdownMenuItem
-											disabled={data.team.yourRole === "owner" && owners <= 1}
+											disabled={teamLeave(data.team.yourRole, data.members) === "lastOwner"}
 											onSelect={() => setConfirming({ kind: "leave" })}
 											data-team-leave=""
 										>
 											<LogOut aria-hidden="true" />
 											<span className="flex min-w-0 flex-col">
 												<span>{t("teams.leave")}</span>
-												{data.team.yourRole === "owner" && owners <= 1 ? (
+												{teamLeave(data.team.yourRole, data.members) === "lastOwner" ? (
 													<span className="text-xs text-muted-foreground" data-leave-reason="">{t("teams.leaveLastOwner")}</span>
 												) : null}
 											</span>
@@ -592,7 +592,8 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 						key={member.id}
 						member={member}
 						manage={manage}
-						lastOwner={member.role === "owner" && owners <= 1}
+						lastOwner={isLastTeamOwner(member, data.members)}
+						roleChoices={teamRoleChoices(member, data.members)}
 						onRole={(role) => changeRole.mutate({ member, role })}
 						onRemove={() => setConfirming({ kind: "remove", member })}
 					/>
@@ -683,39 +684,50 @@ function confirmBody(t: TFunction, confirming: Confirming, data: CloudCpTeamDeta
 	if (!impact) return "";
 	const lost = lostText(t, impact, locale);
 	const team = data.team.name;
-	if (confirming.kind === "remove") {
-		const name = memberName(t, confirming.member);
-		if (confirming.member.workspaceMember || impact.people === 0) return t("teams.removeWorkspaceMember", { name, team });
-		const base = lost ? t("teams.removeLoses", { name, lost, team }) : t("teams.removeLosesNothing", { name, team });
-		return impact.keeps.length > 0 ? `${base} ${t("teams.removeKeeps", { name, kept: listNames(impact.keeps, locale, (count) => t("share.summary.more", { count })) })}` : base;
+	const name = confirming.kind === "remove" ? memberName(t, confirming.member) : "";
+	const sentence = teamImpactSentence(confirming, impact);
+	switch (sentence.kind) {
+		case "removeWorkspaceMember":
+			return t("teams.removeWorkspaceMember", { name, team });
+		case "removeLoses":
+		case "removeLosesNothing": {
+			const base = sentence.kind === "removeLoses" ? t("teams.removeLoses", { name, lost, team }) : t("teams.removeLosesNothing", { name, team });
+			return sentence.keeps ? `${base} ${t("teams.removeKeeps", { name, kept: listNames(impact.keeps, locale, (count) => t("share.summary.more", { count })) })}` : base;
+		}
+		case "leaveLoses":
+			return t("teams.leaveLoses", { lost, team });
+		case "leaveLosesNothing":
+			return t("teams.leaveLosesNothing", { team });
+		case "deleteLosesNothing":
+			return t("teams.deleteLosesNothing", { team });
+		case "deleteWorkspaceOnly":
+			return t("teams.deleteWorkspaceOnly", { team });
+		case "deleteLoses":
+			return t("teams.deleteLoses", { count: sentence.people, lost, team });
 	}
-	if (confirming.kind === "leave") {
-		return lost ? t("teams.leaveLoses", { lost, team }) : t("teams.leaveLosesNothing", { team });
-	}
-	if (!lost) return t("teams.deleteLosesNothing", { team });
-	if (impact.people === 0) return t("teams.deleteWorkspaceOnly", { team });
-	return t("teams.deleteLoses", { count: impact.people, lost, team });
 }
 
 function memberName(t: TFunction, member: CloudCpTeamMember): string {
 	return member.name || member.email || t("teams.someone");
 }
 
-function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
+function MemberRow({ member, manage, lastOwner, roleChoices, onRole, onRemove }: {
 	member: CloudCpTeamMember;
 	manage: boolean;
 	lastOwner: boolean;
+	roleChoices: ReturnType<typeof teamRoleChoices>;
 	onRole: (role: "owner" | "member") => void;
 	onRemove: () => void;
 }) {
 	const { t } = useTranslation();
-	const roleOptions = useMemo(() => [
-		{ value: "owner" as const, label: t("teams.roleOwner"), disabled: !member.workspaceMember && member.role !== "owner" },
-		{ value: "member" as const, label: t("teams.roleMember"), disabled: lastOwner },
-	], [lastOwner, member.role, member.workspaceMember, t]);
+	const roleOptions = useMemo(() => roleChoices.map((choice) => ({
+		value: choice.role,
+		label: choice.role === "owner" ? t("teams.roleOwner") : t("teams.roleMember"),
+		disabled: choice.disabled,
+	})), [roleChoices, t]);
 	// Why a role can't be chosen, under it in the menu.
 	const roleReason = (role: "owner" | "member") =>
-		role === "owner" ? t("teams.ownerNeedsWorkspace") : t("teams.lastOwnerStays");
+		roleChoices.find((choice) => choice.role === role)?.reason === "ownerNeedsWorkspace" ? t("teams.ownerNeedsWorkspace") : t("teams.lastOwnerStays");
 	const name = member.name || member.email || t("teams.invitedPerson");
 	const description = member.invited
 		? t("teams.addedByEmail")
