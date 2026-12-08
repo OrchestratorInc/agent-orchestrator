@@ -110,6 +110,9 @@ describe("describeCommandStep", () => {
 		expect(done("gh pr merge 42 --disable-auto=true")).toBe("Turned off auto-merge for PR #42");
 		expect(done("gh pr merge 42 --disable-auto=false")).toBe("Requested merge of PR #42");
 		expect(done("gh pr merge 42 --body '--disable-auto' --subject --disable-auto")).toBe("Requested merge of PR #42");
+		expect(done("gh pr merge 42 -s --disable-auto")).toBe("Turned off auto-merge for PR #42");
+		expect(done("gh pr merge 42 --body '--' --disable-auto")).toBe("Turned off auto-merge for PR #42");
+		expect(done("gh pr merge 42 --disable-auto=true --disable-auto=false")).toBe("Requested merge of PR #42");
 		expect(done("glab mr merge 7")).toBe("Requested merge of MR !7");
 		expect(live("gh pr merge 42")).toBe("Merging PR #42");
 		expect(pastTenseHoldsOnFailure(describeCommandStep("gh pr merge 42"))).toBe(false);
