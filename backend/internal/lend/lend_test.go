@@ -374,3 +374,16 @@ func TestRowsThatCannotBeSavedAreRefused(t *testing.T) {
 		t.Fatal("an unsaved row is reported as lending")
 	}
 }
+
+func TestUnreadableRecordKeepsStepsOffThisComputer(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "lend.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l := New(dir, nil)
+	for _, kind := range []string{KindBrowser, KindScreen} {
+		if _, on := l.Serving(kind); !on {
+			t.Fatalf("Serving(%q) is off; an unreadable record must not run steps here", kind)
+		}
+	}
+}

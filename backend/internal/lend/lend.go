@@ -69,11 +69,13 @@ func New(dataDir string, log *slog.Logger) *Lender {
 		log = slog.Default()
 	}
 	l := &Lender{log: log, path: filepath.Join(dataDir, fileName), broker: browserruntime.New(log, ""), pending: map[net.Conn]peer{}}
-	if data, err := os.ReadFile(l.path); err == nil {
-		if err := json.Unmarshal(data, &l.record); err != nil {
-			log.Error("lend: damaged record; browser and screen steps fail until a lending Mac connects", "path", l.path, "err", err)
-			l.record, l.damaged = Record{}, true
-		}
+	data, err := os.ReadFile(l.path)
+	if err == nil {
+		err = json.Unmarshal(data, &l.record)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Error("lend: damaged record; browser and screen steps fail until a lending Mac connects", "path", l.path, "err", err)
+		l.record, l.damaged = Record{}, true
 	}
 	l.broker.OnRows(l.setRows)
 	l.broker.OnHello(l.admit)
