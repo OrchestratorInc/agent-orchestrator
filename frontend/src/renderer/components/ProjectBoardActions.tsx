@@ -64,6 +64,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 				<span className="inline-flex" style={style}>
 					<Button type="button" size="sm"
 						data-telemetry-id="topbar.new_task"
+						data-ao-target="new-chat"
 						aria-label={t("shell.newTask")}
 						data-priority={header ? "primary" : undefined}
 						disabled={isProjectRestarting || isProvisioning}

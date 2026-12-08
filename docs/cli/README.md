@@ -103,6 +103,37 @@ ID       NAME       GRANT    PROJECTS   EXPIRES           LAST USED
 tok_...  notes-bot  operate  notes-app  2026-12-12 04:58  2026-12-05 04:58
 ```
 
+### Orchestrator Cloud API keys
+
+`ao token create|ls|revoke --host cloud` makes, lists and revokes your API
+keys for Orchestrator Cloud, in the organization `--org` names (default: the
+desktop app's). A key lets a script, CI job or bot run `--host cloud` commands
+without `ao login`: set `AO_API_KEY` to it.
+
+```console
+$ ao token create ci-deploy --host cloud
+Made API key ci-deploy (...): operate on Orchestrator Cloud, expires 2027-01-05 02:30.
+
+  AO_API_KEY=aok_...
+
+This is the only time the secret is shown. Use it with --host cloud. Revoke it with `ao token revoke <id> --host cloud --org <org>`.
+
+$ AO_API_KEY=aok_... ao session ls --host cloud
+```
+
+- `--level` defaults to `operate` on Cloud. The levels mean what they mean
+  locally, and the key never does more than you may.
+- `--expires` takes `1d` to `365d`, or `never`. It defaults to `30d`.
+- `--project` is refused: a key works in its whole organization.
+- A key stops working when it is revoked, when it expires, and when you leave
+  the organization.
+- An `AO_API_KEY` that is set but empty is refused (exit `2`); it never falls
+  back to your `ao login`.
+- A call the key's level does not allow exits `5` with `SERVICE_KEY_FORBIDDEN`,
+  and `ao task` commands also print it as a failed task.
+- What a key sends is marked `[via <key name>]`.
+- With Developer mode on, Settings › API keys in the desktop app does the same.
+
 ### Pass the token
 
 Set `AO_TOKEN` in the caller's environment. The CLI sends it to the daemon on
@@ -259,10 +290,11 @@ this grant is read, and session.send needs operate
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
 `ao task start`, `status` and `wait` print a refused call or a bad token as a
-failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
-`AO_TOKEN is not an agent token` in `reason`, and exit `5`. When the output has
-a `taskId` (always for `status` and `wait`; for `start` when the refusal came
-after the task was submitted), the task was submitted and may still be running.
+failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`,
+`SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token` in `reason`, and
+exit `5`. When the output has a `taskId` (always for `status` and `wait`; for
+`start` when the refusal came after the task was submitted), the task was
+submitted and may still be running.
 A refused `ao task start --dry-run` prints the `Refused.` verdict shown in
 [`--dry-run`](#check-before-you-act---dry-run) instead, also with exit `5`.
 
@@ -535,7 +567,8 @@ its traffic.
 [Other machines](#other-machines).
 
 `--host cloud` runs a command on Orchestrator Cloud with the account `ao
-login` signed in to, in the organization the desktop app opens. It covers
+login` signed in to, in the organization the desktop app opens, or with the
+API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
 `ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
 `--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
 ls|get`; any other command says it is not available on Orchestrator Cloud yet.
@@ -586,6 +619,7 @@ the report. Re-running skips rows that already exist.
 | `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
 | `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
 | `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]...` | `POST /api/v1/bots`; starts the bot's home session, whose folder gets a `REPOS.md` listing the bot's repos. Every bot works as an orchestrator |
+| `ao bot objective <bot> [--set "<text>" \| --default]` | Prints the bot's objective (the default one when none is set); `--set`/`--default` call `PUT /api/v1/bots/{botId}/objective`. The home session reads it from `OBJECTIVE.md`, rewritten at once. A bot's own sessions may change it only when the user allows it in the bot's settings (else 403 `BOT_OBJECTIVE_LOCKED`) |
 | `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
 | `ao connector connect/test/disconnect` | `POST /api/v1/connectors/{id}/connect`, `/connect/finish`, `/test`, `/disconnect` |

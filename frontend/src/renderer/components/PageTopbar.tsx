@@ -38,9 +38,19 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 		const surface = surfaceRef.current;
 		const controls = actionsHost?.parentElement;
 		if (!surface || !controls) return;
-		const measure = () => surface.style.setProperty("--topbar-trailing-width", `${controls.getBoundingClientRect().width}px`);
-		measure();
-		const observer = new ResizeObserver(measure);
+		let lastWidth = -1;
+		const applyWidth = (width: number) => {
+			const rounded = Math.round(width * 2) / 2;
+			if (rounded === lastWidth) return;
+			lastWidth = rounded;
+			surface.style.setProperty("--topbar-trailing-width", `${rounded}px`);
+		};
+		applyWidth(controls.getBoundingClientRect().width);
+		const observer = new ResizeObserver((entries) => {
+			const entry = entries[0];
+			const width = entry?.borderBoxSize?.[0]?.inlineSize ?? controls.getBoundingClientRect().width;
+			applyWidth(width);
+		});
 		observer.observe(controls);
 		return () => {
 			observer.disconnect();

@@ -1,8 +1,9 @@
-import type { ArtifactRef, ConversationActivity, RenderRef } from "../types/conversation";
+import type { ArtifactRef, ConversationActivity, MediaRef, RenderRef } from "../types/conversation";
 
 export const RENDER_MIN_HEIGHT = 80;
 export const RENDER_MAX_HEIGHT = 2000;
 const RENDER_PATH = /^\/api\/v1\/sessions\/[^/]+\/renders\/[^/]+$/;
+const MEDIA_PATH = /^\/api\/v1\/sessions\/[^/]+\/media\/[^/]+$/;
 const MAX_MEASURED_WIDTHS = 16;
 
 export function clampRenderHeight(height: number): number {
@@ -27,6 +28,48 @@ export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef
 	// A malformed measurement costs only the measured first height, not the page.
 	if (isMeasuredHeights(render.heights)) ref.heights = render.heights;
 	return ref;
+}
+
+/** The photo or video a `media` activity points at, or undefined for anything malformed. */
+export function readMediaRef(detail: ConversationActivity["detail"]): MediaRef | undefined {
+	const media = detail?.event === "media" ? detail.media : undefined;
+	if (
+		!media ||
+		typeof media.id !== "string" ||
+		media.id === "" ||
+		(media.kind !== "image" && media.kind !== "video") ||
+		typeof media.mimeType !== "string" ||
+		typeof media.title !== "string" ||
+		typeof media.bytes !== "number" ||
+		!Number.isFinite(media.bytes) ||
+		media.bytes < 0 ||
+		typeof media.path !== "string" ||
+		!MEDIA_PATH.test(media.path)
+	) {
+		return undefined;
+	}
+	const ref: MediaRef = {
+		id: media.id,
+		kind: media.kind,
+		mimeType: media.mimeType,
+		title: media.title,
+		bytes: media.bytes,
+		path: media.path,
+	};
+	if (typeof media.caption === "string" && media.caption.trim() !== "") ref.caption = media.caption;
+	if (typeof media.filename === "string" && media.filename.trim() !== "") ref.filename = media.filename;
+	return ref;
+}
+
+/** Download file name for a posted photo or video, preserving its canonical extension. */
+export function mediaFileName(media: Pick<MediaRef, "id" | "title" | "filename">): string {
+	const dot = media.id.lastIndexOf(".");
+	const ext = dot > 0 ? media.id.slice(dot) : "";
+	const raw = media.title.trim() || media.filename?.trim() || "Media";
+	const withoutExt = ext && raw.toLowerCase().endsWith(ext.toLowerCase()) ? raw.slice(0, -ext.length) : raw;
+	const words = withoutExt.split(/[\s\p{Cc}\\/:*?"<>|]+/u).filter(Boolean);
+	const name = Array.from(words.join(" ")).slice(0, MAX_FILE_NAME_CHARS).join("").trimEnd();
+	return `${name || "Media"}${ext}`;
 }
 
 /** What the thread shows of a reported artifact: it names the file, and opens it by its path. */

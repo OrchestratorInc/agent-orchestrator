@@ -91,7 +91,8 @@ type toolState struct {
 	terminalOutput string
 	// parentID is the native id of the subagent launch this tool ran under,
 	// for a provider that names it outside the tool's own metadata.
-	parentID string
+	parentID  string
+	startedAt time.Time
 }
 
 type nestedMessageState struct {

@@ -2,7 +2,7 @@ import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow } from "./ChatTimelineItems";
-import { fileCardPath, readFileLines } from "./ChatFileCard";
+import { chatDiff, fileCardPath, readFileLines } from "./ChatFileCard";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -25,6 +25,122 @@ function activity(overrides: Partial<ConversationActivity>): ConversationActivit
 		...overrides,
 	} as ConversationActivity;
 }
+
+describe("chatDiff", () => {
+	const lines = (rows: ReturnType<typeof chatDiff>["rows"]) => rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.text]);
+
+	it("keeps a Codex file's own leading + or - without a patch header", () => {
+		expect(lines(chatDiff("+value\n", "added").rows)).toEqual([["add", "+value"]]);
+		expect(lines(chatDiff("-item\n", "deleted").rows)).toEqual([["del", "-item"]]);
+	});
+
+	it("reads an editor's deletion as removed lines", () => {
+		expect(lines(chatDiff("--- x\n+++ x\n-gone", "deleted").rows)).toEqual([["del", "gone"]]);
+	});
+
+	it("shows a file its producer sent whole as written, even one that opens as a patch", () => {
+		const { rows, numbered } = chatDiff("diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n", "added", true);
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.newNo, row.text])).toEqual([
+			["add", 1, "diff --git a/x b/x"],
+			["add", 2, "@@ -1 +1 @@"],
+			["add", 3, "-a"],
+			["add", 4, "+b"],
+		]);
+	});
+
+	it("keeps header-like lines inside a hunk with no range", () => {
+		expect(lines(chatDiff("@@ first\n--- old\n+++ new\n@@ second\n-x\n+y").rows)).toEqual([
+			["del", "-- old"],
+			["add", "++ new"],
+			["del", "x"],
+			["add", "y"],
+		]);
+	});
+
+	it("keeps a removed line that reads like a header after the real one", () => {
+		// An old first line `-- note` arrives as `--- note` under the editor's header pair.
+		expect(lines(chatDiff("--- src/a.sql\n+++ src/a.sql\n--- note\n+-- new note").rows)).toEqual([
+			["del", "-- note"],
+			["add", "-- new note"],
+		]);
+	});
+
+	it("shows a Codex new file whole, even when its text looks like a patch", () => {
+		const text = "--- notes\n+++ more\nSome prose about diffs:\n@@ here @@\nlast line\n";
+		const { rows, numbered } = chatDiff(text, "added");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.newNo, row.text])).toEqual([
+			["add", 1, "--- notes"],
+			["add", 2, "+++ more"],
+			["add", 3, "Some prose about diffs:"],
+			["add", 4, "@@ here @@"],
+			["add", 5, "last line"],
+		]);
+	});
+
+	it("shows a Codex new file whole when a hunk header only appears inside it", () => {
+		const { rows, numbered } = chatDiff("Notes on the fix:\n@@ -1,2 +1,2 @@\n-old\n+new\n", "added");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.newNo, row.text])).toEqual([
+			["add", 1, "Notes on the fix:"],
+			["add", 2, "@@ -1,2 +1,2 @@"],
+			["add", 3, "-old"],
+			["add", 4, "+new"],
+		]);
+	});
+
+	it("keeps the blank lines of a capped patch, which are the file's own", () => {
+		expect(lines(chatDiff("--- x\n+++ x\n-a\n-\n+b\n+").rows)).toEqual([
+			["del", "a"],
+			["del", ""],
+			["add", "b"],
+			["add", ""],
+		]);
+	});
+
+	it("keeps a hunk's own line numbers", () => {
+		const { rows, numbered } = chatDiff("--- a/x.ts\n+++ b/x.ts\n@@ -38,3 +38,4 @@\n a\n-b\n+c\n+d\n e");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.oldNo, row.newNo])).toEqual([
+			["context", 38, 38],
+			["del", 39, null],
+			["add", null, 39],
+			["add", null, 40],
+			["context", 40, 41],
+		]);
+	});
+
+	it("leaves an edit without a hunk range unnumbered", () => {
+		const { rows, numbered } = chatDiff(`--- ${root}/a.yaml\n+++ ${root}/a.yaml\n-replicas: 1\n+replicas: 3`);
+		expect(numbered).toBe(false);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.text, row.oldNo, row.newNo])).toEqual([
+			["del", "replicas: 1", null, null],
+			["add", "replicas: 3", null, null],
+		]);
+	});
+
+	it("keeps every character of a new or deleted file sent whole, with no markers (Codex)", () => {
+		const added = chatDiff("This is a note.\n- a bullet\n+ not a marker\n", "added");
+		expect(added.numbered).toBe(true);
+		expect(added.rows.filter((row) => row.kind === "add").map((row) => [row.newNo, row.text])).toEqual([
+			[1, "This is a note."],
+			[2, "- a bullet"],
+			[3, "+ not a marker"],
+		]);
+		const deleted = chatDiff("gone\nfor good", "deleted");
+		expect(deleted.rows.filter((row) => row.kind === "del").map((row) => [row.oldNo, row.text])).toEqual([[1, "gone"], [2, "for good"]]);
+	});
+
+	it("numbers a new file from 1", () => {
+		const { rows, numbered } = chatDiff(`--- ${root}/a.sh\n+++ ${root}/a.sh\n+#!/bin/sh\n+echo hi`, "added");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind === "add").map((row) => [row.newNo, row.text])).toEqual([
+			[1, "#!/bin/sh"],
+			[2, "echo hi"],
+		]);
+	});
+});
 
 describe("readFileLines", () => {
 	it("takes Read's and cat -n's numbers", () => {
@@ -59,6 +175,153 @@ describe("fileCardPath", () => {
 });
 
 describe("file cards in the timeline", () => {
+	it("counts the gap after an insert-only hunk from its start", () => {
+		// Hunks at -1, -10,0 and -20: lines 2 to 10 are unchanged before the insertion, and
+		// lines 11 to 19 after it (not 18, as counted from line 1).
+		const patch = "@@ -1 +1 @@\n-a\n+b\n@@ -10,0 +11,1 @@\n+inserted\n@@ -20 +21 @@\n-c\n+d";
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit src/y.ts",
+					detail: { files: [{ path: `${root}/src/y.ts`, status: "modified", additions: 3, deletions: 2, patch }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /y\.ts/ }));
+		expect([...document.querySelectorAll("[data-chat-diff-gap]")].map((gap) => gap.textContent?.replace("⋯", "").trim())).toEqual(["9 unchanged lines", "9 unchanged lines"]);
+	});
+
+	it("names added and removed lines for a screen reader", () => {
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit src/z.ts",
+					detail: { files: [{ path: `${root}/src/z.ts`, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new" }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /z\.ts/ }));
+		const rows = [...container.querySelectorAll("[data-tool-diff-row]")].map((row) => row.querySelector(".sr-only")?.textContent?.trim());
+		expect(rows).toEqual(["Removed", "Added"]);
+	});
+
+	it("counts the unchanged lines before an insert-only hunk from after its start", () => {
+		// `-10,0` means "after old line 10": lines 3 to 10 are unchanged, eight of them.
+		const patch = "@@ -1,2 +1,2 @@\n-a\n+b\n c\n@@ -10,0 +11,1 @@\n+inserted";
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit src/x.ts",
+					detail: { files: [{ path: `${root}/src/x.ts`, status: "modified", additions: 2, deletions: 1, patch }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /x\.ts/ }));
+		expect(screen.getByText("8 unchanged lines")).toBeInTheDocument();
+	});
+
+	it("opens each file of a multi-file edit onto its own card", () => {
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit 2 files",
+					detail: {
+						files: [
+							{ path: `${root}/src/a.ts`, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" },
+							{ path: `${root}/src/b.ts`, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-c\n+d" },
+						],
+					},
+				})}
+			/>,
+		);
+		fireEvent.click(container.querySelector(".activity-row-toggle")!);
+		fireEvent.click(screen.getByRole("button", { name: /b\.ts/ }));
+		const card = container.querySelector("[data-chat-file-card=\"edit\"]");
+		expect(card).toHaveTextContent("b.ts");
+		expect([...card!.querySelectorAll("[data-tool-diff-row]")].map((row) => row.getAttribute("data-kind"))).toEqual(["del", "add"]);
+	});
+
+	it("shows a 2,000-line edit as the part the daemon stores, inside the card's scroll box", () => {
+		// Codex's adapter keeps the first 16 KB of a patch and cuts it mid-line.
+		const whole = ["@@ -0,0 +1,2000 @@", ...Array.from({ length: 2000 }, (_, index) => `+export const value${index} = ${index};`)].join("\n");
+		const patch = whole.slice(0, 16 * 1024);
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Add src/values.ts",
+					detail: { files: [{ path: `${root}/src/values.ts`, status: "added", additions: 2000, deletions: 0, patch, patchTruncated: true }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /values\.ts/ }));
+		const rows = container.querySelectorAll("[data-tool-diff-row]");
+		// Only what was stored is drawn, the last line as far as it was kept.
+		expect(rows.length).toBe(patch.split("\n").length - 1);
+		expect(rows.length).toBeLessThan(600);
+		expect(rows[0]).toHaveTextContent("export const value0 = 0;");
+		expect(rows[rows.length - 1]!.getAttribute("data-kind")).toBe("add");
+		// The header keeps the whole change's count, and the card says where the rest is.
+		expect(container.querySelector("[data-chat-file-card]")).toHaveTextContent("+2000");
+		expect(screen.getByText(/longer than Orchestrator stores/)).toBeInTheDocument();
+		// A fixed-height box the reader scrolls inside, not 2,000 lines down the chat.
+		expect(container.querySelector("[data-chat-file-card] .max-h-80.overflow-auto")).not.toBeNull();
+	});
+
+	it("opens an edit onto the file's diff, named by its workspace path", () => {
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit scratch/a.yaml",
+					detail: {
+						files: [{
+							path: `${root}/scratch/a.yaml`,
+							status: "modified",
+							additions: 1,
+							deletions: 1,
+							patch: `--- ${root}/scratch/a.yaml\n+++ ${root}/scratch/a.yaml\n-replicas: 1\n+replicas: 3`,
+						}],
+					},
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /a\.yaml/ }));
+		const card = document.querySelector('[data-chat-file-card="edit"]');
+		expect(card).toHaveTextContent("scratch/a.yaml");
+		expect(card?.querySelectorAll('[data-kind="del"]')).toHaveLength(1);
+		expect(card?.querySelectorAll('[data-kind="add"]')).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Copy diff" })).toBeInTheDocument();
+	});
+
+	it("builds an edit from its old and new text, each text's own newline not a line", () => {
+		const card = (oldText: string, newText: string) => {
+			const view = render(
+				<ActivityRow
+					activity={activity({
+						activityKind: "file_change",
+						summary: "Edit a.txt",
+						// The texts win over the patch made from them, which cannot say where each ended.
+						detail: { files: [{ path: `${root}/a.txt`, status: "modified", additions: 1, deletions: 1, patch: "--- x\n+++ x\n-stale", oldText, newText }] },
+					})}
+				/>,
+			);
+			fireEvent.click(screen.getByRole("button", { name: /a\.txt/ }));
+			const rows = [...document.querySelectorAll("[data-tool-diff-row]")].map((row) => [row.getAttribute("data-kind"), row.textContent?.replace(/^(Added|Removed) /, "").trim()]);
+			view.unmount();
+			return rows;
+		};
+		expect(card("foo\n", "bar\n")).toEqual([["del", "foo"], ["add", "bar"]]);
+		expect(card("gone\n", "")).toEqual([["del", "gone"]]);
+		expect(card("foo\n", "bar")).toEqual([["del", "foo"], ["add", "bar"]]);
+		// A real blank line stays.
+		expect(card("a\n\n", "a\n")).toEqual([["del", "a"], ["del", ""], ["add", "a"]]);
+	});
+
 	it("opens Claude Code's Read onto the file it returned", () => {
 		render(
 			<ActivityRow

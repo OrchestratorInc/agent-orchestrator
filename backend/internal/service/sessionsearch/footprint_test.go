@@ -11,7 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionsearch"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 // The index must stay small relative to the text it describes. AO already stores
@@ -24,7 +24,7 @@ import (
 // command outputs (a ~1:1 ratio), not on normal growth.
 func TestIndexFootprintStaysSmallRelativeToSourceText(t *testing.T) {
 	dir := t.TempDir()
-	store, err := sqlite.Open(dir)
+	store, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestIndexFootprintStaysSmallRelativeToSourceText(t *testing.T) {
 // A single enormous command must not become an enormous document.
 func TestOneHugeCommandIsBounded(t *testing.T) {
 	dir := t.TempDir()
-	store, err := sqlite.Open(dir)
+	store, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestOneHugeCommandIsBounded(t *testing.T) {
 // committed bytes live in a sidecar file until a checkpoint and a directory
 // walk would read as "nothing changed".
 func TestIndexingStoresDocumentsAndTracksTheSource(t *testing.T) {
-	store, err := sqlite.Open(t.TempDir())
+	store, err := sqlitetest.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
