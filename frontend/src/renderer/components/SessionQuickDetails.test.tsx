@@ -155,6 +155,60 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenInspectorView).toHaveBeenCalledWith("canvas");
 	});
 
+	it("counts only uncommitted work once every PR of the session is merged or closed", () => {
+		const mergedPR = (number: number, state: "merged" | "closed") => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state,
+			ci: "passing",
+			review: "approved",
+			mergeability: "mergeable",
+			reviewComments: false,
+			updatedAt: "2026-11-23T08:00:00Z",
+		});
+		const branchFiles = [
+			{ path: "src/a.ts", status: "modified" as const, additions: 1500, deletions: 1400, size: 1000, binary: false },
+			{ path: "src/b.ts", status: "added" as const, additions: 88, deletions: 150, size: 500, binary: false },
+		];
+		const filesData = (uncommitted: WorkspaceFilesResponse["files"]): WorkspaceFilesResponse => ({
+			sessionId: "s",
+			commits: [],
+			summary: { files: 2, additions: 1588, deletions: 1550 },
+			truncated: false,
+			files: branchFiles,
+			sections: { committed: branchFiles, staged: [], unstaged: [], untracked: [], uncommitted },
+			compareBaseRef: "origin/main",
+		});
+		// The session's own list is the whole branch as well.
+		const session = makeSession({
+			prs: [mergedPR(41, "merged"), mergedPR(42, "closed")],
+			changedFiles: [{ path: "src/a.ts", additions: 1500, deletions: 1400 }],
+		} as Partial<WorkspaceSession>);
+
+		const clean = makeQueryClient();
+		clean.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData([]));
+		const { unmount } = renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} />,
+			clean,
+		);
+		// What merged is not shown as pending work.
+		expect(screen.queryByTestId("quick-details-diff-stats")).not.toBeInTheDocument();
+		expect(within(screen.getByTestId("quick-details-changes-row")).getByText("No changes")).toBeInTheDocument();
+		unmount();
+
+		const dirty = makeQueryClient();
+		dirty.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData([
+			{ path: "src/c.ts", status: "modified", additions: 4, deletions: 1, size: 100, binary: false },
+		]));
+		renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} />,
+			dirty,
+		);
+		const diffStats = screen.getByTestId("quick-details-diff-stats");
+		expect(within(diffStats).getByText("+4")).toBeInTheDocument();
+		expect(within(diffStats).getByText("-1")).toBeInTheDocument();
+	});
+
 	it("shows project, diff stats, PR, artifact previews, and quick links without Browser or an agent/model row", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();
