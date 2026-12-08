@@ -386,6 +386,25 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		m.react.mu.Lock()
 		attempts, seen, relay := m.react.attempts[n.key], m.react.seen[n.key], m.react.relays[relayKey(n.key, n.sig)]
 		m.react.mu.Unlock()
+		if attempts == 0 && seen != n.sig && relay == "" {
+			// A daemon from before batching could queue an item's first relay
+			// and stop before recording it. That relay's id is fixed by the item,
+			// so look for it before the item joins a new batch under another id:
+			// if Chat holds it, it is this item's first attempt.
+			legacy := reviewFeedbackClientID(n.key, n.sig, 0)
+			_, _, found, err := chatRelayState(ctx, chat, id, legacy)
+			if err != nil {
+				return err
+			}
+			if found {
+				m.react.mu.Lock()
+				m.react.attempts[n.key] = 1
+				m.react.relays[relayKey(n.key, n.sig)] = legacy
+				m.react.mu.Unlock()
+				attempts, relay = 1, legacy
+				settled = true
+			}
+		}
 		if attempts > 0 && seen != n.sig {
 			reserved := relay != ""
 			if !reserved {

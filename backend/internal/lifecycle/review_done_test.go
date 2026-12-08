@@ -636,6 +636,35 @@ func TestChatReviewFeedbackUnsentLastRetryGoesOutAfterRestart(t *testing.T) {
 	assertContains(t, relay.msgs[len(relay.msgs)-1], "nil check")
 }
 
+// A daemon from before batching queued a comment's first relay under its
+// per-comment id and stopped before recording it. After the upgrade, that
+// queued turn is this comment's delivery: nothing is queued beside it, and
+// once it runs, nothing is sent again.
+func TestChatReviewFeedbackAdoptsUnrecordedLegacyRelay(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
+	st.runs = nil
+	st.comments[donePR] = changesRequestedComments()[:1]
+	key := "comment:" + donePR + ":c1"
+	sig := reviewCommentsSignature([]ports.PRCommentObservation{{ID: "c1", ThreadID: "T1"}})
+	legacy := reviewFeedbackClientID(key, sig, 0)
+	st.turns[legacy] = domain.TurnStateQueued
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 0 {
+		t.Fatalf("relays = %v, want none beside the queued legacy turn", relay.ids)
+	}
+	st.turns[legacy] = domain.TurnStateCompleted
+	if err := New(st, relay).ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 0 {
+		t.Fatalf("relays = %v, want the delivered legacy turn left as the only one", relay.ids)
+	}
+}
+
 func TestChatReviewFeedbackIsOneRelay(t *testing.T) {
 	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
 	st.runs = nil
