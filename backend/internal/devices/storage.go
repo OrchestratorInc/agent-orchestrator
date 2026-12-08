@@ -452,18 +452,19 @@ func strictlyInside(root, path string) bool {
 }
 
 // writtenSince reports whether anything in dir, the folder itself included,
-// was written after t. It stops at the first such entry.
+// was written after t. It stops at the first such entry. An entry it cannot
+// read may hide a recent write, so it counts as one.
 func writtenSince(dir string, t time.Time) bool {
 	found := false
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil //nolint:nilerr // an unreadable entry says nothing about when the rest was written
+		if err == nil {
+			var info fs.FileInfo
+			if info, err = d.Info(); err == nil && !info.ModTime().After(t) {
+				return nil
+			}
 		}
-		if info, err := d.Info(); err == nil && info.ModTime().After(t) {
-			found = true
-			return fs.SkipAll
-		}
-		return nil
+		found = true
+		return fs.SkipAll
 	})
 	return found
 }

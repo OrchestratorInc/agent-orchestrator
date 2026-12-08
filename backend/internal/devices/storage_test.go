@@ -273,6 +273,28 @@ func TestTheSweepKeepsFoldersWrittenLately(t *testing.T) {
 	}
 }
 
+// A folder the sweep cannot read through may hide a recent write: kept.
+func TestTheSweepKeepsFoldersItCannotReadThrough(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	lab := newStorageLab(t)
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	svc := lab.service()
+	locked := lab.app("android", "app", "build", "outputs")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	svc.sweepStorage(context.Background())
+	if !exists(locked) {
+		t.Error("deleted a build folder holding a folder it could not read")
+	}
+	if exists(lab.app("ios", "build")) {
+		t.Error("kept a readable build folder untouched for days")
+	}
+}
+
 func TestTheSweepDeletesDerivedDataOfAOWorktreesOnly(t *testing.T) {
 	lab := newStorageLab(t)
 	removed := lab.derivedFor("Removed-aaa", filepath.Join(lab.dataDir, "worktrees", "proj", "s-gone", "ios", "App.xcworkspace"))
