@@ -1281,6 +1281,13 @@ func TestSwitchAndSendWhileTheAgentWorksSwitchesWhenTheMessagesTurnComes(t *test
 	if _, switched, err := switchAndSend(ctx, h, testSession, request, message); err != nil || switched {
 		t.Fatalf("retry while queued = switched %v, err %v, want the message still queued and no switch yet", switched, err)
 	}
+	// A message then sent to the agent still running would follow the queue to
+	// Claude, so it queues with the switch back.
+	back := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, IdempotencyKey: "back-to-codex", QueueWhenBusy: true}
+	backMessage := ports.ChatUserMessage{Text: "back to Codex", Origin: domain.MessageOriginHuman, ClientMessageID: "for-codex"}
+	if turn, switched, err := switchAndSend(ctx, h, testSession, back, backMessage); err != nil || switched || turn.State != domain.TurnStateQueued {
+		t.Fatalf("send to the running agent behind a queued switch = turn %+v, switched %v, err %v, want it queued with its own switch", turn, switched, err)
+	}
 	driver.mu.Lock()
 	claude := driver.fresh
 	driver.mu.Unlock()

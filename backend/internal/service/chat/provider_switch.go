@@ -131,7 +131,14 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		// and so does a window that picked the agent another one already brought
 		// in. Either way the message runs with what its sender picked.
 		if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
-			if _, err := s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{}); err != nil {
+			if request.QueueWhenBusy && request.ResumeTurnID == "" && len(s.queuedForSwitch(ctx, id)) > 0 {
+				// A message queued ahead takes the chat to another agent before this one
+				// runs, so it queues with the switch back to the agent it was sent to.
+				if msg.QueuedProviderSwitch, err = encodeQueuedProviderSwitch(request); err != nil {
+					return ProviderSwitchSendResult{}, err
+				}
+				switched = false
+			} else if _, err := s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{}); err != nil {
 				return ProviderSwitchSendResult{}, err
 			}
 		} else if request.QueueWhenBusy && request.ResumeTurnID == "" && s.switchWaitsForAgent(ctx, id, err) {
@@ -190,20 +197,34 @@ func encodeQueuedProviderSwitch(request domain.ProviderSwitchRequest) (string, e
 	return string(encoded), nil
 }
 
+// QueuedSwitchTarget is the agent a queued turn's stored switch names, or empty.
+func QueuedSwitchTarget(stored string) domain.AgentHarness {
+	var picked queuedProviderSwitch
+	if stored == "" || json.Unmarshal([]byte(stored), &picked) != nil {
+		return ""
+	}
+	return picked.TargetHarness
+}
+
 // waitsForQueuedSwitch reports whether the message is queued with a switch that
 // has not run yet.
 func (s *Service) waitsForQueuedSwitch(ctx context.Context, id domain.SessionID, clientMessageID string) bool {
+	return slices.ContainsFunc(s.queuedForSwitch(ctx, id), func(turn domain.QueuedTurn) bool {
+		return turn.ClientMessageID == clientMessageID
+	})
+}
+
+// queuedForSwitch lists the queued messages that wait on a switch.
+func (s *Service) queuedForSwitch(ctx context.Context, id domain.SessionID) []domain.QueuedTurn {
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
-		return false
+		return nil
 	}
 	queued, err := s.store.ListQueuedBatch(ctx, conversation.ID, 0)
 	if err != nil {
-		return false
+		return nil
 	}
-	return slices.ContainsFunc(queued, func(turn domain.QueuedTurn) bool {
-		return turn.ClientMessageID == clientMessageID && turn.ProviderSwitchJSON != ""
-	})
+	return slices.DeleteFunc(queued, func(turn domain.QueuedTurn) bool { return turn.ProviderSwitchJSON == "" })
 }
 
 // switchWaitsForAgent reports whether err refused a switch only because the

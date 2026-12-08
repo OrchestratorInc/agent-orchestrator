@@ -29460,6 +29460,8 @@ components:
           - failed
           - cancelled
           type: string
+        switchTo:
+          type: string
         usageLimit:
           $ref: '#/components/schemas/ConversationUsageLimitResponse'
       required:

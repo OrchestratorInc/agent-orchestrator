@@ -617,6 +617,9 @@ type ConversationTurn struct {
 	ReleasedAfterSequence int64 `json:"releasedAfterSequence,omitempty"`
 	// ReleasedRank is the turn's place in that released queue, 1 for the first to run.
 	ReleasedRank int64 `json:"releasedRank,omitempty"`
+	// ProviderSwitchJSON is the switch a queued turn waits for: its message was
+	// sent to another agent. Empty once the switch has run.
+	ProviderSwitchJSON string `json:"-"`
 	// HasRetryAttempt is a snapshot-only fact derived from every durable retry
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`

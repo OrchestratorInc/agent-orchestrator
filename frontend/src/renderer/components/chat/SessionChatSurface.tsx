@@ -360,6 +360,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const clearSwitchError = useCallback(() => { setSendSwitchError(undefined); providerSwitch.reset(); }, [providerSwitch.reset]);
 	const currentHarness = snapshot?.harness;
 	const pendingSwitch = currentHarness && chosenSwitch?.harness !== currentHarness ? chosenSwitch : undefined;
+	// Where the queue leaves the chat: the agent the last message waiting on a switch was sent to.
+	const queueEndHarness = useMemo(
+		() => snapshot?.turns.findLast((turn) => turn.state === "queued" && turn.switchTo)?.switchTo,
+		[snapshot?.turns],
+	);
 	const providerSwitchMarker = useMemo(
 		() => snapshot?.items.findLast((item) => item.kind === "activity" && item.detail?.event === "provider_switch"),
 		[snapshot?.items],
@@ -791,7 +796,19 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// sends in one request. Without a pick it is an ordinary send. `resumeTurnId` names the
 	// usage-limited turn being resumed, so the daemon hands its request to the new agent.
 	const sendThroughPick = async (message: Exclude<Parameters<typeof commands.send>[0], string>, resumeTurnId?: string) => {
-		if (!pendingSwitch) return sendWhenReady(message);
+		if (!pendingSwitch) {
+			if (!currentHarness || !queueEndHarness || queueEndHarness === currentHarness) return sendWhenReady(message);
+			// A message queued ahead takes the chat to another agent. This one was written for the
+			// agent the composer shows, so it carries the switch back for when its turn comes.
+			const settings = snapshot?.settings;
+			const back = { targetHarness: currentHarness, model: settings?.model, effort: settings?.reasoningEffort, fastMode: settings?.fastMode, queueWhenBusy: true };
+			return sendWhenReady({ ...message, providerSwitch: back }).catch((error: unknown) => {
+				if (!(error instanceof ProviderSwitchFailed)) throw error;
+				// Nothing was sent, so the draft stays editable, as for any refused switch.
+				setSendSwitchError(error.reason);
+				throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
+			});
+		}
 		// The bar shows the mode the agent will start in only once its modes are known
 		// (Pi runs only with permissions bypassed); nothing goes before then.
 		// A check that failed says why, instead of asking to wait for one that is not coming.
@@ -817,6 +834,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			: undefined;
 		// Nothing was sent if the switch fails, so the draft stays editable. A refused
 		// switch drops the pick; with no clear answer it stays until the chat shows its agent.
+		// Another agent can be picked while this request is on the way; its answer leaves that pick alone.
+		const dropSentPick = () => setChosenSwitch((current) => (current === pendingSwitch ? undefined : current));
 		const switchFailed = (error: unknown) => {
 			if (error instanceof ProviderSwitchFailed) dropSentPick();
 			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
@@ -834,8 +853,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			const readback = sent?.providerSwitchReadback;
 			// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
 			const duplicate = Boolean(sent?.duplicate);
-		// Another agent can be picked while this request is on the way; its answer leaves that pick alone.
-		const dropSentPick = () => setChosenSwitch((current) => (current === pendingSwitch ? undefined : current));
 			if (duplicate) {
 				if (state) restoreDuplicateUltracode(uiSessionId, pendingSwitch, state);
 				else void readback?.then((fresh) => restoreDuplicateUltracode(uiSessionId, pendingSwitch, fresh));
@@ -1168,7 +1185,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
-					if (!pendingSwitch) return sendWhenReady(message);
 					return sendThroughPick(message);
 				}}
 				commandError={commands.error}

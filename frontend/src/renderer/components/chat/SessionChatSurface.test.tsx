@@ -1147,6 +1147,19 @@ describe("SessionChatSurface usage-limited chat", () => {
 		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
 	});
 
+	it("sends a message back to the agent still running when a switch is queued ahead of it", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, { ...queued, switchTo: "codex" }]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		// No agent is picked: the composer shows Claude Code, which the queue would leave for Codex.
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Stay on Claude", undefined, "for-claude");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			clientMessageId: "for-claude",
+			providerSwitch: expect.objectContaining({ targetHarness: "claude-code", queueWhenBusy: true }),
+		}));
+	});
+
 	it("resumes on the picked agent, switching in the same request", async () => {
 		withTurns([limited]);
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
