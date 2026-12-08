@@ -15,11 +15,10 @@ import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
-	patchClaudeContextUsage,
-	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
 	patchClaudeMcpServers,
+	patchClaudePersistedContextWindows,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
@@ -92,8 +91,7 @@ for (const source of runtimeSources) {
 const npm = npmInvocation(["ci", "--omit=dev", "--omit=optional", "--ignore-scripts"]);
 run(npm.command, npm.args, { cwd: outDir });
 patchClaudeRetryDetails(claudeAdapter);
-patchClaudeContextUsage(claudeAdapter);
-patchClaudeContextWindowProbe(claudeAdapter);
+patchClaudePersistedContextWindows(claudeAdapter);
 patchClaudeHibernationCheck(claudeAdapter);
 patchClaudeMcpServers(claudeAdapter);
 patchClaudeBackgroundTasks(claudeAdapter);
