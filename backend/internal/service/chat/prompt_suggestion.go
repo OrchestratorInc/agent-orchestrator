@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"hash/fnv"
 	"slices"
 	"strings"
 	"time"
@@ -51,7 +52,18 @@ func (s *Service) providerWritesSuggestions(ctx context.Context, cfg StartConfig
 }
 
 // promptSuggestionMemo answers repeat requests for a turn without a model call.
-type promptSuggestionMemo struct{ turnID, prompt string }
+// transcript is a hash, so a revised answer on the same turn misses it.
+type promptSuggestionMemo struct {
+	turnID     string
+	transcript uint64
+	prompt     string
+}
+
+func transcriptHash(transcript string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(transcript))
+	return h.Sum64()
+}
 
 // SetPromptSuggestionRunner installs the isolated model-call path after Session Manager is constructed.
 func (s *Service) SetPromptSuggestionRunner(run func(context.Context, domain.SessionID, string, string, string) (string, error)) {
@@ -73,7 +85,7 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 		return "", nil
 	}
 	if stored, ok := s.promptSuggestions.Load(id); ok {
-		if memo, ok := stored.(promptSuggestionMemo); ok && memo.turnID == turnID {
+		if memo, ok := stored.(promptSuggestionMemo); ok && memo.turnID == turnID && memo.transcript == transcriptHash(transcript) {
 			return memo.prompt, nil
 		}
 	}
@@ -89,7 +101,7 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 			if _, err := s.promptSuggestionSnapshot(ctx, id, turnID); err != nil {
 				return "", err
 			}
-			s.promptSuggestions.Store(id, promptSuggestionMemo{turnID, prompt})
+			s.promptSuggestions.Store(id, promptSuggestionMemo{turnID, transcriptHash(transcript), prompt})
 		}
 		// Claude Code writes none for a conversation's first turn, and on some accounts
 		// rarely writes one at all; later turns fall back to the transcript.
@@ -135,7 +147,7 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 		promptSuggestionContext(current.Messages, current.Activities) != transcript || current.Harness != snapshot.Harness {
 		return "", ErrPromptSuggestionStale
 	}
-	s.promptSuggestions.Store(id, promptSuggestionMemo{turnID, prompt})
+	s.promptSuggestions.Store(id, promptSuggestionMemo{turnID, transcriptHash(transcript), prompt})
 	return prompt, nil
 }
 

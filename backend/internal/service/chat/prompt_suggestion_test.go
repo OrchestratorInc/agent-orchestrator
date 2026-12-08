@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -551,5 +552,28 @@ func TestClaudeCodeSuggestionForANewerTurnIsNotReturnedForAnOlderOne(t *testing.
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: "For turn 3"})
 	if got := <-result; !errors.Is(got.err, chatsvc.ErrPromptSuggestionStale) {
 		t.Fatalf("turn 2 got %q, %v; want stale", got.prompt, got.err)
+	}
+}
+
+func TestPromptSuggestionRegeneratesWhenTheAnswerIsRevised(t *testing.T) {
+	h := newHarness(t)
+	turnID := settledSuggestionTurn(t, h)
+	var calls int
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		calls++
+		return fmt.Sprintf(`{"prompt":"Suggestion %d"}`, calls), nil
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "Suggestion 1" {
+		t.Fatalf("suggestion = %q, %v", prompt, err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-1",
+		ProviderItemID: "msg-provider-turn-1", Text: "revised reply",
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Messages, func(m domain.ConversationMessage) bool { return m.Text == "revised reply" })
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "Suggestion 2" || calls != 2 {
+		t.Fatalf("revised answer kept the old suggestion: %q, %v, calls = %d", prompt, err, calls)
 	}
 }
