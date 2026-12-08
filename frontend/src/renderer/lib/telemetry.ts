@@ -747,6 +747,12 @@ async function sendWebDownloadMatch(): Promise<void> {
 		.catch(() => null);
 	// An opt-out while the request was out, even one undone since, discards it.
 	if (!match || analyticsOptedOut || generation !== optOutGeneration || !posthogReady) return;
+	// Ask main for the stored choice too: an opt-out saved while the request was
+	// out may not have reached this renderer yet.
+	const optedOut = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getAnalyticsOptOut())
+		.catch(() => true);
+	if (optedOut || analyticsOptedOut || generation !== optOutGeneration) return;
 	posthog.capture(WEB_DOWNLOAD_MATCHED_EVENT, withTelemetryContext({
 		website_distinct_id: match.websiteDistinctId,
 		minutes_since_download: match.minutesSinceDownload,

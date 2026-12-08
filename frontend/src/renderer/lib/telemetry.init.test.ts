@@ -352,7 +352,7 @@ describe("PostHog identity and opt-out", () => {
 		const capture = vi.fn(async () => true);
 		vi.doMock("./bridge", () => ({
 			aoBridge: {
-				telemetry: { getBootstrap, getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => null), claimFirstOpen, claimWebDownload, capture },
+				telemetry: { getBootstrap, getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => null), getAnalyticsOptOut: vi.fn(async () => false), claimFirstOpen, claimWebDownload, capture },
 				updateSettings: { get: vi.fn(async () => ({})) },
 			},
 		}));
