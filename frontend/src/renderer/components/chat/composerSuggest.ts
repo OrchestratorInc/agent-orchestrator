@@ -69,6 +69,11 @@ export function findActiveTrigger(text: string, caret: number): ActiveTrigger | 
 	return undefined;
 }
 
+export function triggerWordEnd(text: string, caret: number): number {
+	const rest = text.slice(caret).search(TRIGGER_BOUNDARY);
+	return rest < 0 ? text.length : caret + rest;
+}
+
 /**
  * Score a candidate against a query. Lower is better; `null` means no match.
  *

@@ -1847,6 +1847,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (
 			previous?.key !== next?.key ||
 			previous?.end !== next?.end ||
+			previous?.wordEnd !== next?.wordEnd ||
 			previous?.query !== next?.query ||
 			previous?.kind !== next?.kind
 		) {
@@ -1926,6 +1927,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// A recalled message is shown, not typed: moving the caret through its `/skill`
 		// must not rewrite it, which would also make it the saved draft.
 		if (historyBrowse.current) return;
+		if (trigger.wordEnd !== trigger.end) return;
 		const query = trigger.query.toLowerCase();
 		if (!query) return;
 		const exact = slashCommands.find((skill) => skill.name.toLowerCase() === query);

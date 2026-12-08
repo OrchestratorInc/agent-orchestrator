@@ -78,7 +78,7 @@ import {
 	precedesComposerUrlInvalidly,
 	splitComposerLinks,
 } from "./composerLinks";
-import { findActiveTrigger, skillCommandName, type TriggerKind } from "./composerSuggest";
+import { findActiveTrigger, skillCommandName, triggerWordEnd, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
 import type { ComposerSentToken } from "./sentComposerTokens";
@@ -89,6 +89,7 @@ export type ComposerTrigger = {
 	nodeKey: string;
 	start: number;
 	end: number;
+	wordEnd: number;
 	query: string;
 };
 
@@ -520,7 +521,7 @@ function $removeComposerTrigger(trigger: ComposerTrigger): boolean {
 	if (text.slice(trigger.start, trigger.end) !== expected) return false;
 	const before = text.slice(0, trigger.start);
 	// Drop the space after the trigger too, so no gap is left where it was.
-	const after = text.slice(trigger.end).replace(/^ /, "");
+	const after = text.slice(triggerWordEnd(text, trigger.end)).replace(/^ /, "");
 	node.setTextContent(before + after);
 	node.select(before.length, before.length);
 	return true;
@@ -534,7 +535,7 @@ function $insertComposerToken(trigger: ComposerTrigger, value: string | Composer
 	if (text.slice(trigger.start, trigger.end) !== expected) return false;
 
 	const before = text.slice(0, trigger.start);
-	const after = text.slice(trigger.end);
+	const after = text.slice(triggerWordEnd(text, trigger.end));
 	const token = typeof value === "string" ? $createComposerTokenNode(trigger.kind, value) : $createMentionNode(value);
 	const tail = $createTextNode(/^\s/.test(after) ? after : ` ${after}`);
 	if (before) {
@@ -915,6 +916,7 @@ function editorSnapshot(): ComposerEditorSnapshot {
 			key: `${node.getKey()}:${active.start}`,
 			nodeKey: node.getKey(),
 			end: anchor.offset,
+			wordEnd: triggerWordEnd(node.getTextContent(), anchor.offset),
 		},
 	};
 }

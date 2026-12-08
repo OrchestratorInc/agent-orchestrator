@@ -1,11 +1,13 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { $getRoot, $isTextNode, type LexicalEditor } from "lexical";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatDraftScopeKey } from "../../lib/chat-drafts";
 import { readDraftMentions, writeDraftMentions } from "../../lib/chat-draft-mentions";
 import type { CloudCpMentionCandidates } from "../../lib/cloud-cp/types";
 import { useUiStore } from "../../stores/ui-store";
+import type { ChatSkill } from "../../types/conversation";
 import { deleteBackwardInLexicalEditor, lexicalEditorText, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer, type ComposerMentionSource } from "./ChatComposer";
@@ -356,6 +358,50 @@ describe("mention chips that share a name", () => {
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
 		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
+	});
+});
+
+describe("picking a suggestion with the caret inside a word", () => {
+	const REVIEW: ChatSkill = { name: "review", displayName: "review", description: "Look it over", source: "repo" };
+
+	it.each([
+		["skill", "/review the diff", 4, "/review the diff"],
+		["file", "open @cart.ts now", 9, "open src/checkout/cart.ts now"],
+	])("replaces the whole %s word, leaving none of it behind", async (_kind, typed, caret, sent) => {
+		const { field, onSend } = renderComposer({ skills: [REVIEW] });
+		await typeInLexicalEditor(field, typed);
+		await placeLexicalCaret(field, caret);
+		await screen.findByRole("listbox");
+		await userEvent.keyboard("{Enter}");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe(sent);
+	});
+
+	it("does not complete an exact skill name on its own while the word goes on past the caret", async () => {
+		const { field } = renderComposer({ skills: [REVIEW] });
+		await typeInLexicalEditor(field, "/reviewer");
+		await placeLexicalCaret(field, 7);
+		expect(field.querySelector('[data-composer-token="skill"]')).toBeNull();
+		expect(lexicalEditorText(field)).toBe("/reviewer");
+	});
+
+	it("does not complete a skill that loads after the word grew past the caret", async () => {
+		const { field, onSend, view } = renderComposer({ skills: [] });
+		await typeInLexicalEditor(field, "/review er");
+		await placeLexicalCaret(field, 7);
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			editor.update(() => {
+				const node = $getRoot().getFirstDescendant();
+				if (!$isTextNode(node)) throw new Error("Expected composer text");
+				node.setTextContent("/reviewer");
+				node.select(7, 7);
+			}, { discrete: true });
+		});
+		view.rerender(<ChatComposer onSend={onSend} filePaths={FILES} skills={[REVIEW]} />);
+		expect(field.querySelector('[data-composer-token="skill"]')).toBeNull();
+		expect(lexicalEditorText(field)).toBe("/reviewer");
 	});
 });
 
