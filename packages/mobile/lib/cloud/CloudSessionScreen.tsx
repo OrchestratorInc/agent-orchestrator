@@ -210,18 +210,25 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const composerFieldGrowth = useSharedValue(0);
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
+	// Whether `composerHeight` is a padding to open the conversation with (see ChatSessionScreen).
+	const [composerPadded, setComposerPadded] = useState(false);
 	const [composerOpens] = useState(() => composerOpening("cloud"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
 	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS, (padding, _drawn, measured) => {
 		setComposerHeight(padding);
-		// Settled before the composer worked out its pill, the padding is short: not one to open with later.
-		if (measured) composerOpens.settledAt(padding);
+		// Settled before the composer worked out its pill, the padding is short: not one to open with, now or later.
+		if (!measured) return;
+		setComposerPadded(true);
+		composerOpens.settledAt(padding);
 	});
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
 		const known = composerOpens.laidOut(height, composerIsCard.current);
-		if (known !== undefined) setComposerHeight(known);
+		if (known !== undefined) {
+			setComposerHeight(known);
+			setComposerPadded(true);
+		}
 		settleComposer(event);
 	}, [composerOpens, settleComposer]);
 
@@ -924,7 +931,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
-								insetsPending={composerHeight === 0}
+								insetsPending={!composerPadded}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
 								composerDeficit={composerDeficit}

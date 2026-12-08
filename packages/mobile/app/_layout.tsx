@@ -11,6 +11,7 @@ import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { KeyboardPreloader } from "../lib/KeyboardPreloader";
 import { KeyboardResumeResync } from "../lib/KeyboardResumeResync";
 import { OnboardingGate } from "../lib/OnboardingGate";
 import { RouteRestorer } from "../lib/RouteRestorer";
@@ -25,7 +26,8 @@ import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
 import { pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
-import { AppProvider } from "../lib/store";
+import { AppProvider, startLaunchConnect } from "../lib/store";
+import { warmMainQueueModules } from "../lib/warmMainQueueModules";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
 import { appFonts } from "../lib/appFonts";
 import { symbolFonts } from "../lib/symbolFonts";
@@ -95,6 +97,10 @@ export const unstable_settings = { initialRouteName: "(tabs)" };
 // an empty root. The tree draws nothing without the family, and the splash is the
 // only thing that can cover that gap.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+// The machine is asked for while the fonts load and the app first renders.
+startLaunchConnect();
+// Set up before the first frame keeps the main thread busy (see warmMainQueueModules).
+warmMainQueueModules();
 
 export default function RootLayout() {
 	// The app's family (DM Sans), loaded before anything else
@@ -139,7 +145,10 @@ export default function RootLayout() {
 			    reports the IME frame-by-frame, which the platform listeners cannot:
 			    Android only fires `keyboardDidShow` once the keyboard has finished
 			    animating, so every dock and composer arrived a beat late. */}
-			<KeyboardProvider>
+			{/* The provider would load the system keyboard as it mounts, on the main
+			    thread in the middle of the launch; KeyboardPreloader does it after. */}
+			<KeyboardProvider preload={false}>
+				<KeyboardPreloader />
 				<KeyboardResumeResync />
 				<SafeAreaProvider>
 					<ThemeProvider initial={themeSettings}>
