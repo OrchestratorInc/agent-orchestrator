@@ -61,13 +61,13 @@ function DictationRow({
 		>
 			<span className="flex shrink-0 text-muted-foreground group-hover:text-foreground">{icon}</span>
 			<span className="min-w-0 flex-1">
-				<span className="block text-[14px] font-medium text-foreground">{label}</span>
-				{hint && <span className="block text-pretty text-[12px] leading-5 text-muted-foreground">{hint}</span>}
+				<span className="block text-sm font-medium text-foreground">{label}</span>
+				{hint && <span className="block text-pretty text-xs leading-5 text-muted-foreground">{hint}</span>}
 			</span>
-			{badge && <span className="shrink-0 text-[12px] leading-5 text-muted-foreground">{badge}</span>}
+			{badge && <span className="shrink-0 text-xs leading-5 text-muted-foreground">{badge}</span>}
 			{chevron && (
 				<ChevronRight
-					className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
+					className="size-icon-md shrink-0 text-muted-foreground group-hover:text-foreground"
 					aria-hidden="true"
 				/>
 			)}
@@ -208,9 +208,9 @@ export function useDictationUpgrade(ownerKey?: string) {
 	};
 	const modelIcon = (model: ModelOption) =>
 		model.installed ? (
-			<AudioLines className="size-6" aria-hidden="true" strokeWidth={1.6} />
+			<AudioLines className="size-icon-lg" aria-hidden="true" strokeWidth={1.6} />
 		) : (
-			<Download className="size-6" aria-hidden="true" strokeWidth={1.6} />
+			<Download className="size-icon-lg" aria-hidden="true" strokeWidth={1.6} />
 		);
 	// Closing abandons a choice still waiting on the daemon, so a late reply cannot start dictation.
 	const dismiss = () => {
@@ -247,7 +247,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 						<div className="space-y-2">
 							{options.native && (
 								<DictationRow
-									icon={<Laptop className="size-6" aria-hidden="true" strokeWidth={1.6} />}
+									icon={<Laptop className="size-icon-lg" aria-hidden="true" strokeWidth={1.6} />}
 									label={t("dictation.upgrade.nativeName")}
 									hint={t("dictation.upgrade.nativeDetail")}
 									action={t("dictation.upgrade.native")}
@@ -289,7 +289,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 							)}
 							<DictationRow
 								chevron
-								icon={<Search className="size-6" aria-hidden="true" strokeWidth={1.6} />}
+								icon={<Search className="size-icon-lg" aria-hidden="true" strokeWidth={1.6} />}
 								label={t("dictation.upgrade.explore")}
 								hint={t("dictation.upgrade.exploreDetail")}
 								action={t("dictation.upgrade.explore")}
