@@ -11,6 +11,7 @@ import {
 } from "../../test/subagent-fixtures";
 import type { ConversationItem } from "../../types/conversation";
 import { ChatHostId, liveTaskLabel } from "./ChatTimelineItems";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import { SubagentPanel } from "./SubagentPanel";
 import { partitionSubagentSteps, withSpawnedSessions, type SubagentRef } from "./subagent-team";
 
@@ -279,16 +280,21 @@ describe("SubagentPanel", () => {
 			createdAt: "2026-12-08T10:00:00.000Z",
 		});
 		const loadOlder = vi.fn();
-		Object.assign(child, { calls: [], items: [said("late", "A later note", 90), said("reply", "Adding them now.", 91, "assistant")], hasOlder: true, loadOlder });
+		Object.assign(child, { calls: [], items: [said("late", "A later note", 90), said("reply", "Adding them now. ![chart](chart.png)", 91, "assistant")], hasOlder: true, loadOlder });
 		const view = () => (
-			<ChatHostId.Provider value="h_b">
-				<SubagentPanel subagents={[ref]} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
-			</ChatHostId.Provider>
+			<ChatImageSourceProvider sessionId="parent-1" assetBaseUrl="http://127.0.0.1:3001">
+				<ChatHostId.Provider value="h_b">
+					<SubagentPanel subagents={[ref]} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
+				</ChatHostId.Provider>
+			</ChatImageSourceProvider>
 		);
 		const { rerender } = render(view());
 
 		expect(child.calls).toContainEqual(["kid", "h_b"]);
 		expect(screen.getByText("Adding them now.")).toBeInTheDocument();
+		const chart = screen.getByRole("img", { name: "chart" }).getAttribute("src") ?? "";
+		expect(chart).toContain("kid");
+		expect(chart).not.toContain("parent-1");
 		expect(screen.queryByTestId("subagent-prompt")).not.toBeInTheDocument();
 		expect(screen.getByTestId("subagent-follow-up")).toHaveTextContent("A later note");
 		await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));

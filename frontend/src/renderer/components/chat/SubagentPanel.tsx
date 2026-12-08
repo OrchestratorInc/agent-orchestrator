@@ -27,6 +27,7 @@ import { TurnSettingsBar } from "./TurnSettingsBar";
 import { launchedSession, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef } from "./subagent-team";
 import { useConversation } from "../../hooks/useConversation";
 import { ChatHostId } from "./ChatTimelineItems";
+import { ChatImageSessionScope } from "./chat-image-source";
 import { hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
@@ -321,12 +322,14 @@ function SubagentConversation({
 						</Button>
 					</div>
 				) : null}
-				<SubagentTranscript
-					agent={shown}
-					disclosureKey={`subagent-panel:${agent.launch.id}`}
-					disclosureOverrides={disclosureOverrides}
-					onDisclosureChange={onDisclosureChange}
-				/>
+				<ChatImageSessionScope sessionId={childSession}>
+					<SubagentTranscript
+						agent={shown}
+						disclosureKey={`subagent-panel:${agent.launch.id}`}
+						disclosureOverrides={disclosureOverrides}
+						onDisclosureChange={onDisclosureChange}
+					/>
+				</ChatImageSessionScope>
 			</div>
 			{/* Where a chat has its composer, this one shows the side chat's composer switched
 			    off: why it takes no message, in place of "Message the agent…", over the same
