@@ -32,6 +32,7 @@ import {
 } from "../hooks/useNotificationsQuery";
 import { useAppMenuAction, useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts";
+import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
@@ -104,27 +105,46 @@ function oldestNotificationBoundary(notifications: NotificationDTO[]): Notificat
 	return oldest;
 }
 
+type NotificationOpenChannel = "in_app" | "desktop_os";
+
+/**
+ * ao.notifications.opened facts: the sanitizer hashes the ID. Only this
+ * machine's notifications carry the join keys; a remote host's ID can never
+ * match a sent event from this install, so it keeps the target alone.
+ */
+function notificationOpenedProperties(notification: NotificationDTO, target: "session" | "pr", channel: NotificationOpenChannel, local = true) {
+	if (!local) return { target };
+	const sentAt = Date.parse(notification.createdAt);
+	return {
+		target,
+		type: notification.type,
+		channel,
+		notification_id: notification.id,
+		...(Number.isNaN(sentAt) ? {} : { ms_since_sent: Math.max(0, Date.now() - sentAt) }),
+	};
+}
+
 function useNotificationTargetNavigation() {
 	const navigateToSession = useNavigateToSession();
 	const openSession = useCallback(
-		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
+		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST, channel: NotificationOpenChannel = "in_app") => {
 			const sessionId = notification.target.sessionId || notification.sessionId;
 			if (!sessionId) return;
 			recordManualWorkerOpen(sessionId);
-			void captureRendererEvent("ao.notifications.opened", { target: "session" });
+			void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "session", channel, hostId === LOCAL_HOST));
 			navigateToSession(notification.projectId, sessionId, hostId);
 		},
 		[navigateToSession],
 	);
 
 	const openPrimary = useCallback(
-		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
+		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST, channel: NotificationOpenChannel = "in_app") => {
 			if (notification.target.kind === "pr" && notification.target.prUrl) {
-				void captureRendererEvent("ao.notifications.opened", { target: "pr" });
+				void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", channel, hostId === LOCAL_HOST));
 				window.open(notification.target.prUrl, "_blank", "noopener,noreferrer");
 				return;
 			}
-			openSession(notification, hostId);
+			openSession(notification, hostId, channel);
 		},
 		[openSession],
 	);
@@ -224,6 +244,8 @@ export function NotificationRuntime() {
 	const queryClient = useQueryClient();
 	// Another computer's agent starting to use this one raises its own OS notification.
 	useRemoteComputerUseAlerts();
+	// While the person is using this desktop, its daemons hold back phone pushes.
+	useDesktopAttentionReporter();
 	const { openPrimary } = useNotificationTargetNavigation();
 	const navigateToSession = useNavigateToSession();
 	const unreadQuery = useNotificationsQuery("unread");
@@ -376,7 +398,7 @@ export function NotificationRuntime() {
 					const unread = queryClient.getQueryData<NotificationsPage>(remoteNotificationsQueryKey(host, "unread"));
 					const all = queryClient.getQueryData<NotificationsPage>(remoteNotificationsQueryKey(host, "all"));
 					const notification = shownRemoteNotifications.current.get(id) ?? [...(unread?.notifications ?? []), ...(all?.notifications ?? [])].find((item) => item.id === notificationId);
-					if (notification) openPrimary(notification, host);
+					if (notification) openPrimary(notification, host, "desktop_os");
 				} catch { /* Ignore malformed or obsolete OS notification IDs. */ }
 				return;
 			}
@@ -385,7 +407,7 @@ export function NotificationRuntime() {
 			const notification = [...getCachedNotifications(unread), ...getCachedNotifications(recent)].find(
 				(item) => item.id === id,
 			);
-			if (notification) openPrimary(notification);
+			if (notification) openPrimary(notification, LOCAL_HOST, "desktop_os");
 		});
 	}, [navigateToSession, openPrimary, queryClient]);
 
@@ -994,6 +1016,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 									restoring={restoringSessionId === sessionKey}
 									restoreDisabled={restoringSessionId !== undefined}
 									hostLabel={label}
+									local={hostId === LOCAL_HOST}
 									projectName={meta?.projectName}
 									sessionName={meta?.sessionName}
 									sessionsReady={sessionReady}
@@ -1082,6 +1105,7 @@ const NotificationItem = memo(function NotificationItem({
 	onRestore,
 	onClear,
 	hostLabel,
+	local,
 	projectName,
 	clearing,
 	clearDisabled,
@@ -1098,6 +1122,8 @@ const NotificationItem = memo(function NotificationItem({
 	onRestore: (notification: NotificationDTO) => void;
 	onClear: (notification: NotificationDTO) => Promise<boolean>;
 	hostLabel?: string;
+	/** This machine's notification (a remote host's opens carry no join keys). */
+	local?: boolean;
 	projectName?: string;
 	clearing: boolean;
 	clearDisabled: boolean;
@@ -1167,7 +1193,7 @@ const NotificationItem = memo(function NotificationItem({
 										href={titleLink.url}
 										onClick={(event) => {
 											event.stopPropagation();
-											void captureRendererEvent("ao.notifications.opened", { target: "pr" });
+											void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", "in_app", local !== false));
 										}}
 										rel="noopener noreferrer"
 										target="_blank"

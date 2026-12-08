@@ -6,6 +6,7 @@ import { THEMES, getThemeDefinition } from "../../lib/theme-palettes";
 import type { AppLocale } from "../../i18n";
 import { useLocaleStore } from "../../stores/locale-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
+import { useWindowTranslucencyRestartRequired } from "../../lib/window-translucency";
 import { useUiStore, type ChatSendKeyMode } from "../../stores/ui-store";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
@@ -29,7 +30,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
-import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -379,6 +380,8 @@ export function GeneralSettingsSection({
 	const setDeveloperMode = useUiStore((state) => state.setDeveloperMode);
 	const navigationGestures = useUiStore((state) => state.navigationGestures);
 	const setNavigationGestures = useUiStore((state) => state.setNavigationGestures);
+	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
+	const setOpenOrchestratorOnProjectClick = useUiStore((state) => state.setOpenOrchestratorOnProjectClick);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const setRenderMath = useUiStore((state) => state.setRenderMath);
 	const terminalCopyOnSelect = useUiStore((state) => state.terminalCopyOnSelect);
@@ -475,6 +478,13 @@ export function GeneralSettingsSection({
 			</SettingsSection>
 
 			<SettingsSection title={t("settings.navigation")} grouped>
+				<SettingsRow label={t("settings.openOrchestratorOnProjectClick")} description={t("settings.openOrchestratorOnProjectClickHint")}>
+					<Switch
+						aria-label={t("settings.openOrchestratorOnProjectClick")}
+						checked={openOrchestratorOnProjectClick}
+						onCheckedChange={setOpenOrchestratorOnProjectClick}
+					/>
+				</SettingsRow>
 				<SettingsRow label={t("settings.navigationGestures")} description={t("settings.navigationGesturesHint")}>
 					<Switch
 						aria-label={t("settings.navigationGestures")}
@@ -555,8 +565,11 @@ export function GeneralSettingsSection({
 				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
+				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
+				{developerMode && <LeftSidebarV2Row />}
+				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <BotsExperienceRow />}
@@ -690,6 +703,29 @@ function NewDesktopUiRow() {
 	);
 }
 
+/**
+ * Developer Mode-only: the design canvas. Daemon-owned, because the daemon
+ * gives new chat sessions the canvas tools. Hidden on a daemon that predates it.
+ */
+function CanvasRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateCanvas();
+	if (settings?.canvas === undefined) return null;
+	return (
+		<SettingsRow
+			label={t("settings.canvas")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.canvasSaveFailed") : t("settings.canvasHint")}
+				</span>
+			}
+		>
+			<Switch aria-label={t("settings.canvas")} checked={settings.canvas} disabled={saving} onCheckedChange={update} />
+		</SettingsRow>
+	);
+}
+
 /** Developer Mode-only switch for dragging center tabs into split panes. Off by default. */
 function SplitPanesRow() {
 	const { t } = useTranslation();
@@ -722,6 +758,30 @@ function ModularSidebarRow() {
 	return (
 		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
 			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the redesigned left sidebar (components/SidebarV2). Off by default. */
+function LeftSidebarV2Row() {
+	const { t } = useTranslation();
+	const leftSidebarV2 = useUiStore((state) => state.leftSidebarV2);
+	const setLeftSidebarV2 = useUiStore((state) => state.setLeftSidebarV2);
+	return (
+		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
+			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
+function ProjectInstructionsRow() {
+	const { t } = useTranslation();
+	const projectInstructions = useUiStore((state) => state.projectInstructions);
+	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
+	return (
+		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
+			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
 		</SettingsRow>
 	);
 }
@@ -794,8 +854,12 @@ function WindowTranslucencyRow() {
 	const { t } = useTranslation();
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const setWindowTranslucency = useUiStore((state) => state.setWindowTranslucency);
+	const restartRequired = useWindowTranslucencyRestartRequired();
+	const description = windowTranslucency && restartRequired
+		? `${t("settings.windowTranslucencyHint")} ${t("settings.windowTranslucencyRestartHint")}`
+		: t("settings.windowTranslucencyHint");
 	return (
-		<SettingsRow label={t("settings.windowTranslucency")} description={t("settings.windowTranslucencyHint")}>
+		<SettingsRow label={t("settings.windowTranslucency")} description={description}>
 			<Switch
 				aria-label={t("settings.windowTranslucency")}
 				checked={windowTranslucency}

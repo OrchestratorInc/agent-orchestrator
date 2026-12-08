@@ -78,6 +78,7 @@ type spawnRequest struct {
 
 type spawnedSession struct {
 	ID             string `json:"id"`
+	URL            string `json:"url,omitempty"`
 	Status         string `json:"status"`
 	DisplayName    string `json:"displayName"`
 	ProvisionState string `json:"provisionState,omitempty"`
@@ -196,7 +197,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			claimRef := ""
 			if opts.claimPR != "" {
-				claimRef, err = ctx.resolvePRRef(cmd.Context(), opts.claimPR, project)
+				if botWorker {
+					// The daemon resolves a number against the worker's repos.
+					claimRef, err = ctx.resolveSessionPRRef(cmd.Context(), opts.claimPR, "")
+				} else {
+					claimRef, err = ctx.resolvePRRef(cmd.Context(), opts.claimPR, project)
+				}
 				if err != nil {
 					return err
 				}
@@ -296,7 +302,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		}
 		return pflag.NormalizedName(name)
 	})
-	f.StringVar(&opts.project, "project", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
+	f.StringVarP(&opts.project, "project", "p", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
 	f.StringArrayVar(&opts.removedRepo, "repo", nil, "Removed: inside a bot's session a worker always gets every one of the bot's repos")
 	_ = f.MarkHidden("repo")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
@@ -312,7 +318,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")
-	f.StringVar(&opts.trackerProvider, "tracker-provider", "github", "Issue tracker provider: github or gitlab (default: github)")
+	f.StringVar(&opts.trackerProvider, "tracker-provider", "github", "Issue tracker provider: github or gitlab")
 	f.StringVar(&opts.name, "name", "", "Display name shown in the sidebar (required, max 100 characters)")
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
@@ -580,13 +586,15 @@ func botWorkerSpawn(opts spawnOptions) bool {
 }
 
 // checkBotSpawn refuses flags a bot's worker has no use for: the bot picks
-// its branch, and it starts from an issue or a PR only through its prompt.
+// its branch, and it starts from an issue only through its prompt.
 func checkBotSpawn(opts *spawnOptions) error {
 	if opts.kind != "" && opts.kind != "worker" {
 		return usageError{fmt.Errorf("a bot's session starts worker sessions only")}
 	}
-	if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.issue) != "" || strings.TrimSpace(opts.claimPR) != "" {
-		return usageError{fmt.Errorf("a bot's worker does not support --branch, --issue or --claim-pr")}
+	// --claim-pr passes: the daemon claims the PR on the worker's repos, and
+	// refuses it for a scratch worker, which rolls the worker back.
+	if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.issue) != "" {
+		return usageError{fmt.Errorf("a bot's worker does not support --branch or --issue")}
 	}
 	opts.kind = "worker"
 	return nil

@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTabListTabStop } from "./useTabListTabStop";
 
@@ -15,10 +15,59 @@ function Tabs({ active, count = 3 }: { active: number | null; count?: number }) 
 	);
 }
 
+function OwnedTabs({ keys }: { keys: string[] }) {
+	const ref = useTabListTabStop<HTMLDivElement>();
+	return (
+		<div ref={ref} data-tab-strip="">
+			<div data-tablist-owner="" role="tablist" />
+			{keys.map((key) => <button key={key} role="tab">{key}</button>)}
+			<button>Menu</button>
+		</div>
+	);
+}
+
 const tabStops = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).filter((tab) => tab.tabIndex === 0);
 
 describe("useTabListTabStop", () => {
 	afterEach(() => vi.restoreAllMocks());
+
+	it("owns only tabs and keeps their ids unique after removal, addition and reorder", () => {
+		const { container, rerender } = render(<OwnedTabs keys={["a", "b"]} />);
+		const owner = container.querySelector('[role="tablist"]')!;
+		const owned = () => owner.getAttribute("aria-owns")!.split(" ").map((id) => document.getElementById(id));
+		const firstTabs = Array.from(container.querySelectorAll('[role="tab"]'));
+		expect(owned()).toEqual(firstTabs);
+		expect(owner.querySelector("button")).toBeNull();
+		rerender(<OwnedTabs keys={["b", "c"]} />);
+		const nextTabs = Array.from(container.querySelectorAll('[role="tab"]'));
+		expect(owned()).toEqual(nextTabs);
+		expect(nextTabs[0].id).toBe(firstTabs[1].id);
+		expect(nextTabs[1].id).not.toBe(nextTabs[0].id);
+		rerender(<OwnedTabs keys={["c", "b"]} />);
+		expect(owned()).toEqual([nextTabs[1], nextTabs[0]]);
+	});
+
+	it("updates ownership for child-only role changes, such as inline rename", async () => {
+		const { container } = render(<OwnedTabs keys={["a", "b"]} />);
+		const owner = container.querySelector('[role="tablist"]')!;
+		const tabs = container.querySelectorAll('[role="tab"]');
+		tabs[0].removeAttribute("role");
+		await waitFor(() => expect(owner).toHaveAttribute("aria-owns", tabs[1].id));
+		tabs[0].setAttribute("role", "tab");
+		await waitFor(() => expect(owner).toHaveAttribute("aria-owns", `${tabs[0].id} ${tabs[1].id}`));
+	});
+
+	it("keeps one ownership observer across renders of the same list", () => {
+		const observe = vi.spyOn(MutationObserver.prototype, "observe");
+		const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+		const { rerender, unmount } = render(<OwnedTabs keys={["a", "b"]} />);
+		rerender(<OwnedTabs keys={["a", "b", "c"]} />);
+		rerender(<OwnedTabs keys={["c"]} />);
+		expect(observe).toHaveBeenCalledTimes(1);
+		expect(disconnect).not.toHaveBeenCalled();
+		unmount();
+		expect(disconnect).toHaveBeenCalledTimes(1);
+	});
 
 	it("makes the first tab tabbable when none is active", () => {
 		const { container } = render(<Tabs active={null} />);

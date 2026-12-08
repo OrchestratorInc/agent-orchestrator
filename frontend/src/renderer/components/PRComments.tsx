@@ -351,7 +351,13 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	// comment can be added again (after the draft was sent or cleared, say).
 	const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set());
 	const addedTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-	useEffect(() => () => { for (const timer of addedTimers.current.values()) clearTimeout(timer); }, []);
+	useEffect(() => () => {
+		for (const timer of addedTimers.current.values()) clearTimeout(timer);
+		addedTimers.current.clear();
+		// A hidden <Activity> runs effect cleanups while keeping state; clear pending
+		// confirmations too so returning to the PR tab never leaves "Added to chat" stuck.
+		setAdded((current) => (current.size > 0 ? new Set() : current));
+	}, []);
 	const markAdded = (key: string) => {
 		setAdded((current) => new Set(current).add(key));
 		clearTimeout(addedTimers.current.get(key));

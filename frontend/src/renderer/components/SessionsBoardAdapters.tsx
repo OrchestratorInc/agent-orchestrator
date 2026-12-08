@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -11,7 +11,6 @@ import {
 	type BoardSessionPresentation,
 	type BoardColumnLabels,
 	type BoardUsagePresentation,
-	type ExternalLinkProps,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
 import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
@@ -45,8 +44,8 @@ import {
 import { cn } from "../lib/utils";
 import { appI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
-import { AppLink } from "./AppLink";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionContextMenuItems } from "./SessionContextMenuItems";
@@ -183,36 +182,6 @@ export function SessionPreviewCardAdapter({
 	return <DesktopSessionCard interactive={false} onOpenPR={onOpenPR} session={session} still />;
 }
 
-/** Maps a card link's href to the PR it opens in the app, when it is one of the card's PRs. */
-const CardPRLinkContext = createContext<((href: string) => ((section?: PRTabSection) => void) | undefined) | null>(null);
-
-/** The card's links: its PRs open in the app's PR view when the card offers it, the rest in the browser. */
-function SessionCardLink(props: ExternalLinkProps) {
-	const openFor = useContext(CardPRLinkContext);
-	const open = openFor?.(props.href);
-	if (!open) return <ProductExternalLink {...props} />;
-	return (
-		<AppLink
-			aria-label={props.ariaLabel}
-			className={props.className}
-			href={props.href}
-			noHoverPreview
-			onClick={(event) => {
-				event.stopPropagation();
-				// A modified click still goes to the browser, as on any other link.
-				if (event.metaKey || event.ctrlKey || event.altKey) return;
-				event.preventDefault();
-				open(props.section);
-			}}
-			onPointerDown={(event) => event.stopPropagation()}
-			rel="noopener noreferrer"
-			target="_blank"
-			title={props.title}
-		>
-			{props.children}
-		</AppLink>
-	);
-}
 
 export function ArchivedSessionCardAdapter({
 	compact = false,
@@ -680,6 +649,7 @@ function BoardArtifactLinks({
 								<HoverCardTrigger asChild>
 									<Pressable
 										aria-label={t("shell.openArtifactNamed", { name: artifact.name })}
+										data-telemetry-id="board.artifact_link"
 										className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm py-0.5 text-foreground hover:underline"
 										onFocus={() => {
 											cancelPendingPreview();
@@ -716,6 +686,7 @@ function BoardArtifactLinks({
 			{artifacts.length > BOARD_ARTIFACT_LIMIT ? (
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
 					<Pressable
+						data-telemetry-id="board.artifact_list_toggle"
 						aria-controls={listId}
 						aria-expanded={expanded}
 						className="self-start rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
@@ -732,6 +703,7 @@ function BoardArtifactLinks({
 					</Pressable>
 					{expanded && artifacts.length > BOARD_ARTIFACT_EXPANDED_LIMIT && onOpenInspector ? (
 						<Pressable
+							data-telemetry-id="board.open_artifacts"
 							className="rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
 							onClick={(event) => {
 								event.stopPropagation();

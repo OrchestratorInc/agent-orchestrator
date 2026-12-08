@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { daemonArtifactsBackend, type ArtifactsBackend } from "./artifactsBackend";
 import { cloudArtifactsBackend, useCloudArtifactAccess } from "./cloud/artifacts";
 import { useCloud } from "./cloud/CloudProvider";
+import { useCloudSessionOrg } from "./cloud/sessionOrg";
 import { isCloudHost } from "./cloud/mapping";
 import { holdArtifactsBackend, useHeldBackend } from "./heldBackend";
 import { useApp } from "./store";
@@ -15,12 +16,19 @@ export function useArtifactsBackend(sessionId: string): { backend: ArtifactsBack
 	const { config, currentHostId, machine } = useApp();
 	const { client, org, me, status, sessions, error: cloudError } = useCloud();
 	const cloud = isCloudHost(currentHostId);
-	const orgId = org?.id;
-	const offered = Boolean((org?.offering ?? me?.offering)?.artifacts);
+	// The session's own organization: one shared from another lives there, and
+	// lists its artifact count only where that organization has artifacts.
+	const where = useCloudSessionOrg(sessionId);
+	const orgId = where.orgId;
+	const sharedSession = where.sharedProject?.sessions.find((session) => session.id === sessionId);
+	const offered = where.shared
+		? (sharedSession ? sharedSession.artifactCount !== undefined : true)
+		: Boolean((org?.offering ?? me?.offering)?.artifacts);
 	const access = useCloudArtifactAccess(client, orgId, sessionId, cloud && offered && status === "ready");
 	// The control plane lets only a session's creator delete or restore its files.
 	const creator = sessions.find((session) => session.id === sessionId)?.createdByUserId;
-	const canChange = !creator || creator === me?.user.id;
+	// A guest only reads a shared session's files.
+	const canChange = !where.shared && (!creator || creator === me?.user.id);
 	const live = useMemo(() => !cloud && config ? daemonArtifactsBackend(config) : null, [cloud, config]);
 	// Held for the machine, not its connection, so the viewer keeps its page through an app switch (see heldBackend).
 	const daemon = useHeldBackend(live, cloud ? "" : machine, holdArtifactsBackend);

@@ -196,7 +196,7 @@ func TestBotHomeRunsInItsOwnFolderWithReadOnlyRepoCopies(t *testing.T) {
 		t.Errorf("bot prompt lists the repos %d times, want once:\n%s", n, prompt)
 	}
 	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented", "Orchestrator bot", "Orchestrator Bot", "## Focus",
-		"--repo", "## Rules", "objective", "Objective", "your rules", "the bot's rules"} {
+		"--repo", "## Rules", "your rules", "the bot's rules"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("bot prompt has %q:\n%s", unwanted, prompt)
 		}
@@ -1208,8 +1208,9 @@ func TestBotRolePromptVariants(t *testing.T) {
 				"## Coordination Workflow", "1. Inspect current state with `ao session ls --mine`.",
 				"## Review and CI Workflow", "supported by the repo's own agent rules",
 				"read-only copy of each repo in REPOS.md", "self-contained prompt", "Workers cannot report to you yet", "`ao session get <session-id> --transcript 20`",
+				"`ao session claim-pr <worker-session-id> <pr-ref>`", "add `--claim-pr <pr-url>` to `ao spawn`",
 			},
-			unwanted: []string{"ao status", "--project", "--issue", "claim-pr", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},
+			unwanted: []string{"ao status", "--project", "--issue", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},
 		},
 		{
 			name:     "unset",
@@ -1249,7 +1250,7 @@ func TestBotRolePromptVariants(t *testing.T) {
 				t.Errorf("%s: home prompt missing %q:\n%s", tc.name, want, home)
 			}
 		}
-		for _, unwanted := range append([]string{"## Focus", "Specialist", "specialist", "## Rules", "Objective"}, tc.unwanted...) {
+		for _, unwanted := range append([]string{"## Focus", "Specialist", "specialist", "## Rules"}, tc.unwanted...) {
 			if strings.Contains(home, unwanted) {
 				t.Errorf("%s: home prompt has %q:\n%s", tc.name, unwanted, home)
 			}

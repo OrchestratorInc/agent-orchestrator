@@ -64,6 +64,8 @@ export type MobileTelemetryOptions = {
 	disabledEvents?: readonly string[];
 	/** The phone's existing persisted installation ID, when primed. */
 	phoneInstallId?: () => string | null;
+	/** The version this install first ran (firstAppVersion.ts), when known. */
+	firstAppVersion?: () => string | null;
 	awaitIdentityMigration?: boolean;
 	/**
 	 * Returns false to drop an event that has hit the per-name rate cap. Sync so
@@ -159,9 +161,11 @@ export function createMobileTelemetry(
 		// event is only dropped when the name is genuinely over its window.
 		if (!allow(event)) return false;
 		const phoneInstallId = options.phoneInstallId?.();
+		const firstAppVersion = options.firstAppVersion?.();
 		client.capture(event, {
 			...sanitizeMobileProperties(event, properties),
 			...(phoneInstallId ? { install_id: phoneInstallId } : {}),
+			...(firstAppVersion ? { first_app_version: firstAppVersion } : {}),
 			...(pairedInstallId ? { paired_install_id: pairedInstallId } : {}),
 			...(lifetimeSessions !== null ? { lifetime_sessions: lifetimeSessions } : {}),
 			...(pairedDaemonVersion !== null ? { paired_daemon_version: pairedDaemonVersion } : {}),

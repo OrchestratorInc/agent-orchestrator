@@ -45,6 +45,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
+import { cloudOfferBadgeLabel, useCloudOfferBadge } from "../../lib/cloud-free";
 import type { OnboardingStep } from "../../lib/onboarding-steps";
 import {
 	apiErrorCode,
@@ -290,7 +291,12 @@ export function FirstRunOnboarding() {
 				// Setup done: Home (not whatever page was behind the onboarding),
 				// with Add Project open over it. A skipped setup has no harness to
 				// run a project's agents with, so it lands on Home without it.
-				void landAfterSetup(() => navigate({ to: "/" }), { skipped, replay: runKind.current === "replay" });
+				void landAfterSetup(() => navigate({ to: "/" }), {
+					skipped,
+					replay: runKind.current === "replay",
+					// Project lookups still loading (a sign-in during setup): not in the test.
+					hasProject: projectCount > 0 || !ready,
+				});
 			}}
 		/>
 	);
@@ -490,7 +496,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		    see _shell.tsx), except while Settings has it step aside. */}
 		<FocusScope asChild loop trapped={!settingsAside}>
 		<div
-			className={cn("first-run-onboarding onboarding-backdrop fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
+			className={cn("first-run-onboarding fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
 			data-testid="first-run-onboarding"
 			// Settings opened from here (a harness's installers): step aside, keeping the page.
 			data-aside={settingsAside ? "" : undefined}
@@ -700,8 +706,7 @@ function RowSpinner() {
 /** One row of a shared list (settings card: filled, no outline, hairline
  * dividers): optional leading glyph, label, and a trailing state or the single
  * action that fixes it. */
-/** The steps' row lists: an opaque surface with a hairline edge, so the
- * halftone wallpaper never shows through the rows. */
+/** The steps' row lists: an opaque surface with a hairline edge. */
 const ROW_LIST = "overflow-hidden rounded-xl border border-border bg-(--schematic-solid)";
 /** CheckRows as an open list, without the box or the lines between rows. */
 const OPEN_ROW_LIST = "[&>li]:!border-t-0 [&>li]:!px-0";
@@ -997,11 +1002,11 @@ function WelcomeStep({ point, onNext }: { point: number; onNext: () => void }) {
 // ── 1. Sign in (optional) ───────────────────────────────────────────────────
 
 /** Why an account is worth it: what only an account unlocks. */
-const SIGN_IN_PERKS: Array<{ icon: AppIcon; title: MessageKey; detail: MessageKey; pro?: boolean }> = [
+const SIGN_IN_PERKS: Array<{ icon: AppIcon; title: MessageKey; detail: MessageKey; priced?: boolean }> = [
 	{ icon: Smartphone, title: "firstRun.signInPerkMobile", detail: "firstRun.signInPerkMobileDetail" },
 	{ icon: Monitor, title: "firstRun.signInPerkRemote", detail: "firstRun.signInPerkRemoteDetail" },
-	// Cloud sandboxes come with a paid plan.
-	{ icon: Cloud, title: "firstRun.signInPerkCloud", detail: "firstRun.signInPerkCloudDetail", pro: true },
+	// Orchestrator Cloud names its price: the free first hour when it is offered, else Starter.
+	{ icon: Cloud, title: "firstRun.signInPerkCloud", detail: "firstRun.signInPerkCloudDetail", priced: true },
 ];
 
 function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void }) {
@@ -1014,6 +1019,7 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 	const account = cloud.status === "authenticated" ? cloud.session : null;
 	const accountName = account ? (account.user.displayName?.trim() || account.user.email) : "";
 	const browserWaiting = waiting && !localAuth.available;
+	const cloudBadge = useCloudOfferBadge();
 	// Signed in (the browser came back, or the email dialog closed signed in):
 	// nothing is left to do here, so the page moves on by itself. Only once.
 	const advanced = useRef(false);
@@ -1056,14 +1062,18 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 			) : (
 				<>
 				<ul className={OPEN_ROW_LIST}>
-					{SIGN_IN_PERKS.map(({ icon: Icon, title, detail, pro }) => (
+					{SIGN_IN_PERKS.map(({ icon: Icon, title, detail, priced }) => (
 						<CheckRow
 							key={title}
 							icon={<Icon className="size-icon-md text-muted-foreground" />}
 							label={
 								<span className="inline-flex items-center gap-1.5">
 									{t(title)}
-									{pro ? <Badge variant="outline" className="h-4 px-1.5 text-2xs">{t("firstRun.proBadge")}</Badge> : null}
+									{priced && cloudBadge ? (
+										<Badge variant="outline" className="h-4 px-1.5 text-2xs" data-testid="cloud-offer-badge" data-offer={cloudBadge.kind}>
+											{cloudOfferBadgeLabel(cloudBadge, t)}
+										</Badge>
+									) : null}
 								</span>
 							}
 							detail={t(detail)}

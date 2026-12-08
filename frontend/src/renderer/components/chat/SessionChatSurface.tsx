@@ -1,3 +1,4 @@
+import { CloudSuggestionChatCard } from "../cloud-suggestions/CloudSuggestionCard";
 import { apiErrorException } from "../../lib/api-error-exception";
 import type { components } from "../../../api/schema";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
@@ -59,6 +60,7 @@ import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-mo
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
+import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { Theme } from "../../stores/ui-store";
 import { activeTurn, can } from "../../types/conversation";
 import type { ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
@@ -72,7 +74,7 @@ import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
-import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
+import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
@@ -122,6 +124,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	shellError,
 	onOpenFiles,
 	onOpenFile,
+	onOpenFileDefault,
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
@@ -150,6 +153,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomePrompts,
 	composerTray,
 	timelineStart,
+	timelineStartWithOlder,
+	openDocked,
+	hideComposer,
 }: {
 	/**
 	 * Keeps only the timeline items this returns true for, such as a bot's chat
@@ -166,6 +172,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	composerTray?: ReactNode;
 	/** Shown before the first message, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Shows `timelineStart` even while older messages are still unread, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
+	/** Opens with the composer docked at the bottom even while the chat is empty, so no welcome page shows (a bot's chat). */
+	openDocked?: boolean;
+	/** Leaves the composer out, such as while a bot's setup questions are open. */
+	hideComposer?: boolean;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -205,6 +217,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFiles?: () => void;
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
+	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
+	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
@@ -242,6 +256,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
+	const restoreRunning = useSessionRestoreInFlight(session, hostId);
+	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
 		snapshot: queriedSnapshot,
 		savedSnapshot: queriedSavedSnapshot,
@@ -454,10 +470,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const connectorAsk = useMemo(() => connectorAskIn(snapshot?.items ?? []), [snapshot?.items]);
 	const connectorAgent = agentLabel(snapshot?.harness ?? session.provider);
 	const ownSignIn = snapshot ? can(snapshot, "mcp_sign_in") : false;
+	const ownToggle = snapshot ? can(snapshot, "mcp_toggle") : false;
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const connectorsMenu = useMemo(
-		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} onSignedIn={offerConnectorRestart} /> : undefined,
-		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, session.id],
+		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
+		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, ownToggle, session.id],
 	);
 	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
@@ -483,7 +500,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [currentHarness, providerSwitchMarker, snapshot?.settings.approvalMode]);
 	// The modes follow the shown switch, so a sent one keeps its starting mode until the chat catches up.
 	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
-	const pendingPermissionModes = displayedSwitch ? permissionModes?.get(displayedSwitch.harness) : undefined;
+	const pendingPermissionModes = displayedSwitch ? permissionModes?.modes.get(displayedSwitch.harness) : undefined;
+	// Why the picked agent has no modes, once its Chat check has failed.
+	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
 	const accountSwitch = useSessionAccountSwitch(session, hostId ?? session.hostId);
 	const account = accountSwitch.choice;
 	const agentSwitch = useMemo(
@@ -722,6 +741,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths, onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
+	const openPullRequestLink = usePullRequestLinkOpen(session, hostId);
 	const loopbackReach = useLoopbackReach(hostId);
 	const promptSuggestion = useConversationPromptSuggestion(snapshot, Boolean(
 		controllerCatalogsEnabled && !controllerBusy && !localEchos.length &&
@@ -766,8 +786,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (!pendingSwitch) return sendWhenReady(message);
 		// The bar shows the mode the agent will start in only once its modes are known
 		// (Pi runs only with permissions bypassed); nothing goes before then.
+		// A check that failed says why, instead of asking to wait for one that is not coming.
 		if (!pendingPermissionModes) {
-			const reason = { message: t("agentSwitch.checkingPermissionModes", { agent: agentLabel(pendingSwitch.harness) }) };
+			const agent = agentLabel(pendingSwitch.harness);
+			const reason = { message: pendingUnavailable
+				? t("agentSwitch.chatCheckFailed", { agent, reason: pendingUnavailable })
+				: t("agentSwitch.checkingPermissionModes", { agent }) };
 			setSendSwitchError(reason);
 			throw Object.assign(new Error(reason.message), { code: AGENT_SWITCH_FAILED });
 		}
@@ -1027,21 +1051,30 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				remoteHostId={hostId}
 				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
 				promptSuggestion={promptSuggestion}
-				timelineEnd={showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : undefined}
+				timelineEnd={
+					<>
+						{showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : null}
+						{/* An offer to run this session's work in Orchestrator Cloud, when the engine has one for it. */}
+						{hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
+					</>
+				}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
 				importBlock={importBlock}
 				onLinkOpen={openLinkInBrowser}
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
 				onSessionLinkOpen={openSessionLink}
+				onPullRequestOpen={openPullRequestLink}
 				sessionTitle={session.title}
 				welcomeHeading={welcomeHeading ?? orchestratorHeading}
 				welcomeLead={welcomeLead}
 				welcomePrompts={welcomePrompts}
 				composerTray={composerTray}
 				timelineStart={timelineStart}
+				timelineStartWithOlder={timelineStartWithOlder}
+				hideComposer={hideComposer}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
@@ -1074,7 +1107,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// A stand-in is on screen until the conversation is read; an existing
 				// session may hold messages, so its composer opens docked. One still
 				// being created has none and opens centered, like the start before it.
-				historyUnread={!conversationShown && !renderShellFallback && session.provisionState !== "provisioning"}
+				historyUnread={openDocked || (!conversationShown && !renderShellFallback && session.provisionState !== "provisioning")}
 				agentResuming={agentResuming}
 				hasOlder={hasOlder}
 				loadingOlder={isLoadingOlder}
@@ -1180,6 +1213,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				rollbackError={commands.rollbackError}
 				onOpenFiles={onOpenFiles}
 				onOpenFile={onOpenFile}
+				onOpenFileDefault={onOpenFileDefault}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
 				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}

@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -18,9 +19,12 @@ import (
 )
 
 // The bot path's own kill, restore, resume and cleanup. Each mirrors its
-// project counterpart for what a bot session has (a chat controller and a
-// folder of worktrees) and skips what it does not (terminals, imports, forks,
-// Cloud moves, workspace projects, reviewers).
+// project counterpart for what a bot session has (a chat controller, or for a
+// worker switched to Terminal UI a terminal, and a folder of worktrees) and
+// skips what it does not (imports, forks, Cloud moves, workspace projects,
+// reviewers). A worker's terminal launches, probes and stops through the
+// shared terminal code, which takes the bot's env and prompt from its
+// launchSource.
 
 // killBot ends a bot session. The caller holds the kill operation and has
 // checked for interface transitions. A worker's folder is removed unless it
@@ -31,7 +35,9 @@ func (m *Manager) killBot(ctx context.Context, rec domain.SessionRecord) (KillRe
 	id := rec.ID
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
-	m.stopChatBestEffort(ctx, id)
+	if err := m.stopSessionController(ctx, rec); err != nil {
+		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
+	}
 	if err := m.terminateReviewer(ctx, id, "cancelled by worker session termination"); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: reviewer: %w", id, err)
 	}
@@ -347,14 +353,37 @@ func (m *Manager) restoreBot(ctx context.Context, rec domain.SessionRecord) (Res
 	if !rec.IsTerminated {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrNotRestorable)
 	}
-	if rec.Metadata.WorkspacePath == "" || strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
+	if rec.Metadata.WorkspacePath == "" || (!botInTerminal(rec) && strings.TrimSpace(rec.Metadata.ProviderConversationID) == "") {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrIncompleteHandle)
 	}
 	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: workspace: %w", id, err)
 	}
-	return m.resumeBot(ctx, "restore", rec, src, botResume{})
+	return m.relaunchBot(ctx, "restore", rec, src, false, botResume{})
+}
+
+// botInTerminal reports a bot worker switched to Terminal UI. Its runtime is
+// a terminal like a project session's, so it launches, probes and stops
+// through the shared terminal paths; everything else stays on the bot path.
+func botInTerminal(rec domain.SessionRecord) bool {
+	return domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI
+}
+
+// relaunchBot starts a placed bot session's controller in its interface:
+// the bot path's Chat, or for a worker in Terminal UI the shared terminal
+// launch, which takes the bot's env and system prompt from its launch source.
+func (m *Manager) relaunchBot(ctx context.Context, operation string, rec domain.SessionRecord, src SessionSource, forceFresh bool, opts botResume) (RestoreResult, error) {
+	if !botInTerminal(rec) {
+		return m.resumeBot(ctx, operation, rec, src, opts)
+	}
+	var restart *ports.RuntimeHandle
+	if handle := runtimeHandle(rec.Metadata); handle.ID != "" && !rec.IsTerminated {
+		restart = &handle
+	}
+	return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, domain.ProjectRecord{}, workspaceInfo(rec), restart,
+		forceFresh, opts.requireNativeHistory, opts.generation,
+		cmp.Or(opts.historyPolicy, domain.SessionInterfaceTransitionHistoryStrict), nil)
 }
 
 // resumeBotRecord is the bot path of resumeAgentRecordWithReservedGeneration:
@@ -363,16 +392,20 @@ func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec dom
 	if rec.Metadata.WorkspacePath == "" {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
-	if forceFresh {
-		rec.Metadata.ProviderConversationID = ""
-	} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
-		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+	// A worker in Terminal UI needs no Chat conversation: the terminal launch
+	// handles a fresh start and a missing native id itself.
+	if !botInTerminal(rec) {
+		if forceFresh {
+			rec.Metadata.ProviderConversationID = ""
+		} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
+			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+		}
 	}
 	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, err))
 	}
-	return m.resumeBot(ctx, operation, rec, src, botResume{
+	return m.relaunchBot(ctx, operation, rec, src, forceFresh, botResume{
 		requireNativeHistory: requireNativeHistory,
 		generation:           reservedGeneration,
 	})
@@ -406,7 +439,7 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 		// current repo.
 		reconcileErr := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos())
 		// REPOS.md next, so it is current even when a stale copy was kept.
-		if err := m.writeBotReposFile(src); err != nil {
+		if err := m.writeBotHomeFiles(src); err != nil {
 			return SessionSource{}, errors.Join(err, reconcileErr)
 		}
 		if reconcileErr != nil {
@@ -498,6 +531,8 @@ type botResume struct {
 	reconnectOnly        bool
 	generation           string
 	awakeTarget          *domain.AwakeAgentTarget
+	// historyPolicy is an interface switch's; empty is strict.
+	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy
 }
 
 // resumeBot reattaches a bot session to its provider conversation: the bot
@@ -583,7 +618,7 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 		ProviderHandoff:                    providerHandoff,
 		ControllerGeneration:               opts.generation,
 		HistoryMode:                        historyMode,
-		HistoryPolicy:                      domain.SessionInterfaceTransitionHistoryStrict,
+		HistoryPolicy:                      cmp.Or(opts.historyPolicy, domain.SessionInterfaceTransitionHistoryStrict),
 		ControllerReady: func(started ChatStarted) (ChatControllerCommit, error) {
 			metadata := rec.Metadata
 			metadata.WorkspacePath = src.Folder
@@ -656,6 +691,9 @@ func (m *Manager) checkBotSessionHealth(ctx context.Context, rec domain.SessionR
 		m.rollbackSpawnSeedRow(ctx, rec.ID)
 		return nil
 	}
+	if botInTerminal(rec) {
+		return m.checkTerminalHealth(ctx, rec)
+	}
 	if m.chat == nil {
 		return ports.ErrChatUnsupported
 	}
@@ -682,6 +720,11 @@ func (m *Manager) reconcileBot(ctx context.Context, rec domain.SessionRecord) er
 	if rec.Metadata.WorkspacePath == "" {
 		m.rollbackSpawnSeedRow(ctx, rec.ID)
 		return nil
+	}
+	if botInTerminal(rec) {
+		if survived, err := m.terminalSurvived(ctx, rec); err != nil || survived {
+			return err
+		}
 	}
 	_, err := m.resumeBotRecord(ctx, "reconcile", rec, false, false, "")
 	if err == nil {
@@ -738,6 +781,39 @@ func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	return nil
 }
 
+// WriteBotHomeFiles rewrites a home session's REPOS.md and OBJECTIVE.md from
+// its bot as it is now, running or not, when its folder is there. Unlike
+// SyncBotHome it leaves the repo copies alone, so a change to the bot's
+// objective reaches the home at once without refreshing every copy. A missing
+// folder is left missing: the next start makes it and writes both files.
+func (m *Manager) WriteBotHomeFiles(ctx context.Context, id domain.SessionID) error {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok || rec.Kind != domain.KindBot || !m.isBotSession(rec) || rec.Metadata.WorkspacePath == "" {
+		return nil
+	}
+	defer m.lockBotHome(id)()
+	if _, err := os.Stat(rec.Metadata.WorkspacePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	src, err := m.sessionSource(ctx, rec)
+	if err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	if !samePathString(src.Folder, rec.Metadata.WorkspacePath) {
+		return errors.Errorf("write bot home files %s: session folder %s is not where its bot keeps it", id, rec.Metadata.WorkspacePath)
+	}
+	if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	if err := m.writeBotHomeFiles(src); err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	return nil
+}
+
 // rewriteStoppedBotReposFile rewrites a stopped home session's REPOS.md when
 // its folder is still there, so the file is never stale on disk. A missing
 // folder is left missing: the next start makes it.
@@ -763,7 +839,7 @@ func (m *Manager) rewriteStoppedBotReposFile(ctx context.Context, rec domain.Ses
 	if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
 		m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
 	}
-	if err := m.writeBotReposFile(src); err != nil {
+	if err := m.writeBotHomeFiles(src); err != nil {
 		return errors.Errorf("sync bot home %s: %w", rec.ID, err)
 	}
 	return nil

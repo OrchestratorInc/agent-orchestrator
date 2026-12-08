@@ -16,7 +16,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -30,6 +29,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 	sqlite3 "modernc.org/sqlite"
@@ -202,6 +203,7 @@ var safeErrorCodes = map[string]struct{}{
 	"AUTOMATION_DELETE_FAILED":                  {},
 	"AUTOMATION_LIST_FAILED":                    {},
 	"AUTOMATION_READ_FAILED":                    {},
+	"AUTOMATION_RUN_FAILED":                     {},
 	"AUTOMATION_RUN_LIST_FAILED":                {},
 	"AUTOMATION_UPDATE_FAILED":                  {},
 	"CLONE_PREPARATION_FAILED":                  {},
@@ -221,6 +223,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
+	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
 	"PROJECT_PERMISSIONS_UPDATE_FAILED":         {},
 	"PROJECT_REMOVE_FAILED":                     {},
@@ -287,6 +290,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MOBILE_REMOTE_ACCESS":                {},
 	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
 	"MOBILE_SECURE_PAIRING":               {},
+	"MOBILE_TAILSCALE":                    {},
 	"MOVE_GIT_FAILED":                     {},
 	"MOVE_UNSUPPORTED":                    {},
 	"ORCHESTRATOR_REPLACEMENT_UNVERIFIED": {},

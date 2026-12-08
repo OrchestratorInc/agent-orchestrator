@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // The durable conversation model for Chat-mode sessions.
@@ -610,6 +611,12 @@ type ConversationTurn struct {
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	// It remains present after rollback so the source cannot offer a dead action.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
+	// ReleasedAfterSequence is the provider switch row this turn was released after:
+	// it waited in a held queue (a usage limit), so its prompt was recorded before
+	// that row, but it ran on the new agent. Zero for every other turn.
+	ReleasedAfterSequence int64 `json:"releasedAfterSequence,omitempty"`
+	// ReleasedRank is the turn's place in that released queue, 1 for the first to run.
+	ReleasedRank int64 `json:"releasedRank,omitempty"`
 	// HasRetryAttempt is a snapshot-only fact derived from every durable retry
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`

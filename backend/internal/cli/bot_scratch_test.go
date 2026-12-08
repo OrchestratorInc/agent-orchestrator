@@ -62,8 +62,8 @@ func TestSpawnInsideABotUsageErrors(t *testing.T) {
 		want string
 	}{
 		{"orchestrator", []string{"--kind", "orchestrator"}, "a bot's session starts worker sessions only"},
-		{"with branch", []string{"--branch", "feat/x"}, "a bot's worker does not support --branch, --issue or --claim-pr"},
-		{"with issue", []string{"--issue", "12"}, "a bot's worker does not support --branch, --issue or --claim-pr"},
+		{"with branch", []string{"--branch", "feat/x"}, "a bot's worker does not support --branch or --issue"},
+		{"with issue", []string{"--issue", "12"}, "a bot's worker does not support --branch or --issue"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

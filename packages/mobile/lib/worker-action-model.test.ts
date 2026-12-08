@@ -99,6 +99,14 @@ describe("workerContextActions", () => {
 	it("opens with Open, so the menu's first item is the row's own tap", () => {
 		expect(ids({ terminated: true, hasPr: true, pinned: true })[0]).toBe("open");
 	});
+
+	// A session someone shared is its owner's: as on the desktop, a guest
+	// doesn't pin, rename, resume, restore or archive it.
+	it("offers only Open and the pull request on a shared session", () => {
+		expect(ids({ shared: true })).toEqual(["open"]);
+		expect(ids({ shared: true, hasPr: true, pinned: true, stopped: true })).toEqual(["open", "openPr"]);
+		expect(ids({ shared: true, terminated: true })).toEqual(["open"]);
+	});
 });
 
 describe("workerAccessibilityActions", () => {

@@ -242,6 +242,8 @@ func (permissionModesChatService) PermissionModes(_ context.Context, harness dom
 		return []ports.PermissionMode{ports.PermissionModeBypassPermissions}, nil
 	case domain.HarnessKimi:
 		return []ports.PermissionMode{ports.PermissionModeDefault}, nil
+	case domain.HarnessCodex:
+		return nil, errors.New("codex app-server exited during initialize")
 	}
 	return nil, ports.ErrChatUnsupported
 }
@@ -250,6 +252,17 @@ func TestChatPermissionModesRouteListsEachAgentsModes(t *testing.T) {
 	status, body := providerSwitchRouteRequest(t, &permissionModesChatService{}, http.MethodGet,
 		"/agents/chat/permission-modes?agents=pi,kimi,unknown", "")
 	want := `{"agents":[{"agent":"pi","modes":["bypass-permissions"]},{"agent":"kimi","modes":["default"]}]}`
+	if status != http.StatusOK || string(bytes.TrimSpace(body)) != want {
+		t.Fatalf("permission modes = %d %s\nwant 200 %s", status, body, want)
+	}
+}
+
+// An agent whose Chat check failed is named with the reason, so a client
+// stops waiting on modes that will not come; one with no Chat stays unnamed.
+func TestChatPermissionModesRouteNamesAFailedCheck(t *testing.T) {
+	status, body := providerSwitchRouteRequest(t, &permissionModesChatService{}, http.MethodGet,
+		"/agents/chat/permission-modes?agents=codex,kimi,unknown", "")
+	want := `{"agents":[{"agent":"kimi","modes":["default"]}],"unavailable":[{"agent":"codex","reason":"codex app-server exited during initialize"}]}`
 	if status != http.StatusOK || string(bytes.TrimSpace(body)) != want {
 		t.Fatalf("permission modes = %d %s\nwant 200 %s", status, body, want)
 	}

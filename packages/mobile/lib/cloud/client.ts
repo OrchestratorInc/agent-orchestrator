@@ -1,3 +1,4 @@
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { noteRequestAnswered } from "../answeredRequests";
 import type { ApprovalDecision, CloudApproval } from "../approvals/types";
 import { isTimeoutError, request } from "../request";
@@ -39,9 +40,15 @@ import type {
 	CloudWorkspaceTree,
 	CreateCloudSessionInput,
 	CreateCloudStandaloneAgentInput,
+	CloudComposerAnswer,
+	CloudMergeRequest,
+	CloudSessionChatSettings,
+	CloudSharedProject,
+	CloudSharedSessionParticipants,
 } from "./types";
 
-type Query = Record<string, string | number | boolean | undefined>;
+/** A list value repeats its key once per item (`sessionId=a&sessionId=b`). */
+type Query = Record<string, string | number | boolean | readonly string[] | undefined>;
 
 type SendOptions = {
 	query?: Query;
@@ -65,13 +72,28 @@ export type CloudClientOptions = {
 	/** A fresh Idempotency-Key. Injected so tests need no native crypto. */
 	newKey: () => string;
 	/** A 403 usually means the selected organization is stale; the owner re-resolves it. */
-	onForbidden?: () => void;
+	onForbidden?: (url: string) => void;
 	/**
 	 * The organization's plan refused the request (402 PLAN_REQUIRED, a full
 	 * slot, a usage limit). Wherever it came from, the owner explains it once.
 	 */
-	onPlanRefused?: (error: CloudError) => void;
+	onPlanRefused?: (error: CloudError, url: string) => void;
 };
+
+/**
+ * The organization a request's address names (…/orgs/{id}/…), if any: a
+ * refusal from a session shared from another organization says nothing about
+ * the one the phone works in.
+ */
+export function requestOrgId(url: string): string | undefined {
+	const match = /\/api\/cloud\/v1\/orgs\/([^/?#]+)/.exec(url);
+	if (!match) return undefined;
+	try {
+		return decodeURIComponent(match[1]!);
+	} catch {
+		return match[1];
+	}
+}
 
 export type ListOptions = { cursor?: string; limit?: number; signal?: AbortSignal };
 
@@ -98,7 +120,10 @@ function seg(value: string): string {
 
 function buildUrl(baseUrl: string, path: string, query?: Query): string {
 	let url = `${baseUrl}${CLOUD_API_PREFIX}${path}`;
-	const params = Object.entries(query ?? {}).filter((entry): entry is [string, string | number | boolean] => entry[1] !== undefined && entry[1] !== "");
+	const params = Object.entries(query ?? {}).flatMap(([key, value]): Array<[string, string | number | boolean]> =>
+		value === undefined || value === "" ? []
+			: Array.isArray(value) ? value.map((item): [string, string] => [key, item])
+				: [[key, value as string | number | boolean]]);
 	if (params.length) url += `?${params.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`).join("&")}`;
 	return url;
 }
@@ -185,8 +210,9 @@ export function createCloudClient(options: CloudClientOptions) {
 		const startedAt = Date.now();
 		let answered = false;
 		let answer: Response | undefined;
+		const url = buildUrl(baseUrl, path, init.query);
 		try {
-			return await request(buildUrl(baseUrl, path, init.query), {
+			return await request(url, {
 				method,
 				headers,
 				body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -197,7 +223,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				answered = true;
 				answer = response;
 				noteRequestAnswered(startedAt);
-				if (!response.ok) throw await refusal(response);
+				if (!response.ok) throw await refusal(response, url);
 				return read ? read(response) : response as unknown as T;
 			});
 		} catch (cause) {
@@ -211,10 +237,10 @@ export function createCloudClient(options: CloudClientOptions) {
 	}
 
 	/** A refused request's error, once the owner has heard of the refusals it acts on. */
-	async function refusal(response: Response): Promise<CloudError> {
-		if (response.status === 403) options.onForbidden?.();
+	async function refusal(response: Response, url: string): Promise<CloudError> {
+		if (response.status === 403) options.onForbidden?.(url);
 		const error = await errorFromResponse(response);
-		if (isPlanRefusal(error)) options.onPlanRefused?.(error);
+		if (isPlanRefusal(error)) options.onPlanRefused?.(error, url);
 		return error;
 	}
 
@@ -273,6 +299,54 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudPage<CloudSession>>("GET", `${org(orgId)}/sessions`, { query: { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 }, signal: list.signal }),
 		getSession: (orgId: string, sessionId: string, signal?: AbortSignal) =>
 			json<{ session: CloudSession }>("GET", session(orgId, sessionId), { signal }),
+
+		// ---- Shared with the caller
+		/** Every project or session people in other organizations shared with the caller, by link, directly, or through a team. */
+		listSharedProjects: (signal?: AbortSignal) =>
+			json<{ shared: CloudSharedProject[] }>("GET", "/shared/projects", { signal }),
+		/** The sessions of a project shared with the caller that their grants reach. */
+		listSharedProjectSessions: (orgId: string, projectId: string, signal?: AbortSignal) =>
+			json<{ sessions: CloudSession[] }>("GET", `${org(orgId)}/shared/projects/${seg(projectId)}/sessions`, { signal }),
+		/**
+		 * The people in each of these shared sessions, each with the role the
+		 * control plane enforces for them; a session nobody shared is left out.
+		 * At most MAX_PARTICIPANT_SESSIONS ids per call.
+		 */
+		listSessionParticipants: (orgId: string, sessionIds: readonly string[], signal?: AbortSignal) =>
+			json<{ sessions: CloudSharedSessionParticipants[] }>("GET", `${org(orgId)}/session-participants`, { query: { sessionId: sessionIds }, signal }),
+		/** Redeems a share link by its short code, or by the organization and token of a link from before codes. */
+		redeemShareLink: (target: { code: string } | { orgId: string; token: string }) =>
+			json<{ shared: CloudSharedProject }>("POST", "/share-links/redeem", { body: target }),
+
+		// ---- A shared session's composer lease (only its holder may send or steer)
+		acquireComposer: (orgId: string, sessionId: string) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/acquire`),
+		/** Keeps the lease; `typing` says whether there was a keystroke since the last renewal. */
+		renewComposer: (orgId: string, sessionId: string, epoch: number, typing: boolean) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/renew`, { body: { epoch, typing } }),
+		releaseComposer: (orgId: string, sessionId: string, epoch: number) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/release`, { body: { epoch } }),
+		/** Gets in line for the lease. */
+		requestComposerTurn: (orgId: string, sessionId: string) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/queue`),
+		leaveComposerQueue: (orgId: string, sessionId: string) =>
+			json<CloudComposerAnswer>("DELETE", `${session(orgId, sessionId)}/composer/queue`),
+		takeOverComposer: (orgId: string, sessionId: string) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/takeover`),
+		/** Shares the holder's draft and caret live; counts as a keystroke. */
+		publishComposerDraft: (orgId: string, sessionId: string, epoch: number, text: string, cursor: number) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/draft`, { body: { epoch, text, cursor } }),
+		/** The owner's model and settings, which everyone's turns in the session run with. */
+		setSessionChatSettings: (orgId: string, sessionId: string, settings: CloudSessionChatSettings) =>
+			json<{ chatSettings: CloudSessionChatSettings }>("PUT", `${session(orgId, sessionId)}/chat-settings`, { body: settings }),
+
+		// ---- Merge requests: a guest asks a shared project's owner to merge
+		requestPullRequestMerge: (orgId: string, sessionId: string, number: number, prUrl: string) =>
+			json<{ mergeRequest: CloudMergeRequest }>("POST", `${session(orgId, sessionId)}/pull-requests/${seg(String(number))}/merge-requests`, { body: { prUrl } }),
+		/** All of a project's merge requests for its owner; a guest's own for a guest. */
+		listProjectMergeRequests: (orgId: string, projectId: string, signal?: AbortSignal) =>
+			json<{ mergeRequests: CloudMergeRequest[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/merge-requests`, { signal }),
+
 		createSession: (orgId: string, input: CreateCloudSessionInput, idempotencyKey = options.newKey()) =>
 			json<{ session: CloudSession }>("POST", `${org(orgId)}/sessions`, { body: input, idempotencyKey }),
 		/** One worker with no repository and no orchestrator; its own project comes back with it. */
@@ -284,15 +358,17 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * holds after `after`, then each client event as it is committed. The body
 		 * streams until `signal` aborts or the control plane ends it.
 		 */
-		openEventStream: async (orgId: string, sessionId: string, input: { after: number; signal: AbortSignal }): Promise<Response> => {
+		/** With `live`, the stream also carries session.live frames and lists the reader as present. */
+		openEventStream: async (orgId: string, sessionId: string, input: { after: number; signal: AbortSignal; live?: boolean }): Promise<Response> => {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
 			let answered = false;
 			let answer: Response | undefined;
+			const url = buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after), ...(input.live ? { live: "1" } : {}) });
 			try {
 				// Bounded until the stream opens, a refusal's body included; an
 				// accepted stream's body then runs until `signal` aborts.
-				return await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after) }), {
+				return await request(url, {
 					method: "GET",
 					headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
 					signal: input.signal,
@@ -302,7 +378,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				}, async (response) => {
 					answered = true;
 					answer = response;
-					if (!response.ok) throw await refusal(response);
+					if (!response.ok) throw await refusal(response, url);
 					return response;
 				});
 			} catch (cause) {
@@ -322,9 +398,10 @@ export function createCloudClient(options: CloudClientOptions) {
 			const nativeFetch = options.nativeFetch ?? doFetch;
 			let answered = false;
 			let answer: Response | undefined;
+			const url = buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name });
 			try {
 				// The answer, refusal or attachment, is read inside the upload's deadline.
-				return await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name }), {
+				return await request(url, {
 					method: "POST",
 					headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": input.contentType || "application/octet-stream", [ARTIFACT_SHA256_HEADER]: input.sha256 },
 					body: input.bytes as unknown as BodyInit,
@@ -334,7 +411,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				}, async (response) => {
 					answered = true;
 					answer = response;
-					if (!response.ok) throw await refusal(response);
+					if (!response.ok) throw await refusal(response, url);
 					const { attachment } = JSON.parse(await response.text()) as { attachment: CloudAttachment };
 					return attachment;
 				});
@@ -388,8 +465,11 @@ export function createCloudClient(options: CloudClientOptions) {
 		// ---- Switching between Chat and Terminal UI
 		getInterfaceTransition: (orgId: string, sessionId: string) =>
 			json<CloudInterfaceTransitionStatus>("GET", `${session(orgId, sessionId)}/interface-transition`),
-		/** `model` and `reasoningEffort` start a Chat session's Terminal UI on what its chat had chosen (Chat to terminal only). */
-		startInterfaceTransition: (orgId: string, sessionId: string, input: { targetMode: "chat" | "tui"; policy: "drain" | "interrupt"; model?: string; reasoningEffort?: string }, idempotencyKey = options.newKey()) =>
+		/**
+		 * `model` and `reasoningEffort` start a Chat session's Terminal UI on what its chat had chosen (Chat to terminal only),
+		 * or the agent `targetHarness` names: that switches the session's agent, in `targetMode` (which may be its current one).
+		 */
+		startInterfaceTransition: (orgId: string, sessionId: string, input: { targetMode: "chat" | "tui"; policy: "drain" | "interrupt"; model?: string; reasoningEffort?: string; targetHarness?: string }, idempotencyKey = options.newKey()) =>
 			json<{ transition: CloudInterfaceTransition }>("POST", `${session(orgId, sessionId)}/interface-transition`, { body: input, idempotencyKey }),
 		cancelInterfaceTransition: (orgId: string, sessionId: string) =>
 			json<{ ok: boolean }>("DELETE", `${session(orgId, sessionId)}/interface-transition`),
@@ -408,8 +488,8 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey }),
 		cancelTurn: (orgId: string, sessionId: string, turnId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/cancel`, { idempotencyKey: options.newKey() }),
-		steerTurn: (orgId: string, sessionId: string, turnId: string, text: string, idempotencyKey = options.newKey()) =>
-			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/steer`, { body: { text }, idempotencyKey }),
+		steerTurn: (orgId: string, sessionId: string, turnId: string, text: string, idempotencyKey = options.newKey(), composerEpoch?: number) =>
+			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/steer`, { body: { text, ...(composerEpoch !== undefined ? { composerEpoch } : {}) }, idempotencyKey }),
 		decideApproval: (orgId: string, sessionId: string, requestId: string, decisionId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId } }),
 		/** Agent browser actions waiting for a person's approval (#8601). */
@@ -504,6 +584,16 @@ export function createCloudClient(options: CloudClientOptions) {
 		putProviderConnection: (agent: string, credentialType: string, secret: string) =>
 			json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body: { credentialType, secret }, timeoutMs: 30_000 }),
 		deleteProviderConnection: (agent: string) => send("DELETE", `/me/providers/${seg(agent)}`).then(() => undefined),
+		/**
+		 * Finishes agy's Google sign-in, as the desktop does: the control plane
+		 * exchanges the loopback code with agy's OAuth client secret, which only it
+		 * holds, and answers with the google_oauth sign-in to save. Stores nothing.
+		 */
+		exchangeAgyGoogleSignIn: async (input: { code: string; codeVerifier: string; redirectUri: string }, signal?: AbortSignal) => {
+			const answer = await json<{ secret?: unknown }>("POST", "/me/providers/agy/google-sign-in", { body: input, signal, timeoutMs: 30_000 });
+			if (typeof answer.secret !== "string" || answer.secret === "") throw new AoError("AGY_SIGNIN_EXCHANGE_FAILED", "Orchestrator Cloud didn't return the Google sign-in. Try again.");
+			return answer.secret;
+		},
 
 		// ---- Notifications
 		listNotifications: (orgId: string, query: { status?: "unread" | "read" | "all"; cursor?: string; limit?: number } = {}) =>

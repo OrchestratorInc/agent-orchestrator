@@ -31,6 +31,7 @@ type Store interface {
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
+	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 }
@@ -53,6 +54,10 @@ type Snapshot struct {
 	// SkillSharing gives every agent the user's skills it does not load itself
 	// (Settings, General). Off by default.
 	SkillSharing bool
+	// Canvas is the design canvas (Settings, General, in Developer mode): new
+	// chat sessions get the canvas tools and the app shows the Canvas tab. Off
+	// by default.
+	Canvas bool
 	// BotsExperience shows the bot UI in the app (Settings, Advanced, in
 	// Developer mode). Off by default. It gates nothing in the daemon: bots,
 	// their API and the CLI work either way, and their data is kept.
@@ -257,6 +262,22 @@ func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
 // follow at once; the folders an agent loaded follow at its next resume.
 func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// CanvasEnabled reports whether new chat sessions get the design canvas. It is
+// read at each spawn; a read failure counts as off.
+func (s *Service) CanvasEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.Canvas
+}
+
+// SetCanvas switches the design canvas. Sessions already running keep the
+// tools they started with.
+func (s *Service) SetCanvas(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetCanvas(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

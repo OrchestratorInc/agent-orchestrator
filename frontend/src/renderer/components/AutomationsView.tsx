@@ -97,6 +97,7 @@ import {
 	useAutomations,
 	useCreateAutomation,
 	useDeleteAutomation,
+	useRunAutomation,
 	useUpdateAutomation,
 	type Automation,
 	type CreateAutomationInput,
@@ -220,6 +221,7 @@ export function AutomationsView() {
 	const create = useCreateAutomation();
 	const update = useUpdateAutomation();
 	const remove = useDeleteAutomation();
+	const runNow = useRunAutomation();
 	const cloud = useCloudAutomations();
 	const chatHarnesses = useCloudOffering().chatHarnesses;
 	const providerConnections = useProviderConnections().data;
@@ -304,6 +306,14 @@ export function AutomationsView() {
 			await update.mutateAsync({ id: item.id, body: { enabled } });
 		} catch (error) {
 			setActionError(error instanceof Error ? error.message : t("automations.updateError"));
+		}
+	}
+	async function runAutomationNow(item: Automation) {
+		setActionError(null);
+		try {
+			await runNow.mutateAsync(item.id);
+		} catch (error) {
+			setActionError(error instanceof Error ? error.message : String(error));
 		}
 	}
 	const clearFilters = () => {
@@ -436,7 +446,8 @@ export function AutomationsView() {
 					onToggle={(enabled) => updateCloud.mutateAsync({ id: selected.cloud!.id, body: { enabled } })} />
 			) : selected?.local ? (
 				<AutomationDetails key={selected.key} item={selected.local} projectName={projectName(selected.projectId)} busy={update.isPending}
-					onClose={closeDetails} onEdit={() => setEditTarget(selected.local ?? null)} onDelete={() => setDeleteTarget(selected)} onToggle={(enabled) => toggle(selected.local!, enabled)} />
+					onClose={closeDetails} onEdit={() => setEditTarget(selected.local ?? null)} onDelete={() => setDeleteTarget(selected)} onToggle={(enabled) => toggle(selected.local!, enabled)}
+					runNowPending={runNow.isPending} onRunNow={() => void runAutomationNow(selected.local!)} />
 			) : null}
 			</main>
 			<AutomationFormDialog initialTemplateId={starter} open={createOpen} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { setCreateOpen(open); if (!open) createCloud.reset(); }} onSubmit={async (input) => {
@@ -706,8 +717,30 @@ function DetailsPrompt({ prompt }: { prompt: string }) {
 	);
 }
 
+function RunNowButton({ name, running, pending, onRun }: { name: string; running: boolean; pending: boolean; onRun: () => void }) {
+	const { t } = useTranslation();
+	const button = (
+		<Button type="button" size="sm" variant="secondary" aria-label={t("automations.cloud.runNow.aria", { name })} disabled={running || pending} onClick={onRun}>
+			<Play aria-hidden="true" className="size-icon-sm" />
+			{t("automations.cloud.runNow")}
+		</Button>
+	);
+	if (!running && !pending) return button;
+	return (
+		// The button names itself; a tooltip only says why it is off (DESIGN.md).
+		// A disabled button takes no pointer or focus, so a focusable wrapper
+		// carries that tooltip (Radix's disabled-trigger pattern).
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">{button}</span>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{t(running ? "automations.cloud.runNow.running" : "automations.runStatus.starting")}</TooltipContent>
+		</Tooltip>
+	);
+}
+
 /** The selected automation beside the list: its actions, schedule, runs and prompt. */
-function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete, onToggle }: { item: Automation; projectName: string; busy: boolean; onClose: () => void; onEdit: () => void; onDelete: () => void; onToggle: (enabled: boolean) => Promise<void> }) {
+function AutomationDetails({ item, projectName, busy, runNowPending, onClose, onEdit, onDelete, onToggle, onRunNow }: { item: Automation; projectName: string; busy: boolean; runNowPending: boolean; onClose: () => void; onEdit: () => void; onDelete: () => void; onToggle: (enabled: boolean) => Promise<void>; onRunNow: () => void }) {
 	const runs = useAutomationRuns(item.id);
 	const navigate = useNavigate();
 	const { t, i18n } = useTranslation();
@@ -717,6 +750,7 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 	// The two are read apart, so a run that started between the reads can be both: it waits for nothing.
 	const blockingRun = item.enabled && item.latestRun?.status === "pending" && item.activeRun?.id !== item.latestRun.id ? item.activeRun : undefined;
 	const blockingSessionId = blockingRun?.sessionId;
+	const runOpen = Boolean(item.activeRun) || (item.latestRun?.status === "pending" && (item.enabled || Boolean(item.latestRun.manual)));
 	const closeRef = useRef<HTMLButtonElement>(null);
 	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
 	return (
@@ -730,6 +764,7 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 						<CloseButton ref={closeRef} aria-label={t("common.close")} onClick={onClose} />
 					</div>
 					<div className="flex items-center gap-1">
+						{item.trigger === "call" ? null : <RunNowButton name={item.displayName} running={runOpen} pending={runNowPending} onRun={onRunNow} />}
 						<Button type="button" size="sm" variant="secondary" aria-label={t("automations.edit.aria", { name: item.displayName })} onClick={onEdit}>
 							<Pencil aria-hidden="true" className="size-icon-sm" />
 							{t("automations.details.edit")}
@@ -793,7 +828,10 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 									return (
 										<li key={run.id} className="flex min-h-9 items-center gap-2.5 py-1.5">
 											<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
-											<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">{displayRelativeTime(new Date(run.scheduledFor), t, locale)}</p>
+											<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
+												{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
+												{run.manual ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
+											</p>
 											{run.errorMessage ? (
 												// The error stays one hover or focus away, so a long message never stretches the row.
 												<Tooltip>
@@ -871,13 +909,6 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 		}
 	}
 	const toggleSwitch = <Switch checked={item.enabled} disabled={busy || !item.canEdit} aria-label={t(item.enabled ? "automations.disable" : "automations.enable", { name: item.displayName })} onCheckedChange={(checked) => void toggle(checked)} />;
-	const runNowDisabled = running || runNow.isPending;
-	const runNowButton = (
-		<Button type="button" size="sm" variant="secondary" aria-label={t("automations.cloud.runNow.aria", { name: item.displayName })} disabled={runNowDisabled} onClick={() => void act(() => runNow.mutateAsync(item.id))}>
-			<Play aria-hidden="true" className="size-icon-sm" />
-			{t("automations.cloud.runNow")}
-		</Button>
-	);
 	return (
 		<DetailsPanel label={item.displayName} closeRef={closeRef}>
 			<header className="flex flex-col gap-3">
@@ -895,17 +926,7 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 					<CloseButton ref={closeRef} aria-label={t("common.close")} onClick={onClose} />
 				</div>
 				<div className="flex flex-wrap items-center gap-1">
-					{runNowDisabled ? (
-						// The button names itself; a tooltip only says why it is off (DESIGN.md).
-						// A disabled button takes no pointer or focus, so a focusable wrapper
-						// carries that tooltip (Radix's disabled-trigger pattern).
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">{runNowButton}</span>
-							</TooltipTrigger>
-							<TooltipContent side="bottom">{t(running ? "automations.cloud.runNow.running" : "automations.runStatus.starting")}</TooltipContent>
-						</Tooltip>
-					) : runNowButton}
+					<RunNowButton name={item.displayName} running={running} pending={runNow.isPending} onRun={() => void act(() => runNow.mutateAsync(item.id))} />
 					{item.canEdit ? (
 						<>
 							<Button type="button" size="sm" variant="secondary" aria-label={t("automations.edit.aria", { name: item.displayName })} onClick={onEdit}>

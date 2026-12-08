@@ -133,11 +133,13 @@ vi.mock("../../lib/api-client", () => ({
 }));
 
 // Every agent's permission modes are known, as once the daemon has answered, unless a test says not.
-const permissionModesState = vi.hoisted(() => ({ known: true }));
+const permissionModesState = vi.hoisted(() => ({ known: true, failure: undefined as string | undefined }));
 const conversationCommandArgs = vi.hoisted(() => [] as unknown[][]);
 vi.mock("../../hooks/useChatPermissionModes", () => ({
 	useChatPermissionModes: (_hostId: string | undefined, harness: string | undefined) =>
-		harness && permissionModesState.known ? new Map([[harness, ["default", "accept-edits", "bypass-permissions"]]]) : undefined,
+		!harness ? undefined
+			: permissionModesState.failure ? { modes: new Map(), unavailable: new Map([[harness, permissionModesState.failure]]) }
+			: permissionModesState.known ? { modes: new Map([[harness, ["default", "accept-edits", "bypass-permissions"]]]), unavailable: new Map() } : undefined,
 }));
 
 vi.mock("../../hooks/useConversation", () => ({
@@ -335,6 +337,7 @@ beforeEach(() => {
 	configState.loaded = false;
 	configState.error = undefined;
 	permissionModesState.known = true;
+	permissionModesState.failure = undefined;
 	getMock.mockReset().mockImplementation(async () => ({
 		data: {},
 		error: undefined,
@@ -910,6 +913,27 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(conversationCommandState.send).not.toHaveBeenCalled();
 		expect(failure).toMatchObject({ code: "AGENT_SWITCH_FAILED" });
 		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "pi" });
+	});
+
+	it("says why a switch cannot go when the agent's Chat check failed", async () => {
+		permissionModesState.failure = "codex app-server exited during initialize";
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		conversationCommandState.send = vi.fn().mockResolvedValue({});
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		let failure: unknown;
+		await act(async () => {
+			await sideMocks.workspaceSend?.("yo", undefined, "failed-check").catch((error) => { failure = error; });
+		});
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		// The notice shows this message; apiErrorMessage is stubbed in this file.
+		expect(failure).toMatchObject({
+			code: "AGENT_SWITCH_FAILED",
+			message: "Codex can't start in Chat: codex app-server exited during initialize",
+		});
+		expect(await screen.findByText("Couldn't switch agent")).toBeInTheDocument();
 	});
 
 	it("reports a refused switch as a switch failure, so the draft stays editable", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { collectPages, createCloudClient, uploadTimeoutMs } from "./client";
+import { collectPages, createCloudClient, requestOrgId, uploadTimeoutMs } from "./client";
 import { CloudAuthError, CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 
 type Call = { url: string; init: RequestInit };
@@ -43,6 +43,52 @@ describe("cloud client", () => {
 		expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer access");
 		expect(calls[0].init.method).toBe("GET");
 		expect(calls[0].init.body).toBeUndefined();
+	});
+
+	it("reads what was shared with the person on the desktop's routes", async () => {
+		const { client, calls } = harness(() => ok({ shared: [], sessions: [] }));
+		await client.listSharedProjects();
+		await client.listSharedProjectSessions("org b", "p/1");
+		await client.listSessionParticipants("org-b", ["s1", "s 2"]);
+		expect(calls.map((call) => call.url)).toEqual([
+			"https://api.example.test/api/cloud/v1/shared/projects",
+			"https://api.example.test/api/cloud/v1/orgs/org%20b/shared/projects/p%2F1/sessions",
+			"https://api.example.test/api/cloud/v1/orgs/org-b/session-participants?sessionId=s1&sessionId=s%202",
+		]);
+	});
+
+	it("drives a shared session's composer lease, settings and merge requests on the desktop's routes", async () => {
+		const { client, calls } = harness(() => ok({ composer: { holder: null, epoch: 1, waitlist: [], expiresInMs: 0 }, granted: true }));
+		await client.acquireComposer("o", "s");
+		await client.renewComposer("o", "s", 3, true);
+		await client.releaseComposer("o", "s", 3);
+		await client.requestComposerTurn("o", "s");
+		await client.leaveComposerQueue("o", "s");
+		await client.takeOverComposer("o", "s");
+		await client.publishComposerDraft("o", "s", 3, "fix", 2);
+		await client.setSessionChatSettings("o", "s", { model: "m", mode: "read-only" });
+		await client.requestPullRequestMerge("o", "s", 7, "https://github.com/a/b/pull/7");
+		await client.listProjectMergeRequests("o", "p");
+		await client.redeemShareLink({ code: "c" });
+		const base = "https://api.example.test/api/cloud/v1";
+		expect(calls.map((call) => [call.init.method, call.url.replace(base, ""), call.init.body === undefined ? undefined : JSON.parse(String(call.init.body))])).toEqual([
+			["POST", "/orgs/o/sessions/s/composer/acquire", undefined],
+			["POST", "/orgs/o/sessions/s/composer/renew", { epoch: 3, typing: true }],
+			["POST", "/orgs/o/sessions/s/composer/release", { epoch: 3 }],
+			["POST", "/orgs/o/sessions/s/composer/queue", undefined],
+			["DELETE", "/orgs/o/sessions/s/composer/queue", undefined],
+			["POST", "/orgs/o/sessions/s/composer/takeover", undefined],
+			["POST", "/orgs/o/sessions/s/composer/draft", { epoch: 3, text: "fix", cursor: 2 }],
+			["PUT", "/orgs/o/sessions/s/chat-settings", { model: "m", mode: "read-only" }],
+			["POST", "/orgs/o/sessions/s/pull-requests/7/merge-requests", { prUrl: "https://github.com/a/b/pull/7" }],
+			["GET", "/orgs/o/projects/p/merge-requests", undefined],
+			["POST", "/share-links/redeem", { code: "c" }],
+		]);
+	});
+
+	it("names the organization a request was for, so another's refusal is told apart", () => {
+		expect(requestOrgId("https://api.example.test/api/cloud/v1/orgs/org%20b/sessions/s")).toBe("org b");
+		expect(requestOrgId("https://api.example.test/api/cloud/v1/share-links/redeem")).toBeUndefined();
 	});
 
 	it("puts an Idempotency-Key on creates and sends only the given fields", async () => {
@@ -98,6 +144,26 @@ describe("cloud client", () => {
 		expect(calls.map((call) => (call.init.headers as Record<string, string>)["Idempotency-Key"])).toEqual(["msg-1", "msg-1"]);
 	});
 
+	// As the desktop since #10161: Google's token exchange needs agy's client
+	// secret, which only the control plane holds, so it finishes the sign-in.
+	it("asks the control plane to finish agy's Google sign-in and returns the sign-in to save", async () => {
+		const { client, calls } = harness(() => ok({ credentialType: "google_oauth", secret: "{\"token\":{}}" }));
+		const redirectUri = "http://127.0.0.1:51234/oauth-callback";
+		await expect(client.exchangeAgyGoogleSignIn({ code: "the-code", codeVerifier: "v1", redirectUri })).resolves.toBe("{\"token\":{}}");
+		expect(calls[0].url).toBe("https://api.example.test/api/cloud/v1/me/providers/agy/google-sign-in");
+		expect(calls[0].init.method).toBe("POST");
+		expect(JSON.parse(String(calls[0].init.body))).toEqual({ code: "the-code", codeVerifier: "v1", redirectUri });
+	});
+
+	it("refuses an agy sign-in answer with no sign-in in it, and ends with the sign-in", async () => {
+		const { client } = harness(() => ok({ credentialType: "google_oauth", secret: "" }));
+		const input = { code: "c", codeVerifier: "v", redirectUri: "http://127.0.0.1:1/oauth-callback" };
+		await expect(client.exchangeAgyGoogleSignIn(input)).rejects.toMatchObject({ code: "AGY_SIGNIN_EXCHANGE_FAILED" });
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await expect(client.exchangeAgyGoogleSignIn(input, cancelled.signal)).rejects.toMatchObject({ name: "AbortError" });
+	});
+
 	it("surfaces the control plane's error envelope", async () => {
 		const { client } = harness(() => ok({ error: "Unprocessable Entity", code: "agent_provider_required", message: "Connect codex first.", requestId: "req-9" }, 422));
 		const error = await client.createSession("o", { projectId: "p", kind: "worker", harness: "codex", displayName: "x", prompt: "" }).catch((cause: unknown) => cause);
@@ -132,11 +198,11 @@ describe("cloud client", () => {
 		const plan = harness(() => ok({ code: "PLAN_REQUIRED", message: "Choose a plan to use AO Cloud." }, 402));
 		const error = await plan.client.createSession("o", { projectId: "p", kind: "worker", harness: "codex", displayName: "x", prompt: "x" }).catch((cause: unknown) => cause);
 		expect(error).toMatchObject({ status: 402, code: "PLAN_REQUIRED" });
-		expect(plan.onPlanRefused).toHaveBeenCalledExactlyOnceWith(error);
+		expect(plan.onPlanRefused).toHaveBeenCalledExactlyOnceWith(error, "https://api.example.test/api/cloud/v1/orgs/o/sessions");
 
 		const slots = harness(() => ok({ code: "WORKER_SLOTS_FULL", message: "All your plan's running sessions are in use." }, 409));
 		const stream = await slots.client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => cause);
-		expect(slots.onPlanRefused).toHaveBeenCalledExactlyOnceWith(stream);
+		expect(slots.onPlanRefused).toHaveBeenCalledExactlyOnceWith(stream, expect.stringContaining("/orgs/o/sessions/s/events?"));
 
 		const conflict = harness(() => ok({ code: "conflict", message: "Already archived." }, 409));
 		await conflict.client.resumeSession("o", "s").catch(() => undefined);

@@ -7,7 +7,7 @@
 // that tests and styles can target without depending on the library.
 //
 // Generated from the lucide names the app used; add new icons by hand.
-import { forwardRef, useId, type ForwardRefExoticComponent, type ReactNode, type RefAttributes, type SVGProps } from "react";
+import { forwardRef, useId, type ForwardRefExoticComponent, type HTMLAttributes, type ReactNode, type RefAttributes, type SVGProps } from "react";
 import { EDITORIAL_STROKE, EDITORIAL_VIEWBOX, editorialIcons } from "./icons/editorial";
 import {
 	At as MynaAt,
@@ -114,6 +114,7 @@ import {
 	FileCode2 as LucideFileCode2,
 	FileJson2 as LucideFileJson2,
 	FilePen as LucideFilePen,
+	Frame as LucideFrame,
 	FolderTree as LucideFolderTree,
 	Folders as LucideFolders,
 	GitFork as LucideGitFork,
@@ -136,10 +137,12 @@ import {
 	Route as LucideRoute,
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
+	Cpu as LucideCpu,
 	Split as LucideSplit,
 	StickyNote as LucideStickyNote,
 	Strikethrough as LucideStrikethrough,
 	WifiOff as LucideWifiOff,
+	Network as LucideNetwork,
 	Workflow as LucideWorkflow,
 	WrapText as LucideWrapText,
 	Ungroup as LucideUngroup,
@@ -269,6 +272,7 @@ export const CircleArrowUp = fromMyna(MynaArrowUpCircle, "circle-arrow-up");
 export const CircleCheck = fromEditorial(editorialIcons.CircleCheck, "circle-check");
 export const CircleDashed = fromEditorial(editorialIcons.CircleDashed, "circle-dashed");
 export const CircleHelp = fromEditorial(editorialIcons.CircleHelp, "circle-help");
+export const Cpu = fromLucide(LucideCpu, "cpu");
 export const QuestionMark = fromMyna(MynaQuestion, "question-mark");
 export const CircleMinus = fromMyna(MynaMinusCircle, "circle-minus");
 export const CircleStop = fromEditorial(editorialIcons.CircleStop, "circle-stop");
@@ -315,6 +319,7 @@ export const FolderOpen = fromEditorial(editorialIcons.FolderOpen, "folder-open"
 export const FolderPlus = fromEditorial(editorialIcons.FolderPlus, "folder-plus");
 export const FolderTree = fromLucide(LucideFolderTree, "folder-tree");
 export const Folders = fromLucide(LucideFolders, "folders");
+export const Frame = fromLucide(LucideFrame, "frame");
 export const GalleryHorizontal = fromLucide(LucideGalleryHorizontal, "gallery-horizontal");
 export const Gauge = fromEditorial(editorialIcons.Gauge, "gauge");
 export const GitBranch = fromEditorial(editorialIcons.GitBranch, "git-branch");
@@ -409,6 +414,7 @@ export const PinOff = fromEditorial(editorialIcons.PinOff, "pin-off");
 export const Play = fromEditorial(editorialIcons.Play, "play");
 export const Plug = fromEditorial(editorialIcons.Plug, "plug");
 export const WifiOff = fromLucide(LucideWifiOff, "wifi-off");
+export const Network = fromLucide(LucideNetwork, "network");
 export const Plus = fromEditorial(editorialIcons.Plus, "plus");
 export const Presentation = fromMyna(MynaPresentation, "presentation");
 export const QrCode = fromLucide(LucideQrCode, "qr-code");
@@ -548,3 +554,31 @@ export const EllipsisVertical = fromMyna(MynaDotsVertical, "ellipsis-vertical");
 export const Cog = fromMyna(MynaCog, "cog");
 export const Layers = fromEditorial(editorialIcons.Layers, "layers");
 export const SquarePen = fromMyna(MynaEdit, "square-pen");
+
+/**
+ * A spinning icon whose spin runs on the compositor. Chromium cannot composite
+ * an animation on an SVG element, so `animate-spin` on the icon itself restyles
+ * and repaints it on the main thread every frame: about a fifth of a core per
+ * spinner on a 120 Hz display, for as long as an agent works. Here a span takes
+ * the icon's box and every class (size, margin, colour, `animate-spin`,
+ * `motion-reduce:*`) and spins; the icon fills it. `block align-middle` is what
+ * Tailwind's preflight gives an <svg>, so the box lays out as the icon did.
+ * Use it for spinners that stay up while work runs; the icon must be sized by
+ * `className`, not by a parent's `[&_svg]` rule.
+ */
+export function SpinningIcon({ icon: Icon, className, iconProps, ...rest }: {
+	icon: AppIcon;
+	className?: string;
+	iconProps?: AppIconProps;
+} & Omit<HTMLAttributes<HTMLSpanElement>, "children"> & Record<`data-${string}`, string | undefined>) {
+	return (
+		<span
+			role={rest["aria-label"] || rest["aria-labelledby"] ? "img" : undefined}
+			{...rest}
+			className={cn("block align-middle", className)}
+			data-spinning-icon=""
+		>
+			<Icon aria-hidden="true" {...iconProps} className="size-full" />
+		</span>
+	);
+}

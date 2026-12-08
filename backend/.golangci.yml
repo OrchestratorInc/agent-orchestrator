@@ -90,6 +90,31 @@ linters:
           files:
             - "**/internal/service/*/*.go"
             - "**/internal/session_manager/*.go"
+            - "**/internal/httpd/*.go"
+            - "**/internal/httpd/apierr/*.go"
+            - "**/internal/httpd/apispec/*.go"
+            - "**/internal/httpd/controllers/*.go"
+            - "**/internal/httpd/envelope/*.go"
+            - "**/internal/httpd/requestscope/*.go"
+            - "**/internal/daemon/*.go"
+            - "**/internal/daemon/supervisor/*.go"
+            - "**/internal/lifecycle/*.go"
+            - "**/internal/lifecyclelog/*.go"
+            - "**/internal/autoreview/*.go"
+            - "**/internal/review/*.go"
+            - "**/internal/reviewgateway/*.go"
+            - "**/internal/attachmentstore/*.go"
+            - "**/internal/mobilebridge/*.go"
+            - "**/internal/observe/*.go"
+            - "**/internal/observe/*/*.go"
+            - "**/internal/domain/*.go"
+            - "**/internal/ports/*.go"
+            - "**/internal/pricing/*.go"
+            - "**/internal/pricing/catalogsync/*.go"
+            - "**/internal/storage/sqlite/*.go"
+            - "**/internal/storage/sqlite/searchtext/*.go"
+            - "**/internal/storage/sqlite/timestamps/*.go"
+            - "**/internal/storage/sqlite/store/*.go"
             - "!$test"
           deny:
             - pkg: errors
@@ -111,7 +136,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: internal/(service/[^/]+|session_manager)/
+      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?|storage/sqlite(/searchtext|/timestamps|/store)?)/[\w.-]+$)
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,

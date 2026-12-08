@@ -25,6 +25,23 @@ let coolTimer: ReturnType<typeof setTimeout> | undefined;
 // The row whose preview is showing, so opening another row's preview replaces
 // it at once instead of waiting out the leave grace.
 let activeHide: (() => void) | undefined;
+// True while a sidebar reorder drag is in flight so previews stay hidden
+// without re-rendering every sibling row in React.
+let dragSuppressed = false;
+
+export function setSessionPreviewDragSuppressed(active: boolean) {
+	dragSuppressed = active;
+	if (active) {
+		activeHide?.();
+		endAim();
+	}
+}
+
+/** Immediately dismiss any open row preview without re-rendering other rows. */
+export function hideActiveSessionPreview() {
+	activeHide?.();
+	endAim();
+}
 
 function markShowing() {
 	clearTimeout(coolTimer);
@@ -148,7 +165,7 @@ function listenForScroll() {
 	window.addEventListener(
 		"scroll",
 		(event) => {
-			if (!lastPointer || aim || !(warm || activeHide)) return;
+			if (!lastPointer || aim || dragSuppressed || !(warm || activeHide)) return;
 			const scroller = event.target;
 			if (!(scroller instanceof Element)) return;
 			const under = document.elementFromPoint(lastPointer.x, lastPointer.y);
@@ -169,6 +186,7 @@ export function resetSessionPreviewWarmth() {
 	clearTimeout(coolTimer);
 	warm = false;
 	activeHide = undefined;
+	dragSuppressed = false;
 	endAim();
 }
 
@@ -202,6 +220,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		animation: "enter",
 	});
 	const openRef = useRef(false);
+	const clickSuppressedRef = useRef(false);
 	const openTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const leaveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const cardRef = useRef<HTMLElement | null>(null);
@@ -220,6 +239,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 	const show = useCallback(
 		(animation: SessionPreviewAnimation) => {
 			clearTimeout(openTimerRef.current);
+			if (dragSuppressed) return;
 			if (activeHide && activeHide !== hide) activeHide();
 			activeHide = hide;
 			openRef.current = true;
@@ -233,7 +253,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		clearTimeout(leaveTimerRef.current);
 		clearTimeout(openTimerRef.current);
 		if (aim?.owner === hide) endAim();
-		if (openRef.current) return;
+		if (dragSuppressed || clickSuppressedRef.current || openRef.current) return;
 		if (immediate) {
 			show("none");
 			return;
@@ -303,10 +323,34 @@ export function useSessionPreviewHover(suppressed: boolean) {
 	const triggerProps = useMemo(
 		() => ({
 			"data-session-preview-row": "",
-			// Focus moving into the card (a PR link being clicked) must not close it
-			// before the click lands; the card's own pointer handlers take over.
+			// Pressing or clicking a row acts on it (opens the session, archives, etc.):
+			// cancel any pending hover-intent timer and dismiss any open preview at once,
+			// keeping it suppressed until the pointer leaves so the focus/click sequence
+			// never flashes the hover card back open.
+			onPointerDownCapture: (event: PointerEvent) => {
+				if (!isFromRow(event) || event.button !== 0) return;
+				clickSuppressedRef.current = true;
+				hideActiveSessionPreview();
+				hide();
+			},
+			onClick: (event: { currentTarget: EventTarget; target: EventTarget | null }) => {
+				if (
+					event.currentTarget instanceof Node &&
+					event.target instanceof Node &&
+					!event.currentTarget.contains(event.target)
+				) {
+					return;
+				}
+				clickSuppressedRef.current = true;
+				hideActiveSessionPreview();
+				hide();
+			},
+			// Focus moving within the row or into the card (a PR link being clicked)
+			// must not reset suppression or close the preview before the click lands.
 			onBlur: (event: FocusEvent) => {
+				if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
 				if (event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-session-preview-card]")) return;
+				clickSuppressedRef.current = false;
 				hide();
 			},
 			// Focus moved here from another control previews the row. Focus from
@@ -318,6 +362,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 			onPointerEnter: (event: PointerEvent) => {
 				claimFromRadix(event);
 				if (!isFromRow(event)) return;
+				clickSuppressedRef.current = false;
 				hoveredRow = event.currentTarget;
 				if (event.pointerType === "touch") return;
 				// Crossed on the way to another row's card: that card keeps the pointer.
@@ -326,6 +371,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 			},
 			onPointerLeave: (event: PointerEvent) => {
 				claimFromRadix(event);
+				clickSuppressedRef.current = false;
 				if (hoveredRow === event.currentTarget) hoveredRow = undefined;
 				if (event.pointerType !== "touch" && beginAim({ x: event.clientX, y: event.clientY })) return;
 				leave();

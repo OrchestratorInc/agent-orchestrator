@@ -54,6 +54,7 @@ export function ReviewerChatSurface({
 		);
 	return (
 		<ChatWorkspace
+			primarySessionSurface={false}
 			annotationNavigationRequest={annotationNavigation.request}
 			onAnnotationNavigationHandled={annotationNavigation.handled}
 			uiSessionId={hostId ? sessionUiKey(reviewId, hostId) : undefined}
