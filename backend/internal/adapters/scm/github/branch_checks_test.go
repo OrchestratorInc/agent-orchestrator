@@ -42,3 +42,24 @@ func TestFailingTestTitlesReadsTitledFailureAnnotations(t *testing.T) {
 		t.Fatalf("titles = %v, want %v", got, want)
 	}
 }
+
+// A merge's second parent is the merged branch's own commit: its checks ran on
+// that branch, so the history follows first parents only.
+func TestFirstParentChainSkipsMergedBranchCommits(t *testing.T) {
+	commits := []restHistoryCommit{
+		{SHA: "bf28"}, {SHA: "cd8c"}, {SHA: "31d4"}, {SHA: "7083"},
+	}
+	commits[0].Parents = []struct {
+		SHA string `json:"sha"`
+	}{{SHA: "cd8c"}, {SHA: "other"}}
+	commits[1].Parents = []struct {
+		SHA string `json:"sha"`
+	}{{SHA: "7083"}, {SHA: "31d4"}}
+	got := firstParentChain(commits, 10)
+	if want := []string{"bf28", "cd8c", "7083"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("chain = %v, want %v", got, want)
+	}
+	if got := firstParentChain(commits, 2); !reflect.DeepEqual(got, []string{"bf28", "cd8c"}) {
+		t.Fatalf("depth 2 chain = %v", got)
+	}
+}

@@ -488,19 +488,19 @@ func (o *Observer) ReviewThreadsByID(ctx context.Context, obs ports.SCMObservati
 	return threads, err
 }
 
-// BranchChecks reads the checks on obs's repository's branch head, for
-// telling a failure a PR inherits from its base branch from its own. A
+// BranchHistory lists a branch's head and first parents in obs's repository,
+// for telling a failure a PR inherits from its base branch from its own. A
 // provider that cannot returns ports.ErrSCMUnsupported.
-func (o *Observer) BranchChecks(ctx context.Context, obs ports.SCMObservation, branch string) (ports.SCMBranchCheckSet, error) {
+func (o *Observer) BranchHistory(ctx context.Context, obs ports.SCMObservation, branch string, depth int) ([]string, error) {
 	reader, ok := o.provider.(ports.SCMBranchChecks)
 	if !ok {
-		return ports.SCMBranchCheckSet{}, ports.ErrSCMUnsupported
+		return nil, ports.ErrSCMUnsupported
 	}
 	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
 	started := time.Now()
-	set, err := reader.FetchBranchChecks(ctx, repo, branch)
-	o.logProviderRequest("fetch_branch_checks", repoFullName(repo), started, err)
-	return set, err
+	history, err := reader.FetchBranchHistory(ctx, repo, branch, depth)
+	o.logProviderRequest("fetch_branch_history", repoFullName(repo), started, err)
+	return history, err
 }
 
 // CommitChecks reads the checks on one commit of obs's repository: the base

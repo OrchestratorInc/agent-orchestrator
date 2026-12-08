@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -220,16 +219,55 @@ type restCommitCheckRun struct {
 	Conclusion string `json:"conclusion"`
 }
 
-// FetchBranchChecks reads the latest run of each check on branch's head.
-func (p *Provider) FetchBranchChecks(ctx context.Context, repo ports.SCMRepo, branch string) (ports.SCMBranchCheckSet, error) {
-	if strings.TrimSpace(branch) == "" {
-		return ports.SCMBranchCheckSet{}, fmt.Errorf("%w: empty branch", ErrNotFound)
+// FetchBranchHistory lists branch's head and its first parents, newest first,
+// at most depth commits. A merge's second parent (the merged branch's own
+// commits) is left out: its checks ran on that branch, not on this one.
+func (p *Provider) FetchBranchHistory(ctx context.Context, repo ports.SCMRepo, branch string, depth int) ([]string, error) {
+	if strings.TrimSpace(branch) == "" || depth <= 0 {
+		return nil, fmt.Errorf("%w: empty branch", ErrNotFound)
 	}
-	head, err := p.branchHead(ctx, repo, branch)
+	q := url.Values{}
+	q.Set("sha", branch)
+	q.Set("per_page", strconv.Itoa(min(100, depth*5)))
+	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits"), q, nil)
 	if err != nil {
-		return ports.SCMBranchCheckSet{}, err
+		return nil, err
 	}
-	return p.FetchCommitChecks(ctx, repo, head)
+	var commits []restHistoryCommit
+	if err := json.Unmarshal(resp.Body, &commits); err != nil {
+		return nil, fmt.Errorf("github scm: decode branch history: %w", err)
+	}
+	return firstParentChain(commits, depth), nil
+}
+
+// restHistoryCommit is a listed commit and its parents.
+type restHistoryCommit struct {
+	SHA     string `json:"sha"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
+}
+
+// firstParentChain follows first parents from the newest listed commit, as
+// far as the listing reaches or depth allows.
+func firstParentChain(commits []restHistoryCommit, depth int) []string {
+	if len(commits) == 0 {
+		return nil
+	}
+	byID := make(map[string]restHistoryCommit, len(commits))
+	for _, c := range commits {
+		byID[c.SHA] = c
+	}
+	chain := []string{commits[0].SHA}
+	for cur := commits[0]; len(chain) < depth && len(cur.Parents) > 0; {
+		next, ok := byID[cur.Parents[0].SHA]
+		if !ok {
+			break
+		}
+		chain = append(chain, next.SHA)
+		cur = next
+	}
+	return chain
 }
 
 // FetchCommitChecks reads the latest run of each check on one commit.
@@ -256,26 +294,6 @@ func (p *Provider) FetchCommitChecks(ctx context.Context, repo ports.SCMRepo, he
 	set := branchCheckSet(runs)
 	set.HeadSHA = head
 	return set, nil
-}
-
-// branchHead resolves branch to its head commit. Each segment of a branch
-// named with slashes stays its own path segment: escaped whole, the slashes
-// would reach GitHub double-encoded and name no ref.
-func (p *Provider) branchHead(ctx context.Context, repo ports.SCMRepo, branch string) (string, error) {
-	segments := append([]string{"git", "ref", "heads"}, strings.Split(branch, "/")...)
-	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, segments...), nil, nil)
-	if err != nil {
-		return "", err
-	}
-	var ref struct {
-		Object struct {
-			SHA string `json:"sha"`
-		} `json:"object"`
-	}
-	if err := json.Unmarshal(resp.Body, &ref); err != nil || ref.Object.SHA == "" {
-		return "", fmt.Errorf("github scm: read head of %s: %w", branch, errors.Join(err, ErrNotFound))
-	}
-	return ref.Object.SHA, nil
 }
 
 // branchCheckSet keeps each check's latest run: a rerun replaces the run it

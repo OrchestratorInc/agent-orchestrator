@@ -41,7 +41,8 @@ type reactionState struct {
 	// persisted so a restart does not hand the work a fresh budget.
 	resumes map[string]domain.FollowUp
 	// inherited names, per CI key, the check a PR failed only because its
-	// base branch does (see inheritedFailure).
+	// base branch does. No longer written: the verdict is judged afresh each
+	// time (see judgeAgainstBase); kept so older records still load and clear.
 	inherited map[string]string
 	// unpersisted marks PR URLs whose last nudge-record write failed; the PR
 	// follow-up sweep writes them again (see retryUnpersistedNudges).
@@ -255,13 +256,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				// Checks its base branch fails too are not the PR's to fix:
 				// each rerun or rebase onto that broken base would otherwise
 				// nudge the agent again.
-				if failure, base, inherited := m.inheritedFailure(ctx, pr); inherited && len(checks) > 0 {
-					ciPolicyErr = m.recordInherited(ctx, o.URL, failure.Check)
-					checks = nil
-				} else if _, waiting := m.pendingOnBase(ctx, pr, base); waiting {
-					// The base is still running a check the base it was pushed
-					// against failed: AO acts once that finishes.
-					checks = nil
+				if len(checks) > 0 {
+					if verdict, _ := m.judgeAgainstBase(ctx, pr, nil); verdict == baseInherited || verdict == baseWaiting {
+						checks = nil
+					}
 				}
 				if len(checks) > 0 {
 					msg := formatCIFailureMessage(checks)

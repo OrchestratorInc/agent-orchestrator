@@ -12,32 +12,50 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// A PR whose CI fails only on checks its base branch's current head fails too
-// did not break them, and rebasing onto that base cannot fix them: AO does not
-// nudge or follow up its agent about them, and the board says the base fails
-// too. Once the base passes the check again, the agent is told once to rebase
-// onto it, with a fresh follow-up budget (see SweepPRFollowUps).
+// A PR whose CI fails only on checks its base branch fails too did not break
+// them, and rebasing cannot fix them: AO does not nudge or follow up its agent
+// about them, and the board says the base fails too. Once the base passes the
+// checks again, the agent is told once to rebase onto it, with a fresh
+// follow-up budget (see SweepPRFollowUps).
+//
+// "The base" is the newest commit on the base branch that has finished the
+// check, walking first parents back from its head: a busy base's head is
+// usually still running CI, and judging by the head alone missed the moment a
+// fix's run passed before the next merge landed on top of it.
 
-// baseCheckReader reads a branch's checks and the tests a failed run names.
+// baseCheckReader reads a branch's first-parent history, a commit's checks
+// and the tests a failed run names.
 type baseCheckReader interface {
-	BranchChecks(ctx context.Context, obs ports.SCMObservation, branch string) (ports.SCMBranchCheckSet, error)
+	BranchHistory(ctx context.Context, obs ports.SCMObservation, branch string, depth int) ([]string, error)
 	CommitChecks(ctx context.Context, obs ports.SCMObservation, sha string) (ports.SCMBranchCheckSet, error)
 	CheckRunFailures(ctx context.Context, obs ports.SCMObservation, runID string) ([]string, error)
 }
 
-// baseChecksTTL is how long a branch's checks are reused: the base's CI may
-// still be running the first time they are read. A var so tests can change it.
+// baseChecksTTL is how long a base branch's history, and a commit's checks
+// that have not all finished, are reused. A var so tests can change it.
 var baseChecksTTL = 5 * time.Minute
+
+// baseHistoryDepth is how many first-parent commits back from a base branch's
+// head AO looks for the newest finished run of a check.
+const baseHistoryDepth = 10
 
 type baseChecks struct {
 	mu       sync.Mutex
 	reader   baseCheckReader
-	branches map[string]branchChecksRead
+	branches map[string]branchHistoryRead
+	commits  map[string]commitChecksRead
 	// runs caches each finished run's failing tests, which never change.
 	runs map[string][]string
+	// verdicts is each PR's last logged verdict, so a change is logged once.
+	verdicts map[string]string
 }
 
-type branchChecksRead struct {
+type branchHistoryRead struct {
+	chain []string
+	at    time.Time
+}
+
+type commitChecksRead struct {
 	set ports.SCMBranchCheckSet
 	at  time.Time
 }
@@ -51,25 +69,198 @@ func prObservation(pr domain.PullRequest) ports.SCMObservation {
 	return ports.SCMObservation{Provider: pr.Provider, Host: pr.Host, Repo: pr.Repo, PR: ports.SCMPRObservation{URL: pr.URL, Number: pr.Number}}
 }
 
-// inheritedFailure reports pr's CI failure as its base branch's: every check
-// failing on pr's head fails on the base branch's current head too, with the
-// same failing tests where both runs name theirs. It also returns the base's
-// checks it read. A read that fails leaves the failure the PR's.
-func (m *Manager) inheritedFailure(ctx context.Context, pr domain.PullRequest) (domain.BaseFailure, ports.SCMBranchCheckSet, bool) {
+// baseVerdict is how a PR's failing CI stands against its base branch.
+type baseVerdict string
+
+const (
+	// baseOwn is the PR's to fix, or AO cannot tell.
+	baseOwn baseVerdict = "own"
+	// baseInherited fails the same way on the base's newest finished run.
+	baseInherited baseVerdict = "inherited"
+	// baseWaiting is baseInherited while newer base commits, a fix among
+	// them perhaps, are still running the check.
+	baseWaiting baseVerdict = "waiting on base CI"
+	// baseFixedNow passes on the base's newest finished run, and failed the same
+	// way on the base commit the PR was pushed against: rebasing fixes it.
+	baseFixedNow baseVerdict = "fixed on base"
+)
+
+// baseRun is the newest finished run of a check on a base branch, the commit
+// it ran on, and the newer commits above it whose runs have not finished.
+type baseRun struct {
+	ports.SCMBranchCheck
+	commit string
+	head   string
+	above  []string
+}
+
+// judgeAgainstBase tells whether pr's failing CI is its own, its base
+// branch's (or waiting on the base's CI to say), or fixed on the base since
+// the PR was pushed. A read that fails leaves it the PR's own.
+func (m *Manager) judgeAgainstBase(ctx context.Context, pr domain.PullRequest, all []domain.PullRequest) (baseVerdict, domain.BaseFailure) {
 	reader, failing, ok := m.failingOnHead(ctx, pr)
 	if !ok {
-		return domain.BaseFailure{}, ports.SCMBranchCheckSet{}, false
+		return baseOwn, domain.BaseFailure{}
 	}
-	base, ok := m.branchChecks(ctx, reader, pr)
-	if !ok {
-		return domain.BaseFailure{}, base, false
+	failure := domain.BaseFailure{Branch: pr.TargetBranch}
+	var failed, passed int
+	var newestFailing baseRun
+	for _, check := range failing {
+		run, ok := m.newestFinishedRun(ctx, reader, pr, check.Name)
+		if !ok {
+			return baseOwn, domain.BaseFailure{}
+		}
+		failure.BaseHead = run.head
+		prTests := m.runFailures(ctx, reader, pr, check.Details)
+		var baseTests []string
+		if run.Failed {
+			baseTests = m.runFailures(ctx, reader, pr, run.RunID)
+			if len(prTests) > 0 && len(baseTests) > 0 && !subsetOf(prTests, baseTests) {
+				return baseOwn, domain.BaseFailure{}
+			}
+			if failed == 0 {
+				newestFailing = run
+			}
+			failed++
+		} else {
+			passed++
+		}
+		if failure.Check == "" {
+			failure.Check = check.Name
+			if len(prTests) > 0 {
+				failure.Test = prTests[0]
+			} else if len(baseTests) > 0 {
+				failure.Test = baseTests[0]
+			}
+		}
 	}
-	failure, same := m.sameFailures(ctx, reader, pr, failing, base)
-	if !same {
-		return domain.BaseFailure{}, base, false
+	switch {
+	case failed == len(failing):
+		if len(newestFailing.above) > 0 {
+			failure.Pending = true
+			failure.FixPR = mergedFixPR(all, pr, newestFailing.above)
+			return baseWaiting, failure
+		}
+		return baseInherited, failure
+	case passed == len(failing):
+		if pr.BaseSHA == "" {
+			return baseOwn, domain.BaseFailure{}
+		}
+		pushedOn, ok := m.commitChecks(ctx, reader, pr, pr.BaseSHA, failing[0].Name)
+		if !ok {
+			return baseOwn, domain.BaseFailure{}
+		}
+		if _, same := m.sameFailures(ctx, reader, pr, failing, pushedOn); !same {
+			return baseOwn, domain.BaseFailure{}
+		}
+		return baseFixedNow, failure
+	default:
+		return baseOwn, domain.BaseFailure{}
 	}
-	failure.Branch, failure.BaseHead = pr.TargetBranch, base.HeadSHA
-	return failure, base, true
+}
+
+// newestFinishedRun walks pr's base branch from its head along first parents
+// to the newest commit whose run of check has finished.
+func (m *Manager) newestFinishedRun(ctx context.Context, reader baseCheckReader, pr domain.PullRequest, check string) (baseRun, bool) {
+	chain, ok := m.branchHistory(ctx, reader, pr)
+	if !ok || len(chain) == 0 {
+		return baseRun{}, false
+	}
+	for i, sha := range chain {
+		set, ok := m.commitChecks(ctx, reader, pr, sha, check)
+		if !ok {
+			return baseRun{}, false
+		}
+		if run, found := findBranchCheck(set, check); found && (run.Failed || run.Passed) {
+			return baseRun{SCMBranchCheck: run, commit: sha, head: chain[0], above: chain[:i]}, true
+		}
+	}
+	return baseRun{}, false
+}
+
+// branchHistory reads pr's base branch's first-parent history, reusing a
+// read younger than baseChecksTTL.
+func (m *Manager) branchHistory(ctx context.Context, reader baseCheckReader, pr domain.PullRequest) ([]string, bool) {
+	key := strings.Join([]string{pr.Provider, pr.Host, pr.Repo, pr.TargetBranch}, "\x00")
+	now := m.clock()
+	m.base.mu.Lock()
+	cached, ok := m.base.branches[key]
+	m.base.mu.Unlock()
+	if ok && now.Sub(cached.at) < baseChecksTTL {
+		return cached.chain, true
+	}
+	chain, err := reader.BranchHistory(ctx, prObservation(pr), pr.TargetBranch, baseHistoryDepth)
+	if err != nil {
+		slog.Default().Debug("lifecycle: read base branch history", "pr", pr.URL, "branch", pr.TargetBranch, "err", err)
+		return nil, false
+	}
+	m.base.mu.Lock()
+	if m.base.branches == nil {
+		m.base.branches = map[string]branchHistoryRead{}
+	}
+	m.base.branches[key] = branchHistoryRead{chain: chain, at: now}
+	m.base.mu.Unlock()
+	return chain, true
+}
+
+// commitChecks reads one commit's checks. A read is reused while younger
+// than baseChecksTTL, and for good once need has finished on it.
+func (m *Manager) commitChecks(ctx context.Context, reader baseCheckReader, pr domain.PullRequest, sha, need string) (ports.SCMBranchCheckSet, bool) {
+	key := strings.Join([]string{pr.Provider, pr.Host, pr.Repo, sha}, "\x00")
+	now := m.clock()
+	m.base.mu.Lock()
+	cached, ok := m.base.commits[key]
+	m.base.mu.Unlock()
+	if ok {
+		run, found := findBranchCheck(cached.set, need)
+		if now.Sub(cached.at) < baseChecksTTL || found && (run.Failed || run.Passed) {
+			return cached.set, true
+		}
+	}
+	set, err := reader.CommitChecks(ctx, prObservation(pr), sha)
+	if err != nil {
+		slog.Default().Debug("lifecycle: read a base commit's checks", "pr", pr.URL, "sha", sha, "err", err)
+		return ports.SCMBranchCheckSet{}, false
+	}
+	m.base.mu.Lock()
+	if m.base.commits == nil {
+		m.base.commits = map[string]commitChecksRead{}
+	}
+	m.base.commits[key] = commitChecksRead{set: set, at: now}
+	m.base.mu.Unlock()
+	return set, true
+}
+
+// mergedFixPR is the merged PR whose merge commit is among above, the base
+// commits newer than the failing one: the oldest such, the likeliest fix.
+// Zero when none is.
+func mergedFixPR(all []domain.PullRequest, pr domain.PullRequest, above []string) int {
+	for i := len(above) - 1; i >= 0; i-- {
+		for _, other := range all {
+			if other.Merged && other.MergeCommitSHA != "" && other.MergeCommitSHA == above[i] && other.Repo == pr.Repo && other.Host == pr.Host {
+				return other.Number
+			}
+		}
+	}
+	return 0
+}
+
+// logBaseVerdict logs pr's verdict when it changes, so whether AO treated a
+// failure as the base's can be checked afterwards.
+func (m *Manager) logBaseVerdict(pr domain.PullRequest, verdict baseVerdict, failure domain.BaseFailure) {
+	line := fmt.Sprintf("%s|%s|%s|%d", verdict, failure.Check, failure.BaseHead, failure.FixPR)
+	m.base.mu.Lock()
+	if m.base.verdicts == nil {
+		m.base.verdicts = map[string]string{}
+	}
+	changed := m.base.verdicts[pr.URL] != line
+	m.base.verdicts[pr.URL] = line
+	m.base.mu.Unlock()
+	if changed {
+		slog.Default().Info("lifecycle: PR CI judged against its base branch",
+			"pr", pr.URL, "head", pr.HeadSHA, "pushedOn", pr.BaseSHA, "verdict", string(verdict),
+			"base", failure.Branch, "baseHead", failure.BaseHead, "check", failure.Check, "test", failure.Test, "fixPR", failure.FixPR)
+	}
 }
 
 // failingOnHead returns the base-check reader and the checks failing on pr's
@@ -121,96 +312,6 @@ func (m *Manager) sameFailures(ctx context.Context, reader baseCheckReader, pr d
 	return failure, failure.Check != ""
 }
 
-// fixedOnBase reports a PR whose failing checks failed, the same way, on the
-// base commit it was last pushed against, and that its base branch's head
-// passes now: the fix landed on the base, so rebasing picks it up. It needs no
-// earlier record of the base failing, so a fix that landed while the daemon
-// was down is still noticed. Returns the first such check.
-func (m *Manager) fixedOnBase(ctx context.Context, pr domain.PullRequest, base ports.SCMBranchCheckSet) (string, bool) {
-	if pr.BaseSHA == "" || base.HeadSHA == "" || pr.BaseSHA == base.HeadSHA {
-		return "", false
-	}
-	reader, failing, ok := m.failingOnHead(ctx, pr)
-	if !ok {
-		return "", false
-	}
-	for _, check := range failing {
-		if now, found := findBranchCheck(base, check.Name); !found || !now.Passed {
-			return "", false
-		}
-	}
-	pushedOn, ok := m.commitChecks(ctx, reader, pr, pr.BaseSHA)
-	if !ok {
-		return "", false
-	}
-	failure, same := m.sameFailures(ctx, reader, pr, failing, pushedOn)
-	return failure.Check, same
-}
-
-// pendingOnBase reports a PR whose failing checks failed the same way on the
-// base commit it was last pushed against, while its base branch's head is
-// still running them: likely the base's failure, about to pass or fail there.
-// AO acts on its own once the run finishes, so nobody need act meanwhile.
-func (m *Manager) pendingOnBase(ctx context.Context, pr domain.PullRequest, base ports.SCMBranchCheckSet) (domain.BaseFailure, bool) {
-	if pr.BaseSHA == "" || base.HeadSHA == "" || pr.BaseSHA == base.HeadSHA {
-		return domain.BaseFailure{}, false
-	}
-	reader, failing, ok := m.failingOnHead(ctx, pr)
-	if !ok {
-		return domain.BaseFailure{}, false
-	}
-	for _, check := range failing {
-		if now, found := findBranchCheck(base, check.Name); !found || now.Failed || now.Passed {
-			return domain.BaseFailure{}, false
-		}
-	}
-	pushedOn, ok := m.commitChecks(ctx, reader, pr, pr.BaseSHA)
-	if !ok {
-		return domain.BaseFailure{}, false
-	}
-	failure, same := m.sameFailures(ctx, reader, pr, failing, pushedOn)
-	if !same {
-		return domain.BaseFailure{}, false
-	}
-	failure.Branch, failure.BaseHead, failure.Pending = pr.TargetBranch, base.HeadSHA, true
-	return failure, true
-}
-
-// mergedFixPR is the merged PR whose merge commit is the base's current head:
-// the fix whose CI the base is running. Zero when the head is not one.
-func mergedFixPR(all []domain.PullRequest, pr domain.PullRequest, baseHead string) int {
-	for _, other := range all {
-		if other.Merged && other.MergeCommitSHA != "" && other.MergeCommitSHA == baseHead && other.Repo == pr.Repo && other.Host == pr.Host {
-			return other.Number
-		}
-	}
-	return 0
-}
-
-// commitChecks reads one commit's checks, once: the base commit a PR was
-// pushed against does not change, and its CI had finished by then.
-func (m *Manager) commitChecks(ctx context.Context, reader baseCheckReader, pr domain.PullRequest, sha string) (ports.SCMBranchCheckSet, bool) {
-	key := strings.Join([]string{pr.Provider, pr.Host, pr.Repo, "commit", sha}, "\x00")
-	m.base.mu.Lock()
-	cached, ok := m.base.branches[key]
-	m.base.mu.Unlock()
-	if ok {
-		return cached.set, true
-	}
-	set, err := reader.CommitChecks(ctx, prObservation(pr), sha)
-	if err != nil {
-		slog.Default().Debug("lifecycle: read checks of a PR's base commit", "pr", pr.URL, "sha", sha, "err", err)
-		return ports.SCMBranchCheckSet{}, false
-	}
-	m.base.mu.Lock()
-	if m.base.branches == nil {
-		m.base.branches = map[string]branchChecksRead{}
-	}
-	m.base.branches[key] = branchChecksRead{set: set, at: m.clock()}
-	m.base.mu.Unlock()
-	return set, true
-}
-
 func findBranchCheck(set ports.SCMBranchCheckSet, name string) (ports.SCMBranchCheck, bool) {
 	for _, check := range set.Checks {
 		if check.Name == name {
@@ -231,31 +332,6 @@ func subsetOf(items, of []string) bool {
 		}
 	}
 	return true
-}
-
-// branchChecks reads pr's base branch's checks, reusing a read younger than
-// baseChecksTTL.
-func (m *Manager) branchChecks(ctx context.Context, reader baseCheckReader, pr domain.PullRequest) (ports.SCMBranchCheckSet, bool) {
-	key := strings.Join([]string{pr.Provider, pr.Host, pr.Repo, pr.TargetBranch}, "\x00")
-	now := m.clock()
-	m.base.mu.Lock()
-	cached, ok := m.base.branches[key]
-	m.base.mu.Unlock()
-	if ok && now.Sub(cached.at) < baseChecksTTL {
-		return cached.set, true
-	}
-	set, err := reader.BranchChecks(ctx, prObservation(pr), pr.TargetBranch)
-	if err != nil {
-		slog.Default().Debug("lifecycle: read base branch checks", "pr", pr.URL, "branch", pr.TargetBranch, "err", err)
-		return ports.SCMBranchCheckSet{}, false
-	}
-	m.base.mu.Lock()
-	if m.base.branches == nil {
-		m.base.branches = map[string]branchChecksRead{}
-	}
-	m.base.branches[key] = branchChecksRead{set: set, at: now}
-	m.base.mu.Unlock()
-	return set, true
 }
 
 // runFailures reads the tests a finished run names as failing, once per run.
@@ -283,45 +359,20 @@ func (m *Manager) runFailures(ctx context.Context, reader baseCheckReader, pr do
 	return tests
 }
 
-// recordInherited remembers that pr's CI key failed only because its base
-// does, so the agent is told when the base passes the check again.
-func (m *Manager) recordInherited(ctx context.Context, prURL, check string) error {
-	key := "ci:" + prURL
-	m.react.mu.Lock()
-	defer m.react.mu.Unlock()
-	if m.react.inherited[key] == check {
-		return nil
-	}
-	m.react.inherited[key] = check
-	return m.persistPRSignaturesLocked(ctx, prURL)
-}
-
-// inheritedCheck is the check pr's CI key was recorded failing because of its
-// base, or "".
-func (m *Manager) inheritedCheck(prURL string) string {
-	m.react.mu.Lock()
-	defer m.react.mu.Unlock()
-	return m.react.inherited["ci:"+prURL]
-}
-
 // baseFixedKey is the one-time notice that a base passes a check again.
 func baseFixedKey(prURL string) string { return "base-fixed:" + prURL }
 
-// baseFixedRaise is the notice for a PR whose recorded inherited check now
-// passes on its base: rebase onto it. Nil when the base still fails it.
-func baseFixedRaise(pr domain.PullRequest, check string, base ports.SCMBranchCheckSet) *conflictToRaise {
-	baseCheck, ok := findBranchCheck(base, check)
-	if check == "" || !ok || !baseCheck.Passed {
-		return nil
-	}
+// baseFixedRaise is the one-time notice for a PR its base fixed: rebase onto
+// the base to pick up the fix. Once per PR head.
+func baseFixedRaise(pr domain.PullRequest, failure domain.BaseFailure) *conflictToRaise {
 	ident := prIdentity(ports.PRObservation{URL: pr.URL, Number: pr.Number, Title: pr.Title, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch})
 	branch := domain.SanitizeControlChars(pr.TargetBranch)
 	msg := fmt.Sprintf("%s fails %q only because %s did, and %s passes it again now. Rebase onto %s to pick up the fix, then push.",
-		ident, domain.SanitizeControlChars(check), branch, branch, branch)
+		ident, domain.SanitizeControlChars(failure.Check), branch, branch, branch)
 	if pr.URL != "" {
 		msg += "\nPR: " + domain.SanitizeControlChars(pr.URL)
 	}
-	return &conflictToRaise{prURL: pr.URL, head: pr.HeadSHA, key: baseFixedKey(pr.URL), sig: pr.HeadSHA + ":" + base.HeadSHA, msg: msg}
+	return &conflictToRaise{prURL: pr.URL, head: pr.HeadSHA, key: baseFixedKey(pr.URL), sig: pr.HeadSHA + ":" + failure.Check, msg: msg}
 }
 
 // freshCIBudget starts pr's CI follow-ups and resume budget over on head,
