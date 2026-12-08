@@ -162,6 +162,28 @@ func TestCoordinatorFencedOutDeferSurfacesError(t *testing.T) {
 	}
 }
 
+func TestCoordinatorExpiredUndeliverableBatchFails(t *testing.T) {
+	now := time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.add(reportAt("stale", "worker", now.Add(-2*time.Hour), now, "cannot deliver"))
+	c := NewCoordinator(CoordinatorDeps{
+		Store:    store,
+		Delivery: &coordinatorDelivery{},
+		Now:      func() time.Time { return now },
+		Expiry:   time.Hour,
+	})
+
+	if delay, err := c.RunDue(context.Background()); err == nil || delay != 5*time.Second {
+		t.Fatalf("delay = %v, err = %v, want the expiry failure surfaced", delay, err)
+	}
+	if rec := store.reports[0]; rec.DeliveryState != domain.ReportFailed || rec.DeliveryAttempts != 1 {
+		t.Fatalf("report = %#v, want failed with one counted attempt", rec)
+	}
+	if c.UndeliveredCount("p") != 1 {
+		t.Fatalf("undeliveredCount = %d, want 1", c.UndeliveredCount("p"))
+	}
+}
+
 func TestCoordinatorStuckInterruptRateLimitAndCoalescing(t *testing.T) {
 	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
 	store := newCoordinatorStore(now)

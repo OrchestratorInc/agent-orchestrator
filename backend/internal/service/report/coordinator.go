@@ -432,12 +432,16 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 
 // backOffBatch returns a claimed batch to pending with exponential backoff so
 // the schedule advances past it instead of leaving it at the head (#6119).
-// It reports success once deferred; an empty batch or a defer that lost its
-// claim token keeps the cause so the anomaly is visible to the caller instead
-// of silently stranding a claimed batch.
+// An expired batch terminates through fail, the same backstop release and
+// retryLater enforce. It reports success once deferred; an empty batch or a
+// defer that lost its claim token keeps the cause so the anomaly is visible
+// to the caller instead of silently stranding a claimed batch.
 func (c *Coordinator) backOffBatch(ctx context.Context, batch PreparedBatch, cause error) error {
 	if len(batch.Reports) == 0 {
 		return cause
+	}
+	if c.isExpired(batch) {
+		return c.fail(ctx, batch, cause)
 	}
 	deferAt := c.now().UTC().Add(c.backoffDelay(batch))
 	deferred, err := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, deferAt, cause.Error())
