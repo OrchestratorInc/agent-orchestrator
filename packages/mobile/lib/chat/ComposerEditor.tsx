@@ -14,6 +14,7 @@ import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { composerDraftFromComposer, hiddenEdges } from "./composerLayout";
 import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FONT_SCALE_CAP, COMPOSER_LINE_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS } from "./composerStyles";
 
@@ -163,6 +164,9 @@ export function ComposerEditor({
 	// shows it. (Driving the field from `liveText` alone would lag the typing.)
 	const sentText = useRef<string[]>([]);
 	useEffect(() => {
+		// Closing, the card keeps the draft it is folding away: a send clears the
+		// composer's at once, which showed the placeholder as the card shrank.
+		if (closing.current) return;
 		const next = composerDraftFromComposer(sentText.current, liveText);
 		sentText.current = next.sent;
 		if (next.take && liveText !== text) setText(liveText);
@@ -310,7 +314,9 @@ export function ComposerEditor({
 			}}
 		>
 			<Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, backdrop]} />
-			<Animated.View pointerEvents="none" style={[styles.surface, surface]} />
+			<Animated.View pointerEvents="none" style={[styles.surface, surface]}>
+				{CARD_GLASS ? <ComposerGlass radius={COMPOSER_RADIUS} /> : null}
+			</Animated.View>
 			{/* The draft and its controls stay at the card's full size throughout,
 			    so nothing lays out again while the card grows; they show once it
 			    is nearly there. A tap in the card's margins lands in the draft. */}
@@ -350,8 +356,8 @@ export function ComposerEditor({
 						style={styles.input}
 						maxLength={40_000}
 					/>
-					<EdgeFade edge="top" color={cardFill(t)} shown={fadeAbove} />
-					<EdgeFade edge="bottom" color={cardFill(t)} shown={fadeBelow} />
+					{CARD_GLASS ? null : <EdgeFade edge="top" color={cardFill(t)} shown={fadeAbove} />}
+					{CARD_GLASS ? null : <EdgeFade edge="bottom" color={cardFill(t)} shown={fadeBelow} />}
 					<Pressable
 						accessibilityRole="button"
 						accessibilityLabel="Collapse editor"
@@ -447,9 +453,14 @@ const fadeStyles = StyleSheet.create({
  * The card is the composer it grew from, in the composer's own face. Android's
  * composer is a sheet a step off the page with a hairline rim (see
  * composer-glass.android); grown into a grey card instead, it changed material
- * as it opened. iOS's glass composer grows into the elevated fill.
+ * as it opened. On iOS 26 the composer is Liquid Glass, and so is the card: a
+ * flat fill there turned the glass pill into a near-black slab in dark mode.
+ * Glass has no single colour for the edge fades to blend into, so the draft
+ * is clipped at the card's edge instead, as the glass composer's own field is.
+ * Before iOS 26 the composer, and so the card, is the elevated fill.
  */
 const CARD_RIMMED = Platform.OS === "android";
+const CARD_GLASS = Platform.OS === "ios" && composerGlassSupported;
 const cardFill = (t: Theme) => (CARD_RIMMED ? t.bgSurface : t.bgElevated);
 
 const makeStyles = (t: Theme) => StyleSheet.create({
@@ -460,7 +471,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// so it reads as the same shape getting taller.
 	surface: {
 		position: "absolute",
-		backgroundColor: cardFill(t),
+		backgroundColor: CARD_GLASS ? "transparent" : cardFill(t),
 		borderRadius: COMPOSER_RADIUS,
 		borderCurve: "continuous",
 		...(CARD_RIMMED ? { borderWidth: rowDividerWidth, borderColor: t.borderDefault } : null),
