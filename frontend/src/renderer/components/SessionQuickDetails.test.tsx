@@ -209,6 +209,48 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(within(diffStats).getByText("-1")).toBeInTheDocument();
 	});
 
+	it("does not add up a file's staged and unstaged lines when an older daemon lists it in both groups", () => {
+		const session = makeSession({
+			prs: [{
+				url: "https://github.com/org/repo/pull/42",
+				number: 42,
+				state: "merged",
+				ci: "passing",
+				review: "approved",
+				mergeability: "mergeable",
+				reviewComments: false,
+				updatedAt: "2026-11-23T08:00:00Z",
+			}],
+		});
+		const file = (path: string, additions: number, deletions: number) => ({ path, status: "modified" as const, additions, deletions, size: 100, binary: false });
+		const queryClient = makeQueryClient();
+		const filesData: WorkspaceFilesResponse = {
+			sessionId: session.id,
+			commits: [],
+			summary: { files: 0, additions: 0, deletions: 0 },
+			truncated: false,
+			files: [],
+			// No `uncommitted` group: an older daemon.
+			sections: {
+				committed: [],
+				staged: [file("src/both.ts", 1, 1), file("src/staged.ts", 3, 0)],
+				unstaged: [file("src/both.ts", 1, 1)],
+				untracked: [file("src/new.ts", 5, 0)],
+			},
+		};
+		queryClient.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData);
+		renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />,
+			queryClient,
+		);
+
+		// Three files; the one in both groups adds no lines, the other two do.
+		expect(within(screen.getByTestId("quick-details-changes-row")).getByText("3 files")).toBeInTheDocument();
+		const diffStats = screen.getByTestId("quick-details-diff-stats");
+		expect(within(diffStats).getByText("+8")).toBeInTheDocument();
+		expect(diffStats).not.toHaveTextContent("-");
+	});
+
 	it("shows project, diff stats, PR, artifact previews, and quick links without Browser or an agent/model row", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();

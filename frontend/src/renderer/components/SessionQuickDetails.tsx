@@ -94,18 +94,16 @@ export type SessionQuickDetailsProps = {
 
 /**
  * Files changed but not committed. An older daemon, or a reading that could
- * not collect all its Git state, lists them in three groups instead, where a
- * file can be in two.
+ * not collect all its Git state, lists them in three groups instead. A file
+ * staged and then edited again is in two of them, and those two line totals
+ * overlap, so such a file counts as a file with no line totals.
  */
 function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
 	const { sections } = data;
 	if (sections.uncommitted && !data.degraded) return sections.uncommitted;
 	const byPath = new Map<string, (typeof sections.staged)[number]>();
 	for (const file of [...sections.staged, ...sections.unstaged, ...sections.untracked]) {
-		const seen = byPath.get(file.path);
-		byPath.set(file.path, seen
-			? { ...seen, additions: (seen.additions ?? 0) + (file.additions ?? 0), deletions: (seen.deletions ?? 0) + (file.deletions ?? 0) }
-			: file);
+		byPath.set(file.path, byPath.has(file.path) ? { ...file, additions: 0, deletions: 0 } : file);
 	}
 	return [...byPath.values()];
 }
