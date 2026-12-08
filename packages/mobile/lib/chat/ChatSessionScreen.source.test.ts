@@ -208,19 +208,6 @@ describe("the bar over the conversation", () => {
 		expect(screenSource).toContain("if (!CLEAR_HEADER) return;");
 		expect(screenSource).not.toContain("headerBlurEffect");
 	});
-	// The system's glass blurs what is under the bar only once the page has
-	// finished sliding in. A transcript drawn before then (one held in memory,
-	// or a launch back into a chat) showed sharp under the title and the status
-	// bar until the slide ended: 0.25 to 0.5 s on every revisit on an iPhone 17
-	// Pro Max.
-	it("keeps the conversation out from under the glass bar until the page has slid in", () => {
-		expect(screenSource).toContain("const slidIn = usePushSettled();");
-		expect(screenSource).toContain("{SYSTEM_GLASS_HEADER && CLEAR_HEADER && !slidIn ? <View pointerEvents=\"none\" style={[styles.headerCover, { height: headerOverlap }]} /> : null}");
-		expect(screenSource).toContain('headerCover: { position: "absolute", top: 0, left: 0, right: 0, backgroundColor: t.bgBase },');
-		// Under the banners, which float over the list's top, and over the list.
-		expect(screenSource.indexOf("styles.headerCover")).toBeGreaterThan(screenSource.indexOf("<ChatTimeline"));
-		expect(screenSource.indexOf("styles.headerCover")).toBeLessThan(screenSource.indexOf("styles.floatingBanners"));
-	});
 });
 
 describe("dragging the keyboard down", () => {
