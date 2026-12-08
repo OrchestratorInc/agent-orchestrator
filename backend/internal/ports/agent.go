@@ -41,6 +41,24 @@ var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 // callers must not present an unverified name-only match as installed.
 var ErrAgentBinaryIdentityUnknown = errors.New("agent: binary identity unknown")
 
+// LaunchRefusedError reports that an adapter refused to start one interface of
+// a session for a reason the user can fix, such as an agent release newer than
+// the ones that interface was checked against. Message is fixed adapter text:
+// never a path, configured value or command output, so it may be shown to the
+// user.
+type LaunchRefusedError struct{ Message string }
+
+func (e *LaunchRefusedError) Error() string { return e.Message }
+
+// AgentTerminalLaunchChecker is implemented by an adapter that can refuse a
+// terminal launch for its installed release. Callers that stop something
+// before launching, such as a terminal agent switch, ask first. It returns an
+// error wrapping a *LaunchRefusedError when the launch would be refused, and
+// nil otherwise, including when it cannot tell: the launch still validates.
+type AgentTerminalLaunchChecker interface {
+	CheckTerminalLaunch(ctx context.Context) error
+}
+
 // ErrAgentModelDiscoverySignInRequired is returned by model discovery when the
 // agent's model-list command would start an interactive sign-in because the
 // CLI is not confirmed as signed in. It is not a discovery failure: callers

@@ -2231,6 +2231,7 @@ func toAPIError(err error) error {
 func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
+	var launchRefusedErr *ports.LaunchRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
 	switch {
 	case err == nil:
@@ -2468,6 +2469,10 @@ func mapSessionError(err error) error {
 		// CLI that changed between import and first open; the adapter's fixed
 		// message says what to do.
 		return apierr.Conflict("SESSION_IMPORT_RESUME_FAILED", importRefusedErr.Message, nil)
+	case errors.As(err, &launchRefusedErr):
+		// The adapter's fixed message says what to do, which "check the daemon
+		// log" would hide.
+		return apierr.Conflict("AGENT_LAUNCH_REFUSED", launchRefusedErr.Message, nil)
 	case errors.As(err, &relaunchErr):
 		return apierr.Conflict("AGENT_RESUME_FAILED",
 			"Orchestrator could not relaunch the agent (step: "+relaunchErr.Step+"). Check the daemon log for details.",

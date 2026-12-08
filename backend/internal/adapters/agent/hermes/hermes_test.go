@@ -340,14 +340,14 @@ func TestProbeAcceptsHomebrewBottleWithUnknownBanner(t *testing.T) {
 	// The banner AO's own `brew install hermes-agent` produced on macOS.
 	const banner = "Hermes Agent vunknown (2026.9.24)"
 	launcher := writeHomebrewKeg(t, "hermes-agent", "0.22.4", "0.22.4", banner)
-	if ok, reason, timedOut := probeNativeVersion(t.Context(), launcher); !ok || timedOut {
-		t.Fatalf("Homebrew 0.22.4 bottle rejected: ok=%v timedOut=%v reason=%q", ok, timedOut, reason)
+	if support, reason, timedOut := probeNativeVersion(t.Context(), launcher); support != releaseQualified || timedOut {
+		t.Fatalf("Homebrew 0.22.4 bottle rejected: support=%v timedOut=%v reason=%q", support, timedOut, reason)
 	}
 
 	unverified := writeHomebrewKeg(t, "hermes-agent", "0.22.4", "", banner)
-	ok, reason, _ := probeNativeVersion(t.Context(), unverified)
-	if ok || !strings.Contains(reason, "is not a Hermes release line Orchestrator has qualified") {
-		t.Fatalf("keg without Homebrew's receipt: ok=%v reason=%q", ok, reason)
+	support, reason, _ := probeNativeVersion(t.Context(), unverified)
+	if support != releaseUnsupported || !strings.Contains(reason, "is not a Hermes release line Orchestrator has qualified") {
+		t.Fatalf("keg without Homebrew's receipt: support=%v reason=%q", support, reason)
 	}
 }
 
@@ -1610,14 +1610,14 @@ func TestReleaseBannerRefusesModifiedSourceCheckout(t *testing.T) {
 	git("init", "-q", "-b", "main")
 	git("add", "en.yaml")
 	git("commit", "-q", "-m", "release")
-	if ok, why, _ := probeNativeVersion(t.Context(), launcher); !ok {
+	if support, why, _ := probeNativeVersion(t.Context(), launcher); support != releaseQualified {
 		t.Fatalf("clean release checkout rejected: %s", why)
 	}
 	// The release banner has no dirty marker; git does.
 	if err := os.WriteFile(filepath.Join(root, "en.yaml"), []byte("busy: REVIEW LOCAL BUSY\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _, _ := probeNativeVersion(t.Context(), launcher); ok {
+	if support, _, _ := probeNativeVersion(t.Context(), launcher); support != releaseUnsupported {
 		t.Fatal("modified source checkout accepted under a release banner")
 	}
 }
@@ -1794,7 +1794,7 @@ func TestSourceCleanlinessIgnoresInheritedGitContextAndCache(t *testing.T) {
 	git(root, "add", "en.yaml")
 	git(root, "commit", "-q", "-m", "release")
 	git(clean, "clone", "-q", root, ".")
-	if ok, why, _ := probeNativeVersion(t.Context(), launcher); !ok {
+	if support, why, _ := probeNativeVersion(t.Context(), launcher); support != releaseQualified {
 		t.Fatalf("clean release checkout rejected: %s", why)
 	}
 	rememberIdentity(launcher)
@@ -1822,13 +1822,13 @@ func TestSourceCleanlinessIgnoresInheritedGitContextAndCache(t *testing.T) {
 		if err := os.WriteFile(path, []byte("cli: {}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if ok, _, _ := probeNativeVersion(t.Context(), launcher); ok {
+		if support, _, _ := probeNativeVersion(t.Context(), launcher); support != releaseUnsupported {
 			t.Errorf("untracked %s accepted", rel)
 		}
 		if err := os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte(rel+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if ok, _, _ := probeNativeVersion(t.Context(), launcher); ok {
+		if support, _, _ := probeNativeVersion(t.Context(), launcher); support != releaseUnsupported {
 			t.Errorf("ignored %s accepted", rel)
 		}
 		if err := os.Remove(path); err != nil {
@@ -1838,7 +1838,7 @@ func TestSourceCleanlinessIgnoresInheritedGitContextAndCache(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "locales", "de.yaml"), []byte("cli: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if ok, why, _ := probeNativeVersion(t.Context(), launcher); !ok {
+	if support, why, _ := probeNativeVersion(t.Context(), launcher); support != releaseQualified {
 		t.Fatalf("untracked non-English catalog refused: %s", why)
 	}
 	if err := os.WriteFile(filepath.Join(root, "en.yaml"), []byte("busy: REVIEW LOCAL BUSY\n"), 0o600); err != nil {
@@ -1847,7 +1847,7 @@ func TestSourceCleanlinessIgnoresInheritedGitContextAndCache(t *testing.T) {
 	// AO's own git context must not supply another tree's cleanliness.
 	t.Setenv("GIT_WORK_TREE", clean)
 	t.Setenv("GIT_DIR", filepath.Join(root, ".git"))
-	if ok, _, _ := probeNativeVersion(t.Context(), launcher); ok {
+	if support, _, _ := probeNativeVersion(t.Context(), launcher); support != releaseUnsupported {
 		t.Fatal("inherited GIT_WORK_TREE made a modified checkout look clean")
 	}
 }
@@ -1900,7 +1900,7 @@ func TestSourceCatalogPathsInvalidateFreshAndCachedQualification(t *testing.T) {
 			} {
 				t.Run(tt.name, func(t *testing.T) {
 					// Prime the same identity while the source is still clean.
-					if ok, why, _ := probeNativeVersion(t.Context(), launcher); !ok {
+					if support, why, _ := probeNativeVersion(t.Context(), launcher); support != releaseQualified {
 						t.Fatalf("clean checkout rejected: %s", why)
 					}
 					rememberIdentity(launcher)
@@ -1924,8 +1924,8 @@ func TestSourceCatalogPathsInvalidateFreshAndCachedQualification(t *testing.T) {
 						if modified, known := sourceModified(t.Context(), root); !known || modified != tt.modified {
 							t.Errorf("ignored=%v: sourceModified = %v, %v; want %v, true", ignored, modified, known, tt.modified)
 						}
-						if ok, why, _ := probeNativeVersion(t.Context(), launcher); ok == tt.modified {
-							t.Errorf("ignored=%v: fresh qualification = %v, %s; want %v", ignored, ok, why, !tt.modified)
+						if support, why, _ := probeNativeVersion(t.Context(), launcher); (support == releaseQualified) == tt.modified {
+							t.Errorf("ignored=%v: fresh qualification = %v, %s; want %v", ignored, support == releaseQualified, why, !tt.modified)
 						}
 						if got := identityConfirmed(t.Context(), launcher); got == tt.modified {
 							t.Errorf("ignored=%v: cached qualification = %v; want %v", ignored, got, !tt.modified)

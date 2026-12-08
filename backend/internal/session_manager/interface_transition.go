@@ -477,7 +477,7 @@ func (m *Manager) runInterfaceTransition(
 			return
 		}
 		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code,
-			transitionDetail(transition, code, cause.Error()))
+			transitionDetail(transition, code, causeDetail(cause)))
 	}
 
 	if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionPreflighting, "", ""); err != nil {
@@ -1616,7 +1616,7 @@ func (m *Manager) rollbackInterfaceTransition(
 			"RECOVERY_REQUIRED", cause.Error()+"; source restore: "+err.Error())
 		return
 	}
-	_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code, cause.Error())
+	_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code, causeDetail(cause))
 	m.deliverQueuedAfterAccountMove(transition)
 }
 
@@ -2222,6 +2222,17 @@ func interfaceTransitionErrorCode(err error) string {
 	default:
 		return "TARGET_PREFLIGHT_FAILED"
 	}
+}
+
+// causeDetail is the failure text shown for a switch: an adapter's fixed
+// LaunchRefusedError message says what to do without the launcher path and
+// command output the full error carries for the log.
+func causeDetail(cause error) string {
+	var refused *ports.LaunchRefusedError
+	if errors.As(cause, &refused) {
+		return refused.Message
+	}
+	return cause.Error()
 }
 
 // transitionDetail words a failure for the user. An account move keeps its
