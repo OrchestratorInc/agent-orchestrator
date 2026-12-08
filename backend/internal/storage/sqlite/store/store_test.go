@@ -3010,3 +3010,36 @@ func TestNewSessionsRecordWorkspaceLayout(t *testing.T) {
 		}
 	}
 }
+
+// A settings or config save made from an older read keeps the bot, and a
+// config replace never moves the project off the root it is on.
+func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.UpsertWorkspaceProject(ctx, domain.ProjectRecord{ID: "ao", Path: "/data/projects/ao", Kind: domain.ProjectKindWorkspace, RootManaged: true, RegisteredAt: now}, nil); err != nil {
+		t.Fatal(err)
+	}
+	stale, _, _ := s.GetProject(ctx, "ao")
+	if ok, err := s.SetProjectBot(ctx, "ao", domain.ProjectBot{Name: "Ops", Color: "green"}); err != nil || !ok {
+		t.Fatalf("set bot: ok=%v err=%v", ok, err)
+	}
+	staleConfig := stale.Config
+	staleConfig.AgentRules = "be brief"
+	if _, err := s.UpdateProjectSettings(ctx, "ao", "ao", staleConfig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceProjectConfig(ctx, "ao", staleConfig); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := s.GetProject(ctx, "ao")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config.Bot == nil || got.Config.Bot.Name != "Ops" || got.Config.AgentRules != "be brief" {
+		t.Fatalf("config = %+v, want the bot kept and the new rules saved", got.Config)
+	}
+	if got.Path != "/data/projects/ao" || got.Kind != domain.ProjectKindWorkspace || !got.RootManaged {
+		t.Fatalf("project = %+v, want its owned root untouched", got)
+	}
+}

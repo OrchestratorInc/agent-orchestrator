@@ -157,7 +157,15 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 	return path
 }
 
-// SupportsChatHarness reports whether an agent can run in Chat here.
-func (m *Manager) SupportsChatHarness(harness domain.AgentHarness) bool {
-	return m.chat != nil && m.chat.SupportsChat(harness)
+// CanRunInChat reports whether an agent can run in Chat here: it has a Chat
+// driver, and readiness does not say it is missing or signed out.
+func (m *Manager) CanRunInChat(ctx context.Context, harness domain.AgentHarness) bool {
+	if m.chat == nil || !m.chat.SupportsChat(harness) {
+		return false
+	}
+	if m.agentReadiness == nil {
+		return true
+	}
+	snapshot, err := m.agentReadiness.EnsureAgentReadiness(ctx, string(harness), domain.AgentReadinessPurposeLaunch)
+	return err == nil && snapshot.EffectiveReadiness != domain.AgentReadinessNotReady
 }

@@ -65,5 +65,5 @@ WHERE project_id = sqlc.arg(project_id) AND kind = sqlc.arg(kind)
 UPDATE projects SET path = sqlc.arg(path), kind = sqlc.arg(kind), root_managed = 1
 WHERE id = sqlc.arg(id) AND archived_at IS NULL;
 
--- name: SetProjectConfig :exec
+-- name: SetProjectConfig :execrows
 UPDATE projects SET config = ? WHERE id = ? AND archived_at IS NULL;

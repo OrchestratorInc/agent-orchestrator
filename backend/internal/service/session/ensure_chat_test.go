@@ -14,12 +14,14 @@ import (
 
 type ensureChatCommander struct {
 	*fakeCommander
-	status    sessionmanager.InterfaceTransitionStatus
-	startErr  error
-	started   []domain.SessionID
-	policy    domain.SessionInterfaceTransitionPolicy
-	history   domain.SessionInterfaceTransitionHistoryPolicy
-	chatAgent domain.AgentHarness
+	status     sessionmanager.InterfaceTransitionStatus
+	startErr   error
+	started    []domain.SessionID
+	policy     domain.SessionInterfaceTransitionPolicy
+	history    domain.SessionInterfaceTransitionHistoryPolicy
+	chatAgents map[domain.AgentHarness]bool
+	busy       bool
+	store      *fakeStore
 }
 
 func (c *ensureChatCommander) InterfaceTransitionStatus(context.Context, domain.SessionID) (sessionmanager.InterfaceTransitionStatus, error) {
@@ -42,8 +44,20 @@ func (c *ensureChatCommander) AcknowledgeInterfaceTransitionNotice(context.Conte
 	return domain.SessionInterfaceTransition{}, nil
 }
 
-func (c *ensureChatCommander) SupportsChatHarness(h domain.AgentHarness) bool {
-	return h == c.chatAgent
+func (c *ensureChatCommander) CanRunInChat(_ context.Context, h domain.AgentHarness) bool {
+	return c.chatAgents[h]
+}
+
+func (c *ensureChatCommander) RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error {
+	if c.busy {
+		return sessionmanager.ErrSessionTurnActive
+	}
+	if c.store != nil {
+		rec := c.store.sessions[id]
+		rec.IsTerminated = true
+		c.store.sessions[id] = rec
+	}
+	return c.RetireForReplacement(ctx, id)
 }
 
 type settingsSavingStore struct {
@@ -91,10 +105,11 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			st := newFakeStore()
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 			tc.seed(st)
-			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: tc.status, startErr: tc.startErr, chatAgent: domain.HarnessClaudeCode}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: tc.status, startErr: tc.startErr, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
+			fc.store = st
 			store := &settingsSavingStore{fakeStore: st}
 			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
-				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness}
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: cfg.RequestedMode}
 			}
 			svc := &Service{manager: fc, store: store}
 
@@ -137,9 +152,10 @@ func TestEnsureChatReplacementNeedsManage(t *testing.T) {
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
 			store := &settingsSavingStore{fakeStore: st}
-			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"}, chatAgent: domain.HarnessClaudeCode}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"}, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
+			fc.store = st
 			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
-				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness}
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: cfg.RequestedMode}
 			}
 			svc := &Service{manager: fc, store: store}
 			grant, err := access.NewGrant(tc.level, []string{"mer"}, time.Time{})
@@ -158,5 +174,46 @@ func TestEnsureChatReplacementNeedsManage(t *testing.T) {
 				t.Fatalf("operate token changed the project: result %+v, saved %q, retired %v, spawned %v", got, store.saved.Orchestrator.Harness, fc.retired, fc.spawned)
 			}
 		})
+	}
+}
+
+// Replacing waits for a running turn, and a first start or a replacement
+// picks the first Chat agent that can run here, saving only what changes.
+func TestEnsureChatPicksARunnableAgentAndWaitsForTheTurn(t *testing.T) {
+	ctx := context.Background()
+	newService := func(seed func(*fakeStore), cfg domain.ProjectConfig, agents map[domain.AgentHarness]bool, busy bool) (*Service, *ensureChatCommander, *settingsSavingStore) {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: cfg}
+		seed(st)
+		store := &settingsSavingStore{fakeStore: st}
+		fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"}, chatAgents: agents, busy: busy}
+		fc.store = st
+		fc.spawnFunc = func(c ports.SpawnConfig) domain.SessionRecord {
+			return domain.SessionRecord{ID: "mer-9", ProjectID: c.ProjectID, Kind: c.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: c.RequestedMode}
+		}
+		return &Service{manager: fc, store: store}, fc, store
+	}
+	tui := func(st *fakeStore) {
+		st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
+	}
+	aider := domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: "aider"}}
+	codexOnly := map[domain.AgentHarness]bool{domain.HarnessCodex: true}
+
+	svc, fc, store := newService(tui, aider, codexOnly, true)
+	got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+	if err != nil || got.State != EnsureChatWaiting || fc.spawned || store.saved.Orchestrator.Harness != "" {
+		t.Fatalf("busy orchestrator: %+v, %v, spawned %v, saved %q; want waiting and nothing changed", got, err, fc.spawned, store.saved.Orchestrator.Harness)
+	}
+
+	svc, fc, store = newService(tui, aider, codexOnly, false)
+	got, err = svc.EnsureChatOrchestrator(ctx, "mer")
+	if err != nil || got.State != EnsureChatReady || !got.Replaced || store.saved.Orchestrator.Harness != domain.HarnessCodex || len(fc.retired) != 1 {
+		t.Fatalf("idle replacement: %+v, %v, saved %q, retired %v; want codex", got, err, store.saved.Orchestrator.Harness, fc.retired)
+	}
+
+	svc, fc, store = newService(func(*fakeStore) {}, aider, codexOnly, false)
+	got, err = svc.EnsureChatOrchestrator(ctx, "mer")
+	if err != nil || got.State != EnsureChatReady || store.saved.Orchestrator.Harness != domain.HarnessCodex || fc.spawnedCfg.RequestedMode != domain.SessionModeChat {
+		t.Fatalf("first start: %+v, %v, saved %q; want a Chat orchestrator on codex", got, err, store.saved.Orchestrator.Harness)
 	}
 }

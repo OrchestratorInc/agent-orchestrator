@@ -8,6 +8,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // EnsureChatState is where a project's orchestrator stands on its way to Chat.
@@ -36,9 +38,14 @@ type EnsureChatResult struct {
 	Replaced bool `json:"replaced,omitempty"`
 }
 
-// chatHarnessChecker reports whether an agent can run in Chat.
+// chatHarnessChecker reports whether an agent can run in Chat on this machine.
 type chatHarnessChecker interface {
-	SupportsChatHarness(harness domain.AgentHarness) bool
+	CanRunInChat(ctx context.Context, harness domain.AgentHarness) bool
+}
+
+// idleRetirer retires an orchestrator only while no turn runs in it.
+type idleRetirer interface {
+	RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error
 }
 
 // projectOrchestratorAgentSetter saves a project's orchestrator agent.
@@ -56,22 +63,25 @@ var busyReasonCodes = map[string]bool{
 
 // EnsureChatOrchestrator makes sure a project has one orchestrator and that it
 // runs in Chat, starting or switching it as needed. It never interrupts a
-// turn and never falls back to a terminal. Calling it again while a switch is
-// under way joins that switch.
+// turn and never falls back to a terminal. The whole decision holds the
+// project's orchestrator lock, so a second caller sees what the first did and
+// joins it.
 func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
-	if _, err := s.requireProject(ctx, projectID); err != nil {
+	project, err := s.requireProject(ctx, projectID)
+	if err != nil {
 		return EnsureChatResult{}, err
 	}
+	_, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, s.setupBudget(ctx, project)+sessionmanager.ReplacementCleanupBudget(project))
+	defer cancelBudget()
+	unlock := s.lockOrchestratorProject(projectID)
+	defer unlock()
+
 	existing, err := s.activeOrchestrators(ctx, projectID)
 	if err != nil {
 		return EnsureChatResult{}, err
 	}
 	if len(existing) == 0 {
-		sess, err := s.SpawnOrchestrator(ctx, projectID, false, domain.SessionModeChat, "")
-		if err != nil {
-			return EnsureChatResult{}, err
-		}
-		return EnsureChatResult{State: EnsureChatReady, Session: &sess}, nil
+		return s.startChatOrchestrator(ctx, project, nil)
 	}
 	home := newestSession(existing)
 	if domain.NormalizeSessionMode(home.Mode) == domain.SessionModeChat {
@@ -89,7 +99,7 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 	if !status.Supported {
 		switch {
 		case status.ReasonCode == "CHAT_UNSUPPORTED" || status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED":
-			return s.replaceWithChatOrchestrator(ctx, projectID, home)
+			return s.startChatOrchestrator(ctx, project, &home)
 		case busyReasonCodes[status.ReasonCode]:
 			result.State = EnsureChatWaiting
 		default:
@@ -120,40 +130,71 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 	return result, nil
 }
 
-// replaceWithChatOrchestrator starts a Chat orchestrator on an agent that can
-// run in Chat, ending the old one, and saves that agent as the project's
-// orchestrator agent so V1 sees the same choice.
-func (s *Service) replaceWithChatOrchestrator(ctx context.Context, projectID domain.ProjectID, old domain.Session) (EnsureChatResult, error) {
-	project, err := s.requireProject(ctx, projectID)
+// startChatOrchestrator starts a Chat orchestrator on an agent that can run
+// in Chat, saving that agent as the project's orchestrator agent when the one
+// saved cannot, so V1 sees the same choice. With old, the orchestrator whose
+// agent cannot run in Chat ends first, but only while no turn runs in it.
+// Nothing is saved or ended until a usable agent is found.
+func (s *Service) startChatOrchestrator(ctx context.Context, project domain.ProjectRecord, old *domain.Session) (EnsureChatResult, error) {
+	harness := project.Config.Orchestrator.Harness
+	switchAgent := old != nil || (harness != "" && !s.canRunInChat(ctx, harness))
+	if switchAgent {
+		// Changing the orchestrator agent is a settings change, so a token
+		// caller needs the level project settings need.
+		if refusal := projectSettingsRefusal(ctx, project.ID); refusal != "" {
+			return EnsureChatResult{State: EnsureChatFailed, Session: old, ReasonCode: "ORCHESTRATOR_REPLACE_NEEDS_MANAGE",
+				Reason: "This orchestrator's agent cannot run in Chat, and replacing it changes the project's settings: " + refusal}, nil
+		}
+		harness = s.chatHarnessFor(ctx, project)
+		if harness == "" {
+			return EnsureChatResult{State: EnsureChatFailed, Session: old, ReasonCode: "CHAT_AGENT_UNAVAILABLE",
+				Reason: "No installed agent can run this orchestrator in Chat. Install or sign in to one that supports Chat, then try again."}, nil
+		}
+	}
+	if old != nil {
+		retirer, ok := s.manager.(idleRetirer)
+		if !ok {
+			return EnsureChatResult{}, apierr.Conflict("INTERFACE_HANDOFF_UNSUPPORTED", "This build cannot replace an orchestrator safely", nil)
+		}
+		retireCtx := context.WithoutCancel(ctx)
+		before, live := s.liveSessionBeforeEnd(retireCtx, old.ID)
+		err := retirer.RetireIdleForReplacement(ports.WithStopReport(retireCtx), old.ID)
+		if errors.Is(err, sessionmanager.ErrSessionTurnActive) {
+			return EnsureChatResult{State: EnsureChatWaiting, Session: old, ReasonCode: "SESSION_TURN_ACTIVE",
+				Reason: "Waiting for the orchestrator to finish its turn before replacing it with one that runs in Chat."}, nil
+		}
+		s.recordKillOutcome(retireCtx, before, live, err)
+		if err != nil {
+			return EnsureChatResult{}, toAPIError(err)
+		}
+	}
+	if switchAgent && harness != project.Config.Orchestrator.Harness {
+		setter, ok := s.store.(projectOrchestratorAgentSetter)
+		if !ok {
+			return EnsureChatResult{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Cannot save the project's orchestrator agent")
+		}
+		cfg := project.Config
+		cfg.Orchestrator.Harness = harness
+		cfg.Orchestrator.AgentConfig = domain.AgentConfig{}
+		if _, err := setter.UpdateProjectSettings(ctx, project.ID, project.DisplayName, cfg); err != nil {
+			return EnsureChatResult{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to save the project's orchestrator agent")
+		}
+		fresh, err := s.requireProject(ctx, domain.ProjectID(project.ID))
+		if err != nil {
+			return EnsureChatResult{}, err
+		}
+		project = fresh
+	}
+	sess, err := s.spawnOrchestratorLocked(ctx, domain.ProjectID(project.ID), project, false, domain.SessionModeChat, "")
 	if err != nil {
 		return EnsureChatResult{}, err
 	}
-	// Replacing saves the project's orchestrator agent, a settings change, so a
-	// token caller needs the level project settings need.
-	if refusal := projectSettingsRefusal(ctx, project.ID); refusal != "" {
-		return EnsureChatResult{State: EnsureChatFailed, Session: &old, ReasonCode: "ORCHESTRATOR_REPLACE_NEEDS_MANAGE",
-			Reason: "This orchestrator's agent cannot run in Chat, and replacing it changes the project's settings: " + refusal}, nil
+	// Another live orchestrator may still be the newest; the next call
+	// handles it the same way.
+	if domain.NormalizeSessionMode(sess.Mode) != domain.SessionModeChat {
+		return EnsureChatResult{State: EnsureChatSwitching, Session: &sess}, nil
 	}
-	harness := s.chatHarnessFor(project)
-	if harness == "" {
-		return EnsureChatResult{State: EnsureChatFailed, Session: &old, ReasonCode: "CHAT_AGENT_UNAVAILABLE",
-			Reason: "No installed agent can run this orchestrator in Chat. Install one that supports Chat, then try again."}, nil
-	}
-	setter, ok := s.store.(projectOrchestratorAgentSetter)
-	if !ok {
-		return EnsureChatResult{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Cannot save the project's orchestrator agent")
-	}
-	cfg := project.Config
-	cfg.Orchestrator.Harness = harness
-	cfg.Orchestrator.AgentConfig = domain.AgentConfig{}
-	if _, err := setter.UpdateProjectSettings(ctx, project.ID, project.DisplayName, cfg); err != nil {
-		return EnsureChatResult{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to save the project's orchestrator agent")
-	}
-	sess, err := s.SpawnOrchestrator(ctx, projectID, true, domain.SessionModeChat, "")
-	if err != nil {
-		return EnsureChatResult{}, err
-	}
-	return EnsureChatResult{State: EnsureChatReady, Session: &sess, Replaced: true}, nil
+	return EnsureChatResult{State: EnsureChatReady, Session: &sess, Replaced: old != nil}, nil
 }
 
 // projectSettingsRefusal says why the caller may not change project settings,
@@ -173,15 +214,17 @@ func projectSettingsRefusal(ctx context.Context, projectID string) string {
 	return ""
 }
 
-// chatHarnessFor picks the agent a replacement Chat orchestrator runs on: the
-// project's worker agent when it can run in Chat, else a known Chat agent.
-func (s *Service) chatHarnessFor(project domain.ProjectRecord) domain.AgentHarness {
+func (s *Service) canRunInChat(ctx context.Context, harness domain.AgentHarness) bool {
 	checker, ok := s.manager.(chatHarnessChecker)
-	if !ok {
-		return ""
-	}
+	return ok && checker.CanRunInChat(ctx, harness)
+}
+
+// chatHarnessFor picks the agent a Chat orchestrator runs on: the project's
+// worker agent when it can run in Chat here, else the first known Chat agent
+// that can.
+func (s *Service) chatHarnessFor(ctx context.Context, project domain.ProjectRecord) domain.AgentHarness {
 	for _, candidate := range []domain.AgentHarness{project.Config.Worker.Harness, domain.HarnessClaudeCode, domain.HarnessCodex} {
-		if candidate != "" && checker.SupportsChatHarness(candidate) {
+		if candidate != "" && s.canRunInChat(ctx, candidate) {
 			return candidate
 		}
 	}

@@ -100,3 +100,22 @@ describe("ProjectBotView", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Update Studio to use Orchestrator V2");
 	});
 });
+
+describe("ProjectBotView after ready", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		state.hosts = [];
+		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null };
+		state.home = { id: "ao-1" };
+	});
+
+	it("asks again when another window ends the orchestrator it shows", () => {
+		const orchestrator = { id: "ao-1", kind: "orchestrator", mode: "chat", isTerminated: false };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [orchestrator], bot };
+		const { rerender } = show();
+		expect(refetch).not.toHaveBeenCalled();
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ ...orchestrator, isTerminated: true }], bot };
+		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(refetch).toHaveBeenCalledTimes(1);
+	});
+});

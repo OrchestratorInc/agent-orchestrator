@@ -758,7 +758,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 		// Like a native spawn, give the post-create steps their own limits on
 		// top of the resume request's budget, so a long install is not cut
 		// short and rerun from the start on every retry.
-		setupCtx, cancelSetup := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
+		setupCtx, cancelSetup := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, m.setupSteps(ctx, project)))
 		err := m.provisionWorkspace(setupCtx, project, rec.ID, ws.Path)
 		cancelSetup()
 		if err != nil {

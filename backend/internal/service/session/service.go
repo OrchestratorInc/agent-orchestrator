@@ -1118,7 +1118,7 @@ func (s *Service) SpawnOrchestrator(
 	// budget covers them from here. The bounded context is not passed on:
 	// the spawn extends the budget again, from its own start, and a deadline
 	// set here would cap it.
-	budget := sessionmanager.SetupBudget(project)
+	budget := s.setupBudget(ctx, project)
 	if clean {
 		budget += sessionmanager.ReplacementCleanupBudget(project)
 	}
@@ -1126,7 +1126,19 @@ func (s *Service) SpawnOrchestrator(
 	defer cancelBudget()
 	unlock := s.lockOrchestratorProject(projectID)
 	defer unlock()
+	return s.spawnOrchestratorLocked(ctx, projectID, project, clean, requestedMode, approval)
+}
 
+// spawnOrchestratorLocked is SpawnOrchestrator for a caller that already
+// holds the project's orchestrator lock and extended the request budget.
+func (s *Service) spawnOrchestratorLocked(
+	ctx context.Context,
+	projectID domain.ProjectID,
+	project domain.ProjectRecord,
+	clean bool,
+	requestedMode domain.SessionMode,
+	approval domain.PermissionMode,
+) (domain.Session, error) {
 	mode := requestedMode
 	if clean {
 		existing, err := s.activeOrchestrators(ctx, projectID)
@@ -1136,7 +1148,7 @@ func (s *Service) SpawnOrchestrator(
 		if len(existing) > 1 {
 			// Each retirement runs its own Cleanup.
 			_, cancelRetireBudget := ports.ExtendSpawnRequestBudget(ctx,
-				sessionmanager.SetupBudget(project)+time.Duration(len(existing))*sessionmanager.ReplacementCleanupBudget(project))
+				s.setupBudget(ctx, project)+time.Duration(len(existing))*sessionmanager.ReplacementCleanupBudget(project))
 			defer cancelRetireBudget()
 		}
 		if len(existing) > 0 && mode == "" {
@@ -1183,6 +1195,16 @@ func (s *Service) SpawnOrchestrator(
 		return domain.Session{}, err
 	}
 	return sess, nil
+}
+
+// setupBudget is sessionmanager.SetupBudget with the project's repos read
+// from the store.
+func (s *Service) setupBudget(ctx context.Context, project domain.ProjectRecord) time.Duration {
+	var repos []domain.WorkspaceRepoRecord
+	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		repos, _ = s.store.ListWorkspaceRepos(ctx, project.ID)
+	}
+	return sessionmanager.SetupBudget(project, repos)
 }
 
 func (s *Service) activeOrchestrators(ctx context.Context, projectID domain.ProjectID) ([]domain.Session, error) {

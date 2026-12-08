@@ -247,6 +247,9 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 		if err := preserveChatOrchestratorSelection(ctx, q, domain.ProjectID(id), &config); err != nil {
 			return err
 		}
+		if err := preserveProjectBot(ctx, q, domain.ProjectID(id), &config); err != nil {
+			return err
+		}
 		encodedConfig, err := marshalProjectConfig(config)
 		if err != nil {
 			return err
@@ -506,7 +509,7 @@ func (s *Store) OwnProjectRoot(ctx context.Context, change domain.OwnedRootChang
 			if err != nil {
 				return err
 			}
-			if err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: config, ID: projectID}); err != nil {
+			if _, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: config, ID: projectID}); err != nil {
 				return err
 			}
 		}
@@ -556,4 +559,68 @@ func (s *Store) UpdateWorkspaceRepoSetup(ctx context.Context, projectID, name st
 		Name:      name,
 	})
 	return n > 0, err
+}
+
+// preserveProjectBot keeps the stored bot on a config write: only
+// SetProjectBot changes it, so a settings save from an older read cannot undo
+// a bot edit.
+func preserveProjectBot(ctx context.Context, q *gen.Queries, id domain.ProjectID, config *domain.ProjectConfig) error {
+	row, err := q.GetProject(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	config.Bot = unmarshalProjectConfig(row.Config).Bot
+	return nil
+}
+
+// ReplaceProjectConfig replaces only a project's config, keeping its stored
+// bot. Path, kind and root ownership are left alone, so a config save cannot
+// undo a move onto an owned root.
+func (s *Store) ReplaceProjectConfig(ctx context.Context, id string, config domain.ProjectConfig) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "replace project config", func(q *gen.Queries) error {
+		if err := preserveProjectBot(ctx, q, domain.ProjectID(id), &config); err != nil {
+			return err
+		}
+		encoded, err := marshalProjectConfig(config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		return err
+	})
+	return updated, err
+}
+
+// SetProjectBot replaces only a project's bot, against the config stored at
+// the time of the write.
+func (s *Store) SetProjectBot(ctx context.Context, id string, bot domain.ProjectBot) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "set project bot", func(q *gen.Queries) error {
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		config := unmarshalProjectConfig(row.Config)
+		config.Bot = &bot
+		encoded, err := marshalProjectConfig(config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		return err
+	})
+	return updated, err
 }

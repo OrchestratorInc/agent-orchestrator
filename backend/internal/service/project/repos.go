@@ -365,13 +365,14 @@ func validateRepoSetup(setup domain.WorkspaceRepoSetup) error {
 // checkAddedRepoFits refuses a repo that clashes with the project's repos as
 // they will be once its root is owned: by name, by folder or by origin.
 func (m *Service) checkAddedRepoFits(ctx context.Context, row domain.ProjectRecord, existing, added []domain.WorkspaceRepoRecord) error {
+	inPlace := ownsRootInPlace(row)
 	current := existing
-	if !row.RootManaged && row.Path != "" {
+	if !row.RootManaged && !inPlace && row.Path != "" {
 		current, _ = convertedRepos(row, existing)
 	}
 	for _, repo := range added {
 		for _, other := range current {
-			if strings.EqualFold(topLevelName(other.RelativePath), repo.Name) {
+			if strings.EqualFold(other.Name, repo.Name) || strings.EqualFold(topLevelName(other.RelativePath), repo.Name) {
 				return apierr.Conflict("PROJECT_REPO_NAME_TAKEN", "Another repo in this project already uses this name", map[string]any{
 					"name":         repo.Name,
 					"suggestedFix": "Pass a different name for the repo.",
@@ -387,7 +388,7 @@ func (m *Service) checkAddedRepoFits(ctx context.Context, row domain.ProjectReco
 		if row.Path != "" && samePath(row.Path, repo.SourcePath) && row.RootManaged {
 			return apierr.Conflict("PROJECT_REPO_ALREADY_ADDED", "This folder is the project's own root", nil)
 		}
-		if row.RootManaged && row.Path != "" && rootTracks(ctx, row.Path, repo.Name) {
+		if (row.RootManaged || inPlace) && row.Path != "" && rootTracks(ctx, row.Path, repo.Name) {
 			return apierr.Conflict("PROJECT_REPO_NAME_TAKEN", "The project root already has a file or folder with this name", map[string]any{
 				"name":         repo.Name,
 				"suggestedFix": "Pass a different name for the repo.",
@@ -414,8 +415,16 @@ func (m *Service) addRepos(ctx context.Context, row domain.ProjectRecord, existi
 				return row, apierr.Internal("PROJECT_REPO_ADD_FAILED", "Failed to add the repo")
 			}
 		}
-	case row.Kind.WithDefault() == domain.ProjectKindWorkspace && isGitRepo(row.Path) && resolveGitOriginURL(row.Path) == "":
-		// V1 git-inited this root itself, so Orchestrator owns it in place.
+	case ownsRootInPlace(row):
+		// V1 git-inited this root itself, so Orchestrator owns it in place. A
+		// REPOS.md already there is the user's, and owning the root would
+		// overwrite it.
+		if _, err := os.Lstat(filepath.Join(row.Path, domain.ProjectReposFileName)); err == nil {
+			return row, apierr.Conflict("PROJECT_ROOT_FILE_TAKEN", "The project folder already has a "+domain.ProjectReposFileName+", which Orchestrator writes in a folder it owns", map[string]any{
+				"path":         filepath.Join(row.Path, domain.ProjectReposFileName),
+				"suggestedFix": "Rename or move that file, then add the repo again.",
+			})
+		}
 		if err := m.commitRootIgnores(ctx, row.Path, append(workspaceIgnoreEntries(repoNames(added)), reposFileIgnore), nil); err != nil {
 			return row, err
 		}
@@ -466,7 +475,7 @@ func convertedRepos(row domain.ProjectRecord, existing []domain.WorkspaceRepoRec
 	if branch == domain.DefaultBranchAuto {
 		branch = ""
 	}
-	rootName := folderName(row.Path)
+	rootName := convertedRepoName(row.Path)
 	original := domain.WorkspaceRepoRecord{
 		ProjectID:     domain.ProjectID(row.ID),
 		Name:          rootName,
@@ -491,6 +500,26 @@ func convertedRepos(row domain.ProjectRecord, existing []domain.WorkspaceRepoRec
 		repos = append(repos, child)
 	}
 	return repos, cfg
+}
+
+// ownsRootInPlace reports a workspace whose root V1 git-inited itself (it has
+// no remote), so Orchestrator can own it where it is.
+func ownsRootInPlace(row domain.ProjectRecord) bool {
+	return !row.RootManaged && row.Kind.WithDefault() == domain.ProjectKindWorkspace && isGitRepo(row.Path) && resolveGitOriginURL(row.Path) == ""
+}
+
+// convertedRepoName is the folder a project's own repo takes once it becomes
+// a child of an owned root: its folder's name, made valid when that name is
+// reserved (such as __root__) or has characters a repo name cannot.
+func convertedRepoName(path string) string {
+	name := folderName(path)
+	if domain.ValidateWorkspaceRepoName(name) == nil {
+		return name
+	}
+	if slug := string(defaultProjectID(name)); domain.ValidateWorkspaceRepoName(slug) == nil {
+		return slug
+	}
+	return "repo"
 }
 
 // buildOwnedRoot creates and git-inits a project's owned root in a temporary
