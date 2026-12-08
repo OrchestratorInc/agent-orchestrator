@@ -6,7 +6,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -167,7 +167,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const keepDirtyInstructions = !remoteHostId && projectHistory.current === "instructions" &&
 		(projectSaveState.dirty === true || projectSaveState.requestPending === true || projectSaveState.phase === "saving");
 	const canShowInstructions = isCloudProjectSettings || (!remoteHostId && localProjectInstructions) || keepDirtyInstructions;
-	const activeProjectSection: ProjectSettingsSection =
+	const requestedProjectSection: ProjectSettingsSection =
 		projectHistory.current === "instructions" && !canShowInstructions ? "general" : projectHistory.current;
 
 	const projectSections: Array<{
@@ -198,6 +198,13 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// own organization shares it, and only once WorkOS enables sharing for it.
 	const canShareProject = isCloudProjectSettings && cloudOrgId === offering.org?.id && offering.features?.includes(SHARE_FEATURE) === true;
 	if (canShareProject) projectSections.push({ id: "sharing", label: t("settings.project.sharing"), icon: Share2 });
+	// A page this project does not offer (an in-app link to Sharing on a project
+	// that cannot share) shows General, not another page's form under its name.
+	// The list is final only once the Cloud lookup and, for a Cloud project, its
+	// offering (Sharing) have loaded; until then the requested page stands, so a
+	// Cloud page never flashes General while it loads.
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || offering.loaded);
+	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
 			pendingProjectSection.navigate();
@@ -443,22 +450,102 @@ type SettingsLayer = ReturnType<typeof useSettingsLayer>;
 
 type SettingsPageValue = { active: SettingsLayer; layers: SettingsLayer[] };
 
-const SettingsPageContext = createContext<SettingsPageValue | null>(null);
+type SettingsPageStore = {
+	get: () => SettingsPageValue | null;
+	set: (next: SettingsPageValue | null) => void;
+	subscribe: (listener: () => void) => () => void;
+};
+
+function createSettingsPageStore(): SettingsPageStore {
+	let current: SettingsPageValue | null = null;
+	const listeners = new Set<() => void>();
+	return {
+		get: () => current,
+		set: (next) => {
+			if (current === next) return;
+			current = next;
+			for (const listener of listeners) listener();
+		},
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+	};
+}
+
+const SettingsPageStoreContext = createContext<SettingsPageStore | null>(null);
+
+const noopSubscribe = () => () => undefined;
+const getNullSettingsPage = () => null;
+const useStaticFalse = () => false;
+
+function useSettingsPageValue(): SettingsPageValue | null {
+	const store = useContext(SettingsPageStoreContext);
+	return useSyncExternalStore(
+		store ? store.subscribe : noopSubscribe,
+		store ? store.get : getNullSettingsPage,
+		getNullSettingsPage,
+	);
+}
 
 /** The settings layer currently on top, or null while settings is closed. */
 export function useSettingsPage() {
-	return useContext(SettingsPageContext)?.active ?? null;
+	return useSettingsPageValue()?.active ?? null;
 }
 
 /**
  * Owns settings state for the shell so the sidebar (section list, Back) and the
  * center pane (page body) stay in sync. A recovery settings page opened above a
  * project form keeps the project layer's state alive underneath.
+ *
+ * While closed (`settingsModal === null`), only this thin shell stays mounted;
+ * `ActiveSettingsBridge` mounts as a sibling of `children` when opened so
+ * workspace/cloud queries never re-render the closed settings layer or shell.
  */
-export function SettingsProvider({ children, routedProjectIsCloud = false }: { children: ReactNode; routedProjectIsCloud?: boolean }) {
+export function SettingsProvider({
+	children,
+	routedProjectIsCloud = false,
+	useRoutedProjectIsCloud,
+}: {
+	children: ReactNode;
+	routedProjectIsCloud?: boolean;
+	useRoutedProjectIsCloud?: () => boolean;
+}) {
 	const settingsModal = useUiStore((state) => state.settingsModal);
-	const projectModal = settingsModal?.scope === "project" ? settingsModal : settingsModal?.returnTo ?? null;
-	const globalModal = settingsModal?.scope === "global" ? settingsModal : null;
+	const [store] = useState(createSettingsPageStore);
+	useLayoutEffect(() => {
+		if (!settingsModal) store.set(null);
+	}, [settingsModal, store]);
+	return (
+		<SettingsPageStoreContext.Provider value={store}>
+			{children}
+			{settingsModal ? (
+				<ActiveSettingsBridge
+					settingsModal={settingsModal}
+					routedProjectIsCloud={routedProjectIsCloud}
+					useRoutedProjectIsCloud={useRoutedProjectIsCloud}
+					store={store}
+				/>
+			) : null}
+		</SettingsPageStoreContext.Provider>
+	);
+}
+
+function ActiveSettingsBridge({
+	settingsModal,
+	routedProjectIsCloud: staticRoutedProjectIsCloud,
+	useRoutedProjectIsCloud,
+	store,
+}: {
+	settingsModal: NonNullable<ReturnType<typeof useUiStore.getState>["settingsModal"]>;
+	routedProjectIsCloud: boolean;
+	useRoutedProjectIsCloud?: () => boolean;
+	store: SettingsPageStore;
+}) {
+	const dynamicRoutedProjectIsCloud = (useRoutedProjectIsCloud ?? useStaticFalse)();
+	const routedProjectIsCloud = useRoutedProjectIsCloud ? dynamicRoutedProjectIsCloud : staticRoutedProjectIsCloud;
+	const projectModal = settingsModal.scope === "project" ? settingsModal : settingsModal.returnTo ?? null;
+	const globalModal = settingsModal.scope === "global" ? settingsModal : null;
 	const projectLayer = useSettingsLayer(projectModal);
 	// Agent management opened from a Cloud project, or from a Cloud project's
 	// settings, shows the Cloud agents unless the opener asked for a view. Over
@@ -472,6 +559,10 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 	const activeRef = useRef(active);
 	activeRef.current = active;
 	const isOpen = active !== null;
+	useLayoutEffect(() => {
+		store.set(active ? { active, layers: [globalLayer] } : null);
+	}, [active, globalLayer, store]);
+	useLayoutEffect(() => () => store.set(null), [store]);
 	// Hand focus back to whatever opened settings once the page closes.
 	useEffect(() => {
 		if (!isOpen) return;
@@ -531,12 +622,7 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 		document.addEventListener("keydown", onKeyDown, true);
 		return () => document.removeEventListener("keydown", onKeyDown, true);
 	}, [isOpen]);
-	return (
-		<SettingsPageContext.Provider value={active ? { active, layers: [globalLayer] } : null}>
-			{children}
-			{projectModal && <ProjectSettingsModal key={projectLayer.bodyKey} layer={projectLayer} covered={globalModal !== null} />}
-		</SettingsPageContext.Provider>
-	);
+	return projectModal ? <ProjectSettingsModal key={projectLayer.bodyKey} layer={projectLayer} covered={globalModal !== null} /> : null;
 }
 
 /**
@@ -546,7 +632,7 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 let nextSettingsBrowserRequestId = 0;
 
 export function SettingsPane() {
-	const page = useContext(SettingsPageContext);
+	const page = useSettingsPageValue();
 	const scrollerRef = useRef<HTMLDivElement>(null);
 	const [browserRequest, setBrowserRequest] = useState<{ id: number; url: string } | null>(null);
 	const openSettingsBrowser = useCallback((url: string) => {

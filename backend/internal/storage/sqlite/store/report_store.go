@@ -3,12 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"sort"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -42,7 +41,7 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 		return nil
 	})
 	if err != nil {
-		return domain.ReportRecord{}, fmt.Errorf("create report %s: %w", rec.ID, err)
+		return domain.ReportRecord{}, errors.Errorf("create report %s: %w", rec.ID, err)
 	}
 	created := reportFromGen(row)
 	created.Outputs = append([]domain.ReportOutput(nil), rec.Outputs...)
@@ -56,7 +55,7 @@ func (s *Store) GetReport(ctx context.Context, id string) (domain.ReportRecord, 
 		return domain.ReportRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.ReportRecord{}, false, fmt.Errorf("get report %s: %w", id, err)
+		return domain.ReportRecord{}, false, errors.Errorf("get report %s: %w", id, err)
 	}
 	rec, err := s.reportWithOutputs(ctx, row)
 	if err != nil {
@@ -69,7 +68,7 @@ func (s *Store) GetReport(ctx context.Context, id string) (domain.ReportRecord, 
 func (s *Store) ListReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListReportsBySession(ctx, string(id))
 	if err != nil {
-		return nil, fmt.Errorf("list reports: %w", err)
+		return nil, errors.Errorf("list reports: %w", err)
 	}
 	return s.reportsWithOutputs(ctx, rows)
 }
@@ -78,7 +77,7 @@ func (s *Store) ListReportsBySession(ctx context.Context, id domain.SessionID) (
 func (s *Store) ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]string, error) {
 	urls, err := s.qr.ListReportedPRURLs(ctx, string(id))
 	if err != nil {
-		return nil, fmt.Errorf("list reported PR URLs for %s: %w", id, err)
+		return nil, errors.Errorf("list reported PR URLs for %s: %w", id, err)
 	}
 	return urls, nil
 }
@@ -88,7 +87,7 @@ func (s *Store) ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]
 func (s *Store) ListReportsByProject(ctx context.Context, id domain.ProjectID) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListReportsByProject(ctx, string(id))
 	if err != nil {
-		return nil, fmt.Errorf("list project reports: %w", err)
+		return nil, errors.Errorf("list project reports: %w", err)
 	}
 	return s.reportsWithOutputs(ctx, rows)
 }
@@ -98,7 +97,7 @@ func (s *Store) ListReportsByProject(ctx context.Context, id domain.ProjectID) (
 func (s *Store) ListPendingReportSchedule(ctx context.Context, limit int64) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListPendingReportSchedule(ctx, limit)
 	if err != nil {
-		return nil, fmt.Errorf("list report schedule: %w", err)
+		return nil, errors.Errorf("list report schedule: %w", err)
 	}
 	return s.reportsWithOutputs(ctx, rows)
 }
@@ -110,7 +109,7 @@ func (s *Store) ListPendingReportSchedule(ctx context.Context, limit int64) ([]d
 func (s *Store) ListPendingReportsOfDoneProjects(ctx context.Context) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListPendingReportsOfDoneProjects(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list pending reports of done projects: %w", err)
+		return nil, errors.Errorf("list pending reports of done projects: %w", err)
 	}
 	out := make([]domain.ReportRecord, 0, len(rows))
 	for _, row := range rows {
@@ -151,7 +150,7 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.Pr
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("claim project report batch: %w", err)
+		return nil, errors.Errorf("claim project report batch: %w", err)
 	}
 	return s.reportsWithOutputs(ctx, orderedReportRows(rows))
 }
@@ -167,7 +166,7 @@ func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.Pro
 		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("acknowledge project report batch: %w", err)
+		return 0, errors.Errorf("acknowledge project report batch: %w", err)
 	}
 	return len(rows), nil
 }
@@ -184,7 +183,7 @@ func (s *Store) ReleaseReportBatch(ctx context.Context, projectID domain.Project
 		ProjectID: string(projectID), ClaimToken: token, AvailableAt: at, LastError: lastError,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("release project report batch: %w", err)
+		return 0, errors.Errorf("release project report batch: %w", err)
 	}
 	return len(rows), nil
 }
@@ -202,7 +201,7 @@ func (s *Store) DeferReportBatch(ctx context.Context, projectID domain.ProjectID
 		ProjectID: string(projectID), ClaimToken: token, AvailableAt: at, LastError: lastError,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("defer project report batch: %w", err)
+		return 0, errors.Errorf("defer project report batch: %w", err)
 	}
 	return len(rows), nil
 }
@@ -218,7 +217,7 @@ func (s *Store) FailReportBatch(ctx context.Context, projectID domain.ProjectID,
 		ProjectID: string(projectID), ClaimToken: token, LastError: lastError,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("fail project report batch: %w", err)
+		return 0, errors.Errorf("fail project report batch: %w", err)
 	}
 	return len(rows), nil
 }
@@ -255,7 +254,7 @@ func (s *Store) RetryUnacknowledgedReportBatch(ctx context.Context, projectID do
 		return err
 	})
 	if err != nil {
-		return 0, fmt.Errorf("retry unacknowledged report batch: %w", err)
+		return 0, errors.Errorf("retry unacknowledged report batch: %w", err)
 	}
 	return failed, nil
 }
@@ -296,7 +295,7 @@ func (s *Store) AcquireReportInterrupt(ctx context.Context, sessionID domain.Ses
 func (s *Store) ListPendingReports(ctx context.Context, at time.Time, limit int64) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListPendingReports(ctx, gen.ListPendingReportsParams{AvailableAt: at, Limit: limit})
 	if err != nil {
-		return nil, fmt.Errorf("list pending reports: %w", err)
+		return nil, errors.Errorf("list pending reports: %w", err)
 	}
 	return s.reportsWithOutputs(ctx, rows)
 }
@@ -333,7 +332,7 @@ func (s *Store) updateReportClaim(ctx context.Context, id, token string, at time
 		return domain.ReportRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.ReportRecord{}, false, fmt.Errorf("%s report %s: %w", action, id, err)
+		return domain.ReportRecord{}, false, errors.Errorf("%s report %s: %w", action, id, err)
 	}
 	rec, err := s.reportWithOutputs(ctx, row)
 	return rec, err == nil, err
@@ -345,7 +344,7 @@ func (s *Store) RequeueClaimedReports(ctx context.Context) (int64, error) {
 	defer s.writeMu.Unlock()
 	count, err := s.qw.RequeueClaimedReports(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("requeue claimed reports: %w", err)
+		return 0, errors.Errorf("requeue claimed reports: %w", err)
 	}
 	return count, nil
 }
@@ -353,7 +352,7 @@ func (s *Store) RequeueClaimedReports(ctx context.Context) (int64, error) {
 func (s *Store) reportWithOutputs(ctx context.Context, row gen.Report) (domain.ReportRecord, error) {
 	outputs, err := s.qr.ListReportOutputs(ctx, row.ID)
 	if err != nil {
-		return domain.ReportRecord{}, fmt.Errorf("list report %s outputs: %w", row.ID, err)
+		return domain.ReportRecord{}, errors.Errorf("list report %s outputs: %w", row.ID, err)
 	}
 	rec := reportFromGen(row)
 	rec.Outputs = make([]domain.ReportOutput, len(outputs))

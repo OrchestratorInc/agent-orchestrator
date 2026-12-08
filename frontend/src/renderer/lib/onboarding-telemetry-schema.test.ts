@@ -7,6 +7,7 @@ import {
 	ONBOARDING_EVENTS,
 	onboardingRateLimitKey,
 	sanitizeOnboardingProperties,
+	typedLengthBucket,
 } from "./onboarding-telemetry-schema";
 import { sanitizeRendererProperties } from "./telemetry";
 
@@ -174,5 +175,28 @@ describe("onboarding telemetry allowlist", () => {
 		expect(onboardingRateLimitKey("ao.onboarding.action_started", { action: "agent_install", target: "codex", step: "tools" }))
 			.toBe("ao.onboarding.action_started:tools:agent_install:codex");
 		expect(onboardingRateLimitKey("ao.routes.viewed", { surface: "home" })).toBeUndefined();
+	});
+});
+
+describe("chat-first onboarding events", () => {
+	it("keeps only closed values and buckets, never typed text", () => {
+		expect(sanitizeOnboardingProperties("ao.onboarding.experiment_exposed", { experiment: "chat_first", variant: "chat", assigned_by: "cohort", cohort: 12 }))
+			.toEqual({ experiment: "chat_first", variant: "chat", assigned_by: "cohort" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "typed", input: "typed", typed_length_bucket: "21_80", text: "my repo at /Users/me/app" }))
+			.toEqual({ typed_length_bucket: "21_80" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "secret", input: "tap" })).toEqual({});
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_message_sent", { message_index: 2, typed_length_bucket: "nope" })).toEqual({ message_index: 2 });
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_reply_failed", { error_code: "REPLY_TIMEOUT", harness: "claude-code", duration_ms: 15_002, message: "boom" }))
+			.toEqual({ error_code: "REPLY_TIMEOUT", harness: "claude-code", duration_ms: 15_002 });
+	});
+
+	it("puts intro_chat at index 11 and entry on tour_project completion", () => {
+		expect(ONBOARDING_STEPS.indexOf("intro_chat")).toBe(11);
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "tour_project", entry: "chat_agent" })).toMatchObject({ step: "tour_project", entry: "chat_agent" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "tour_project", entry: "somewhere" })).not.toHaveProperty("entry");
+	});
+
+	it("buckets typed length", () => {
+		expect([1, 20, 21, 80, 81, 200, 201].map(typedLengthBucket)).toEqual(["1_20", "1_20", "21_80", "21_80", "81_200", "81_200", "201_plus"]);
 	});
 });

@@ -18,6 +18,10 @@ const posthogStub = {
 	opt_out_capturing: vi.fn(),
 	set_config: vi.fn(),
 	reloadFeatureFlags: vi.fn(),
+	stopSessionRecording: vi.fn(),
+	startSessionRecording: vi.fn(),
+	isFeatureEnabled: vi.fn(),
+	onFeatureFlags: vi.fn(() => () => {}),
 };
 
 function mockPosthog() {
