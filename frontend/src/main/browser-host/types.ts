@@ -267,7 +267,7 @@ export type BrowserWebContents = Pick<
     | "webRequest"
   >;
 } & Partial<
-  Pick<WebContents, "off" | "removeListener" | "setZoomFactor" | "getZoomMode" | "setZoomMode" | "getOSProcessId">
+  Pick<WebContents, "off" | "removeListener" | "listeners" | "emit" | "setZoomFactor" | "getZoomMode" | "setZoomMode" | "getOSProcessId">
 >;
 
 export type BrowserElectronSession = NonNullable<BrowserWebContents["session"]>;
@@ -508,6 +508,9 @@ export type BrowserEntry = {
   // an agent-owned opener). User-opened tabs leave this falsy and are treated
   // as "borrowed" by the REPL so closeTab detaches instead of closing them.
   openedByAgent?: boolean;
+  // Shows page dialogs held for the agent natively (js-dialogs.ts); set once
+  // the tab's dialogs are wired.
+  releaseHeldDialogs?: () => void;
   // Zoom policy for agent-opened tabs (managed by tab-zoom.ts). Undefined for
   // user-opened / borrowed tabs so desktop-fit never touches them.
   zoomPolicy?: TabZoomPolicy;

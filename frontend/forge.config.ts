@@ -92,9 +92,10 @@ export function copyPackagedQuickJSRuntime(
 	buildPath: string,
 	requirePrivateEngine: boolean,
 ): void {
-	if (!requirePrivateEngine) return;
-
+	// Also copy for a local AO_BROWSER_ENGINE_PATH engine, whose QuickJS runtime
+	// lives outside frontend/node_modules and is bundled into the app build.
 	const resolvedEngine = resolveBrowserEngine(sourceRoot);
+	if (!requirePrivateEngine && !resolvedEngine) return;
 	const candidateNodeModules = [
 		path.join(sourceRoot, "node_modules"),
 		...(resolvedEngine?.nodeModulesDir ? [resolvedEngine.nodeModulesDir] : []),

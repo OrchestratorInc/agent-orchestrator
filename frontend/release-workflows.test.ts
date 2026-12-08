@@ -233,7 +233,7 @@ run: |
 
     expect(contents).toMatch(/permissions:\s*\n\s*contents:\s*read\s*\n\s*packages:\s*read/);
     expect(contents).not.toContain("${{ secrets.");
-    expect(contents).toMatch(/AO_BROWSER_ENGINE_VERSION:\s*"0\.3\.0"/);
+    expect(contents).toMatch(/AO_BROWSER_ENGINE_VERSION:\s*"0\.4\.0"/);
     expect(contents).toContain("NODE_AUTH_TOKEN: ${{ github.token }}");
     // Stages into an isolated temp prefix with --ignore-scripts so npm never mutates
     // frontend's node_modules tree or trips on electron/node-gyp git deps.

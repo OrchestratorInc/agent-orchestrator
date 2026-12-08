@@ -155,6 +155,7 @@ import {
 } from "./browser-host/network-capture";
 import { createAgentCommandExecutor } from "./browser-host/agent-commands";
 import { createReplSessionManager } from "./browser-host/repl-sessions";
+import { wireJavaScriptDialogs } from "./browser-host/js-dialogs";
 import {
   initAgentTabZoom,
   markUserZoomOverride,
@@ -970,6 +971,12 @@ export function createBrowserViewHost(
       }, 0);
     };
     wireAutomationEvents(view.webContents, entry);
+    entry.releaseHeldDialogs = wireJavaScriptDialogs(
+      view.webContents,
+      () =>
+        entry.openedByAgent === true ||
+        replSessions.isRunDrivingTab(entry.sessionId, entry.tabId),
+    );
     // The preview is a separate WebContentsView, so renderer-window keydown
     // listeners never see keys typed here. Forward application shortcuts to the
     // shell renderer so they still work with the panel focused.

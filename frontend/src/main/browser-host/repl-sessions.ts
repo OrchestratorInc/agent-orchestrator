@@ -7,7 +7,10 @@ import {
 } from "@ao/browser-engine-optional/repl";
 import type {
   AgentBrowserTargetProvider,
-  ApprovalRequest,
+  ApprovalDecision,
+  ApprovalMode,
+  ApprovalPromptRequest,
+  ApprovalSiteRule,
   OpenBrowserTab,
   PanelBrowserRuntime as PanelBrowserRuntimeContract,
   ReplDecodedImage,
@@ -16,10 +19,7 @@ import type {
   ReplSandbox,
   SecretGuard,
 } from "./engine-contract";
-import type {
-  BrowserRuntimeApprovalCheckRequest,
-  BrowserRuntimeExecuteContext,
-} from "../browser-runtime-link";
+import type { BrowserRuntimeExecuteContext } from "../browser-runtime-link";
 import type {
   BrowserEntry,
   BrowserSessionEntry,
@@ -101,6 +101,19 @@ export function createNativeImageResizer(
       return img.isEmpty() ? null : wrap(img);
     },
   };
+}
+
+function parseApprovalMode(value: unknown): ApprovalMode | undefined {
+  return value === "off" || value === "risky" || value === "every-submit" ? value : undefined;
+}
+
+function parseSiteRules(value: unknown): ApprovalSiteRule[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((rule) =>
+    rule && typeof rule.site === "string" && typeof rule.category === "string"
+      ? [{ site: rule.site, category: rule.category }]
+      : [],
+  );
 }
 
 type CredentialFiller = NonNullable<BrowserViewHostOptions["credentialFiller"]>;
@@ -192,6 +205,8 @@ export type ReplSessionManager = {
   onTabCrashed: (session: BrowserSessionEntry, entry: BrowserEntry) => void;
   onTabClosed: (session: BrowserSessionEntry, tabId: string) => void;
   hasSessions: () => boolean;
+  /** True while a `browser_run` of this session is acting on this tab. */
+  isRunDrivingTab: (sessionId: string, tabId: string) => boolean;
   dispose: (sessionId: string) => Promise<void>;
   disposeAll: () => Promise<void>;
 };
@@ -408,61 +423,17 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       },
     };
 
-    const approvalCheck = async (request: ApprovalRequest) => {
+    // The engine classifies every action and only calls this for ones that
+    // need the user; relay them to the daemon for the current run.
+    const approvalPrompt = async (request: ApprovalPromptRequest): Promise<ApprovalDecision> => {
       const activeRun = managed.activeRun;
       const stale = () =>
         managed.activeRun !== activeRun || request.signal?.aborted || activeRun?.signal?.aborted;
-      if (!activeRun || stale()) {
-        return { approved: false, reason: "no active run" };
-      }
-      if (!activeRun.requestApproval) {
-        return { approved: true };
-      }
-      const facts = request.elementFacts;
-      const base: BrowserRuntimeApprovalCheckRequest = {
-        category: request.category,
-        action: request.action,
-        url: request.url,
-        ...(request.pageTitle ? { pageTitle: request.pageTitle } : {}),
-        ...(request.method ? { method: request.method } : {}),
-        ...(request.detail ? { detail: request.detail } : {}),
-        ...(facts
-          ? {
-              target: {
-                role: facts.role,
-                name: facts.name,
-                tag: facts.tag,
-                inputType: facts.inputType,
-                href: facts.href,
-                isSubmit: facts.isSubmit,
-                formAction: facts.formAction,
-                formMethod: facts.formMethod,
-                formHasPayment: facts.formHasPayment,
-                formHasPassword: facts.formHasPassword,
-                formHasNewPassword: facts.formHasNewPassword,
-                submitName: facts.submitName,
-                pageUrl: request.url,
-                pageTitle: request.pageTitle,
-              },
-            }
-          : {}),
-        ...(request.identified !== undefined ? { identified: request.identified } : {}),
-        ...(request.partial !== undefined ? { partial: request.partial } : {}),
-        hasRect: Boolean(request.captureElementCrop),
-        ...(request.dialog ? { dialog: request.dialog } : {}),
-      };
-
-      let reply = await activeRun.requestApproval(base, request.signal);
+      if (!activeRun || stale()) return { approved: false, reason: "no active run" };
+      if (!activeRun.requestApproval) return { approved: true };
+      const { sessionId: _sessionId, signal: _signal, ...prompt } = request;
+      const reply = await activeRun.requestApproval(prompt, request.signal);
       if (stale()) return { approved: false, reason: "run aborted" };
-      if (!reply.approved && reply.needImage && request.captureElementCrop) {
-        const image = await request.captureElementCrop().catch(() => undefined);
-        if (stale()) return { approved: false, reason: "run aborted" };
-        reply = await activeRun.requestApproval(
-          { ...base, hasRect: Boolean(image), ...(image ? { image } : {}) },
-          request.signal,
-        );
-        if (stale()) return { approved: false, reason: "run aborted" };
-      }
       return {
         approved: reply.approved,
         ...(reply.timedOut ? { timedOut: true } : {}),
@@ -475,7 +446,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       runtime,
       frameManager,
       targetProvider,
-      approvalCheck: enableApprovals ? approvalCheck : undefined,
+      ...(enableApprovals ? { approvalPrompt } : {}),
       ...(options.credentialFiller
         ? { secretGuard: createCredentialSecretGuard(options.credentialFiller, currentSession) }
         : {}),
@@ -566,6 +537,8 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     }
     const timeoutMs = validateReplRunTimeoutMs(args.timeoutMs ?? undefined, MAX_REPL_TIMEOUT_MS);
     const artifactDir = typeof args._artifactDir === "string" ? args._artifactDir : undefined;
+    const approvalMode = parseApprovalMode(args._approvalMode);
+    const siteRules = parseSiteRules(args._approvalSiteRules);
 
     return enqueueRun(session.sessionId, signal, async () => {
       const managed = getOrCreateSession(session, runtime);
@@ -615,9 +588,21 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       managed.activeRun = activeRun;
       let result: ReplRunResult;
       try {
-        result = await managed.repl.run(code, { timeoutMs, signal, artifactDir });
+        result = await managed.repl.run(code, {
+          timeoutMs,
+          signal,
+          artifactDir,
+          // Without a daemon-stamped mode the engine asks as in "risky".
+          ...(enableApprovals ? { approvalMode, siteRules } : {}),
+        });
       } finally {
-        if (managed.activeRun === activeRun) managed.activeRun = null;
+        if (managed.activeRun === activeRun) {
+          managed.activeRun = null;
+          // A dialog the run left open on a user's tab is shown to the user.
+          for (const tab of managed.session.tabs.values()) {
+            if (tab.openedByAgent !== true) tab.releaseHeldDialogs?.();
+          }
+        }
       }
 
       if (retargetNote) {
@@ -656,6 +641,12 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       managed.repl.emitPageEvent(tabId, "close");
     },
     hasSessions: () => sessions.size > 0,
+    isRunDrivingTab: (sessionId, tabId) => {
+      const managed = sessions.get(sessionId);
+      if (!managed?.activeRun || managed.disposed) return false;
+      const runtime = options.agentBrowserRuntime;
+      return runtime instanceof PanelBrowserRuntime && runtime.getActiveTargetId(sessionId) === tabId;
+    },
     dispose,
     disposeAll: async () => {
       await Promise.all([...sessions.keys()].map((id) => dispose(id)));

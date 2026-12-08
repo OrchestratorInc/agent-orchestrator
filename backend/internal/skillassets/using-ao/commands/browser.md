@@ -37,6 +37,10 @@ inline directly in the tool reply — for example
 `annotatedScreenshot(page)` result object directly). Oversized screenshots are
 downscaled automatically with a coordinate-mapping note.
 
+If `browser_run` fails with `BROWSER_ENGINE_UNAVAILABLE` (an OSS build without
+the optional browser engine), fall back to the `ao browser` CLI commands below
+(`ao browser snapshot`, `click`, `fill`, `batch`, ...) for the same Browser panel.
+
 Use **`ao browser batch`** or single commands instead when driving **Chrome mode**
 (`--target chrome`), a **remote browser host** (`AO_AGENT_BROWSER_URL` — see
 [browser-remote.md](browser-remote.md)), saved-credential fills (`ao browser login` /

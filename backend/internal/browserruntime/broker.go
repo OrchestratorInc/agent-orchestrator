@@ -111,57 +111,28 @@ type Status struct {
 	Target string
 }
 
-// ApprovalCheckTarget carries DOM/form facts reported by a v4 runtime inside
-// an approval-check frame.
-type ApprovalCheckTarget struct {
-	Role               string `json:"role,omitempty"`
-	Name               string `json:"name,omitempty"`
-	Tag                string `json:"tag,omitempty"`
-	InputType          string `json:"inputType,omitempty"`
-	Href               string `json:"href,omitempty"`
-	IsSubmit           bool   `json:"isSubmit,omitempty"`
-	FormAction         string `json:"formAction,omitempty"`
-	FormMethod         string `json:"formMethod,omitempty"`
-	FormHasPayment     bool   `json:"formHasPayment,omitempty"`
-	FormHasPassword    bool   `json:"formHasPassword,omitempty"`
-	FormHasNewPassword bool   `json:"formHasNewPassword,omitempty"`
-	SubmitName         string `json:"submitName,omitempty"`
-	PageURL            string `json:"pageUrl,omitempty"`
-	PageTitle          string `json:"pageTitle,omitempty"`
-}
-
-// ApprovalCheckDialog carries active page dialog metadata inside an approval-check frame.
-type ApprovalCheckDialog struct {
-	Kind    string `json:"kind,omitempty"`
-	Message string `json:"message,omitempty"`
-}
-
-// ApprovalCheckRequest is a mid-command approval query sent by a v4 runtime.
+// ApprovalCheckRequest is a mid-command approval prompt sent by a v4 runtime
+// after the browser engine has classified the action as needing the user.
 type ApprovalCheckRequest struct {
-	CheckID    string               `json:"checkId"`
-	RequestID  string               `json:"requestId"`
-	SessionID  domain.SessionID     `json:"sessionId"`
-	Category   string               `json:"category"`
-	Action     string               `json:"action"`
-	URL        string               `json:"url,omitempty"`
-	PageTitle  string               `json:"pageTitle,omitempty"`
-	Method     string               `json:"method,omitempty"`
-	Detail     string               `json:"detail,omitempty"`
-	Target     *ApprovalCheckTarget `json:"target,omitempty"`
-	Identified bool                 `json:"identified,omitempty"`
-	Partial    bool                 `json:"partial,omitempty"`
-	HasRect    bool                 `json:"hasRect,omitempty"`
-	Image      string               `json:"image,omitempty"`
-	Dialog     *ApprovalCheckDialog `json:"dialog,omitempty"`
+	CheckID   string           `json:"checkId"`
+	RequestID string           `json:"requestId"`
+	SessionID domain.SessionID `json:"sessionId"`
+	Site      string           `json:"site,omitempty"`
+	URL       string           `json:"url,omitempty"`
+	PageTitle string           `json:"pageTitle,omitempty"`
+	Action    string           `json:"action"`
+	Category  string           `json:"category"`
+	Reason    string           `json:"reason,omitempty"`
+	Element   string           `json:"element,omitempty"`
+	Image     string           `json:"image,omitempty"`
 }
 
 // ApprovalCheckReply is the daemon's decision returned in an approval-reply frame.
 type ApprovalCheckReply struct {
-	Approved  bool   `json:"approved"`
-	NeedImage bool   `json:"needImage,omitempty"`
-	TimedOut  bool   `json:"timedOut,omitempty"`
-	Code      string `json:"code,omitempty"`
-	Reason    string `json:"reason,omitempty"`
+	Approved bool   `json:"approved"`
+	TimedOut bool   `json:"timedOut,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // ApprovalHandler decides a mid-command approval check from a v4 runtime.
@@ -211,13 +182,12 @@ type wireMessage struct {
 }
 
 type approvalReplyWireMessage struct {
-	Type      string `json:"type"`
-	CheckID   string `json:"checkId"`
-	Approved  bool   `json:"approved"`
-	NeedImage bool   `json:"needImage,omitempty"`
-	TimedOut  bool   `json:"timedOut,omitempty"`
-	Code      string `json:"code,omitempty"`
-	Reason    string `json:"reason,omitempty"`
+	Type     string `json:"type"`
+	CheckID  string `json:"checkId"`
+	Approved bool   `json:"approved"`
+	TimedOut bool   `json:"timedOut,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 type pendingResult struct {
@@ -650,13 +620,12 @@ func (b *Broker) writeApprovalReply(parentCtx context.Context, conn net.Conn, ch
 	writeCtx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
 	defer cancel()
 	msg := approvalReplyWireMessage{
-		Type:      "approval-reply",
-		CheckID:   checkID,
-		Approved:  reply.Approved,
-		NeedImage: reply.NeedImage,
-		TimedOut:  reply.TimedOut,
-		Code:      reply.Code,
-		Reason:    reply.Reason,
+		Type:     "approval-reply",
+		CheckID:  checkID,
+		Approved: reply.Approved,
+		TimedOut: reply.TimedOut,
+		Code:     reply.Code,
+		Reason:   reply.Reason,
 	}
 	if outcome, err := b.writeFrame(writeCtx, conn, msg); err != nil {
 		if parentCtx.Err() == nil {

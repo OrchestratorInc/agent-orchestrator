@@ -643,26 +643,18 @@ describe("browser runtime link", () => {
 						const parsed = JSON.parse(line) as Record<string, unknown>;
 						received.push(parsed);
 						if (parsed.type === "approval-check") {
-							if (!parsed.image) {
-								// Send a ping while approval is pending to confirm out-of-band pongs keep flowing
-								socket.write(`${JSON.stringify({ type: "ping" })}\n`);
-								socket.write(
-									`${JSON.stringify({
-										type: "approval-reply",
-										checkId: parsed.checkId,
-										approved: false,
-										needImage: true,
-									})}\n`,
-								);
-							} else {
-								socket.write(
-									`${JSON.stringify({
-										type: "approval-reply",
-										checkId: parsed.checkId,
-										approved: true,
-									})}\n`,
-								);
-							}
+							// A ping while approval is pending confirms out-of-band pongs keep flowing.
+							socket.write(`${JSON.stringify({ type: "ping" })}\n`);
+							socket.write(
+								`${JSON.stringify({
+									type: "approval-reply",
+									checkId: parsed.checkId,
+									approved: false,
+									needImage: true,
+									code: "BROWSER_ACTION_DENIED",
+									reason: "denied",
+								})}\n`,
+							);
 						}
 					}
 				});
@@ -672,16 +664,20 @@ describe("browser runtime link", () => {
 		const handle = connectBrowserRuntime(address, {
 			execute: async (_command, signal, context) => {
 				expect(context?.requestApproval).toBeTypeOf("function");
-				const first = await context!.requestApproval(
-					{ category: "dom", action: "locator.click", url: "https://shop.example", hasRect: true },
+				const reply = await context!.requestApproval(
+					{
+						site: "https://shop.example",
+						url: "https://shop.example/checkout",
+						action: 'Click "Pay now" on shop.example',
+						category: "payment",
+						reason: "It reads like a payment.",
+						element: 'button "Pay now"',
+						image: "crop-b64",
+					},
 					signal,
 				);
-				expect(first).toEqual({ approved: false, needImage: true });
-				const second = await context!.requestApproval(
-					{ category: "dom", action: "locator.click", url: "https://shop.example", hasRect: true, image: "crop-b64" },
-					signal,
-				);
-				expect(second).toEqual({ approved: true });
+				// Unknown reply fields such as a stale needImage are dropped.
+				expect(reply).toEqual({ approved: false, code: "BROWSER_ACTION_DENIED", reason: "denied" });
 				return { ok: true };
 			},
 		});
@@ -702,9 +698,15 @@ describe("browser runtime link", () => {
 		);
 		expect(received).toContainEqual({ type: "pong" });
 		const checks = received.filter((m) => m.type === "approval-check");
-		expect(checks).toHaveLength(2);
-		expect(checks[0]).toMatchObject({ requestId: "run-1", sessionId: "s1", category: "dom" });
-		expect(checks[1]).toMatchObject({ requestId: "run-1", sessionId: "s1", image: "crop-b64" });
+		expect(checks).toHaveLength(1);
+		expect(checks[0]).toMatchObject({
+			requestId: "run-1",
+			sessionId: "s1",
+			site: "https://shop.example",
+			category: "payment",
+			element: 'button "Pay now"',
+			image: "crop-b64",
+		});
 	});
 
 	it("rejects pending approval-check requests on cancel and disconnect", async () => {
@@ -732,7 +734,7 @@ describe("browser runtime link", () => {
 			execute: async (command, signal, context) => {
 				try {
 					await context!.requestApproval(
-						{ category: "script", action: "page.evaluate", url: "https://example.com" },
+						{ category: "script", action: "Send POST request to example.com", url: "https://example.com" },
 						signal,
 					);
 				} catch (error) {

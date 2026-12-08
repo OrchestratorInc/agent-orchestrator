@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
-import { app, BrowserWindow, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, webContents, WebContentsView } from "electron";
 import { PanelBrowserRuntime } from "@ao/browser-engine-optional/cdp";
 import type { ChromeApi } from "../browser-extension/chrome-api";
 import { TrustedInput } from "../browser-extension/trusted-input";
@@ -175,6 +175,13 @@ async function run(): Promise<void> {
 				<button id="al" onclick="alert('hi'); window.alertDone = true;">Alert</button>
 				<button id="cf" onclick="window.confirmed = confirm('sure?')">Confirm</button>
 				<div id="status">ready</div>`);
+			return;
+		}
+		if (request.url === "/repl-shop") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>REPL shop fixture</title>
+				<button id="more" onclick="window.moreClicks = (window.moreClicks || 0) + 1">Learn more</button>
+				<button id="pay" onclick="window.payClicks = (window.payClicks || 0) + 1">Pay now</button>`);
 			return;
 		}
 		if (request.url === "/repl-canvas") {
@@ -846,7 +853,7 @@ async function run(): Promise<void> {
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
 		}
 
-		// Real @orchestratorinc/browser-engine@0.3.0 REPL E2E: dialog guard (#al/#cf),
+		// Real @orchestratorinc/browser-engine@0.4.0 REPL E2E: dialog guard (#al/#cf),
 		// page.on("dialog"), background-tab cross-origin goto+click, and tab-zoom.ts.
 		if (isBrowserEngineAvailable()) {
 			const replRuntime = new PanelBrowserRuntime();
@@ -855,6 +862,26 @@ async function run(): Promise<void> {
 				agentBrowserRuntime: replRuntime,
 				enableApprovals: false,
 			});
+			// Electron's own alert/confirm box must never show for an agent-driven
+			// tab: the engine answers the dialog over DevTools, and a native box
+			// would stay on screen after the page moved on.
+			const nativeDialogs: string[] = [];
+			const showMessageBox = dialog.showMessageBox;
+			const showMessageBoxSync = dialog.showMessageBoxSync;
+			const recordNativeDialog = (args: unknown[]) => {
+				const options = args.find((arg) => typeof arg === "object" && arg !== null && "message" in arg) as
+					| { message?: string }
+					| undefined;
+				nativeDialogs.push(options?.message ?? "");
+			};
+			dialog.showMessageBox = ((...args: unknown[]) => {
+				recordNativeDialog(args);
+				return (showMessageBox as (...a: unknown[]) => unknown).apply(dialog, args);
+			}) as typeof dialog.showMessageBox;
+			dialog.showMessageBoxSync = ((...args: unknown[]) => {
+				recordNativeDialog(args);
+				return (showMessageBoxSync as (...a: unknown[]) => unknown).apply(dialog, args);
+			}) as typeof dialog.showMessageBoxSync;
 			try {
 				const ensure = ipcHandlers.get("browser:ensure");
 				const setBounds = ipcEvents.get("browser:setBounds");
@@ -927,7 +954,7 @@ async function run(): Promise<void> {
 				assert.match(dialogGuardOut.alErr, /BROWSER_DIALOG_OPEN|dialog/i);
 				assert.match(dialogGuardOut.cfErr, /BROWSER_DIALOG_OPEN|dialog/i);
 				assert.equal(dialogGuardOut.confirmedAfterDismiss, false);
-				process.stdout.write("REPL 0.3.0 dialog guard (#al/#cf) + handleDialog recovery passed\n");
+				process.stdout.write("REPL 0.4.0 dialog guard (#al/#cf) + handleDialog recovery passed\n");
 
 				// 2. page.on("dialog") auto-handling with zero host workarounds.
 				const onDialogRes = (await replHost.execute(replSessionId, "run", {
@@ -954,7 +981,8 @@ async function run(): Promise<void> {
 				};
 				assert.deepEqual(onDialogOut.seen, ["alert:hi", "confirm:sure?"]);
 				assert.deepEqual(onDialogOut.state, { alertDone: true, confirmed: true });
-				process.stdout.write("REPL 0.3.0 page.on('dialog') auto-handling passed\n");
+				assert.deepEqual(nativeDialogs, [], "agent-tab dialogs must not open a native Electron box");
+				process.stdout.write("REPL 0.4.0 page.on('dialog') auto-handling passed (0 native dialog boxes)\n");
 
 				// 3. Background tab cross-origin goto + click while user tab t1 stays in front.
 				const bgRes = (await replHost.execute(replSessionId, "run", {
@@ -971,7 +999,7 @@ async function run(): Promise<void> {
 				const bgOut = JSON.parse(bgRes.output.trim()) as { text: string };
 				assert.equal(bgOut.text, "Third changed");
 				assert.equal(userContents.getURL(), userUrl, "user tab t1 must stay untouched");
-				process.stdout.write("REPL 0.3.0 background tab cross-origin goto + click passed\n");
+				process.stdout.write("REPL 0.4.0 background tab cross-origin goto + click passed\n");
 
 				// 4. Agent-tab desktop-fit zoom (tab-zoom.ts):
 				//    - Borrowed user tab t1 stays 1.0x in 640px narrow panel.
@@ -1056,7 +1084,7 @@ async function run(): Promise<void> {
 					Math.abs(agentContents.getZoomFactor() - 1.25) < 0.02,
 					`user-override zoom must survive resize, got ${agentContents.getZoomFactor()}`,
 				);
-				process.stdout.write("REPL 0.3.0 agent-tab desktop-fit zoom integration passed\n");
+				process.stdout.write("REPL 0.4.0 agent-tab desktop-fit zoom integration passed\n");
 
 				// 5. display() downscaling through the host nativeImage resizer, and
 				//    engine-confined artifact writes via the per-run artifactDir.
@@ -1101,17 +1129,20 @@ async function run(): Promise<void> {
 						Math.abs((image.height ?? 0) - Math.round(vh * scale)) <= 1,
 					`display() image must be normalized to CSS viewport ${vw}x${vh}, got ${image.width}x${image.height}`,
 				);
-				process.stdout.write("REPL 0.3.0 display() scaling + artifactDir confinement passed\n");
+				process.stdout.write("REPL 0.4.0 display() scaling + artifactDir confinement passed\n");
 
 				await replHost.execute(replSessionId, "__destroy-session");
 			} finally {
+				dialog.showMessageBox = showMessageBox;
+				dialog.showMessageBoxSync = showMessageBoxSync;
 				replHost.destroyAll();
 				await replHost.dispose();
 				await replRuntime.dispose();
 			}
 
-			// 6/7. Canvas (unidentified) mouse.click approval gating, and per-run
-			//      approval routing when two runs queue on one session.
+			// 6/7. Engine-classified approvals: a benign click never asks, a risky
+			//      click asks once with its crop, a canvas point asks as unidentified,
+			//      and queued runs keep their own approval mode and context.
 			const approvalRuntime = new PanelBrowserRuntime();
 			const approvalHost = createBrowserViewHost({ ...hostOptions, agentBrowserRuntime: approvalRuntime });
 			try {
@@ -1126,76 +1157,110 @@ async function run(): Promise<void> {
 					rect: { x: 0, y: 0, width: 640, height: 480 },
 					visible: true,
 				});
+				const shopUrl = `http://127.0.0.1:${address.port}/repl-shop`;
 				const canvasUrl = `http://127.0.0.1:${address.port}/repl-canvas`;
-				type Seen = { action: string; identified?: boolean; hasRect?: boolean; image?: string };
-				const requester = (seen: Seen[], decide: (request: Seen) => { approved: boolean; needImage?: boolean }) => ({
-					requestApproval: async (request: Seen) => {
-						seen.push({ action: request.action, identified: request.identified, hasRect: request.hasRect, image: request.image });
-						return decide(request);
+				type Prompt = { action: string; category: string; site?: string; element?: string; image?: string };
+				const requester = (seen: Prompt[], approved: boolean | ((p: Prompt) => boolean) = true) => ({
+					requestApproval: async (prompt: Prompt) => {
+						seen.push(prompt);
+						return { approved: typeof approved === "function" ? approved(prompt) : approved };
 					},
 				});
-				const run = (code: string, context: ReturnType<typeof requester>) =>
-					approvalHost.execute(approvalSessionId, "run", { timeoutMs: 20_000, code }, undefined, context as never) as Promise<{
-						ok: boolean;
-						output: string;
-						error?: { code?: string; message?: string };
-					}>;
+				const run = (code: string, context: ReturnType<typeof requester>, mode = "risky") =>
+					approvalHost.execute(
+						approvalSessionId,
+						"run",
+						{ timeoutMs: 20_000, code, _approvalMode: mode },
+						undefined,
+						context as never,
+					) as Promise<{ ok: boolean; output: string; error?: { code?: string; message?: string } }>;
+				const count = (page: string, name: string) =>
+					`console.log(await globalThis.${page}.evaluate(() => window.${name} || 0));`;
 
-				const allowed: Seen[] = [];
-				const clickRes = await run(
+				const benign: Prompt[] = [];
+				const benignRes = await run(
+					`globalThis.__shop = await openTab(${JSON.stringify(shopUrl)});
+					await globalThis.__shop.click("#more");
+					${count("__shop", "moreClicks")}`,
+					requester(benign),
+				);
+				assert.equal(benignRes.ok, true, `benign click failed: ${JSON.stringify(benignRes)}`);
+				assert.equal(benignRes.output.trim(), "1");
+				assert.equal(benign.length, 0, `benign click must not ask: ${JSON.stringify(benign)}`);
+
+				const risky: Prompt[] = [];
+				const riskyRes = await run(`await globalThis.__shop.click("#pay"); ${count("__shop", "payClicks")}`, requester(risky));
+				assert.equal(riskyRes.ok, true, `approved risky click failed: ${JSON.stringify(riskyRes)}`);
+				assert.equal(riskyRes.output.trim(), "1");
+				assert.equal(risky.length, 1, `risky click must ask exactly once: ${JSON.stringify(risky.map((p) => p.action))}`);
+				assert.equal(risky[0]!.category, "payment");
+				assert.equal(risky[0]!.site, `http://127.0.0.1:${address.port}`);
+				assert.match(risky[0]!.element ?? "", /Pay now/);
+				assert.ok(risky[0]!.image, "risky prompt must carry the element crop");
+
+				const deniedRisky: Prompt[] = [];
+				const deniedRes = await run(`await globalThis.__shop.click("#pay");`, requester(deniedRisky, false));
+				assert.equal(deniedRes.ok, false, "denied risky click must fail the run");
+				const afterDeny = await run(count("__shop", "payClicks"), requester([]));
+				assert.equal(afterDeny.output.trim(), "1", "denied click must not reach the page");
+				process.stdout.write("REPL 0.4.0 benign click 0 prompts, risky click 1 prompt with crop, denial passed\n");
+
+				const canvas: Prompt[] = [];
+				const canvasRes = await run(
 					`globalThis.__canvas = await openTab(${JSON.stringify(canvasUrl)});
 					await globalThis.__canvas.mouse.click(40, 40);
-					console.log(await globalThis.__canvas.evaluate(() => window.canvasClicks));`,
-					requester(allowed, (r) =>
-						r.action === "mouse.click" && !r.image ? { approved: false, needImage: true } : { approved: true },
-					),
+					${count("__canvas", "canvasClicks")}`,
+					requester(canvas),
 				);
-				assert.equal(clickRes.ok, true, `approved canvas click failed: ${JSON.stringify(clickRes)}`);
-				assert.equal(clickRes.output.trim(), "1");
-				const clicks = allowed.filter((r) => r.action === "mouse.click");
-				assert.equal(clicks.length, 2, `expected crop round-trip, got ${JSON.stringify(allowed)}`);
-				assert.notEqual(clicks[0]!.identified, true, "a bare canvas point must not count as an identified target");
-				assert.ok(clicks[1]!.image && clicks[1]!.hasRect, "second approval must carry the point crop");
+				assert.equal(canvasRes.ok, true, `approved canvas click failed: ${JSON.stringify(canvasRes)}`);
+				assert.equal(canvasRes.output.trim(), "1");
+				assert.equal(canvas.length, 1, `canvas click must ask once: ${JSON.stringify(canvas)}`);
+				assert.ok(["unidentified", "script"].includes(canvas[0]!.category), `canvas category ${canvas[0]!.category}`);
+				process.stdout.write("REPL 0.4.0 canvas mouse.click unidentified approval passed\n");
 
-				const denied: Seen[] = [];
-				const deniedRes = await run(
-					`await globalThis.__canvas.mouse.click(40, 40);`,
-					requester(denied, (r) => ({ approved: r.action !== "mouse.click" })),
-				);
-				assert.equal(deniedRes.ok, false, "denied canvas click must fail the run");
-				const afterDeny = await run(
-					`console.log(await globalThis.__canvas.evaluate(() => window.canvasClicks));`,
-					requester([], () => ({ approved: true })),
-				);
-				assert.equal(afterDeny.output.trim(), "1", "denied click must not reach the page");
-				process.stdout.write("REPL 0.3.0 canvas mouse.click approval gating passed\n");
-
-				const first: Seen[] = [];
-				const second: Seen[] = [];
+				// A risky run waits on its prompt; a queued run in "off" mode must not
+				// inherit the first run's mode or reach its approval handler.
+				const first: Prompt[] = [];
+				const second: Prompt[] = [];
 				let releaseFirst!: () => void;
 				const firstGate = new Promise<void>((resolve) => {
 					releaseFirst = resolve;
 				});
-				const firstRun = run(`await globalThis.__canvas.mouse.click(40, 40); console.log("first");`, {
-					requestApproval: async (request: Seen) => {
-						first.push({ action: request.action });
+				const firstRun = run(`await globalThis.__shop.click("#pay"); console.log("first");`, {
+					requestApproval: async (prompt: Prompt) => {
+						first.push(prompt);
 						await firstGate;
 						return { approved: true };
 					},
 				});
 				while (first.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+				const shopContents = () => webContents.getAllWebContents().find((contents) => contents.getURL() === shopUrl);
+				const payClicksOnPage = async () =>
+					Number(await shopContents()!.executeJavaScript("window.payClicks || 0"));
+				const payClicksBefore = await payClicksOnPage();
 				const secondRun = run(
-					`await globalThis.__canvas.mouse.click(40, 40); console.log("second");`,
-					requester(second, () => ({ approved: true })),
+					`await globalThis.__shop.click("#pay"); console.log("second");`,
+					requester(second),
 				);
-				await new Promise((resolve) => setTimeout(resolve, 200));
-				assert.equal(second.length, 0, "queued run must not reach approvals while the first run is active");
+				await new Promise((resolve) => setTimeout(resolve, 1_000));
+				assert.equal(second.length, 0, "a queued run must not reach approvals while the first run's prompt is open");
+				assert.equal(
+					await payClicksOnPage(),
+					payClicksBefore,
+					"nothing may act on the page while the first run's approval prompt is open",
+				);
 				releaseFirst();
 				const [firstRes, secondRes] = await Promise.all([firstRun, secondRun]);
 				assert.equal(firstRes.output.trim(), "first");
 				assert.equal(secondRes.output.trim(), "second");
-				assert.ok(first.every((r) => r.action === "mouse.click") && second.some((r) => r.action === "mouse.click"));
-				process.stdout.write("REPL 0.3.0 queued runs keep their own approval context passed\n");
+				assert.equal(first.length, 1);
+				assert.equal(second.length, 1, "the queued risky run prompts with its own context after the first run");
+				assert.equal(second[0]!.category, "payment");
+				assert.equal(await payClicksOnPage(), payClicksBefore + 2);
+				const offPrompts: Prompt[] = [];
+				await run(`await globalThis.__shop.click("#pay");`, requester(offPrompts), "off");
+				assert.equal(offPrompts.length, 0, "an off-mode run never prompts (mode is per run)");
+				process.stdout.write("REPL 0.4.0 queued runs keep their own approval mode and context passed\n");
 
 				await approvalHost.execute(approvalSessionId, "__destroy-session");
 			} finally {

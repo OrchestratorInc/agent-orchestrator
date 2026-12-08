@@ -107,36 +107,24 @@ export interface PanelBrowserRuntime extends BrowserAutomationRuntime {
 	setActiveTargetId(sessionId: string, targetId: string): void;
 }
 
-export type ApprovalElementFacts = {
-	role?: string;
-	name?: string;
-	tag?: string;
-	inputType?: string;
-	href?: string;
-	isSubmit?: boolean;
-	formAction?: string;
-	formMethod?: string;
-	formHasPayment?: boolean;
-	formHasPassword?: boolean;
-	formHasNewPassword?: boolean;
-	submitName?: string;
-};
+/** How much a session asks before acting (the engine classifies each action). */
+export type ApprovalMode = "off" | "risky" | "every-submit";
 
-export type ApprovalRequest = {
+/** A remembered per-site approval: `category` is always allowed on `site`. */
+export type ApprovalSiteRule = { site: string; category: string };
+
+/** An action the engine classified as needing the user. */
+export type ApprovalPromptRequest = {
 	sessionId: string;
-	category: "dom" | "dialog" | "script";
-	action: string;
+	site: string;
 	url: string;
-	targetId?: string;
-	method?: string;
-	detail?: string;
-	signal?: AbortSignal;
 	pageTitle?: string;
-	elementFacts?: ApprovalElementFacts;
-	identified?: boolean;
-	partial?: boolean;
-	dialog?: { kind: string; message: string };
-	captureElementCrop?: () => Promise<string | undefined>;
+	action: string;
+	category: string;
+	reason: string;
+	element?: string;
+	image?: string;
+	signal?: AbortSignal;
 };
 
 export type ApprovalDecision = boolean | { approved: boolean; reason?: string; timedOut?: boolean };
@@ -159,6 +147,9 @@ export type ReplRunOptions = {
 	signal?: AbortSignal;
 	/** Artifact directory for this run and later ones; the engine confines file I/O to it. */
 	artifactDir?: string;
+	/** Approval mode and site rules for this run only (engine default mode: `"risky"`). */
+	approvalMode?: ApprovalMode;
+	siteRules?: readonly ApprovalSiteRule[];
 };
 
 export type ReplRunResult = {
@@ -211,7 +202,8 @@ export type BrowserReplSessionOptions = {
 	runtime: PanelBrowserRuntime;
 	frameManager?: PanelFrameManager;
 	targetProvider: AgentBrowserTargetProvider;
-	approvalCheck?: (request: ApprovalRequest) => MaybePromise<ApprovalDecision>;
+	/** Called only for actions the engine decided need the user. */
+	approvalPrompt?: (request: ApprovalPromptRequest) => MaybePromise<ApprovalDecision>;
 	secretGuard?: SecretGuard;
 	imageResizer?: ReplImageResizer;
 	onViewportOverrideChange?: (

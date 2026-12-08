@@ -762,10 +762,16 @@ describe("copyPackagedQuickJSRuntime", () => {
 	});
 
 	it("is a no-op for OSS builds when private engine is not required", () => {
-		seedStagedSource(sourceRoot);
-		copyPackagedQuickJSRuntime(sourceRoot, buildPath, false);
-		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core"))).toBe(false);
-		expect(existsSync(join(buildPath, "node_modules", "@jitl"))).toBe(false);
+		const savedEnginePath = process.env.AO_BROWSER_ENGINE_PATH;
+		delete process.env.AO_BROWSER_ENGINE_PATH;
+		try {
+			seedStagedSource(sourceRoot);
+			copyPackagedQuickJSRuntime(sourceRoot, buildPath, false);
+			expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core"))).toBe(false);
+			expect(existsSync(join(buildPath, "node_modules", "@jitl"))).toBe(false);
+		} finally {
+			if (savedEnginePath !== undefined) process.env.AO_BROWSER_ENGINE_PATH = savedEnginePath;
+		}
 	});
 });
 
@@ -815,6 +821,20 @@ describe("external AO_BROWSER_ENGINE_PATH dev worker resolution", () => {
 			'module.exports = { marker: "wasm-ok" };\n',
 		);
 	}
+
+	it("copies the QuickJS runtime of a local AO_BROWSER_ENGINE_PATH engine into the packaged app", () => {
+		const fakeFrontend = join(tempRoot, "frontend");
+		const externalEngine = join(tempRoot, "external-engine");
+		const buildPath = join(tempRoot, "build");
+		mkdirSync(fakeFrontend, { recursive: true });
+		seedEngineCheckout(externalEngine);
+		process.env.AO_BROWSER_ENGINE_PATH = externalEngine;
+
+		copyPackagedQuickJSRuntime(fakeFrontend, buildPath, false);
+
+		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core", "index.cjs"))).toBe(true);
+		expect(existsSync(join(buildPath, "node_modules", "@jitl", "quickjs-wasmfile-release-sync", "index.cjs"))).toBe(true);
+	});
 
 	it("returns null for OSS builds and packages installed inside frontend/node_modules", async () => {
 		const {

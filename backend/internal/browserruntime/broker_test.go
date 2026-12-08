@@ -542,20 +542,13 @@ func TestBrokerExclusiveKeepsFirstRuntime(t *testing.T) {
 	}
 }
 
-func TestBrokerV4ApprovalCheckRoundTripAndLazyImage(t *testing.T) {
+func TestBrokerV4ApprovalCheckRoundTrip(t *testing.T) {
 	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	var calls int
+	var got ApprovalCheckRequest
 	broker.SetApprovalHandler(func(_ context.Context, req ApprovalCheckRequest) (ApprovalCheckReply, error) {
 		calls++
-		if req.Category != "dom" || req.Action != "locator.click" {
-			t.Errorf("unexpected req: %#v", req)
-		}
-		if req.HasRect && req.Image == "" {
-			return ApprovalCheckReply{Approved: false, NeedImage: true}, nil
-		}
-		if req.Image != "base64-crop" {
-			t.Errorf("expected image on second pass, got %q", req.Image)
-		}
+		got = req
 		return ApprovalCheckReply{Approved: true}, nil
 	})
 
@@ -594,49 +587,37 @@ func TestBrokerV4ApprovalCheckRoundTripAndLazyImage(t *testing.T) {
 	if err := dec.Decode(&cmd); err != nil {
 		t.Fatal(err)
 	}
-	// First pass: no image -> Go replies needImage: true.
 	if err := enc.Encode(map[string]any{
-		"type":       "approval-check",
-		"checkId":    "chk-1",
-		"requestId":  cmd.RequestID,
-		"sessionId":  "session-1",
-		"category":   "dom",
-		"action":     "locator.click",
-		"url":        "https://shop.example/checkout",
-		"hasRect":    true,
-		"identified": true,
+		"type":      "approval-check",
+		"checkId":   "chk-1",
+		"requestId": cmd.RequestID,
+		"sessionId": "session-1",
+		"site":      "https://shop.example",
+		"url":       "https://shop.example/checkout",
+		"pageTitle": "Checkout",
+		"action":    `Click "Pay now" on shop.example`,
+		"category":  "payment",
+		"reason":    "It reads like a payment.",
+		"element":   `button "Pay now"`,
+		"image":     "base64-crop",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var reply1 approvalReplyWireMessage
-	if err := dec.Decode(&reply1); err != nil {
+	var reply approvalReplyWireMessage
+	if err := dec.Decode(&reply); err != nil {
 		t.Fatal(err)
 	}
-	if reply1.Type != "approval-reply" || reply1.CheckID != "chk-1" || reply1.Approved || !reply1.NeedImage {
-		t.Fatalf("reply1 = %#v", reply1)
+	if reply.Type != "approval-reply" || reply.CheckID != "chk-1" || !reply.Approved {
+		t.Fatalf("reply = %#v", reply)
 	}
-
-	// Second pass: with image -> Go approves.
-	if err := enc.Encode(map[string]any{
-		"type":       "approval-check",
-		"checkId":    "chk-2",
-		"requestId":  cmd.RequestID,
-		"sessionId":  "session-1",
-		"category":   "dom",
-		"action":     "locator.click",
-		"url":        "https://shop.example/checkout",
-		"hasRect":    true,
-		"image":      "base64-crop",
-		"identified": true,
-	}); err != nil {
-		t.Fatal(err)
+	want := ApprovalCheckRequest{
+		CheckID: "chk-1", RequestID: cmd.RequestID, SessionID: "session-1",
+		Site: "https://shop.example", URL: "https://shop.example/checkout", PageTitle: "Checkout",
+		Action: `Click "Pay now" on shop.example`, Category: "payment", Reason: "It reads like a payment.",
+		Element: `button "Pay now"`, Image: "base64-crop",
 	}
-	var reply2 approvalReplyWireMessage
-	if err := dec.Decode(&reply2); err != nil {
-		t.Fatal(err)
-	}
-	if reply2.Type != "approval-reply" || reply2.CheckID != "chk-2" || !reply2.Approved || reply2.NeedImage {
-		t.Fatalf("reply2 = %#v", reply2)
+	if got != want {
+		t.Fatalf("handler request = %#v, want %#v", got, want)
 	}
 
 	if err := enc.Encode(wireMessage{
@@ -654,8 +635,8 @@ func TestBrokerV4ApprovalCheckRoundTripAndLazyImage(t *testing.T) {
 	case <-time.After(browserRuntimeTestTimeout()):
 		t.Fatal("timed out waiting for command result")
 	}
-	if calls != 2 {
-		t.Fatalf("approval handler calls = %d, want 2", calls)
+	if calls != 1 {
+		t.Fatalf("approval handler calls = %d, want 1", calls)
 	}
 }
 

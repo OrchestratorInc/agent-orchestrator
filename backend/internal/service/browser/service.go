@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -65,9 +66,8 @@ type Service struct {
 	targets *TargetStore
 	log     *slog.Logger
 
-	approvals         approvalGate
-	approvalsDisabled bool
-	approvalTimeout   time.Duration
+	approvals       approvalGate
+	approvalTimeout time.Duration
 	// describeTimeout caps how long a runtime may take to describe a target,
 	// so a stuck read (a hidden tab's capture) never delays the prompt.
 	describeTimeout time.Duration
@@ -189,7 +189,7 @@ func (s *Service) Execute(
 				"Update or restart Orchestrator desktop to use ao browser run",
 			)
 		}
-		validated, err := validateAndStampRunArgs(session, args)
+		validated, err := s.validateAndStampRunArgs(session, args)
 		if err != nil {
 			return browserruntime.Result{}, action, err
 		}
@@ -338,7 +338,10 @@ func validateAppHighlight(args map[string]interface{}) error {
 	return nil
 }
 
-func validateAndStampRunArgs(session domain.Session, args map[string]interface{}) (map[string]interface{}, error) {
+// validateAndStampRunArgs checks a "run" command's arguments and stamps the
+// daemon-owned scopes the runtime trusts: project, artifact dir, and the
+// session's approval mode and site rules (caller-supplied values are dropped).
+func (s *Service) validateAndStampRunArgs(session domain.Session, args map[string]interface{}) (map[string]interface{}, error) {
 	reset := false
 	if rawReset, ok := args["reset"]; ok && rawReset != nil {
 		b, ok := rawReset.(bool)
@@ -360,7 +363,8 @@ func validateAndStampRunArgs(session domain.Session, args map[string]interface{}
 	}
 	stamped := make(map[string]interface{}, len(args)+2)
 	for key, value := range args {
-		if key == "_projectId" || key == "projectId" || key == "_artifactDir" || key == "artifactDir" || key == "title" {
+		switch key {
+		case "_projectId", "projectId", "_artifactDir", "artifactDir", "_approvalMode", "_approvalSiteRules", "title":
 			continue
 		}
 		stamped[key] = value
@@ -390,7 +394,30 @@ func validateAndStampRunArgs(session domain.Session, args map[string]interface{}
 	if artifactDir := strings.TrimSpace(session.Metadata.ArtifactDir); artifactDir != "" {
 		stamped["_artifactDir"] = artifactDir
 	}
+	s.stampRunApprovals(session.ID, stamped)
 	return stamped, nil
+}
+
+// stampRunApprovals tells the browser engine how much to ask: "off" without an
+// approval gate, "risky" when approvals failed to load (every prompt is then
+// refused), otherwise the session's mode and remembered site rules.
+func (s *Service) stampRunApprovals(sessionID domain.SessionID, stamped map[string]interface{}) {
+	switch {
+	case s.approvals == nil && s.approvalsErr == nil:
+		stamped["_approvalMode"] = string(approval.ModeOff)
+	case s.approvals == nil:
+		stamped["_approvalMode"] = string(approval.ModeRisky)
+	default:
+		stamped["_approvalMode"] = string(s.approvals.SessionMode(string(sessionID)))
+		if lister, ok := s.approvals.(siteRuleLister); ok {
+			siteRules := lister.SiteRules()
+			rules := make([]map[string]string, 0, len(siteRules))
+			for _, rule := range siteRules {
+				rules = append(rules, map[string]string{"site": rule.Site, "category": rule.Category})
+			}
+			stamped["_approvalSiteRules"] = rules
+		}
+	}
 }
 
 func parseRunTimeoutMS(value interface{}) (int, bool) {

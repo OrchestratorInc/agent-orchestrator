@@ -30,41 +30,20 @@ type BrowserRuntimePing = {
 	type: "ping";
 };
 
-export type BrowserRuntimeApprovalTarget = {
-	role?: string;
-	name?: string;
-	tag?: string;
-	inputType?: string;
-	href?: string;
-	isSubmit?: boolean;
-	formAction?: string;
-	formMethod?: string;
-	formHasPayment?: boolean;
-	formHasPassword?: boolean;
-	formHasNewPassword?: boolean;
-	submitName?: string;
-	pageUrl?: string;
-	pageTitle?: string;
-};
-
+/** A prompt the browser engine already classified as needing the user. */
 export type BrowserRuntimeApprovalCheckRequest = {
-	category: "dom" | "dialog" | "script";
-	action: string;
+	site?: string;
 	url?: string;
 	pageTitle?: string;
-	method?: string;
-	detail?: string;
-	target?: BrowserRuntimeApprovalTarget;
-	identified?: boolean;
-	partial?: boolean;
-	hasRect?: boolean;
+	action: string;
+	category: string;
+	reason?: string;
+	element?: string;
 	image?: string;
-	dialog?: { kind: string; message: string };
 };
 
 export type BrowserRuntimeApprovalReply = {
 	approved: boolean;
-	needImage?: boolean;
 	timedOut?: boolean;
 	code?: string;
 	reason?: string;
@@ -412,7 +391,6 @@ export function connectBrowserRuntime(
 				pending.cleanup();
 				pending.resolve({
 					approved: message.approved === true,
-					...(message.needImage ? { needImage: true } : {}),
 					...(message.timedOut ? { timedOut: true } : {}),
 					...(typeof message.code === "string" && message.code ? { code: message.code } : {}),
 					...(typeof message.reason === "string" && message.reason ? { reason: message.reason } : {}),

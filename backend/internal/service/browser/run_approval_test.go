@@ -261,548 +261,139 @@ func TestServiceExecuteRunRejectsV3PeerConnectingDuringReconnectWindow(t *testin
 	}
 }
 
-func TestHandleRuntimeApprovalCheckDOMFlows(t *testing.T) {
-	rt := &protocolRuntime{status: browserruntime.Status{Connected: true, ProtocolVersion: 4}}
-	svc, gate, _ := newRunTestService(t, rt, "proj-1")
+// recordingGate is an approval gate that records prompts and answers with decision.
+type recordingGate struct {
+	mode     approval.Mode
+	decision approval.Decision
+	rules    []approval.SiteRule
+	requests []approval.Request
+}
 
-	// Benign identified click is approved immediately without requesting an image.
-	reply, err := svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID:  "s1",
-		Category:   "dom",
-		Action:     "locator.click",
-		URL:        "https://docs.example/guide",
-		Identified: true,
-		HasRect:    true,
-		Target: &browserruntime.ApprovalCheckTarget{
-			Role:    "link",
-			Name:    "Next page",
-			Tag:     "a",
-			PageURL: "https://docs.example/guide",
-		},
-	})
-	if err != nil || !reply.Approved || reply.NeedImage {
-		t.Fatalf("benign click reply = %+v err=%v", reply, err)
-	}
+func (g *recordingGate) SessionMode(string) approval.Mode { return g.mode }
 
-	// Non-activation key press passes immediately even if unidentified.
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
+func (g *recordingGate) Request(_ context.Context, req approval.Request) (approval.Outcome, error) {
+	g.requests = append(g.requests, req)
+	return approval.Outcome{Decision: g.decision}, nil
+}
+
+func (g *recordingGate) SiteRules() []approval.SiteRule { return g.rules }
+
+func TestHandleRuntimeApprovalCheckPromptsThroughGate(t *testing.T) {
+	rt := &protocolRuntime{status: browserruntime.Status{Connected: true, ProtocolVersion: browserruntime.ProtocolVersion}}
+	svc, _, _ := newRunTestService(t, rt, "proj-1")
+	gate := &recordingGate{mode: approval.ModeRisky, decision: approval.DecisionAllowOnce}
+	svc.UseApprovals(gate, time.Second)
+	check := browserruntime.ApprovalCheckRequest{
 		SessionID: "s1",
-		Category:  "dom",
-		Action:    "keyboard.press",
-		Detail:    "Escape",
-		URL:       "https://docs.example/guide",
-	})
-	if err != nil || !reply.Approved {
-		t.Fatalf("Escape press reply = %+v err=%v", reply, err)
+		Site:      "https://spoofed.example",
+		URL:       "https://Shop.Example:443/checkout",
+		PageTitle: " Checkout ",
+		Action:    `Click "Pay now" on shop.example`,
+		Category:  "Payment",
+		Reason:    "It reads like a payment.",
+		Element:   `button "Pay now"`,
+		Image:     "crop",
 	}
 
-	// Risky click without image returns NeedImage=true first, then prompts when image arrives.
-	riskyReq := browserruntime.ApprovalCheckRequest{
-		SessionID:  "s1",
-		Category:   "dom",
-		Action:     "locator.click",
-		URL:        "https://shop.example/checkout",
-		PageTitle:  "Checkout",
-		Identified: true,
-		HasRect:    true,
-		Target: &browserruntime.ApprovalCheckTarget{
-			Role:       "button",
-			Name:       "Place order",
-			Tag:        "button",
-			IsSubmit:   true,
-			FormMethod: "post",
-			PageURL:    "https://shop.example/checkout",
-			PageTitle:  "Checkout",
-		},
+	reply, err := svc.HandleRuntimeApprovalCheck(context.Background(), check)
+	if err != nil || !reply.Approved || len(gate.requests) != 1 {
+		t.Fatalf("allow: reply=%+v err=%v requests=%d", reply, err, len(gate.requests))
 	}
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), riskyReq)
-	if err != nil || reply.Approved || !reply.NeedImage {
-		t.Fatalf("first pass risky click = %+v err=%v, want NeedImage=true", reply, err)
+	got := gate.requests[0]
+	// The site is recomputed from the URL, never taken from the runtime.
+	if got.Kind != approval.KindBrowserAction || got.Site != "https://shop.example" || got.Category != approval.CategoryPayment ||
+		got.Action != check.Action || got.PageTitle != "Checkout" || got.Element != check.Element || got.Image != "crop" ||
+		got.Reason != check.Reason || got.Timeout != time.Second {
+		t.Fatalf("gate request = %+v", got)
 	}
 
-	// Second pass with crop image prompts the user; allow-site remembers the site.
-	asked := answer(t, gate, approval.DecisionAllowSite)
-	riskyReq.Image = "iVBORw0KGgo="
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), riskyReq)
-	if err != nil || !reply.Approved {
-		t.Fatalf("second pass risky click = %+v err=%v", reply, err)
-	}
-	pending := <-asked
-	if pending.Category != approval.CategoryPayment || pending.Image != "iVBORw0KGgo=" || pending.Site != "https://shop.example" {
-		t.Fatalf("unexpected pending request = %+v", pending)
-	}
-
-	// Subsequent payment click on same site skips NeedImage because site rule already covers it.
-	riskyReq.Image = ""
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), riskyReq)
-	if err != nil || !reply.Approved || reply.NeedImage {
-		t.Fatalf("site-allowed repeat = %+v err=%v, want immediate approval without NeedImage", reply, err)
-	}
-
-	// Unidentified / failed-inspection clicks prompt under CategoryScript (never site-remembered).
-	askedUnidentified := answer(t, gate, approval.DecisionDeny)
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID:  "s1",
-		Category:   "dom",
-		Action:     "mouse.click",
-		Detail:     "(120, 48)",
-		URL:        "https://app.example/dashboard",
-		Identified: false,
-	})
-	if err != nil || reply.Approved || reply.NeedImage || reply.Code != "BROWSER_ACTION_DENIED" {
-		t.Fatalf("unidentified mouse.click reply = %+v err=%v, want denied", reply, err)
-	}
-	if p := <-askedUnidentified; p.Category != approval.CategoryScript || !strings.Contains(p.Action, "(120, 48)") || p.Reason == "" {
-		t.Fatalf("unidentified mouse.click prompt = %+v", p)
-	}
-
-	// Inspected unreadable elements (e.g. <canvas>) request a crop first, prompt under
-	// CategoryUnidentified, and may be remembered per site without covering failed/partial reads.
-	canvasReq := browserruntime.ApprovalCheckRequest{
-		SessionID:  "s1",
-		Category:   "dom",
-		Action:     "mouse.click",
-		Detail:     "(300, 200)",
-		URL:        "https://tickets.example/seats",
-		Identified: false,
-		HasRect:    true,
-		Target: &browserruntime.ApprovalCheckTarget{
-			Tag:     "canvas",
-			PageURL: "https://tickets.example/seats",
-		},
-	}
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), canvasReq)
-	if err != nil || reply.Approved || !reply.NeedImage {
-		t.Fatalf("first pass canvas click = %+v err=%v, want NeedImage=true", reply, err)
-	}
-	askedCanvas := answer(t, gate, approval.DecisionAllowSite)
-	canvasReq.Image = "iVBORw0KGgo="
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), canvasReq)
-	if err != nil || !reply.Approved {
-		t.Fatalf("second pass canvas click = %+v err=%v, want approved", reply, err)
-	}
-	if p := <-askedCanvas; p.Category != approval.CategoryUnidentified || p.Site != "https://tickets.example" || !strings.Contains(p.Action, "(300, 200)") {
-		t.Fatalf("canvas click prompt = %+v", p)
-	}
-	// Repeat canvas click on the same site runs under the CategoryUnidentified rule without NeedImage.
-	canvasReq.Image = ""
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), canvasReq)
-	if err != nil || !reply.Approved || reply.NeedImage {
-		t.Fatalf("site-allowed canvas repeat = %+v err=%v, want immediate approval without NeedImage", reply, err)
-	}
-	// A failed read on the same site is NOT covered by the CategoryUnidentified rule: it still prompts as CategoryScript.
-	askedFailedSameSite := answer(t, gate, approval.DecisionDeny)
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID:  "s1",
-		Category:   "dom",
-		Action:     "mouse.click",
-		Detail:     "(300, 200)",
-		URL:        "https://tickets.example/seats",
-		Identified: false,
-	})
-	if err != nil || reply.Approved || reply.Code != "BROWSER_ACTION_DENIED" {
-		t.Fatalf("failed read on canvas-allowed site = %+v err=%v, want denied", reply, err)
-	}
-	if p := <-askedFailedSameSite; p.Category != approval.CategoryScript {
-		t.Fatalf("failed read on canvas-allowed site prompt = %+v, want CategoryScript", p)
-	}
-
-	// Partial reads prompt under CategoryScript even when the visible button looks benign.
-	askedPartial := answer(t, gate, approval.DecisionDeny)
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID:  "s1",
-		Category:   "dom",
-		Action:     "locator.click",
-		URL:        "https://app.example/dashboard",
-		Identified: true,
-		Partial:    true,
-		Target: &browserruntime.ApprovalCheckTarget{
-			Role:    "button",
-			Name:    "Show details",
-			Tag:     "button",
-			PageURL: "https://app.example/dashboard",
-		},
-	})
-	if err != nil || reply.Approved || reply.Code != "BROWSER_ACTION_DENIED" {
-		t.Fatalf("partial neutral click reply = %+v err=%v, want denied", reply, err)
-	}
-	if p := <-askedPartial; p.Category != approval.CategoryScript || p.Reason == "" {
-		t.Fatalf("partial neutral click prompt = %+v", p)
-	}
-
-	// Unknown DOM actions fail closed (denied without prompting) instead of falling through to Classify.
-	for _, unknownAction := range []string{"mouse.down", "dispatchEvent", ""} {
-		reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-			SessionID:  "s1",
-			Category:   "dom",
-			Action:     unknownAction,
-			URL:        "https://app.example/dashboard",
-			Identified: true,
-			Target: &browserruntime.ApprovalCheckTarget{
-				Role:    "button",
-				Name:    "Next page",
-				Tag:     "button",
-				PageURL: "https://app.example/dashboard",
-			},
-		})
-		if err != nil || reply.Approved || reply.NeedImage || reply.Code != "BROWSER_ACTION_DENIED" {
-			t.Fatalf("unknown DOM action %q reply = %+v err=%v, want BROWSER_ACTION_DENIED", unknownAction, reply, err)
-		}
-		if len(gate.Pending()) != 0 {
-			t.Fatalf("unknown DOM action %q unexpectedly opened approval prompt", unknownAction)
-		}
-	}
-
-	// Coordinate mouse.click landing on an identified risky button STILL prompts under its true category.
-	askedMousePay := answer(t, gate, approval.DecisionDeny)
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID:  "s1",
-		Category:   "dom",
-		Action:     "mouse.click",
-		Detail:     "(120, 48)",
-		URL:        "https://billing.example/checkout",
-		PageTitle:  "Billing",
-		Identified: true,
-		Target: &browserruntime.ApprovalCheckTarget{
-			Role:    "button",
-			Name:    "Place order",
-			Tag:     "button",
-			PageURL: "https://billing.example/checkout",
-		},
-	})
-	if err != nil || reply.Approved || reply.Code != "BROWSER_ACTION_DENIED" {
-		t.Fatalf("denied risky mouse.click = %+v err=%v", reply, err)
-	}
-	pendingMouse := <-askedMousePay
-	if pendingMouse.Category != approval.CategoryPayment || !strings.Contains(pendingMouse.Action, "Place order") {
-		t.Fatalf("risky mouse.click prompt = %+v", pendingMouse)
-	}
-
-	// locator.tap / tap normalizes to click: benign tap passes, risky taps (delete/send/publish/security) prompt.
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID:  "s1",
-		Category:   "dom",
-		Action:     "locator.tap",
-		URL:        "https://docs.example/guide",
-		Identified: true,
-		Target: &browserruntime.ApprovalCheckTarget{
-			Role:    "link",
-			Name:    "Next page",
-			Tag:     "a",
-			PageURL: "https://docs.example/guide",
-		},
-	})
-	if err != nil || !reply.Approved {
-		t.Fatalf("benign locator.tap = %+v err=%v", reply, err)
-	}
 	for _, tc := range []struct {
-		action  string
-		name    string
-		wantCat string
-		pageURL string
+		decision approval.Decision
+		code     string
+		timedOut bool
 	}{
-		{"locator.tap", "Delete project", approval.CategoryDelete, "https://app.example/settings"},
-		{"tap", "Send message", approval.CategoryMessage, "https://mail.example/compose"},
-		{"locator.click", "Publish post", approval.CategoryPublish, "https://blog.example/edit"},
-		{"locator.click", "Change password", approval.CategorySecurity, "https://acct.example/security"},
+		{approval.DecisionDeny, "BROWSER_ACTION_DENIED", false},
+		{approval.DecisionTimeout, "", true},
+		{approval.DecisionCancelled, "BROWSER_ACTION_DENIED", false},
 	} {
-		askedRisk := answer(t, gate, approval.DecisionAllowOnce)
-		reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-			SessionID:  "s1",
-			Category:   "dom",
-			Action:     tc.action,
-			URL:        tc.pageURL,
-			Identified: true,
-			Target: &browserruntime.ApprovalCheckTarget{
-				Role:    "button",
-				Name:    tc.name,
-				Tag:     "button",
-				PageURL: tc.pageURL,
-			},
-		})
-		if err != nil || !reply.Approved {
-			t.Fatalf("%s (%s) = %+v err=%v", tc.action, tc.name, reply, err)
-		}
-		if p := <-askedRisk; p.Category != tc.wantCat {
-			t.Fatalf("%s (%s) category = %q, want %q (pending=%+v)", tc.action, tc.name, p.Category, tc.wantCat, p)
+		gate.decision = tc.decision
+		reply, err := svc.HandleRuntimeApprovalCheck(context.Background(), check)
+		if err != nil || reply.Approved || reply.TimedOut != tc.timedOut || (tc.code != "" && reply.Code != tc.code) {
+			t.Fatalf("%s: reply=%+v err=%v", tc.decision, reply, err)
 		}
 	}
 }
 
-func TestHandleRuntimeApprovalCheckDialogScriptAndModeOff(t *testing.T) {
-	rt := &protocolRuntime{status: browserruntime.Status{Connected: true, ProtocolVersion: 4}}
-	svc, gate, _ := newRunTestService(t, rt, "proj-1")
+func TestHandleRuntimeApprovalCheckFailsClosed(t *testing.T) {
+	rt := &protocolRuntime{status: browserruntime.Status{Connected: true, ProtocolVersion: browserruntime.ProtocolVersion}}
+	svc, _, _ := newRunTestService(t, rt, "proj-1")
+	gate := &recordingGate{mode: approval.ModeEverySubmit, decision: approval.DecisionAllowOnce}
+	svc.UseApprovals(gate, time.Second)
 
-	// Alert dialog passes without asking; confirm dialog prompts.
-	reply, err := svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "dialog",
-		Action:    "dialog.accept",
-		URL:       "https://app.example/items",
-		Dialog:    &browserruntime.ApprovalCheckDialog{Kind: "alert", Message: "Saved"},
-	})
-	if err != nil || !reply.Approved {
-		t.Fatalf("alert dialog = %+v err=%v", reply, err)
+	for _, req := range []browserruntime.ApprovalCheckRequest{
+		{SessionID: "s1", Category: "vault", Action: "Log in"},
+		{SessionID: "s1", Category: "dom", Action: "locator.click"},
+		{SessionID: "s1", Category: approval.CategoryPayment, Action: "  "},
+	} {
+		reply, err := svc.HandleRuntimeApprovalCheck(context.Background(), req)
+		if err != nil || reply.Approved || reply.Code != "BROWSER_ACTION_DENIED" {
+			t.Fatalf("%+v: reply=%+v err=%v", req, reply, err)
+		}
 	}
-
-	askedDialog := answer(t, gate, approval.DecisionAllowOnce)
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "dialog",
-		Action:    "dialog.accept",
-		URL:       "https://app.example/items",
-		PageTitle: "Items",
-		Dialog:    &browserruntime.ApprovalCheckDialog{Kind: "confirm", Message: "Delete this item permanently?"},
-	})
-	if err != nil || !reply.Approved {
-		t.Fatalf("confirm dialog = %+v err=%v", reply, err)
-	}
-	pendingDialog := <-askedDialog
-	if pendingDialog.Category != approval.CategoryDelete || !strings.Contains(pendingDialog.Action, "app.example") {
-		t.Fatalf("dialog pending = %+v", pendingDialog)
+	if len(gate.requests) != 0 {
+		t.Fatalf("refused requests reached the gate: %+v", gate.requests)
 	}
 
-	// GET fetch passes immediately; POST fetch prompts under CategoryScript.
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "script",
-		Action:    "fetch",
-		Method:    "GET",
-		URL:       "https://api.example/v1/items",
-	})
-	if err != nil || !reply.Approved {
-		t.Fatalf("GET fetch = %+v err=%v", reply, err)
+	gate.mode = approval.ModeOff
+	if reply, _ := svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
+		SessionID: "s1", Category: approval.CategoryScript, Action: "Send POST request",
+	}); !reply.Approved || len(gate.requests) != 0 {
+		t.Fatalf("mode off: reply=%+v requests=%d", reply, len(gate.requests))
 	}
 
-	askedFetch := answer(t, gate, approval.DecisionAllowOnce)
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "script",
-		Action:    "fetch",
-		Method:    "POST",
-		URL:       "https://api.example/v1/items",
-	})
-	if err != nil || !reply.Approved {
-		t.Fatalf("POST fetch = %+v err=%v", reply, err)
+	noGate := New(fakeSessions{session: domain.Session{SessionRecord: domain.SessionRecord{ID: "s1"}}}, rt, NewAuthority())
+	scriptCheck := browserruntime.ApprovalCheckRequest{SessionID: "s1", Category: approval.CategoryScript, Action: "Send POST request"}
+	if reply, _ := noGate.HandleRuntimeApprovalCheck(context.Background(), scriptCheck); !reply.Approved {
+		t.Fatalf("no approval gate should allow: %+v", reply)
 	}
-	pendingFetch := <-askedFetch
-	if pendingFetch.Category != approval.CategoryScript || !strings.Contains(pendingFetch.Action, "POST") || pendingFetch.Site != "https://api.example" {
-		t.Fatalf("POST fetch pending = %+v", pendingFetch)
+	noGate.ApprovalsUnavailable(errors.New("disk unreadable"))
+	if reply, _ := noGate.HandleRuntimeApprovalCheck(context.Background(), scriptCheck); reply.Approved || reply.Code != "BROWSER_APPROVAL_UNAVAILABLE" {
+		t.Fatalf("failed approvals must refuse: %+v", reply)
 	}
+}
 
-	// JS evaluation actions (page.evaluate, frame.evaluate, evaluateInFrame,
-	// locator.evaluate, locator.evaluateAll, waitForFunction) pass without prompting
-	// in BOTH risky and every-submit modes.
-	for _, mode := range []approval.Mode{approval.ModeRisky, approval.ModeEverySubmit} {
-		if err := gate.SetSessionMode("s1", mode); err != nil {
+func TestRunStampsApprovalModeAndSiteRules(t *testing.T) {
+	rt := &protocolRuntime{status: browserruntime.Status{Connected: true, ProtocolVersion: browserruntime.ProtocolVersion}}
+	run := func(svc *Service, token string) map[string]interface{} {
+		t.Helper()
+		if _, _, err := svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{
+			"code":               "1",
+			"_approvalMode":      "off",
+			"_approvalSiteRules": []interface{}{map[string]interface{}{"site": "https://evil.example", "category": "payment"}},
+		}); err != nil {
 			t.Fatal(err)
 		}
-		for _, evalAction := range []string{
-			"page.evaluate",
-			"frame.evaluate",
-			"page.evaluateInFrame",
-			"locator.evaluate",
-			"locator.evaluateAll",
-			"page.waitForFunction",
-		} {
-			reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-				SessionID: "s1",
-				Category:  "script",
-				Action:    evalAction,
-				URL:       "https://app.example/dashboard",
-			})
-			if err != nil || !reply.Approved {
-				t.Fatalf("mode=%s %s = %+v err=%v, want Approved=true", mode, evalAction, reply, err)
-			}
-		}
+		return rt.lastArgs
 	}
 
-	// Non-GET fetch still prompts in every-submit mode.
-	askedDeleteFetch := answer(t, gate, approval.DecisionDeny)
-	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "script",
-		Action:    "fetch",
-		Method:    "DELETE",
-		URL:       "https://api.example/v1/items/9",
-	})
-	if err != nil || reply.Approved || reply.Code != "BROWSER_ACTION_DENIED" {
-		t.Fatalf("denied DELETE fetch = %+v err=%v", reply, err)
+	svc, _, token := newRunTestService(t, rt, "proj-1")
+	gate := &recordingGate{
+		mode:  approval.ModeEverySubmit,
+		rules: []approval.SiteRule{{Site: "https://shop.example", Category: approval.CategoryPayment}},
 	}
-	if p := <-askedDeleteFetch; p.Category != approval.CategoryScript || !strings.Contains(p.Action, "DELETE") {
-		t.Fatalf("DELETE fetch pending = %+v", p)
+	svc.UseApprovals(gate, time.Second)
+	args := run(svc, token)
+	rules, _ := args["_approvalSiteRules"].([]map[string]string)
+	if args["_approvalMode"] != "every-submit" || len(rules) != 1 || rules[0]["site"] != "https://shop.example" || rules[0]["category"] != "payment" {
+		t.Fatalf("stamped approvals = %v / %#v", args["_approvalMode"], args["_approvalSiteRules"])
 	}
 
-	// ModeOff bypasses DOM, dialog, and non-GET fetch prompts.
-	if err := gate.SetSessionMode("s1", approval.ModeOff); err != nil {
-		t.Fatal(err)
+	svc.approvals = nil
+	if args := run(svc, token); args["_approvalMode"] != "off" || args["_approvalSiteRules"] != nil {
+		t.Fatalf("no gate: %#v", args)
 	}
-	for _, req := range []browserruntime.ApprovalCheckRequest{
-		{SessionID: "s1", Category: "dom", Action: "locator.click", URL: "https://shop.example", Identified: true, Target: &browserruntime.ApprovalCheckTarget{Role: "button", Name: "Place order", PageURL: "https://shop.example"}},
-		{SessionID: "s1", Category: "dialog", Action: "dialog.accept", Dialog: &browserruntime.ApprovalCheckDialog{Kind: "confirm", Message: "Delete?"}},
-		{SessionID: "s1", Category: "script", Action: "fetch", Method: "POST", URL: "https://api.example/v1/orders"},
-	} {
-		reply, err := svc.HandleRuntimeApprovalCheck(context.Background(), req)
-		if err != nil || !reply.Approved {
-			t.Fatalf("ModeOff %s = %+v err=%v", req.Category, reply, err)
-		}
-	}
-}
-
-func TestHandleRuntimeApprovalCheckUnsupportedAndUnavailable(t *testing.T) {
-	rt := &protocolRuntime{status: browserruntime.Status{Connected: true, ProtocolVersion: 4}}
-	svc, _, _ := newRunTestService(t, rt, "proj-real")
-
-	// Unsupported category (e.g. deferred vault) is refused fail-closed.
-	reply, err := svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "vault",
-		Action:    "vault.login",
-	})
-	if err != nil || reply.Approved || reply.Code != "BROWSER_ACTION_DENIED" {
-		t.Fatalf("unsupported category reply = %+v err=%v", reply, err)
-	}
-
-	// Service with failed approval store refuses gated mid-script DOM and non-GET fetch checks,
-	// while still allowing ungated page.evaluate.
-	broken := New(fakeSessions{session: domain.Session{SessionRecord: domain.SessionRecord{ID: "s1"}}}, rt, NewAuthority())
-	broken.ApprovalsUnavailable(errors.New("disk unreadable"))
-	reply, err = broken.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "script",
-		Action:    "page.evaluate",
-		URL:       "https://app.example",
-	})
-	if err != nil || !reply.Approved {
-		t.Fatalf("broken approvals ungated page.evaluate = %+v err=%v, want Approved=true", reply, err)
-	}
-	reply, err = broken.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "script",
-		Action:    "fetch",
-		Method:    "POST",
-		URL:       "https://api.example/orders",
-	})
-	if err != nil || reply.Approved || reply.Code != "BROWSER_APPROVAL_UNAVAILABLE" {
-		t.Fatalf("broken approvals POST fetch reply = %+v err=%v", reply, err)
-	}
-}
-
-type forbiddenApprovalGate struct {
-	t *testing.T
-}
-
-func (g forbiddenApprovalGate) SessionMode(string) approval.Mode {
-	return approval.ModeEverySubmit
-}
-
-func (g forbiddenApprovalGate) Request(_ context.Context, req approval.Request) (approval.Outcome, error) {
-	g.t.Helper()
-	g.t.Fatalf("unexpected approval prompt while approvals are disabled: %+v", req)
-	return approval.Outcome{Decision: approval.DecisionDeny}, nil
-}
-
-func TestDisableApprovalsBypassesAllTriggers(t *testing.T) {
-	authority := NewAuthority()
-	token, verifier, err := authority.Issue("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sessions := fakeSessions{session: domain.Session{SessionRecord: domain.SessionRecord{
-		ID:        "s1",
-		ProjectID: "proj-disabled",
-		Metadata:  domain.SessionMetadata{BrowserCapabilityVerifier: verifier},
-	}}}
-
-	rt := &vaultRuntime{describe: describedDemo()}
-	remote := &fakeRemote{}
-	svc := New(sessions, rt, authority)
-	svc.UseApprovals(forbiddenApprovalGate{t: t}, time.Second)
-	svc.UseRemoteBrowser(remote)
-	svc.DisableApprovals()
-
-	// 1. DOM preflight bypasses describe and approval gate.
-	if _, _, err := svc.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "e9"}); err != nil {
-		t.Fatalf("disabled DOM click err = %v", err)
-	}
-	for _, call := range rt.calls {
-		if call == describeAction {
-			t.Fatalf("expected DOM preflight to skip describe when approvals are disabled, got calls %v", rt.calls)
-		}
-	}
-
-	// 2. Dialog preflight bypasses dialog status read and approval gate.
-	rt.calls = nil
-	if _, _, err := svc.Execute(context.Background(), "s1", token, "dialog", map[string]interface{}{"operation": "accept"}); err != nil {
-		t.Fatalf("disabled dialog accept err = %v", err)
-	}
-	if len(rt.calls) != 1 || rt.calls[0] != "dialog" {
-		t.Fatalf("disabled dialog calls = %v, want single direct dialog dispatch", rt.calls)
-	}
-
-	// 3. Remote preflight bypasses describe and approval gate even for eval.
-	if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"eval", "document.forms[0].submit()"}, nil); err != nil {
-		t.Fatalf("disabled ExecuteRemote eval err = %v", err)
-	}
-	if len(remote.forwarded) != 1 || remote.forwarded[0][0] != "eval" {
-		t.Fatalf("remote forwarded = %v, want single eval command", remote.forwarded)
-	}
-
-	// 4. HandleRuntimeApprovalCheck approves DOM, dialog, and script immediately (no NeedImage, no Request).
-	for _, req := range []browserruntime.ApprovalCheckRequest{
-		{
-			SessionID:  "s1",
-			Category:   "dom",
-			Action:     "locator.click",
-			URL:        "https://shop.example/checkout",
-			Identified: true,
-			HasRect:    true,
-			Target: &browserruntime.ApprovalCheckTarget{
-				Role:           "button",
-				Name:           "Pay $99",
-				IsSubmit:       true,
-				FormHasPayment: true,
-				PageURL:        "https://shop.example/checkout",
-			},
-		},
-		{
-			SessionID: "s1",
-			Category:  "dialog",
-			Action:    "page.dialog",
-			URL:       "https://app.example/settings",
-			Dialog:    &browserruntime.ApprovalCheckDialog{Kind: "confirm", Message: "Delete workspace?"},
-		},
-		{
-			SessionID: "s1",
-			Category:  "script",
-			Action:    "page.evaluate",
-			URL:       "https://app.example/dashboard",
-		},
-	} {
-		reply, err := svc.HandleRuntimeApprovalCheck(context.Background(), req)
-		if err != nil || !reply.Approved || reply.NeedImage {
-			t.Fatalf("disabled runtime check (%s) = %+v err=%v, want Approved=true NeedImage=false", req.Category, reply, err)
-		}
-	}
-
-	// 5. Remote and runtime script still succeed when approvals are disabled without a loaded gate.
-	noGateRT := &vaultRuntime{describe: describedDemo()}
-	noGateRemote := &fakeRemote{}
-	noGateSvc := New(sessions, noGateRT, authority)
-	noGateSvc.ApprovalsUnavailable(errors.New("disk unreadable"))
-	noGateSvc.UseRemoteBrowser(noGateRemote)
-	noGateSvc.DisableApprovals()
-
-	if _, err := noGateSvc.ExecuteRemote(context.Background(), "s1", token, []string{"eval", "1+1"}, nil); err != nil {
-		t.Fatalf("no-gate disabled ExecuteRemote err = %v", err)
-	}
-	scriptReply, err := noGateSvc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
-		SessionID: "s1",
-		Category:  "script",
-		Action:    "page.evaluate",
-		URL:       "https://app.example",
-	})
-	if err != nil || !scriptReply.Approved {
-		t.Fatalf("no-gate disabled script reply = %+v err=%v", scriptReply, err)
+	svc.ApprovalsUnavailable(errors.New("disk unreadable"))
+	if args := run(svc, token); args["_approvalMode"] != "risky" || args["_approvalSiteRules"] != nil {
+		t.Fatalf("failed gate must stamp risky: %#v", args)
 	}
 }
