@@ -984,16 +984,17 @@ func TestContinuationUnavailableIsAConflict(t *testing.T) {
 	}
 }
 
-func TestImportedWakeAuthRejectionIsAuthRequired(t *testing.T) {
+func TestImportedWakeAuthRejectionIsADefinitiveSignInRefusal(t *testing.T) {
 	service := &fakeConversationService{sendErr: fmt.Errorf("%w: reload imported conversation: %w", ports.ErrChatResumeFailed, ports.ErrAgentAuthRequired)}
 	server := conversationTestServer(t, service)
 	body, status, _ := doRequest(t, server, http.MethodPost,
 		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
 	var response struct {
-		Code string `json:"code"`
+		Code    string `json:"code"`
+		Message string `json:"message"`
 	}
 	mustJSON(t, body, &response)
-	if status != http.StatusConflict || response.Code != "CHAT_AUTH_REQUIRED" {
+	if status != http.StatusConflict || response.Code != "CHAT_RESUME_FAILED" || !strings.Contains(response.Message, "not signed in") {
 		t.Fatalf("imported wake auth rejection: %d %s", status, body)
 	}
 }
