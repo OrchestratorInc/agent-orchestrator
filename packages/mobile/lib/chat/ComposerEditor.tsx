@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
+import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
@@ -328,8 +329,8 @@ export function ComposerEditor({
 						style={styles.input}
 						maxLength={40_000}
 					/>
-					<EdgeFade edge="top" color={t.bgElevated} shown={fadeAbove} />
-					<EdgeFade edge="bottom" color={t.bgElevated} shown={fadeBelow} />
+					<EdgeFade edge="top" color={cardFill(t)} shown={fadeAbove} />
+					<EdgeFade edge="bottom" color={cardFill(t)} shown={fadeBelow} />
 					<Pressable
 						accessibilityRole="button"
 						accessibilityLabel="Collapse editor"
@@ -410,16 +411,40 @@ const fadeStyles = StyleSheet.create({
 	bottom: { bottom: 0 },
 });
 
+/**
+ * The card is the composer it grew from, in the composer's own face. Android's
+ * composer is a sheet a step off the page with a hairline rim (see
+ * composer-glass.android); grown into a grey card instead, it changed material
+ * as it opened. iOS's glass composer grows into the elevated fill.
+ */
+const CARD_RIMMED = Platform.OS === "android";
+const cardFill = (t: Theme) => (CARD_RIMMED ? t.bgSurface : t.bgElevated);
+
 const makeStyles = (t: Theme) => StyleSheet.create({
 	// Transparent: the conversation stays behind it until the backdrop covers it.
 	page: { flex: 1 },
 	backdrop: { backgroundColor: t.bgBase },
 	// The card's face, which grows out of the pill: the pill's corner all the way,
 	// so it reads as the same shape getting taller.
-	surface: { position: "absolute", backgroundColor: t.bgElevated, borderRadius: COMPOSER_RADIUS, borderCurve: "continuous" },
+	surface: {
+		position: "absolute",
+		backgroundColor: cardFill(t),
+		borderRadius: COMPOSER_RADIUS,
+		borderCurve: "continuous",
+		...(CARD_RIMMED ? { borderWidth: rowDividerWidth, borderColor: t.borderDefault } : null),
+	},
 	// The dock's gutter, so the card lines up with the pill it grew from. Clipped
-	// to its corners, so the draft and its fades scroll inside the card.
-	card: { position: "absolute", left: space.sm, right: space.sm, borderRadius: COMPOSER_RADIUS, borderCurve: "continuous", overflow: "hidden" },
+	// to its corners, so the draft and its fades scroll inside the card, and held
+	// inside the rim, so the fades never paint over it.
+	card: {
+		position: "absolute",
+		left: space.sm,
+		right: space.sm,
+		borderRadius: COMPOSER_RADIUS,
+		borderCurve: "continuous",
+		overflow: "hidden",
+		...(CARD_RIMMED ? { borderWidth: rowDividerWidth, borderColor: "transparent" } : null),
+	},
 	cardPress: { flex: 1 },
 	// The draft keeps the dock field's insets, clear of the controls' column on
 	// the right; its scroll bar runs at the card's edge, short of its corners.
