@@ -69,7 +69,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, type OlderLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
@@ -347,6 +347,10 @@ function Timeline({
 	// Where the list was last scrolled to, for `revealField` when it cannot read
 	// the field's place in the content, and for loading earlier history.
 	const scrollOffset = useRef(0);
+	// The content height the last scroll event reported, and what it was when
+	// the oldest page last landed (see `beforeOlderRowsMounted`).
+	const scrollHeight = useRef(0);
+	const olderLanding = useRef<OlderLanding | undefined>(undefined);
 	// The room the list has made below its content for the keyboard (see `keyboardOffset`).
 	const keyboardInset = useRef(0);
 	// A follow to the end from JS while the keyboard scrolls the list jumped it;
@@ -481,6 +485,18 @@ function Timeline({
 	};
 	const latestLoadOlderNear = useRef(loadOlderNear);
 	latestLoadOlderNear.current = loadOlderNear;
+	// Set as the page's rows commit, before any event sent after them is read.
+	useLayoutEffect(() => {
+		olderLanding.current = { height: scrollHeight.current, at: Date.now() };
+	}, [snapshot.oldestSequence]);
+	// Whether a scroll event may ask for earlier history: not one sent before
+	// the page that just landed mounted.
+	const readsLandedRows = ({ contentSize }: NativeScrollEvent) => {
+		scrollHeight.current = contentSize.height;
+		if (beforeOlderRowsMounted(olderLanding.current, contentSize.height, Date.now())) return false;
+		olderLanding.current = undefined;
+		return true;
+	};
 	// A short page that does not fill the list has nothing to scroll; it loads
 	// once opened and as each page lands. A list that fills waits for a scroll:
 	// right after a page lands the offset read here is from before the list
@@ -913,7 +929,7 @@ function Timeline({
 		scrollOffset.current = event.nativeEvent.contentOffset.y;
 		// A drag at the very top scrolls nothing on Android, so no scroll event
 		// retries a page that failed; letting go there does.
-		if (released) loadOlderNear(scrollOffset.current);
+		if (readsLandedRows(event.nativeEvent) && released) loadOlderNear(scrollOffset.current);
 		// iOS reports the end of the list's own scrolls (the opening one, each
 		// follow) as momentum ending too. Only a drag decides whether to follow;
 		// one of ours that landed short of an end still moving goes again.
@@ -1014,7 +1030,7 @@ function Timeline({
 								if (!dragging.current && resting) setFollowsTail(true);
 								setShowJump(!followsTail.current && !resting);
 								notifyRenderViewport();
-								loadOlderNear(scrollOffset.current);
+								if (readsLandedRows(event.nativeEvent)) loadOlderNear(scrollOffset.current);
 							}}
 							scrollEventThrottle={100}
 							onLayout={(event) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atTail, followsAfterRest, nearsOlderHistory, openingRow, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
 
@@ -44,6 +44,29 @@ describe("nearsOlderHistory", () => {
 
 	it("waits for the list to measure", () => {
 		expect(nearsOlderHistory(0, 0)).toBe(false);
+	});
+});
+
+describe("beforeOlderRowsMounted", () => {
+	const landing = { height: 12_566, at: 1_000 };
+
+	// Right after a page lands, an event sent before its rows mounted still
+	// reads the old offset near the top; asking on it chained page after page.
+	it("holds an event that still reports the height from before the page landed", () => {
+		expect(beforeOlderRowsMounted(landing, 12_566, 1_040)).toBe(true);
+	});
+
+	it("passes the first event that reports the page's rows", () => {
+		expect(beforeOlderRowsMounted(landing, 57_330, 1_040)).toBe(false);
+	});
+
+	// Should the rows not change the height, the person's own scrolling decides again.
+	it("stops holding after a moment", () => {
+		expect(beforeOlderRowsMounted(landing, 12_566, 1_000 + OLDER_LANDING_STALE_MS)).toBe(false);
+	});
+
+	it("passes every event while no page has landed", () => {
+		expect(beforeOlderRowsMounted(undefined, 12_566, 1_040)).toBe(false);
 	});
 });
 

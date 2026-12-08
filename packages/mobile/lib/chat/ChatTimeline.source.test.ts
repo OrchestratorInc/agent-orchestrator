@@ -707,8 +707,15 @@ describe("earlier history", () => {
 	// Scrolling up loads earlier history by itself; the header row stays as a
 	// spinner and a fallback to tap.
 	it("loads earlier messages as the person scrolls near the top", () => {
-		expect(source).toContain("notifyRenderViewport();\n\t\t\t\t\t\t\t\tloadOlderNear(scrollOffset.current);");
+		expect(source).toContain("notifyRenderViewport();\n\t\t\t\t\t\t\t\tif (readsLandedRows(event.nativeEvent)) loadOlderNear(scrollOffset.current);");
 		expect(source).toContain("if (fills && !nearsOlderHistory(offset, viewportHeight.current)) return;");
+	});
+
+	// Right after a page lands, events sent before its rows mounted still read
+	// the old offset near the top: asking on them chained page after page.
+	it("does not ask on a scroll event from before the landed page mounted", () => {
+		expect(source).toContain("olderLanding.current = { height: scrollHeight.current, at: Date.now() };\n\t}, [snapshot.oldestSequence]);");
+		expect(source).toContain("if (beforeOlderRowsMounted(olderLanding.current, contentSize.height, Date.now())) return false;");
 	});
 
 	// The opening starts at the top before it scrolls to the end, and a failed
@@ -717,6 +724,6 @@ describe("earlier history", () => {
 		expect(source).toContain("if (!opened || !snapshot.hasMoreBefore || loadingOlder || olderAskedAt.current === snapshot.oldestSequence) return;");
 		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined;");
 		// Android sends no scroll events for a drag at the very top.
-		expect(source).toContain("if (released) loadOlderNear(scrollOffset.current);");
+		expect(source).toContain("if (readsLandedRows(event.nativeEvent) && released) loadOlderNear(scrollOffset.current);");
 	});
 });

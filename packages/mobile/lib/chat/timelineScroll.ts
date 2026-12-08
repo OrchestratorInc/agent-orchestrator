@@ -40,6 +40,25 @@ export function nearsOlderHistory(offset: number, viewport: number): boolean {
 	return viewport > 0 && offset < viewport * OLDER_PRELOAD_SCREENS;
 }
 
+/** The content height scroll events reported when an older page landed, and when. */
+export type OlderLanding = { height: number; at: number };
+
+/**
+ * How long after an older page lands a scroll event that still reports the
+ * content height from before counts as sent before its rows mounted.
+ */
+export const OLDER_LANDING_STALE_MS = 500;
+
+/**
+ * Whether a scroll event was sent before an older page's rows mounted. It
+ * reports the content height from before they landed, and an offset from
+ * before the list held its place below them: still near the top, it would ask
+ * for the next page while the reader is a whole page away from it.
+ */
+export function beforeOlderRowsMounted(landing: OlderLanding | undefined, height: number, now: number): boolean {
+	return landing !== undefined && height === landing.height && now - landing.at < OLDER_LANDING_STALE_MS;
+}
+
 /** Where a person's drag let go, and whether that was at the newest message. */
 export type Release = { offset: number; atEnd: boolean };
 
