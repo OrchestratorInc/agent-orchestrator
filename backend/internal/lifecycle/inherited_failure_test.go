@@ -20,10 +20,16 @@ func (c checksStore) ListChecks(_ context.Context, prURL string) ([]domain.PullR
 	return c.checks[prURL], nil
 }
 
-// fakeBaseReader is a base branch's checks and each run's failing tests.
+// fakeBaseReader is a base branch's checks, earlier commits' checks, and
+// each run's failing tests.
 type fakeBaseReader struct {
-	set  ports.SCMBranchCheckSet
-	runs map[string][]string
+	set     ports.SCMBranchCheckSet
+	commits map[string]ports.SCMBranchCheckSet
+	runs    map[string][]string
+}
+
+func (f *fakeBaseReader) CommitChecks(_ context.Context, _ ports.SCMObservation, sha string) (ports.SCMBranchCheckSet, error) {
+	return f.commits[sha], nil
 }
 
 func (f *fakeBaseReader) BranchChecks(context.Context, ports.SCMObservation, string) (ports.SCMBranchCheckSet, error) {
@@ -62,8 +68,9 @@ func inheritedFixture(t *testing.T) (*sweepFixture, *fakeBaseReader, checksStore
 	}}
 	m.store = store
 	reader := &fakeBaseReader{
-		set:  ports.SCMBranchCheckSet{HeadSHA: "base-1", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base", Failed: true}}},
-		runs: map[string][]string{"run-pr": {labsTest}, "run-base": {labsTest}},
+		set:     ports.SCMBranchCheckSet{HeadSHA: "base-1", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base", Failed: true}}},
+		runs:    map[string][]string{"run-pr": {labsTest}, "run-base": {labsTest}},
+		commits: map[string]ports.SCMBranchCheckSet{},
 	}
 	m.SetBaseCheckReader(reader)
 	baseChecksTTL = 0
@@ -160,5 +167,59 @@ func TestSweepPRFollowUpsTellsTheAgentToRebaseWhenTheBaseIsFixed(t *testing.T) {
 	f.sweep(t)
 	if len(f.msg.msgs) != 2 || !strings.Contains(f.msg.msgs[1], "(reminder 1 of 3)") {
 		t.Fatalf("msgs = %v, want the first reminder of a fresh budget", f.msg.msgs)
+	}
+}
+
+// #11962 merged before AO ever read master failing, so nothing was recorded.
+// The base commit the PR was pushed against failed the same test and master's
+// head passes it now: the agent is still told, once, and a stopped agent is
+// not started again for a notice it already had.
+func TestSweepPRFollowUpsTellsTheAgentToRebaseOnAFixItNeverSawTheBaseNeed(t *testing.T) {
+	f, reader, _ := inheritedFixture(t)
+	reader.commits["base-1"] = reader.set
+	reader.set = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2", Passed: true}}}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master to pick up the fix") {
+		t.Fatalf("msgs = %v, want one rebase notice", f.msg.msgs)
+	}
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	f.sweep(t)
+	if len(f.calls) != 0 || len(f.msg.msgs) != 1 {
+		t.Fatalf("resumes = %v, msgs = %v, want the notice once and no restart for it", f.calls, f.msg.msgs)
+	}
+}
+
+// heldChecksStore serves checks and report claims.
+type heldChecksStore struct {
+	checksStore
+	claims map[domain.SessionID]domain.ReportClaims
+}
+
+func (h heldChecksStore) ListReportClaims(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error) {
+	out := map[domain.SessionID]domain.ReportClaims{}
+	for _, id := range ids {
+		if claims, ok := h.claims[id]; ok {
+			out[id] = claims
+		}
+	}
+	return out, nil
+}
+
+// immybot-430 reported it was stuck until #11962 merged. The notice that
+// master passes again is what it waits on, so it reaches the held agent.
+func TestSweepPRFollowUpsTellsAHeldAgentItsBaseIsFixed(t *testing.T) {
+	f, reader, store := inheritedFixture(t)
+	stuck := domain.ReportRecord{State: domain.ReportStuck, Note: "Cannot reach green until #11962 merges", CreatedAt: f.now.Add(-time.Hour)}
+	f.m.store = heldChecksStore{checksStore: store, claims: map[domain.SessionID]domain.ReportClaims{"mer-1": {Latest: stuck, Hold: stuck}}}
+	reader.commits["base-1"] = reader.set
+	reader.set = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2", Passed: true}}}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master") {
+		t.Fatalf("msgs = %v, want the held agent told its base is fixed", f.msg.msgs)
+	}
+	f.now = f.now.Add(followUpAfter)
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("msgs = %v, want nothing more while it is held", f.msg.msgs)
 	}
 }

@@ -118,6 +118,7 @@ type SCMReviewThreadsByID interface {
 // PR's.
 type SCMBranchChecks interface {
 	FetchBranchChecks(ctx context.Context, repo SCMRepo, branch string) (SCMBranchCheckSet, error)
+	FetchCommitChecks(ctx context.Context, repo SCMRepo, sha string) (SCMBranchCheckSet, error)
 	FetchCheckRunFailures(ctx context.Context, repo SCMRepo, runID string) ([]string, error)
 }
 

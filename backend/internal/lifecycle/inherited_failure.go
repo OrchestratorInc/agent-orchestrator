@@ -21,6 +21,7 @@ import (
 // baseCheckReader reads a branch's checks and the tests a failed run names.
 type baseCheckReader interface {
 	BranchChecks(ctx context.Context, obs ports.SCMObservation, branch string) (ports.SCMBranchCheckSet, error)
+	CommitChecks(ctx context.Context, obs ports.SCMObservation, sha string) (ports.SCMBranchCheckSet, error)
 	CheckRunFailures(ctx context.Context, obs ports.SCMObservation, runID string) ([]string, error)
 }
 
@@ -55,16 +56,35 @@ func prObservation(pr domain.PullRequest) ports.SCMObservation {
 // same failing tests where both runs name theirs. It also returns the base's
 // checks it read. A read that fails leaves the failure the PR's.
 func (m *Manager) inheritedFailure(ctx context.Context, pr domain.PullRequest) (domain.BaseFailure, ports.SCMBranchCheckSet, bool) {
+	reader, failing, ok := m.failingOnHead(ctx, pr)
+	if !ok {
+		return domain.BaseFailure{}, ports.SCMBranchCheckSet{}, false
+	}
+	base, ok := m.branchChecks(ctx, reader, pr)
+	if !ok {
+		return domain.BaseFailure{}, base, false
+	}
+	failure, same := m.sameFailures(ctx, reader, pr, failing, base)
+	if !same {
+		return domain.BaseFailure{}, base, false
+	}
+	failure.Branch, failure.BaseHead = pr.TargetBranch, base.HeadSHA
+	return failure, base, true
+}
+
+// failingOnHead returns the base-check reader and the checks failing on pr's
+// head; false when there is no reader, no stored checks, or nothing failing.
+func (m *Manager) failingOnHead(ctx context.Context, pr domain.PullRequest) (baseCheckReader, []domain.PullRequestCheck, bool) {
 	m.base.mu.Lock()
 	reader := m.base.reader
 	m.base.mu.Unlock()
 	lister, ok := m.store.(checksLister)
 	if reader == nil || !ok || pr.CI != domain.CIFailing || pr.TargetBranch == "" || pr.HeadSHA == "" {
-		return domain.BaseFailure{}, ports.SCMBranchCheckSet{}, false
+		return nil, nil, false
 	}
 	checks, err := lister.ListChecks(ctx, pr.URL)
 	if err != nil {
-		return domain.BaseFailure{}, ports.SCMBranchCheckSet{}, false
+		return nil, nil, false
 	}
 	var failing []domain.PullRequestCheck
 	for _, check := range checks {
@@ -72,31 +92,83 @@ func (m *Manager) inheritedFailure(ctx context.Context, pr domain.PullRequest) (
 			failing = append(failing, check)
 		}
 	}
-	base, ok := m.branchChecks(ctx, reader, pr)
-	if !ok || len(failing) == 0 {
-		return domain.BaseFailure{}, base, false
-	}
-	failure := domain.BaseFailure{Branch: pr.TargetBranch, BaseHead: base.HeadSHA}
+	return reader, failing, len(failing) > 0
+}
+
+// sameFailures reports whether every failing check fails in set too, with the
+// same failing tests where both runs name theirs, and names the first.
+func (m *Manager) sameFailures(ctx context.Context, reader baseCheckReader, pr domain.PullRequest, failing []domain.PullRequestCheck, set ports.SCMBranchCheckSet) (domain.BaseFailure, bool) {
+	var failure domain.BaseFailure
 	for _, check := range failing {
-		baseCheck, found := findBranchCheck(base, check.Name)
-		if !found || !baseCheck.Failed {
-			return domain.BaseFailure{}, base, false
+		other, found := findBranchCheck(set, check.Name)
+		if !found || !other.Failed {
+			return domain.BaseFailure{}, false
 		}
 		prTests := m.runFailures(ctx, reader, pr, check.Details)
-		baseTests := m.runFailures(ctx, reader, pr, baseCheck.RunID)
-		if len(prTests) > 0 && len(baseTests) > 0 && !subsetOf(prTests, baseTests) {
-			return domain.BaseFailure{}, base, false
+		otherTests := m.runFailures(ctx, reader, pr, other.RunID)
+		if len(prTests) > 0 && len(otherTests) > 0 && !subsetOf(prTests, otherTests) {
+			return domain.BaseFailure{}, false
 		}
 		if failure.Check == "" {
 			failure.Check = check.Name
 			if len(prTests) > 0 {
 				failure.Test = prTests[0]
-			} else if len(baseTests) > 0 {
-				failure.Test = baseTests[0]
+			} else if len(otherTests) > 0 {
+				failure.Test = otherTests[0]
 			}
 		}
 	}
-	return failure, base, true
+	return failure, failure.Check != ""
+}
+
+// fixedOnBase reports a PR whose failing checks failed, the same way, on the
+// base commit it was last pushed against, and that its base branch's head
+// passes now: the fix landed on the base, so rebasing picks it up. It needs no
+// earlier record of the base failing, so a fix that landed while the daemon
+// was down is still noticed. Returns the first such check.
+func (m *Manager) fixedOnBase(ctx context.Context, pr domain.PullRequest, base ports.SCMBranchCheckSet) (string, bool) {
+	if pr.BaseSHA == "" || base.HeadSHA == "" || pr.BaseSHA == base.HeadSHA {
+		return "", false
+	}
+	reader, failing, ok := m.failingOnHead(ctx, pr)
+	if !ok {
+		return "", false
+	}
+	for _, check := range failing {
+		if now, found := findBranchCheck(base, check.Name); !found || !now.Passed {
+			return "", false
+		}
+	}
+	pushedOn, ok := m.commitChecks(ctx, reader, pr, pr.BaseSHA)
+	if !ok {
+		return "", false
+	}
+	failure, same := m.sameFailures(ctx, reader, pr, failing, pushedOn)
+	return failure.Check, same
+}
+
+// commitChecks reads one commit's checks, once: the base commit a PR was
+// pushed against does not change, and its CI had finished by then.
+func (m *Manager) commitChecks(ctx context.Context, reader baseCheckReader, pr domain.PullRequest, sha string) (ports.SCMBranchCheckSet, bool) {
+	key := strings.Join([]string{pr.Provider, pr.Host, pr.Repo, "commit", sha}, "\x00")
+	m.base.mu.Lock()
+	cached, ok := m.base.branches[key]
+	m.base.mu.Unlock()
+	if ok {
+		return cached.set, true
+	}
+	set, err := reader.CommitChecks(ctx, prObservation(pr), sha)
+	if err != nil {
+		slog.Default().Debug("lifecycle: read checks of a PR's base commit", "pr", pr.URL, "sha", sha, "err", err)
+		return ports.SCMBranchCheckSet{}, false
+	}
+	m.base.mu.Lock()
+	if m.base.branches == nil {
+		m.base.branches = map[string]branchChecksRead{}
+	}
+	m.base.branches[key] = branchChecksRead{set: set, at: m.clock()}
+	m.base.mu.Unlock()
+	return set, true
 }
 
 func findBranchCheck(set ports.SCMBranchCheckSet, name string) (ports.SCMBranchCheck, bool) {
