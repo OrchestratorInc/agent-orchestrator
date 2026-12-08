@@ -1,5 +1,5 @@
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
-index 2264507..f1a0a65 100644
+index 2264507c3a..f1a0a652d5 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
 @@ -53,6 +53,14 @@ export function elementsThatOverlapOffsets(
@@ -18,10 +18,10 @@ index 2264507..f1a0a65 100644
  
    return result;
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
-index 0000000..1111111 100644
+index df53cc7ddb..6529864ecd 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
-@@ -743,12 +743,27 @@
+@@ -743,12 +743,27 @@ class VirtualizedList extends StateSafePureComponent<
        }
      }
  
@@ -50,7 +50,7 @@ index 0000000..1111111 100644
              last:
                prevState.cellsAroundViewport.last +
                maintainVisibleContentPositionAdjustment,
-@@ -990,6 +1005,7 @@
+@@ -990,6 +1005,7 @@ class VirtualizedList extends StateSafePureComponent<
      }
  
      // 2b. Add cells and spacers for each item
@@ -58,7 +58,7 @@ index 0000000..1111111 100644
      if (itemCount > 0) {
        _usedIndexForKey = false;
        _keylessItemComponentName = '';
-@@ -1059,6 +1075,16 @@
+@@ -1059,6 +1075,16 @@ class VirtualizedList extends StateSafePureComponent<
        }
      }
  
@@ -75,7 +75,7 @@ index 0000000..1111111 100644
      // 3. Add cell for ListFooterComponent
      if (ListFooterComponent) {
        const element = isValidElement(ListFooterComponent) ? (
-@@ -1116,7 +1142,8 @@
+@@ -1116,7 +1142,8 @@ class VirtualizedList extends StateSafePureComponent<
                // Adjust index to account for ListHeaderComponent.
                minIndexForVisible:
                  this.props.maintainVisibleContentPosition.minIndexForVisible +
@@ -85,3 +85,64 @@ index 0000000..1111111 100644
              }
            : undefined,
      };
+@@ -1185,7 +1212,16 @@ class VirtualizedList extends StateSafePureComponent<
+     }
+   }
+ 
+-  componentDidUpdate(prevProps: VirtualizedListProps) {
++  componentDidUpdate(prevProps: VirtualizedListProps, prevState: State) {
++    if (
++      this.state.pendingScrollUpdateCount > prevState.pendingScrollUpdateCount
++    ) {
++      // The content size scroll events report until those rows mount.
++      this._pendingScrollUpdate = {
++        contentLength: this._lastScrollContentLength,
++        at: Date.now(),
++      };
++    }
+     const {data, extraData, getItemLayout} = this.props;
+     if (data !== prevProps.data || extraData !== prevProps.extraData) {
+       // clear the viewableIndices cache to also trigger
+@@ -1228,6 +1264,8 @@ class VirtualizedList extends StateSafePureComponent<
+   _hasWarned: {[string]: boolean} = {};
+   _headerLength = 0;
+   _hiPriInProgress: boolean = false; // flag to prevent infinite hiPri cell limit update
++  _lastScrollContentLength: number = 0;
++  _pendingScrollUpdate: ?{contentLength: number, at: number} = null;
+   _indicesToKeys: Map<number, string> = new Map();
+   _lastFocusedCellKey: ?string = null;
+   _nestedChildLists: ChildListCollection<VirtualizedList> =
+@@ -1745,10 +1783,30 @@ class VirtualizedList extends StateSafePureComponent<
+       visibleLength,
+       zoomScale,
+     };
++    this._lastScrollContentLength = contentLength;
+     if (this.state.pendingScrollUpdateCount > 0) {
+-      this.setState<'pendingScrollUpdateCount'>(state => ({
+-        pendingScrollUpdateCount: state.pendingScrollUpdateCount - 1,
+-      }));
++      // A window moved for rows put in above waits for the event that
++      // reports where the scroll view moved the content. Events sent before
++      // those rows mounted still report the content size from before, and an
++      // offset from before: read as current, the window went where that old
++      // offset falls among the new rows and dropped the rows on screen. The
++      // wait ends anyway after half a second, should the size not change.
++      const waiting = this._pendingScrollUpdate;
++      const stale =
++        waiting != null &&
++        contentLength === waiting.contentLength &&
++        Date.now() - waiting.at < 500;
++      if (!stale) {
++        this._pendingScrollUpdate = null;
++        // One event reports every adjustment mounted so far. Counting down
++        // per event let two events read the same count and pass zero, and
++        // below zero the wait never held again.
++        this.setState<'pendingScrollUpdateCount'>(state =>
++          state.pendingScrollUpdateCount === 0
++            ? null
++            : {pendingScrollUpdateCount: 0},
++        );
++      }
+     }
+     this._updateViewableItems(this.props, this.state.cellsAroundViewport);
+     if (!this.props) {
