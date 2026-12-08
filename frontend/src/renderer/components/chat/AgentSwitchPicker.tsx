@@ -486,6 +486,12 @@ export function AgentModelPicker({
 			: []))
 		: [];
 	const searchRows = [...modelRows, ...setupRows];
+	// A query that is such an agent's name is after the agent, not the models other agents list under that name.
+	const namesSetupAgent = (row: PickerRow, query: string) => {
+		if (row.setup === undefined) return false;
+		const name = row.label.toLocaleLowerCase();
+		return name.startsWith(query) && query.length >= name.split(" ")[0].length;
+	};
 	// A match its agent cannot take now, or the agent cannot run, is listed dimmed and passed over by Enter.
 	const searchPickable = (row: PickerRow) => row.setup !== undefined || (pickable(row.harness) && !row.model.unavailableReason);
 	const setupAction = (reason: string) => reason === t("agentSwitch.notInstalled") ? t("settings.harness.install")
@@ -745,6 +751,7 @@ export function AgentModelPicker({
 					)}
 					footer={settingsFooter}
 					pickable={searchPickable}
+					leads={namesSetupAgent}
 					onBrowseStep={stepAgent}
 				>
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row, index) => row.setup !== undefined ? (
