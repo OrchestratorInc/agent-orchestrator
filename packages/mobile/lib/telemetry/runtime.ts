@@ -133,6 +133,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		disabledEvents: MOBILE_DISABLED_EVENTS,
 		phoneInstallId: cachedInstallId,
 		firstAppVersion: cachedFirstAppVersion,
+		experiments: () => experimentsSource(),
 		awaitIdentityMigration: true,
 		allow: allowEvent,
 		// Nothing is captured until loadMobileOptOut() has read the saved preference.
@@ -270,6 +271,21 @@ export async function trackFeature<T>(
 export function trackAccountEvent(event: AccountEvent): void {
 	const { name, properties } = accountTelemetry(event);
 	telemetry?.capture(name, properties);
+}
+
+// The experiments running now, handed in by TelemetryManager so this module
+// stays clear of the experiments store and its native lookups.
+let experimentsSource: () => readonly string[] = () => [];
+
+export function setTelemetryExperiments(source: () => readonly string[]): void {
+	experimentsSource = source;
+}
+
+/** A switch on Settings › Experimental: the master switch, or one experiment's own. */
+export function trackExperimentToggled(change: { experiment?: string; enabled: boolean }): void {
+	telemetry?.capture(MOBILE_EVENTS.experimentToggled, change.experiment === undefined
+		? { toggle: "master", enabled: change.enabled }
+		: { toggle: "experiment", experiment: change.experiment, enabled: change.enabled });
 }
 
 // ---- Launch timing ----------------------------------------------------------

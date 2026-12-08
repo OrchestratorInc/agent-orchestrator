@@ -2,6 +2,7 @@ import type { ErrorEvent, StackFrame } from "@sentry/react-native";
 import { classifyError, type ClassifyInput } from "./observability";
 import { safeSentryExceptionType, sentryIdentityTitle, sentryMessageIdentity, sentryExceptionValue } from "../../shared/telemetry/sentry-message";
 import { safeSentryCode, sentryErrorCode } from "../../shared/telemetry/ao-error";
+import { EXPERIMENT_IDS } from "./experiments/registry";
 import { isApiOperation } from "./apiOperation";
 import { DEFAULT_SENTRY_DSN } from "./sentry-config";
 
@@ -14,6 +15,8 @@ let permitted = false;
 let initPromise: Promise<void> | null = null;
 let sentry: typeof import("@sentry/react-native") | null = null;
 let pairedInstallId: string | null = null;
+// The experiments running now (Settings › Experimental), as one tag.
+let experimentsTag: string | null = null;
 // Each connected desktop's daemon version, by host id, and whether every
 // connected desktop reported one (an older daemon or a failed fetch does not).
 let daemonVersions: Record<string, string> = {};
@@ -104,6 +107,7 @@ export async function sanitizeMobileSentryEvent(event: ErrorEvent, hint?: { orig
 			"ao.category": category,
 			...(operation ? { "ao.operation": operation } : {}),
 			...(updateId ? { "ao.update_id": updateId } : {}),
+			...(experimentsTag ? { "ao.experiments": experimentsTag } : {}),
 			...(identity.code ? { "ao.code": identity.code } : {}),
 			...(severity ? { "ao.severity": severity } : {}),
 			...(typeof event.tags?.["ao.daemon_version"] === "string" && DAEMON_VERSION.test(event.tags["ao.daemon_version"]) ? { "ao.daemon_version": event.tags["ao.daemon_version"] } : {}),
@@ -143,6 +147,12 @@ function daemonVersionFor(hostId?: string): Record<string, string> {
 			return distinct.length === 1 ? distinct[0] : undefined;
 		})();
 	return version && DAEMON_VERSION.test(version) ? { "ao.daemon_version": version } : {};
+}
+
+/** The experiments running now; only ids the registry lists are kept. */
+export function setMobileSentryExperiments(ids: readonly string[]): void {
+	const known = ids.filter((id) => EXPERIMENT_IDS.includes(id));
+	experimentsTag = known.length ? known.join(",") : null;
 }
 
 export function setMobileSentryPairedInstallId(id: string | null): void {

@@ -21,6 +21,7 @@ import { discordFeatureRequestURL } from "../../lib/discord";
 import { isEmulatedHost, setEmulatedMachines, useEmulatedMachines } from "../../lib/emulatedMachines";
 import { takeEnvironmentNotice } from "../../lib/environmentNotice";
 import { environmentStatus } from "../../lib/environmentView";
+import { experimentsAvailable, useExperimentsState } from "../../lib/experiments/store";
 import { haptics } from "../../lib/haptics";
 import { activeHost, loadHosts, type Host as PairedHost } from "../../lib/hosts";
 import { checkStore, openOrStartUpdate } from "../../lib/inAppUpdates";
@@ -77,6 +78,7 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundar
 
 export default function SettingsScreen() {
 	const notificationsRow = useNotificationsRow();
+	const experimentalRow = useExperimentalRow();
 	const emulatingMachines = useEmulatedMachines();
 	const t = useTheme();
 	const router = useRouter();
@@ -318,6 +320,7 @@ export default function SettingsScreen() {
 					<AppearanceRow />
 					<ColorThemeRow />
 					{notificationsRow}
+					{experimentalRow}
 				</SettingsSection>
 
 				<SettingsSection title="Updates">
@@ -399,6 +402,25 @@ function ColorThemeRow() {
 			value={getThemeDefinition(style).label}
 			onPress={() => router.push("/settings/theme")}
 			testID="settings-theme"
+		/>
+	);
+}
+
+/**
+ * The row that opens Settings › Experimental, or nothing while this phone has
+ * no experiment to offer. Placed as a result, like the Notifications row.
+ */
+function useExperimentalRow(): ReactElement | null {
+	const router = useRouter();
+	const { enabled } = useExperimentsState();
+	if (experimentsAvailable().length === 0) return null;
+	return (
+		<SettingsLinkRow
+			icon="experimental"
+			label="Experimental"
+			value={enabled ? "On" : "Off"}
+			onPress={() => router.push("/settings/experimental")}
+			testID="settings-experimental"
 		/>
 	);
 }

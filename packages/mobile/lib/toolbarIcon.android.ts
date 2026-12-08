@@ -71,6 +71,7 @@ const drawables: Record<MaterialDrawableName, ImageSourcePropType> = {
 	qr_code_scanner: require("../assets/icons/qr_code_scanner.xml"),
 	rate_review: require("../assets/icons/rate_review.xml"),
 	refresh: require("../assets/icons/refresh.xml"),
+	science: require("../assets/icons/science.xml"),
 	search: require("../assets/icons/search.xml"),
 	send: require("../assets/icons/send.xml"),
 	sensors: require("../assets/icons/sensors.xml"),

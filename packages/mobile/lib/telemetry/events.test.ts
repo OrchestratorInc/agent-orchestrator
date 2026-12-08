@@ -21,6 +21,7 @@ describe("mobile event names", () => {
 			errorShown: "mobile.ui.error_shown",
 			launchTimed: "mobile.launches.timed",
 			uiPerformance: "mobile.usage.ui_performance",
+			experimentToggled: "mobile.app.experiment_toggled",
 		});
 		for (const name of Object.values(MOBILE_EVENTS)) expect(MOBILE_ALLOWLIST[name]).toBeDefined();
 		expect(Object.keys(MOBILE_ALLOWLIST).some((name) => name.startsWith("ao."))).toBe(false);
