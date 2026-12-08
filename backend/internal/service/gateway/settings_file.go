@@ -9,36 +9,46 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// readSettingsEnv reads just the gateway keys from one Claude settings file.
-// A missing, malformed, or keyless file is an empty entry, not an error.
-func readSettingsEnv(path string) map[string]string {
+// settingsEntry holds one file's gateway keys. A nil pointer means the key is
+// absent from that file; a pointer to "" is a present-but-empty value, which
+// the launch resolver treats as an explicit shadow of earlier layers.
+type settingsEntry struct {
+	baseURL *string
+	token   *string
+	model   *string
+}
+
+// readSettingsEntry reads just the gateway keys from one Claude settings file.
+// A missing, malformed, or keyless file is an all-absent entry, not an error.
+func readSettingsEntry(path string) settingsEntry {
 	raw, err := os.ReadFile(path) //nolint:gosec // documented Claude settings location
 	if err != nil {
-		return map[string]string{}
+		return settingsEntry{}
 	}
 	var payload struct {
 		Env map[string]string `json:"env"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
-		return map[string]string{}
+		return settingsEntry{}
 	}
-	env := make(map[string]string, len(payload.Env))
-	for _, key := range []string{keyBaseURL, keyToken, keyModel} {
-		env[key] = strings.TrimSpace(payload.Env[key])
-	}
-	return env
-}
-
-// applyToSettingsFile writes one tri-state gateway key into a Claude settings
-// file: a nil update leaves the file untouched, a pointer to "" deletes the
-// key, a pointer to a value writes it. Every other key in the document —
-// mcpServers, permissions, hooks, whatever the user keeps there — is carried
-// through untouched: the file is parsed as a generic map and re-encoded, only
-// doc["env"] is mutated.
-func applyToSettingsFile(path, key string, update *string) error {
-	if update == nil {
+	value := func(key string) *string {
+		if raw, ok := payload.Env[key]; ok {
+			trimmed := strings.TrimSpace(raw)
+			return &trimmed
+		}
 		return nil
 	}
+	return settingsEntry{baseURL: value(keyBaseURL), token: value(keyToken), model: value(keyModel)}
+}
+
+// applyToSettingsFile applies every non-nil update in one read-modify-write:
+// the document is read once, all keys are mutated, and the file is replaced
+// once, so a failed write never stores half an update. A nil update leaves the
+// key untouched; a pointer to "" deletes it; a pointer to a value writes it.
+// Every other key in the document — mcpServers, permissions, hooks, whatever
+// the user keeps there — is carried through untouched: the file is parsed as a
+// generic map and re-encoded, only doc["env"] is mutated.
+func applyToSettingsFile(path string, updates map[string]*string) error {
 	raw, err := os.ReadFile(path) //nolint:gosec // documented Claude settings location
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -58,14 +68,26 @@ func applyToSettingsFile(path, key string, update *string) error {
 	env, _ := doc["env"].(map[string]any)
 	// Line above: env is nil exactly when the file has no env block yet; a
 	// deletion into a nil map is a no-op, so only writes need it created.
-	if env == nil && *update != "" {
+	needsEnv := false
+	for _, update := range updates {
+		if update != nil && *update != "" {
+			needsEnv = true
+			break
+		}
+	}
+	if env == nil && needsEnv {
 		env = map[string]any{}
 	}
-	switch *update {
-	case "":
-		delete(env, key)
-	default:
-		env[key] = *update
+	for key, update := range updates {
+		if update == nil {
+			continue
+		}
+		switch *update {
+		case "":
+			delete(env, key)
+		default:
+			env[key] = *update
+		}
 	}
 	if len(env) == 0 {
 		delete(doc, "env")
@@ -81,21 +103,15 @@ func applyToSettingsFile(path, key string, update *string) error {
 }
 
 // writeSettingsFile replaces the file atomically: encode into a temp file in
-// the same directory, preserve the original mode (0644 for new files), then
-// rename. os.Rename over an existing target fails on some platforms, so the
-// Windows path removes the target first — the window between remove and
-// rename is a torn read for a concurrent reader, but the write is
-// last-writer-wins by design anyway.
+// the same directory (mode 0600 — these files may hold an auth token), then
+// rename over the target. The original file is never removed first: if the
+// rename fails, the previous settings stay on disk untouched.
 func writeSettingsFile(path string, content []byte) error {
 	dir := filepath.Dir(path)
 	// A fresh machine may not have the settings directory yet; the reader
 	// treats a missing file as unconfigured, so the writer creates it.
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return errors.Errorf("gateway: create %s: %w", dir, err)
-	}
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
 	}
 	temp, err := os.CreateTemp(dir, ".settings-*.json")
 	if err != nil {
@@ -114,19 +130,17 @@ func writeSettingsFile(path string, content []byte) error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tempName, mode); err != nil {
+	if err := os.Chmod(tempName, 0o600); err != nil {
 		return errors.Errorf("gateway: chmod %s: %w", tempName, err)
 	}
 	if err := os.Rename(tempName, path); err != nil {
-		// Some platforms refuse to rename over an existing target; remove the
-		// target and retry once.
-		if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			return errors.Errorf("gateway: replace %s: %w", path, err)
-		}
-		if err := os.Rename(tempName, path); err != nil {
-			return errors.Errorf("gateway: replace %s: %w", path, err)
-		}
+		return errors.Errorf("gateway: replace %s: %w", path, err)
 	}
 	tempName = ""
+	// The renamed file keeps the temp file's 0600 mode; chmod the target in
+	// case the rename landed on a filesystem that preserved a stale mode.
+	if err := os.Chmod(path, 0o600); err != nil {
+		return errors.Errorf("gateway: chmod %s: %w", path, err)
+	}
 	return nil
 }

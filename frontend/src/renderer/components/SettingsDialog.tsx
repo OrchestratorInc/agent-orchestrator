@@ -423,7 +423,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
 			}
 			if (displaySettings?.scope === "project") {
-				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" ? activeProjectSection : "general";
+				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" || activeProjectSection === "gateway" ? activeProjectSection : "general";
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} />;
 			}
 			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} teams={teams} notifications={notifications} apiKeys={apiKeys} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;

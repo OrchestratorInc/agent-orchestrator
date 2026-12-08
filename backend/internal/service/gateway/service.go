@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -24,6 +25,10 @@ const (
 	// ScopeProject is one project's overriding entry.
 	ScopeProject Scope = "project"
 )
+
+// ErrInvalidInput marks caller-correctable validation failures; the settings
+// controller maps it to HTTP 400 instead of a server error.
+var ErrInvalidInput = errors.New("gateway: invalid request")
 
 // The three keys a gateway entry is made of, as the resolver reads them.
 const (
@@ -41,11 +46,13 @@ type ScopeValue struct {
 	Model    string `json:"model,omitempty"`
 }
 
-// Effective is what the resolution chain actually yields right now.
+// Effective is what the resolution chain actually yields right now. The
+// launch resolver folds scopes per key (present values shadow earlier
+// layers, even empty ones), so each field here is folded the same way.
 type Effective struct {
 	BaseURL string `json:"baseUrl,omitempty"`
 	Model   string `json:"model,omitempty"`
-	// Source names the scope that wins under the resolution precedence:
+	// Source names the scope that supplied the winning values:
 	// "project", "app", or "" when no gateway is configured.
 	Source string `json:"source,omitempty"`
 }
@@ -89,122 +96,184 @@ type ProjectLookup func(ctx context.Context, projectID string) (string, error)
 // Service implements the settings-screen surface on top of the Claude
 // settings files and the shared credential validator.
 type Service struct {
-	// configDir reports Claude Code's config directory (the app-scope home).
-	configDir func() (string, error)
+	// configDir reports Claude Code's config directory — the app-scope home —
+	// anchored the same way a launch from workingDir would anchor it, so a
+	// relative CLAUDE_CONFIG_DIR resolves identically for the UI and for the
+	// agents that read what it saves.
+	configDir func(workingDir string) (string, error)
 	projects  ProjectLookup
+	// mu serializes each write's read-modify-replace against concurrent Sets.
+	// One daemon instance writes every scope, so a service-level lock is
+	// sufficient; the atomic rename protects readers either way.
+	mu sync.Mutex
 }
 
 // New builds a Service.
-func New(configDir func() (string, error), projects ProjectLookup) *Service {
+func New(configDir func(workingDir string) (string, error), projects ProjectLookup) *Service {
 	return &Service{configDir: configDir, projects: projects}
 }
 
 // Get reports the stored entry per scope and the effective resolution.
 func (s *Service) Get(ctx context.Context, projectID string) (Config, error) {
 	cfg := Config{}
-	appDir, err := s.configDir()
+	// Resolve the project's working directory first: it anchors both the
+	// project's own settings paths and — for a relative CLAUDE_CONFIG_DIR —
+	// the app-scope settings the project's launches would read.
+	var workingDir string
+	if strings.TrimSpace(projectID) != "" {
+		dir, err := s.projects(ctx, projectID)
+		if err != nil {
+			return Config{}, err
+		}
+		workingDir = dir
+	}
+	appDir, err := s.configDir(workingDir)
 	if err != nil {
 		return Config{}, err
 	}
-	cfg.App = scopeValue(readSettingsEnv(filepath.Join(appDir, "settings.json")))
+	appEntry := readSettingsEntry(filepath.Join(appDir, "settings.json"))
+	cfg.App = scopeValue(appEntry)
 	if strings.TrimSpace(projectID) == "" {
-		cfg.Effective = effective(cfg.App, ScopeValue{})
+		cfg.Effective = effective(appEntry, settingsEntry{})
 		return cfg, nil
 	}
-	projectValue, err := s.projectValue(ctx, projectID)
-	if err != nil {
-		return Config{}, err
-	}
+	projectEntry := foldProjectEntry(workingDir)
+	projectValue := scopeValue(projectEntry)
 	cfg.Project = &projectValue
-	cfg.Effective = effective(cfg.App, projectValue)
+	cfg.Effective = effective(appEntry, projectEntry)
 	return cfg, nil
 }
 
-// projectValue reads one project's workspace settings: settings.json with
-// settings.local.json overlaid, mirroring the resolver's precedence.
-func (s *Service) projectValue(ctx context.Context, projectID string) (ScopeValue, error) {
-	dir, err := s.projects(ctx, projectID)
-	if err != nil {
-		return ScopeValue{}, err
+// foldProjectEntry reads one project's workspace settings: settings.json with
+// settings.local.json overlaid, mirroring the resolver's precedence. Presence
+// is preserved per key: a present-but-empty local value shadows the project
+// file's value exactly as the launch merge does.
+func foldProjectEntry(workingDir string) settingsEntry {
+	dir := filepath.Join(strings.TrimSpace(workingDir), ".claude")
+	entry := readSettingsEntry(filepath.Join(dir, "settings.json"))
+	local := readSettingsEntry(filepath.Join(dir, "settings.local.json"))
+	if local.baseURL != nil {
+		entry.baseURL = local.baseURL
 	}
-	dir = filepath.Join(strings.TrimSpace(dir), ".claude")
-	merged := readSettingsEnv(filepath.Join(dir, "settings.json"))
-	for key, value := range readSettingsEnv(filepath.Join(dir, "settings.local.json")) {
-		if value != "" {
-			merged[key] = value
-		}
+	if local.token != nil {
+		entry.token = local.token
 	}
-	return scopeValue(merged), nil
+	if local.model != nil {
+		entry.model = local.model
+	}
+	return entry
 }
 
-// effective folds two scope entries the way the launch path does: project
-// values win, and an entry wins only if it configures anything at all.
-func effective(app, project ScopeValue) Effective {
-	for _, entry := range []struct {
-		scope  string
-		values ScopeValue
-	}{{"project", project}, {"app", app}} {
-		if entry.values.BaseURL != "" || entry.values.TokenSet || entry.values.Model != "" {
-			return Effective{BaseURL: entry.values.BaseURL, Model: entry.values.Model, Source: entry.scope}
+// effective folds the two scopes the way the launch resolver does: per key,
+// a project value that is present wins over the app value even when empty.
+// Source names the scope that supplied the winning base URL, falling back to
+// the token/model scope when no scope configures a URL.
+func effective(app, project settingsEntry) Effective {
+	winner := func(project, app *string) string {
+		if project != nil {
+			return *project
 		}
+		if app != nil {
+			return *app
+		}
+		return ""
 	}
-	return Effective{}
+	source := ""
+	switch {
+	case project.baseURL != nil || app.baseURL != nil:
+		if project.baseURL != nil {
+			source = string(ScopeProject)
+		} else {
+			source = string(ScopeApp)
+		}
+	case project.token != nil || project.model != nil:
+		source = string(ScopeProject)
+	case app.token != nil || app.model != nil:
+		source = string(ScopeApp)
+	}
+	return Effective{
+		BaseURL: winner(project.baseURL, app.baseURL),
+		Model:   winner(project.model, app.model),
+		Source:  source,
+	}
 }
 
-func scopeValue(env map[string]string) ScopeValue {
-	return ScopeValue{BaseURL: env[keyBaseURL], TokenSet: env[keyToken] != "", Model: env[keyModel]}
+func scopeValue(entry settingsEntry) ScopeValue {
+	value := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	return ScopeValue{
+		BaseURL:  value(entry.baseURL),
+		TokenSet: entry.token != nil && *entry.token != "",
+		Model:    value(entry.model),
+	}
 }
 
 // Set writes the entry into the scope's Claude settings file and returns the
-// refreshed config for the same scope.
+// refreshed config for the same scope. Validation and the project lookup run
+// before any write, so a rejected request never changes stored settings.
 func (s *Service) Set(ctx context.Context, in SetInput) (Config, error) {
 	if in.Scope != ScopeApp && in.Scope != ScopeProject {
-		return Config{}, errors.Errorf("gateway: unknown scope %q", in.Scope)
+		return Config{}, errors.Errorf("%w: unknown scope %q", ErrInvalidInput, in.Scope)
 	}
-	if in.Scope == ScopeProject && strings.TrimSpace(in.ProjectID) == "" {
-		return Config{}, errors.Errorf("gateway: projectId is required for the project scope")
+	projectID := strings.TrimSpace(in.ProjectID)
+	if in.Scope == ScopeProject && projectID == "" {
+		return Config{}, errors.Errorf("%w: projectId is required for the project scope", ErrInvalidInput)
 	}
 	if in.BaseURL != nil && strings.TrimSpace(*in.BaseURL) != "" {
 		parsed, err := url.Parse(strings.TrimSpace(*in.BaseURL))
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return Config{}, errors.Errorf("gateway: base URL must be an http(s) URL")
+			return Config{}, errors.Errorf("%w: base URL must be an http(s) URL", ErrInvalidInput)
 		}
+	}
+	// Resolve the project context before writing anything: an unknown project
+	// must fail without touching the app-scope settings it was context for.
+	var workingDir string
+	if projectID != "" {
+		dir, err := s.projects(ctx, projectID)
+		if err != nil {
+			return Config{}, err
+		}
+		workingDir = dir
+	}
+	trimmed := make(map[string]*string, 3)
+	for key, update := range map[string]*string{keyBaseURL: in.BaseURL, keyToken: in.Token, keyModel: in.Model} {
+		if update == nil {
+			continue
+		}
+		value := strings.TrimSpace(*update)
+		trimmed[key] = &value
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path, err := s.scopePath(workingDir, in.Scope)
+	if err != nil {
+		return Config{}, err
 	}
 	// The empty string means "clear the key": a written empty value would
 	// shadow inherited settings the way the resolver reads them, so clearing
 	// is a deletion, not a write.
-	path, err := s.scopePath(ctx, in.Scope, in.ProjectID)
-	if err != nil {
+	if err := applyToSettingsFile(path, trimmed); err != nil {
 		return Config{}, err
 	}
-	updates := map[string]*string{keyBaseURL: in.BaseURL, keyToken: in.Token, keyModel: in.Model}
-	for key, update := range updates {
-		if update != nil {
-			*update = strings.TrimSpace(*update)
-		}
-		if err := applyToSettingsFile(path, key, update); err != nil {
-			return Config{}, err
-		}
-	}
-	return s.Get(ctx, in.ProjectID)
+	return s.Get(ctx, projectID)
 }
 
 // scopePath resolves the settings file one scope writes: the app scope edits
-// Claude Code's config directory, the project scope edits the workspace's
-// .claude/settings.json.
-func (s *Service) scopePath(ctx context.Context, scope Scope, projectID string) (string, error) {
+// the Claude config directory a launch from workingDir would read, and the
+// project scope edits the workspace's .claude/settings.json.
+func (s *Service) scopePath(workingDir string, scope Scope) (string, error) {
 	if scope == ScopeApp {
-		dir, err := s.configDir()
+		dir, err := s.configDir(workingDir)
 		if err != nil {
 			return "", err
 		}
 		return filepath.Join(dir, "settings.json"), nil
 	}
-	dir, err := s.projects(ctx, projectID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(strings.TrimSpace(dir), ".claude", "settings.json"), nil
+	return filepath.Join(strings.TrimSpace(workingDir), ".claude", "settings.json"), nil
 }
 
 // Probe validates a base URL + token the way the resolver will use them,
@@ -213,10 +282,10 @@ func (s *Service) Probe(ctx context.Context, baseURL, token string) (ProbeResult
 	baseURL = strings.TrimSpace(baseURL)
 	token = strings.TrimSpace(token)
 	if baseURL == "" || token == "" {
-		return ProbeResult{}, errors.Errorf("gateway: base URL and token are required to probe")
+		return ProbeResult{}, errors.Errorf("%w: base URL and token are required to probe", ErrInvalidInput)
 	}
 	if parsed, err := url.Parse(baseURL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return ProbeResult{}, errors.Errorf("gateway: base URL must be an http(s) URL")
+		return ProbeResult{}, errors.Errorf("%w: base URL must be an http(s) URL", ErrInvalidInput)
 	}
 	result := agentcreds.New(nil).Validate(ctx, agentcreds.Credential{
 		Kind:     agentcreds.KindAuthToken,

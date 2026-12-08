@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,7 +12,7 @@ import (
 func newTestService(t *testing.T, workDir string) *Service {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "claude-home")
-	return New(func() (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
+	return New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
 		return workDir, nil
 	})
 }
@@ -37,7 +38,7 @@ func readEnvMap(t *testing.T, path string) map[string]any {
 
 func TestSetAppTriStatePersistsToFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "claude-home")
-	svc := New(func() (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil })
+	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil })
 	path := filepath.Join(dir, "settings.json")
 
 	cfg, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, BaseURL: str(" https://gw.example "), Token: str("tok"), Model: str("glm-5")})
@@ -50,6 +51,10 @@ func TestSetAppTriStatePersistsToFile(t *testing.T) {
 	env := readEnvMap(t, path)
 	if env["ANTHROPIC_BASE_URL"] != "https://gw.example" || env["ANTHROPIC_AUTH_TOKEN"] != "tok" || env["ANTHROPIC_MODEL"] != "glm-5" {
 		t.Fatalf("env=%v", env)
+	}
+	// These files may hold an auth token: owner-only, even when fresh.
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode=%v err=%v, want 0600", info, err)
 	}
 
 	// Token-only rotation: nil keys stay, the cleared model key disappears.
@@ -101,6 +106,57 @@ func TestSetProjectOverridesAppInEffective(t *testing.T) {
 	}
 }
 
+// The launch resolver folds scopes per key: a project entry that stores only
+// a token keeps inheriting the app's base URL and model, and Effective must
+// report exactly that mix.
+func TestEffectiveProjectTokenOnlyKeepsAppValues(t *testing.T) {
+	workDir := t.TempDir()
+	svc := newTestService(t, workDir)
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, BaseURL: str("https://app.example"), Model: str("glm-5")}); err != nil {
+		t.Fatalf("set app: %v", err)
+	}
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeProject, ProjectID: "p1", Token: str("proj-tok")}); err != nil {
+		t.Fatalf("set project: %v", err)
+	}
+	cfg, err := svc.Get(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cfg.Effective.BaseURL != "https://app.example" || cfg.Effective.Model != "glm-5" {
+		t.Fatalf("effective must keep the app's URL and model: %+v", cfg.Effective)
+	}
+	if !cfg.Project.TokenSet || cfg.Effective.Source != "app" {
+		t.Fatalf("project=%+v effective=%+v", cfg.Project, cfg.Effective)
+	}
+}
+
+// A present-but-empty value in settings.local.json shadows the project file's
+// value, the way the launch merge treats explicit empty entries.
+func TestProjectLocalEmptyValueShadowsProjectEntry(t *testing.T) {
+	workDir := t.TempDir()
+	claudeDir := filepath.Join(workDir, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://proj.example"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.local.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":""}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := newTestService(t, workDir)
+	cfg, err := svc.Get(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cfg.Project == nil || cfg.Project.BaseURL != "" {
+		t.Fatalf("the empty local value must shadow the project URL: %+v", cfg.Project)
+	}
+	if cfg.Effective.BaseURL != "" || cfg.Effective.Source != "project" {
+		t.Fatalf("effective=%+v", cfg.Effective)
+	}
+}
+
 func TestProjectLocalSettingsWinInEffective(t *testing.T) {
 	workDir := t.TempDir()
 	claudeDir := filepath.Join(workDir, ".claude")
@@ -135,10 +191,12 @@ func TestSetPreservesForeignKeys(t *testing.T) {
   "permissions": {"allow": ["Bash"]},
   "env": {"ANTHROPIC_BASE_URL": "https://old.example", "OTHER_KEY": "keep"}
 }`
-	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+	// A file another tool created group-readable must not stay that way once a
+	// token may be written into it.
+	if err := os.WriteFile(path, []byte(existing), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	svc := New(func() (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil })
+	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil })
 	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, BaseURL: str("https://new.example")}); err != nil {
 		t.Fatalf("set: %v", err)
 	}
@@ -166,24 +224,65 @@ func TestSetPreservesForeignKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode=%v, want original 0600", info.Mode().Perm())
+		t.Fatalf("mode=%v, want owner-only 0600", info.Mode().Perm())
 	}
 }
 
 func TestSetRejectsBadScopeURLAndProject(t *testing.T) {
 	svc := newTestService(t, t.TempDir())
 	ctx := context.Background()
-	if _, err := svc.Set(ctx, SetInput{Scope: "galaxy"}); err == nil {
-		t.Fatal("unknown scope accepted")
-	}
-	if _, err := svc.Set(ctx, SetInput{Scope: ScopeProject}); err == nil {
-		t.Fatal("project scope without projectId accepted")
-	}
-	if _, err := svc.Set(ctx, SetInput{Scope: ScopeApp, BaseURL: str("ftp://x")}); err == nil {
-		t.Fatal("non-http URL accepted")
+	for _, in := range []SetInput{
+		{Scope: "galaxy"},
+		{Scope: ScopeProject},
+		{Scope: ScopeApp, BaseURL: str("ftp://x")},
+	} {
+		if _, err := svc.Set(ctx, in); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("input=%+v err=%v, want ErrInvalidInput", in, err)
+		}
 	}
 	if _, err := svc.Set(ctx, SetInput{Scope: ScopeApp, BaseURL: str("https://ok")}); err != nil {
 		t.Fatalf("valid set rejected: %v", err)
+	}
+}
+
+// An app-scope save that carries a project context must validate that context
+// before writing, so an unknown project never changes stored settings.
+func TestSetAppWithUnknownProjectContextWritesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "claude-home")
+	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
+		return "", errors.New("unknown project")
+	})
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, ProjectID: "ghost", BaseURL: str("https://gw.example")}); err == nil {
+		t.Fatal("unknown project context accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "settings.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("settings file must not exist after a rejected context, err=%v", err)
+	}
+}
+
+// The app-scope directory resolves the way a launch from the project's
+// working directory would, so a relative CLAUDE_CONFIG_DIR reads and writes
+// the same file on both paths.
+func TestProjectContextAnchorsConfigDirResolution(t *testing.T) {
+	workDir := t.TempDir()
+	configDirs := make(map[string]string)
+	svc := New(func(workingDir string) (string, error) {
+		if configDirs[workingDir] == "" {
+			configDirs[workingDir] = filepath.Join(t.TempDir(), "anchored")
+		}
+		return configDirs[workingDir], nil
+	}, func(_ context.Context, _ string) (string, error) { return workDir, nil })
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, ProjectID: "p1", BaseURL: str("https://gw.example")}); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if configDirs[workDir] == "" {
+		t.Fatalf("app-scope write must anchor to the project's working dir, got %v", configDirs)
+	}
+	if _, ok := configDirs[""]; ok {
+		t.Fatalf("project-context write must not anchor to the daemon cwd: %v", configDirs)
+	}
+	if env := readEnvMap(t, filepath.Join(configDirs[workDir], "settings.json")); env["ANTHROPIC_BASE_URL"] != "https://gw.example" {
+		t.Fatalf("env=%v", env)
 	}
 }
 

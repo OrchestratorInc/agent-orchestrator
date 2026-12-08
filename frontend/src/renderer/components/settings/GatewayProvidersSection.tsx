@@ -32,6 +32,16 @@ function formFromScope(
 	};
 }
 
+// ProbeOutcome binds a verdict to the exact values that were tested, so a
+// stale result can never masquerade as the verdict for edited values.
+type ProbeOutcome = {
+	scope: "app" | "project";
+	baseUrl: string;
+	token: string;
+	result?: GatewayProbeResponse;
+	error?: string;
+};
+
 /**
  * Settings screen for Anthropic-compatible gateway providers (any
  * ANTHROPIC_BASE_URL-fronted endpoint). Writes through the same Claude
@@ -51,11 +61,7 @@ export function GatewayProvidersSection({
 	const queryClient = useQueryClient();
 	const [appForm, setAppForm] = useState<ScopeForm | null>(null);
 	const [projectForm, setProjectForm] = useState<ScopeForm | null>(null);
-	const [probe, setProbe] = useState<{
-		scope: string;
-		result?: GatewayProbeResponse;
-		error?: string;
-	} | null>(null);
+	const [probe, setProbe] = useState<ProbeOutcome | null>(null);
 
 	const configQuery = useQuery({
 		queryKey: gatewayConfigQueryKey(projectId),
@@ -69,7 +75,10 @@ export function GatewayProvidersSection({
 	});
 
 	// Form state initializes from the fetched config and is then user-owned,
-	// so a background refetch never clobbers typing.
+	// so a background refetch never clobbers typing. The editors stay disabled
+	// until that first read lands: a form typed against the empty default
+	// would otherwise send empty strings and delete stored keys on save.
+	const loaded = configQuery.isSuccess;
 	const config = configQuery.data;
 	const app = appForm ?? formFromScope(config?.app);
 	const project = projectForm ?? formFromScope(config?.project ?? undefined);
@@ -84,18 +93,21 @@ export function GatewayProvidersSection({
 			scope: "app" | "project";
 			form: ScopeForm;
 			saved?: components["schemas"]["GatewayScopeValue"];
+			clearToken?: boolean;
 		}) => {
 			const { error } = await apiClient.PUT("/api/v1/settings/gateway", {
 				body: {
 					scope: input.scope,
 					...(projectId && input.scope === "project" ? { projectId } : {}),
-					// Keys are tri-state on the backend: omitted = leave the stored
-					// value, "" = clear. Only changed keys are sent, so rotating the
-					// token alone never wipes the stored base URL or model.
+					// Keys are tri-state on the backend: omitted (nil) leaves the stored
+					// value, an empty string clears it. Only changed keys are sent, so
+					// rotating the token alone never wipes the stored base URL or model.
 					...(input.form.baseUrl !== (input.saved?.baseUrl ?? "")
 						? { baseUrl: input.form.baseUrl }
 						: {}),
-					...(input.form.token ? { token: input.form.token } : {}),
+					...(input.clearToken || input.form.token
+						? { token: input.clearToken ? "" : input.form.token }
+						: {}),
 					...(input.form.model !== (input.saved?.model ?? "")
 						? { model: input.form.model }
 						: {}),
@@ -103,8 +115,14 @@ export function GatewayProvidersSection({
 			});
 			if (error) throw apiErrorException(error);
 		},
-		onSuccess: () => {
+		onSuccess: (_result, input) => {
 			void refresh();
+			// The submitted token was stored; drop it from the draft so Save does
+			// not re-send it. A token typed while the request was in flight stays.
+			const setForm = input.scope === "app" ? setAppForm : setProjectForm;
+			setForm((prev) =>
+				prev && prev.token === input.form.token ? { ...prev, token: "" } : prev,
+			);
 		},
 	});
 
@@ -122,9 +140,20 @@ export function GatewayProvidersSection({
 			if (error) throw apiErrorException(error);
 			return data satisfies GatewayProbeResponse;
 		},
-		onSuccess: (result, input) => setProbe({ scope: input.scope, result }),
+		onSuccess: (result, input) =>
+			setProbe({
+				scope: input.scope,
+				baseUrl: input.form.baseUrl,
+				token: input.form.token,
+				result,
+			}),
 		onError: (error: Error, input) =>
-			setProbe({ scope: input.scope, error: error.message }),
+			setProbe({
+				scope: input.scope,
+				baseUrl: input.form.baseUrl,
+				token: input.form.token,
+				error: error.message,
+			}),
 	});
 
 	if (configQuery.isError) {
@@ -151,9 +180,22 @@ export function GatewayProvidersSection({
 			form.baseUrl !== (saved?.baseUrl ?? "") ||
 			form.model !== (saved?.model ?? "") ||
 			form.token !== "";
-		const verdict = probe?.scope === scope ? probe.result : undefined;
+		const verdict =
+			probe?.scope === scope &&
+			probe.baseUrl === form.baseUrl &&
+			probe.token === form.token
+				? probe.result
+				: undefined;
+		const probeError =
+			probe?.scope === scope &&
+			probe.baseUrl === form.baseUrl &&
+			probe.token === form.token
+				? probe.error
+				: undefined;
 		return (
 			<div className="flex flex-col gap-1.5">
+				<p className="text-sm font-medium">{t(scope === "app" ? "settings.gateway.appScopeTitle" : "settings.gateway.projectScopeTitle")}</p>
+				<p className="text-micro text-settings-muted">{t(scope === "app" ? "settings.gateway.appScopeHint" : "settings.gateway.projectScopeHint")}</p>
 				<SettingsRow
 					label={t("settings.gateway.baseUrl")}
 					description={t("settings.gateway.baseUrlHint")}
@@ -162,6 +204,7 @@ export function GatewayProvidersSection({
 						className="max-w-96"
 						placeholder="https://gateway.example.com"
 						aria-label={t("settings.gateway.baseUrl")}
+						disabled={!loaded}
 						onChange={(event) =>
 							setForm({ ...form, baseUrl: event.target.value })
 						}
@@ -182,6 +225,7 @@ export function GatewayProvidersSection({
 						autoComplete="off"
 						placeholder={saved?.tokenSet ? "••••••••" : undefined}
 						aria-label={t("settings.gateway.token")}
+						disabled={!loaded}
 						onChange={(event) =>
 							setForm({ ...form, token: event.target.value })
 						}
@@ -197,6 +241,7 @@ export function GatewayProvidersSection({
 						list={`gateway-models-${scope}`}
 						placeholder="claude-sonnet-4-5"
 						aria-label={t("settings.gateway.model")}
+						disabled={!loaded}
 						onChange={(event) =>
 							setForm({ ...form, model: event.target.value })
 						}
@@ -214,7 +259,7 @@ export function GatewayProvidersSection({
 					<Button
 						type="button"
 						variant="outline"
-						disabled={!form.baseUrl || !form.token || runProbe.isPending}
+						disabled={!loaded || !form.baseUrl || !form.token || runProbe.isPending}
 						onClick={() => runProbe.mutate({ scope, form })}
 					>
 						<PlugZap aria-hidden="true" className="size-icon-base" />
@@ -222,11 +267,21 @@ export function GatewayProvidersSection({
 					</Button>
 					<Button
 						type="button"
-						disabled={!dirty || save.isPending}
+						disabled={!loaded || !dirty || save.isPending}
 						onClick={() => save.mutate({ scope, form, saved })}
 					>
 						{t("settings.gateway.save")}
 					</Button>
+					{saved?.tokenSet ? (
+						<Button
+							type="button"
+							variant="quiet"
+							disabled={!loaded || save.isPending}
+							onClick={() => save.mutate({ scope, form, saved, clearToken: true })}
+						>
+							{t("settings.gateway.tokenClear")}
+						</Button>
+					) : null}
 					{verdict ? (
 						<span
 							className={
@@ -240,8 +295,8 @@ export function GatewayProvidersSection({
 								: verdict.detail || t("settings.gateway.probeFailed")}
 						</span>
 					) : null}
-					{probe?.scope === scope && probe.error ? (
-						<span className="text-micro text-destructive">{probe.error}</span>
+					{probeError ? (
+						<span className="text-micro text-destructive">{probeError}</span>
 					) : null}
 					{save.isError ? (
 						<span className="text-micro text-destructive">

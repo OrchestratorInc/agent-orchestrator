@@ -949,8 +949,8 @@ func Run(buildVersion string) (retErr error) {
 	// launch path reads, so the UI can never disagree with what agents run
 	// with. The project lookup resolves the project scope's workspace path;
 	// the config-dir resolver shares agentcreds' precedence.
-	gatewaySvc := gateway.New(func() (string, error) {
-		return agentcreds.ClaudeConfigDir(agentcreds.ResolveOptions{Env: os.Getenv})
+	gatewaySvc := gateway.New(func(workingDir string) (string, error) {
+		return agentcreds.ClaudeConfigDir(agentcreds.ResolveOptions{Env: os.Getenv, WorkingDir: workingDir})
 	}, func(ctx context.Context, projectID string) (string, error) {
 		result, err := projectSvc.Get(ctx, domain.ProjectID(projectID))
 		if err != nil {

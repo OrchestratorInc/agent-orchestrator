@@ -126,4 +126,31 @@ describe("GatewayProvidersSection", () => {
 			params: { query: { projectId: "p1" } },
 		});
 	});
+
+	it("keeps the editors disabled until the stored entry loads", async () => {
+		let resolveGet!: (value: { data: unknown; error: undefined }) => void;
+		apiClient.GET.mockReturnValue(
+			new Promise((resolve) => {
+				resolveGet = resolve;
+			}),
+		);
+		renderSection();
+		expect(screen.getByLabelText("Base URL")).toBeDisabled();
+		resolveGet({ data: appConfig, error: undefined });
+		await screen.findByDisplayValue("https://gw.example.com");
+		expect(screen.getByLabelText("Base URL")).toBeEnabled();
+	});
+
+	it("sends an empty token when the stored token is explicitly removed", async () => {
+		apiClient.PUT.mockResolvedValue({ data: appConfig, error: undefined });
+		const user = userEvent.setup();
+		renderSection();
+		await screen.findByDisplayValue("https://gw.example.com");
+		await user.click(screen.getByRole("button", { name: "Remove token" }));
+		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledTimes(1));
+		expect(apiClient.PUT.mock.calls[0][1].body).toEqual({
+			scope: "app",
+			token: "",
+		});
+	});
 });

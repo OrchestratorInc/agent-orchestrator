@@ -111,6 +111,11 @@ func (c *SettingsController) setGateway(w http.ResponseWriter, r *http.Request) 
 		Model:     req.Model,
 	})
 	if err != nil {
+		if errors.Is(err, gateway.ErrInvalidInput) {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+				"GATEWAY_INPUT_INVALID", err.Error(), nil)
+			return
+		}
 		envelope.WriteError(w, r, err)
 		return
 	}
