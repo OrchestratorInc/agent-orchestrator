@@ -4442,6 +4442,7 @@ const SessionRow = memo(function SessionRow({
 	}, [rename.begin, renamable]);
 	// Owned here so both the hover Archive button and the context menu open the same confirm.
 	const [archiveOpen, setArchiveOpen] = useState(false);
+	const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 	const titleLine = (
 		<>
 			<span
@@ -4641,13 +4642,15 @@ const SessionRow = memo(function SessionRow({
 									<span
 										className={cn(
 											"flex h-5 min-w-0 items-center gap-1.5",
-											// A pinned row's pin sits over this end of the line.
-											session.isPinned && !indicator && "pr-6",
+											// The row menu keeps the buttons up after the pointer has left
+											// the row for it, so the title keeps their room until it closes.
+											// Otherwise a pinned row's pin sits over this end of the line.
+											actionsMenuOpen ? "pr-sidebar-project-actions" : session.isPinned && !indicator && "pr-6",
 											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 										)}
 									>
 										{titleLine}
-										{session.isPinned && !indicator ? null : <SessionActivityLabel session={session} />}
+										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel session={session} />}
 									</span>
 									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
 								</span>
@@ -4668,7 +4671,9 @@ const SessionRow = memo(function SessionRow({
 						active={active}
 						archiveOpen={archiveOpen}
 						isDragging={Boolean(reorder?.isDragging)}
+						menuOpen={actionsMenuOpen}
 						onArchiveOpenChange={setArchiveOpen}
+						onMenuOpenChange={setActionsMenuOpen}
 						onKilled={onKilled}
 							onRename={beginRename}
 							session={session}
@@ -4738,11 +4743,16 @@ const SessionActions = memo(function SessionActions({
 	isDragging,
 	archiveOpen,
 	onArchiveOpenChange,
+	menuOpen,
+	onMenuOpenChange: setMenuOpen,
 	onKilled,
 	onRename,
 }: {
 	session: WorkspaceSession;
 	onRename?: () => void;
+	/** The row menu is open. The row owns it: its buttons stay up while the pointer is in the menu, so the title keeps their room. */
+	menuOpen: boolean;
+	onMenuOpenChange: (open: boolean) => void;
 	/** The row's session is the one on screen, which the archive shortcut acts on. */
 	active?: boolean;
 	isDragging: boolean;
@@ -4754,7 +4764,6 @@ const SessionActions = memo(function SessionActions({
 	const mutations = useContext(SessionRowMutationsContext);
 	const { detailed } = useContext(SessionRowDisplayContext);
 	const isKilling = mutations?.killingSessionId === session.id;
-	const [menuOpen, setMenuOpen] = useState(false);
 
 	// The row used to archive on the bare click while the session page asked
 	// first; both surfaces now open the same confirm before anything moves.
