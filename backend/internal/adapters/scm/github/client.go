@@ -272,6 +272,33 @@ type graphQLError struct {
 	Path    []any  `json:"path"`
 }
 
+// aliasNotFoundError is a GraphQL response whose every error is NOT_FOUND
+// under a top-level alias, so the data of the other aliases is still valid.
+type aliasNotFoundError struct {
+	aliases []string
+	err     error
+}
+
+func (e *aliasNotFoundError) Error() string { return e.err.Error() }
+func (e *aliasNotFoundError) Unwrap() error { return e.err }
+
+// notFoundAliases returns the top-level alias of each error, or false when
+// any error is not NOT_FOUND or has no alias as its first path element.
+func notFoundAliases(errs []graphQLError) ([]string, bool) {
+	aliases := make([]string, 0, len(errs))
+	for _, e := range errs {
+		if e.Type != "NOT_FOUND" || len(e.Path) == 0 {
+			return nil, false
+		}
+		alias, ok := e.Path[0].(string)
+		if !ok {
+			return nil, false
+		}
+		aliases = append(aliases, alias)
+	}
+	return aliases, true
+}
+
 // doGraphQL posts one GraphQL request and returns the decoded data map
 // (the "data" field). Top-level GraphQL errors are surfaced as Go errors
 // classified by the same sentinels as REST.
@@ -335,7 +362,11 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 			c.invalidateToken()
 			return decoded.Data, fmt.Errorf("%w: %s", ErrAuthFailed, msg)
 		case strings.Contains(low, "could not resolve") || strings.Contains(low, "not found"):
-			return decoded.Data, fmt.Errorf("%w: %s", ErrNotFound, msg)
+			err := fmt.Errorf("%w: %s", ErrNotFound, msg)
+			if aliases, ok := notFoundAliases(decoded.Errors); ok {
+				return decoded.Data, &aliasNotFoundError{aliases: aliases, err: err}
+			}
+			return decoded.Data, err
 		default:
 			return decoded.Data, fmt.Errorf("%w: %s", errGraphQL, msg)
 		}

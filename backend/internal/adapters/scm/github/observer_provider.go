@@ -9,9 +9,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const scmBatchCheckContextLimit = 20
+const scmBatchCheckContextLimit = 100
 
 const (
 	// githubReviewThreadPageSize fetches the latest review window cheaply for
@@ -343,7 +345,7 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 	}
 	query, aliases := buildSCMBatchQuery(refs)
 	data, err := p.client.doGraphQL(ctx, query, nil)
-	if err != nil {
+	if err != nil && !onlyAliasesNotFound(err, data, aliases) {
 		return nil, err
 	}
 	out := make([]ports.SCMObservation, len(refs))
@@ -386,6 +388,21 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 		out[i].PR.DetailsPending = details[i] == nil
 	}
 	return out, nil
+}
+
+// onlyAliasesNotFound reports whether err only says that some of the batch's
+// aliases were not found, so data still holds the PRs of the others.
+func onlyAliasesNotFound(err error, data map[string]any, aliases []string) bool {
+	var miss *aliasNotFoundError
+	if data == nil || !errors.As(err, &miss) {
+		return false
+	}
+	for _, alias := range miss.aliases {
+		if !slices.Contains(aliases, alias) {
+			return false
+		}
+	}
+	return true
 }
 
 // fetchPullRequestDetails reads, in one query, the details of the PRs at the
