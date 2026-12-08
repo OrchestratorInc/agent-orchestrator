@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -318,5 +320,57 @@ func TestSaveBotValidatesAndKeepsThePrivateFile(t *testing.T) {
 		if err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatalf("mode = %v, %v", info, err)
 		}
+	}
+}
+
+func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplaced(t *testing.T) {
+	for _, change := range []string{"release", "replace"} {
+		t.Run(change, func(t *testing.T) {
+			var d *Dispatcher
+			var owner atomic.Value
+			owner.Store("key-1")
+			var changed sync.Once
+			hits := make(chan string, 4)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits <- r.Header.Get("Authorization")
+				changed.Do(func() {
+					if change == "release" {
+						owner.Store("")
+					} else {
+						_ = d.SaveBot("key-1", Config{URL: "https://new.example/hook", Key: "new"})
+					}
+				})
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(srv.Close)
+			d, _ = start(t, nil)
+			if err := d.SaveBot("key-1", Config{URL: srv.URL, Key: "old"}); err != nil {
+				t.Fatal(err)
+			}
+			d.SetOwners(func(context.Context, string) string { return owner.Load().(string) })
+			d.SessionStopped(domain.SessionRecord{ID: "s-1"})
+			if got := <-hits; got != "Bearer old" {
+				t.Fatalf("first attempt auth = %q", got)
+			}
+			select {
+			case got := <-hits:
+				t.Fatalf("retried to the old receiver after %s (auth %q)", change, got)
+			case <-time.After(200 * time.Millisecond):
+			}
+		})
+	}
+}
+
+func TestSaveBotKeepsAnUnreadableFile(t *testing.T) {
+	d := NewDispatcher(t.TempDir(), "h", nil)
+	path := filepath.Join(d.dataDir, botsFileName)
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SaveBot("key-2", Config{URL: "https://example.com/hook", Key: "k"}); err == nil {
+		t.Fatal("saved over a file it could not read")
+	}
+	if raw, _ := os.ReadFile(path); string(raw) != "{not json" {
+		t.Fatalf("file = %q", raw)
 	}
 }

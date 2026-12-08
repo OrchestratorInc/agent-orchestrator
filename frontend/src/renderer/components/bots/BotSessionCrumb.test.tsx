@@ -39,7 +39,7 @@ describe("BotSessionCrumb", () => {
 
 	it("shows the outside bot that owns the session, even with Bots off", () => {
 		state.enabled = false;
-		render(<BotSessionCrumb ownerName="Grok Bot" />);
+		render(<BotSessionCrumb botId="b1" ownerName="Grok Bot" />);
 		expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Grok Bot");
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});

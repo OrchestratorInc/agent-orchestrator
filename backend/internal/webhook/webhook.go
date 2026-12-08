@@ -105,7 +105,8 @@ func NewDispatcher(dataDir, hostID string, log *slog.Logger) *Dispatcher {
 // Config returns the saved webhook; ok is false when none is set.
 func (d *Dispatcher) Config() (Config, bool, error) { return load(d.dataDir) }
 
-func valid(c Config) (Config, error) {
+// Validate trims a webhook and checks its URL and key.
+func Validate(c Config) (Config, error) {
 	c.URL, c.Key = strings.TrimSpace(c.URL), strings.TrimSpace(c.Key)
 	u, err := url.Parse(c.URL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname()))) {
@@ -119,7 +120,7 @@ func valid(c Config) (Config, error) {
 
 // Save validates and stores the webhook with mode 0600.
 func (d *Dispatcher) Save(c Config) error {
-	c, err := valid(c)
+	c, err := Validate(c)
 	if err != nil {
 		return err
 	}
@@ -148,7 +149,7 @@ func (d *Dispatcher) SaveBot(id string, c Config) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("webhook owner id is empty")
 	}
-	c, err := valid(c)
+	c, err := Validate(c)
 	if err != nil {
 		return err
 	}
@@ -156,7 +157,7 @@ func (d *Dispatcher) SaveBot(id string, c Config) error {
 	defer d.mu.Unlock()
 	bots, err := loadBots(d.dataDir)
 	if err != nil {
-		bots = map[string]Config{}
+		return err
 	}
 	bots[id] = c
 	raw, err := json.Marshal(bots)
@@ -321,7 +322,7 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
 	} else if set {
-		go d.deliver(ctx, gen, cfg, p)
+		go d.deliver(ctx, gen, cfg, p, nil)
 	}
 	if p.SessionID == "" || owners == nil {
 		return
@@ -338,11 +339,16 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 		return
 	}
 	if bot, ok := bots[owner]; ok {
-		go d.deliver(ctx, context.Background(), bot, p)
+		go d.deliver(ctx, ctx, bot, p, func() bool {
+			d.mu.Lock()
+			now, err := loadBots(d.dataDir)
+			d.mu.Unlock()
+			return err == nil && now[owner] == bot && owners(ctx, p.SessionID) == owner
+		})
 	}
 }
 
-func (d *Dispatcher) deliver(ctx, gen context.Context, cfg Config, p Payload) {
+func (d *Dispatcher) deliver(ctx, gen context.Context, cfg Config, p Payload, current func() bool) {
 	body, err := json.Marshal(p)
 	if err != nil {
 		return
@@ -352,7 +358,7 @@ func (d *Dispatcher) deliver(ctx, gen context.Context, cfg Config, p Payload) {
 	stop := context.AfterFunc(gen, cancel)
 	defer stop()
 	for attempt := 0; ; attempt++ {
-		if gen.Err() != nil {
+		if gen.Err() != nil || (attempt > 0 && current != nil && !current()) {
 			return
 		}
 		code, err := d.post(ctx, cfg, body)

@@ -112,11 +112,13 @@ export function botSessionFields(
 	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId" | "ownerName">,
 	botHomeIds?: ReadonlySet<string>,
 ): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId" | "ownerName"> {
-	const parent = session.parentSessionId ? { parentSessionId: session.parentSessionId } : {};
+	const parent = {
+		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+	};
 	if (session.kind === "bot") return { ...parent, botHome: true };
 	return {
 		...parent,
-		...(session.ownerName ? { ownerName: session.ownerName } : {}),
 		...(session.botId ? { botId: session.botId } : {}),
 		...(session.parentSessionId && botHomeIds?.has(session.parentSessionId) ? { botWorker: true } : {}),
 	};

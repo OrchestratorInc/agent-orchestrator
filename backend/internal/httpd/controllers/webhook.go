@@ -133,35 +133,44 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 		if !httpsWhenRemote(w, r, req.WebhookURL) {
 			return
 		}
+		if _, err := webhook.Validate(webhook.Config{URL: req.WebhookURL, Key: req.WebhookKey}); err != nil {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_WEBHOOK", err.Error(), nil)
+			return
+		}
+	}
+	sess, ok := c.setOwner(w, r, id, string(name[:min(len(name), 60)]))
+	if !ok {
+		return
+	}
+	if req.WebhookURL != "" {
 		if err := c.Svc.SaveBot(id, webhook.Config{URL: req.WebhookURL, Key: req.WebhookKey}); err != nil {
-			if errors.Is(err, webhook.ErrInvalidURL) || errors.Is(err, webhook.ErrInvalidKey) {
-				envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_WEBHOOK", err.Error(), nil)
-				return
-			}
 			envelope.WriteError(w, r, err)
 			return
 		}
 	}
-	c.writeOwner(w, r, id, string(name[:min(len(name), 60)]))
+	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sess.ID, OwnerName: sess.OwnerName})
 }
 
 func (c *WebhookController) removeOwner(w http.ResponseWriter, r *http.Request) {
-	if c.allowed(w, r, "DELETE", "/api/v1/sessions/{sessionId}/owner") {
-		c.writeOwner(w, r, "", "")
+	if !c.allowed(w, r, "DELETE", "/api/v1/sessions/{sessionId}/owner") {
+		return
+	}
+	if sess, ok := c.setOwner(w, r, "", ""); ok {
+		envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sess.ID})
 	}
 }
 
-func (c *WebhookController) writeOwner(w http.ResponseWriter, r *http.Request, id, name string) {
+func (c *WebhookController) setOwner(w http.ResponseWriter, r *http.Request, id, name string) (domain.Session, bool) {
 	if c.Owners == nil {
 		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/owner")
-		return
+		return domain.Session{}, false
 	}
 	sess, err := c.Owners.SetOwner(r.Context(), sessionID(r), id, name)
 	if err != nil {
 		envelope.WriteError(w, r, err)
-		return
+		return domain.Session{}, false
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sess.ID, OwnerName: sess.OwnerName})
+	return sess, true
 }
 
 func (c *WebhookController) allowed(w http.ResponseWriter, r *http.Request, method, path string) bool {

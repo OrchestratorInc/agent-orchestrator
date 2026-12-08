@@ -13,7 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
@@ -53,6 +53,9 @@ type ownerCall struct{ session, id, name string }
 type fakeOwners struct{ calls []ownerCall }
 
 func (f *fakeOwners) SetOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string) (domain.Session, error) {
+	if id == "gone" {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
 	f.calls = append(f.calls, ownerCall{string(id), ownerID, ownerName})
 	return domain.Session{SessionRecord: domain.SessionRecord{ID: id, OwnerID: ownerID, OwnerName: ownerName}}, nil
 }
@@ -62,8 +65,9 @@ func TestOwnerRouteRecordsTheBotAndKeepsItsWebhook(t *testing.T) {
 	owners := &fakeOwners{}
 	router := chi.NewRouter()
 	(&controllers.WebhookController{Svc: webhook.NewDispatcher(dir, "", nil), Owners: owners}).Register(router)
+	target := "/sessions/s-1/owner"
 	send := func(method, body string, remote, agent bool) int {
-		req := httptest.NewRequest(method, "/sessions/s-1/owner", strings.NewReader(body))
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		if remote {
 			req = req.WithContext(requestscope.WithLAN(req.Context()))
 		}
@@ -83,6 +87,14 @@ func TestOwnerRouteRecordsTheBotAndKeepsItsWebhook(t *testing.T) {
 	if code := send(http.MethodPut, `{"id":"key-1","name":"Grok","webhookUrl":"http://127.0.0.1:3001/shutdown"}`, true, false); code != http.StatusBadRequest {
 		t.Fatalf("remote loopback webhook: %d, want 400", code)
 	}
+	target = "/sessions/gone/owner"
+	if code := send(http.MethodPut, `{"id":"key-1","name":"Grok","webhookUrl":"https://x.example/hook","webhookKey":"k"}`, true, false); code != http.StatusNotFound {
+		t.Fatalf("unknown session: %d, want 404", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bot-webhooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("a failed claim saved the webhook: %v", err)
+	}
+	target = "/sessions/s-1/owner"
 	if len(owners.calls) != 0 {
 		t.Fatalf("refused calls set an owner: %+v", owners.calls)
 	}
