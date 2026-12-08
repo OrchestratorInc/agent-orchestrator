@@ -103,6 +103,7 @@ type Store interface {
 	RecordRateLimits(ctx context.Context, conversationID string, limits domain.ConversationRateLimits) error
 
 	NextQueuedTurn(ctx context.Context, conversationID string) (domain.QueuedTurn, error)
+	ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error
 	ListQueuedBatch(ctx context.Context, conversationID string, limit int) ([]domain.QueuedTurn, error)
 	ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error)
 	MarkQueuedBatchStarted(ctx context.Context, conversationID string, turnIDs []string, now time.Time) error
@@ -256,6 +257,9 @@ type Controller struct {
 	prChanged              func(domain.SessionID)
 	prCreated              func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
+	// queuedSwitch asks for the switch the message at the head of the queue waits
+	// for. It returns at once; the switch drains the queue again when it is done.
+	queuedSwitch func(domain.SessionID)
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -457,6 +461,7 @@ func newController(
 	prChanged func(domain.SessionID),
 	prCreated func(domain.SessionID, []string),
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation),
+	queuedSwitch func(domain.SessionID),
 	reader SnapshotReader,
 ) *Controller {
 	c := &Controller{
@@ -478,6 +483,7 @@ func newController(
 		prChanged:              prChanged,
 		prCreated:              prCreated,
 		onCodexCapacityChanged: onCodexCapacityChanged,
+		queuedSwitch:           queuedSwitch,
 		state:                  ports.ChatControllerReady,
 		settings:               conversation.Settings,
 		mcpServers:             map[string]domain.ConversationMCPServer{},
@@ -1762,7 +1768,10 @@ func (c *Controller) sendLocked(
 			}
 		}
 	}
-	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead)
+	// A message sent to another agent waits in the queue even with nothing running:
+	// drain runs its switch first.
+	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
+	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch)
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -1800,6 +1809,9 @@ func (c *Controller) sendLocked(
 		Continuation:        msg.Continuation,
 		InteractionAt:       msg.InteractionAt,
 	}
+	if waitsForSwitch {
+		record.ProviderSwitchJSON = msg.QueuedProviderSwitch
+	}
 
 	var created bool
 	if c.reviewID == "" {
@@ -1834,7 +1846,7 @@ func (c *Controller) sendLocked(
 			State:              domain.TurnStateQueued,
 			RequestedAt:        now,
 		}
-		if queuedAhead && !c.busy() {
+		if (queuedAhead || waitsForSwitch) && !c.busy() {
 			if err := c.drainLocked(ctx, true); err != nil {
 				return queuedTurn, err
 			}
@@ -2497,6 +2509,19 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		if err != nil {
 			return err
 		}
+		if preview[0].ProviderSwitchJSON != "" {
+			// The message was sent to another agent. A chat that is moving to another
+			// interface cannot switch agents on the way, so the message fails where
+			// the user can send it again.
+			if handoff == controllerHandoffInterfaceDrain || c.queuedSwitch == nil {
+				if err := c.store.SettleTurnByID(ctx, preview[0].TurnID, domain.TurnStateFailed, queuedSwitchInterrupted, c.now()); err != nil {
+					return err
+				}
+				continue
+			}
+			c.queuedSwitch(c.sessionID)
+			return nil
+		}
 		if limit == 0 {
 			preview = preview[:drainRun(preview)]
 			take = len(preview)
@@ -2535,6 +2560,10 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	}
 	return nil
 }
+
+// queuedSwitchInterrupted is why a message sent to another agent failed when the
+// chat moved to another interface before its switch could run.
+const queuedSwitchInterrupted = "The chat moved before this message could switch agents. Send it again."
 
 // ArmHandoff is the linearization point for an interface transition. It closes
 // source intake and queue dispatch synchronously while sendMu makes promotion
@@ -2714,7 +2743,7 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 		return ErrTurnRunning
 	}
 	keepQueued := false
-	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
+	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
 		// Read the hold itself, not just that messages wait: queued rows with
 		// nothing holding them are about to dispatch. A failed latest turn holds
 		// them too, with or without the stored usage-limit hold.
@@ -2728,7 +2757,10 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 			if err != nil {
 				return errors.Errorf("read running chat turns before provider switch: %w", err)
 			}
-			if len(running) == 0 {
+			// A message sent to another agent is waiting for a switch itself, and
+			// goes on with the chat as a held queue does.
+			held = len(running) == 0 && next.ProviderSwitchJSON != ""
+			if len(running) == 0 && !held {
 				if held, err = c.queueHeld(ctx); err != nil {
 					return errors.Errorf("check queue hold before provider switch: %w", err)
 				}

@@ -32735,6 +32735,8 @@ components:
           - auto
           - bypass-permissions
           type: string
+        queueWhenBusy:
+          type: boolean
         resumeTurnId:
           maxLength: 200
           type: string

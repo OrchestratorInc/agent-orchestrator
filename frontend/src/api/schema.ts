@@ -11429,6 +11429,7 @@ export interface components {
             model?: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            queueWhenBusy?: boolean;
             resumeTurnId?: string;
             targetHarness: string;
             ultracode?: boolean;

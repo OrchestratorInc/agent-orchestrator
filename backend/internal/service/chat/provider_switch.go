@@ -124,6 +124,7 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 			return ProviderSwitchSendResult{}, err
 		}
 	}
+	switched := true
 	if !delivered {
 		// A retry after the switch went through finds the target already active,
 		// and so does a window that picked the agent another one already brought
@@ -132,12 +133,19 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 			if _, err := s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{}); err != nil {
 				return ProviderSwitchSendResult{}, err
 			}
+		} else if request.QueueWhenBusy && request.ResumeTurnID == "" && s.switchWaitsForAgent(ctx, id, err) {
+			// The agent is still working. The message queues with the switch, which
+			// runs when the message's turn comes.
+			if msg.QueuedProviderSwitch, err = encodeQueuedProviderSwitch(request); err != nil {
+				return ProviderSwitchSendResult{}, err
+			}
+			switched = false
 		} else if err != nil {
 			return ProviderSwitchSendResult{}, err
 		}
 	}
 	turn, err := s.Send(ctx, id, msg)
-	result := ProviderSwitchSendResult{Turn: turn, Switched: true}
+	result := ProviderSwitchSendResult{Turn: turn, Switched: switched}
 	if err != nil {
 		return result, err
 	}
@@ -154,6 +162,133 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		}
 	}
 	return result, nil
+}
+
+// queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.
+type queuedProviderSwitch struct {
+	TargetHarness     domain.AgentHarness   `json:"targetHarness"`
+	IdempotencyKey    string                `json:"idempotencyKey,omitempty"`
+	Model             string                `json:"model,omitempty"`
+	Effort            string                `json:"effort,omitempty"`
+	FastMode          bool                  `json:"fastMode,omitempty"`
+	PermissionMode    domain.PermissionMode `json:"permissionMode,omitempty"`
+	Ultracode         bool                  `json:"ultracode,omitempty"`
+	AutoCompactWindow string                `json:"autoCompactWindow,omitempty"`
+}
+
+func encodeQueuedProviderSwitch(request domain.ProviderSwitchRequest) (string, error) {
+	encoded, err := json.Marshal(queuedProviderSwitch{
+		TargetHarness: request.TargetHarness, IdempotencyKey: request.IdempotencyKey,
+		Model: request.Model, Effort: request.Effort, FastMode: request.FastMode,
+		PermissionMode: request.PermissionMode, Ultracode: request.Ultracode,
+		AutoCompactWindow: request.AutoCompactWindow,
+	})
+	if err != nil {
+		return "", errors.Errorf("encode queued provider switch: %w", err)
+	}
+	return string(encoded), nil
+}
+
+// switchWaitsForAgent reports whether err refused a switch only because the
+// chat's agent has a turn running or messages queued, which a message sent with
+// the switch can wait out in the queue. An approval or question belongs to the
+// running turn, so the switch waits for its answer as that turn does. Any other
+// busy refusal (another handoff, a child turn still running) has no drain coming
+// to run the switch, so it stays a refusal.
+func (s *Service) switchWaitsForAgent(ctx context.Context, id domain.SessionID, err error) bool {
+	var refusal *domain.ProviderSwitchError
+	if !errors.As(err, &refusal) ||
+		(refusal.Kind != domain.ProviderSwitchRefusalBusy && refusal.Kind != domain.ProviderSwitchRefusalPendingInteraction) {
+		return false
+	}
+	controller, controllerErr := s.Controller(id)
+	if controllerErr != nil {
+		return false
+	}
+	if controller.busy() {
+		return true
+	}
+	if refusal.Kind != domain.ProviderSwitchRefusalBusy || !errors.Is(err, ErrTurnRunning) {
+		return false
+	}
+	_, queueErr := controller.store.NextQueuedTurn(ctx, controller.conversation.ID)
+	return queueErr == nil
+}
+
+// queuedSwitchLimit bounds a switch the queue runs on its own; no request waits on it.
+const queuedSwitchLimit = 3 * time.Minute
+
+// runQueuedSwitch moves the chat to the agent its next queued message was sent
+// to, then lets the queue go on. A controller calls it when that message reaches
+// the head of the queue; it returns at once.
+func (s *Service) runQueuedSwitch(id domain.SessionID) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), queuedSwitchLimit)
+		defer cancel()
+		if err := s.switchForQueuedMessage(ctx, id); err != nil {
+			s.log.Warn("provider switch for a queued message", "session", id, "error", err)
+		}
+	}()
+}
+
+func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionID) error {
+	unlock, err := s.lockProviderSwitch(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	// Read under the lock: an earlier run may have switched for this message already.
+	queued, err := s.store.NextQueuedTurn(ctx, conversation.ID)
+	if errors.Is(err, domain.ErrNoQueuedTurn) || (err == nil && queued.ProviderSwitchJSON == "") {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var picked queuedProviderSwitch
+	err = json.Unmarshal([]byte(queued.ProviderSwitchJSON), &picked)
+	if err == nil {
+		request := domain.ProviderSwitchRequest{
+			TargetHarness: picked.TargetHarness, IdempotencyKey: picked.IdempotencyKey,
+			Model: picked.Model, Effort: picked.Effort, FastMode: picked.FastMode,
+			PermissionMode: picked.PermissionMode, Ultracode: picked.Ultracode,
+			AutoCompactWindow: picked.AutoCompactWindow,
+		}
+		// The agent may be the picked one by now: another window switched to it, or
+		// the daemon restarted after the switch and before the message was released.
+		if err = s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
+			_, err = s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{})
+		}
+	}
+	var refusal *domain.ProviderSwitchError
+	switch {
+	case err == nil:
+		if err := s.store.ClearQueuedTurnProviderSwitch(ctx, conversation.ID, queued.TurnID); err != nil {
+			return err
+		}
+	case ctx.Err() != nil,
+		errors.As(err, &refusal) && (refusal.Kind == domain.ProviderSwitchRefusalBusy ||
+			refusal.Kind == domain.ProviderSwitchRefusalPendingInteraction ||
+			refusal.Kind == domain.ProviderSwitchRefusalRecoveryRequired):
+		// Something has the agent again, or it is not up yet. The message stays
+		// queued, and the next drain comes back here.
+		return err
+	default:
+		// The switch cannot run, so the message fails where the user can see why
+		// and send it again, and the messages behind it go on.
+		reason := fmt.Sprintf("Could not switch to %s: %v", picked.TargetHarness, err)
+		if settleErr := s.store.SettleTurnByID(context.WithoutCancel(ctx), queued.TurnID, domain.TurnStateFailed, reason, s.now()); settleErr != nil {
+			return errors.Join(err, settleErr)
+		}
+	}
+	controller, controllerErr := s.Controller(id)
+	if controllerErr != nil {
+		return errors.Join(err, controllerErr)
+	}
+	return errors.Join(err, controller.drain(ctx))
 }
 
 // applyPicksToActiveTarget gives the agent already running the model, effort

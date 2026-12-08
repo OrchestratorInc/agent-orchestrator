@@ -750,6 +750,9 @@ type QueuedTurn struct {
 	// DeliveryContentJSON carries provider-neutral native prompt blocks through
 	// the durable queue. It is not rendered and never contains provider DTOs.
 	DeliveryContentJSON string
+	// ProviderSwitchJSON is the switch this message waits for: it was sent to
+	// another agent while this one was working, and runs once the chat has moved.
+	ProviderSwitchJSON string
 }
 
 // RetryPrompt is the durable human-authored content of a failed turn that may
@@ -812,6 +815,8 @@ type ConversationMessage struct {
 	ClientMessageID     string `json:"clientMessageId,omitempty"`
 	ClientPayloadHash   string `json:"-"`
 	DeliveryContentJSON string `json:"-"`
+	// ProviderSwitchJSON is set only on a message being queued for another agent.
+	ProviderSwitchJSON string `json:"-"`
 	// Sender metadata is presentation data for automation-origin messages. The
 	// display name is intentionally a send-time snapshot; the session id is stable.
 	SenderSessionID   string    `json:"senderSessionId,omitempty"`

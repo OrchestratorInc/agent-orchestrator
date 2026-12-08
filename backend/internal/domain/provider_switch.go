@@ -55,6 +55,9 @@ type ProviderSwitchRequest struct {
 	Ultracode         bool
 	AutoCompactWindow string
 	Force             bool
+	// QueueWhenBusy lets a switch sent with a message wait for the agent that is
+	// still working: the message queues, and the switch runs when its turn comes.
+	QueueWhenBusy bool
 	// ResumeTurnID names the usage-limited turn the user is resuming on the target.
 	// That turn failed, so the handoff note would leave its request out; naming it
 	// hands the request over, for the message sent with the switch to carry on with.
