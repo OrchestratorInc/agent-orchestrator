@@ -1010,7 +1010,11 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 
 const LENT_PATH_FLAGS = ["-b", "--baseline", "-o", "--output", "--screenshot-dir"];
 const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
-const SCREENSHOT_VALUE_FLAGS = new Set(["--threshold", "--screenshot-quality", "--screenshot-format"]);
+const SCREENSHOT_VALUES: Record<string, RegExp> = {
+	"--threshold": /^(0(\.\d+)?|1(\.0+)?|\.\d+)$/,
+	"--screenshot-quality": /^(100|\d{1,2})$/,
+	"--screenshot-format": /^(png|jpeg)$/,
+};
 const SCREENSHOT_BOOL_FLAGS = new Set(["--full", "-f", "--if-changed", "--annotate", "--json"]);
 
 export function lentRawArgs(argv: string[], dir: string): { argv: string[]; captures: Map<string, string> } {
@@ -1023,33 +1027,34 @@ export function lentRawArgs(argv: string[], dir: string): { argv: string[]; capt
 	const captures = new Map<string, string>();
 	let args = argv;
 	if (typeof argv[0] === "string" && argv[0].toLowerCase() === "screenshot") {
-		const positions: number[] = [];
+		const blocked = (arg: unknown) => runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag cannot run on a lending Mac: ${String(arg)}`);
+		const flags: string[] = [];
+		const positionals: string[] = [];
 		for (let index = 1; index < argv.length; index++) {
 			const arg = argv[index];
-			if (typeof arg !== "string") continue;
-			if (arg.startsWith("-")) {
-				const [name, value] = arg.toLowerCase().split("=", 2);
-				if (SCREENSHOT_VALUE_FLAGS.has(name)) {
-					if (value === undefined) index++;
-				} else if (!SCREENSHOT_BOOL_FLAGS.has(name) || value !== undefined) {
-					throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag cannot run on a lending Mac: ${arg}`);
-				}
+			if (typeof arg !== "string") throw blocked(arg);
+			if (!arg.startsWith("-")) {
+				positionals.push(arg);
 				continue;
 			}
-			positions.push(index);
+			const [name, inline] = arg.toLowerCase().split("=", 2);
+			const valid = SCREENSHOT_VALUES[name];
+			if (valid) {
+				const value = inline ?? argv[++index];
+				if (typeof value !== "string" || !valid.test(value)) throw blocked(arg);
+				flags.push(name, value);
+			} else if (SCREENSHOT_BOOL_FLAGS.has(name) && inline === undefined) {
+				flags.push(name);
+			} else {
+				throw blocked(arg);
+			}
 		}
+		if (positionals.length > 2) throw blocked(positionals[2]);
 		const pathLike = (arg: string) => /[/\\]/.test(arg) || arg.startsWith("~") || IMAGE_PATH.test(arg);
-		const output = positions.length >= 2 ? positions[1] : positions.length === 1 && pathLike(argv[positions[0]]) ? positions[0] : -1;
-		args = [...argv];
-		if (output >= 0) {
-			const target = path.join(dir, path.basename(argv[output].replaceAll("\\", "/")) || "screenshot.png");
-			captures.set(argv[output], target);
-			args[output] = target;
-		} else {
-			const target = path.join(dir, "screenshot.png");
-			captures.set("screenshot.png", target);
-			args.push(target);
-		}
+		const output = positionals.length === 2 || (positionals.length === 1 && pathLike(positionals[0])) ? positionals.pop() : undefined;
+		const target = path.join(dir, (output && path.basename(output.replaceAll("\\", "/"))) || "screenshot.png");
+		captures.set(output ?? "screenshot.png", target);
+		args = [argv[0], ...flags, ...positionals, target];
 	}
 	validateAgentBrowserArguments(args);
 	return { argv: args, captures };

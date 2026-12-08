@@ -1003,15 +1003,26 @@ describe("lent raw args", () => {
 		expect(lentRawArgs(["screenshot", "--threshold", "0.1", "body", "out"], dir).argv)
 			.toEqual(["screenshot", "--threshold", "0.1", "body", `${dir}/out`]);
 		expect(lentRawArgs(["screenshot", "--full", "--threshold=0.1", "--json", "out.png"], dir).argv)
-			.toEqual(["screenshot", "--full", "--threshold=0.1", "--json", `${dir}/out.png`]);
+			.toEqual(["screenshot", "--full", "--threshold", "0.1", "--json", `${dir}/out.png`]);
 	});
 
 	it("refuses screenshot flags it cannot read, so no value hides the output path", () => {
 		for (const argv of [
 			["screenshot", "--max-output", "100", "--user-agent", "AO", "/tmp/lend-probe.png"],
 			["screenshot", "-d", "1", "/tmp/x.png"],
+			["screenshot", "--threshold", "--full", "/tmp/x.png"],
+			["screenshot", "--threshold", "2", "/tmp/x.png"],
+			["screenshot", "--screenshot-quality=high", "/tmp/x.png"],
+			["screenshot", "--screenshot-format", "--json", "/tmp/x.png"],
+			["screenshot", "--screenshot-format=gif", "/tmp/x.png"],
+			["screenshot", "body", "/tmp/x.png", "/tmp/y.png"],
 		]) {
 			expect(() => lentRawArgs(argv, dir), argv.join(" ")).toThrow(expect.objectContaining({ code: "AGENT_BROWSER_COMMAND_BLOCKED" }));
 		}
+	});
+
+	it("rebuilds a lent screenshot with exactly one private output path", () => {
+		expect(lentRawArgs(["screenshot", "--screenshot-format", "jpeg", "--screenshot-quality=80", "#main", "/etc/shot.jpg"], dir).argv)
+			.toEqual(["screenshot", "--screenshot-format", "jpeg", "--screenshot-quality", "80", "#main", `${dir}/shot.jpg`]);
 	});
 });
