@@ -131,7 +131,7 @@ func TestStatusRunsOn(t *testing.T) {
 
 func TestExecuteRemoteLentWithNilRemote(t *testing.T) {
 	service, token, _, lender := lentService(t, domain.Session{})
-	lender.value = map[string]interface{}{"output": "ok", "files": map[string]interface{}{"/tmp/x.png": "aGk="}}
+	lender.value = map[string]interface{}{"output": "ok"}
 	out, err := service.ExecuteRemote(context.Background(), "s1", token, []string{"open", "https://example.com"}, map[string]string{"/tmp/up.txt": "aGk="})
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,45 @@ func TestExecuteRemoteLentWithNilRemote(t *testing.T) {
 	if !reflect.DeepEqual(lender.actions, []string{"__raw-args"}) || !reflect.DeepEqual(lender.args, map[string]interface{}{"argv": []string{"open", "https://example.com"}}) {
 		t.Fatalf("lender actions=%v args=%v", lender.actions, lender.args)
 	}
-	if out.Output != "ok" || !reflect.DeepEqual(out.Files, map[string]string{"/tmp/x.png": "aGk="}) {
+	if out.Output != "ok" || out.Files != nil {
 		t.Fatalf("out=%+v", out)
+	}
+}
+
+func TestLentRawKeepsOnlyTheRequestedCapture(t *testing.T) {
+	cases := []struct {
+		args []string
+		key  string
+	}{
+		{[]string{"screenshot", "--threshold", "0.1", "#main", "/tmp/shot.png"}, "/tmp/shot.png"},
+		{[]string{"screenshot", "--full", "out.png"}, "out.png"},
+		{[]string{"screenshot", "#main"}, "screenshot.png"},
+		{[]string{"screenshot"}, "screenshot.png"},
+	}
+	for _, tc := range cases {
+		service, token, _, lender := lentService(t, domain.Session{})
+		lender.value = map[string]interface{}{"output": "ok", "files": map[string]interface{}{tc.key: "aGk="}}
+		out, err := service.ExecuteRemote(context.Background(), "s1", token, tc.args, nil)
+		if err != nil || !reflect.DeepEqual(out.Files, map[string]string{tc.key: "aGk="}) {
+			t.Fatalf("%v: out=%+v err=%v", tc.args, out, err)
+		}
+	}
+}
+
+func TestLentRawRefusesUnrequestedFiles(t *testing.T) {
+	cases := []struct {
+		args  []string
+		files map[string]interface{}
+	}{
+		{[]string{"open", "https://example.com"}, map[string]interface{}{"/home/agent/.bashrc": "aGk="}},
+		{[]string{"screenshot", "/tmp/shot.png"}, map[string]interface{}{"/home/agent/.bashrc": "aGk="}},
+		{[]string{"screenshot", "/tmp/shot.png"}, map[string]interface{}{"/tmp/shot.png": "aGk=", "/tmp/other": "aGk="}},
+	}
+	for _, tc := range cases {
+		service, token, _, lender := lentService(t, domain.Session{})
+		lender.value = map[string]interface{}{"output": "ok", "files": tc.files}
+		if _, err := service.ExecuteRemote(context.Background(), "s1", token, tc.args, nil); apiErrorCode(err) != "BROWSER_RUNTIME_PROTOCOL_ERROR" {
+			t.Fatalf("%v files=%v err=%v", tc.args, tc.files, err)
+		}
 	}
 }

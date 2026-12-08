@@ -66,10 +66,50 @@ func (s *Service) executeLentRaw(ctx context.Context, sessionID domain.SessionID
 	if err == nil {
 		err = json.Unmarshal(encoded, &out)
 	}
+	if err == nil && len(out.Files) > 0 {
+		capture, ok := lentCapture(args)
+		if _, sent := out.Files[capture]; !ok || !sent || len(out.Files) != 1 {
+			err = fmt.Errorf("unrequested files")
+		}
+	}
 	if err != nil {
 		return RemoteResponse{}, apierr.Unavailable("BROWSER_RUNTIME_PROTOCOL_ERROR", "The lending Mac returned an invalid result")
 	}
 	return out, nil
+}
+
+var lentScreenshotValueFlags = setOf("--threshold", "--screenshot-quality", "--screenshot-format")
+
+// lentCapture names the one file a lent command may return: a screenshot's
+// output path as the agent wrote it, or "screenshot.png" when it gave none.
+func lentCapture(args []string) (string, bool) {
+	if len(args) == 0 || !strings.EqualFold(args[0], "screenshot") {
+		return "", false
+	}
+	var positionals []string
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			positionals = append(positionals, arg)
+			continue
+		}
+		if _, ok := lentScreenshotValueFlags[strings.ToLower(arg)]; ok {
+			i++
+		}
+	}
+	switch {
+	case len(positionals) == 2:
+		return positionals[1], true
+	case len(positionals) == 1 && lentPathLike(positionals[0]):
+		return positionals[0], true
+	}
+	return "screenshot.png", true
+}
+
+func lentPathLike(arg string) bool {
+	lower := strings.ToLower(arg)
+	return strings.ContainsAny(arg, `/\`) || strings.HasPrefix(arg, "~") ||
+		strings.HasSuffix(lower, ".png") || strings.HasSuffix(lower, ".jpg") || strings.HasSuffix(lower, ".jpeg") || strings.HasSuffix(lower, ".webp")
 }
 
 type remoteGateKind int
