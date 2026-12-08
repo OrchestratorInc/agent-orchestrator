@@ -2,14 +2,13 @@ package acp
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -64,7 +63,7 @@ func (c *conversation) SetConfigOption(
 		return nil, errors.New("ACP session is not open")
 	}
 	if option == nil {
-		return nil, fmt.Errorf("%w: unknown ACP session config option %q", ports.ErrChatConfigOptionInvalid, id)
+		return nil, errors.Errorf("%w: unknown ACP session config option %q", ports.ErrChatConfigOptionInvalid, id)
 	}
 	if id == "model" && value.Boolean == nil {
 		if err := c.checkModelSwitch(ctx, value.Select); err != nil {
@@ -73,22 +72,22 @@ func (c *conversation) SetConfigOption(
 	}
 	if id == "model" && legacyModel {
 		if value.Boolean != nil || !choiceOffered(option.Choices, value.Select) {
-			return nil, fmt.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
+			return nil, errors.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
 		}
 		if err := c.legacyWire.setModel(ctx, sessionID, value.Select); err != nil {
-			return nil, fmt.Errorf("set ACP legacy session model %q: %w", value.Select, err)
+			return nil, errors.Errorf("set ACP legacy session model %q: %w", value.Select, err)
 		}
 		c.applyAcceptedConfigOption(id, value)
 		return c.ListConfigOptions(ctx)
 	}
 	if id == "mode" && legacyMode {
 		if value.Boolean != nil || !choiceOffered(option.Choices, value.Select) {
-			return nil, fmt.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
+			return nil, errors.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
 		}
 		if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
 			SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(value.Select),
 		}); err != nil {
-			return nil, fmt.Errorf("set ACP legacy session mode %q: %w", value.Select, err)
+			return nil, errors.Errorf("set ACP legacy session mode %q: %w", value.Select, err)
 		}
 		c.applyAcceptedConfigOption(id, value)
 		return c.ListConfigOptions(ctx)
@@ -98,10 +97,10 @@ func (c *conversation) SetConfigOption(
 	switch option.Type {
 	case ports.ChatConfigOptionSelect:
 		if value.Boolean != nil {
-			return nil, fmt.Errorf("%w: ACP session config option %q requires a select value", ports.ErrChatConfigOptionInvalid, id)
+			return nil, errors.Errorf("%w: ACP session config option %q requires a select value", ports.ErrChatConfigOptionInvalid, id)
 		}
 		if !choiceOffered(option.Choices, value.Select) {
-			return nil, fmt.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
+			return nil, errors.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
 		}
 		request.ValueId = &acpsdk.SetSessionConfigOptionValueId{
 			SessionId: acpsdk.SessionId(sessionID),
@@ -110,7 +109,7 @@ func (c *conversation) SetConfigOption(
 		}
 	case ports.ChatConfigOptionBoolean:
 		if value.Boolean == nil {
-			return nil, fmt.Errorf("%w: ACP session config option %q requires a boolean value", ports.ErrChatConfigOptionInvalid, id)
+			return nil, errors.Errorf("%w: ACP session config option %q requires a boolean value", ports.ErrChatConfigOptionInvalid, id)
 		}
 		request.Boolean = &acpsdk.SetSessionConfigOptionBoolean{
 			SessionId: acpsdk.SessionId(sessionID),
@@ -118,12 +117,12 @@ func (c *conversation) SetConfigOption(
 			Value:     *value.Boolean,
 		}
 	default:
-		return nil, fmt.Errorf("%w: ACP session config option %q has unsupported type %q", ports.ErrChatConfigOptionInvalid, id, option.Type)
+		return nil, errors.Errorf("%w: ACP session config option %q has unsupported type %q", ports.ErrChatConfigOptionInvalid, id, option.Type)
 	}
 
 	resp, err := c.conn.SetSessionConfigOption(ctx, request)
 	if err != nil {
-		return nil, fmt.Errorf("set ACP session config option %q: %w", id, err)
+		return nil, errors.Errorf("set ACP session config option %q: %w", id, err)
 	}
 	if id == "model" {
 		// The agent now runs a model it offers, not the unoffered one the
