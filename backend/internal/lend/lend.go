@@ -28,6 +28,8 @@ const (
 
 	// CloseMoved closes a Mac whose computer another Mac took over.
 	CloseMoved websocket.StatusCode = 4001
+	// CloseStopped closes a Mac once this computer has forgotten it lends anything.
+	CloseStopped websocket.StatusCode = 4002
 
 	fileName = "lend.json"
 )
@@ -160,7 +162,9 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 		l.record = Record{}
 		if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			l.log.Warn("lend: remove record", "err", err)
+			return
 		}
+		go func(ws *websocket.Conn) { _ = ws.Close(CloseStopped, "stopped") }(l.current)
 		return
 	}
 	l.record = Record{

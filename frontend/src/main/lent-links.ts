@@ -35,6 +35,7 @@ type Link = {
 const KINDS: Kind[] = ["browser", "screen"];
 const CREDENTIAL_ACTIONS = new Set(["fill-secret", "login", "vault-describe"]);
 const MOVED = 4001;
+const STOPPED = 4002;
 
 const rowsOf = (host: RemoteEntry): Kind[] => KINDS.filter((kind) => host.lend?.[kind]);
 const kindOf = (action: string): Kind => (action.startsWith("__computer-use-") ? "screen" : "browser");
@@ -59,16 +60,6 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		if (links.get(link.hostId) === link) links.delete(link.hostId);
 	};
 
-	const deliverRevoke = (link: Link) => {
-		const handle = link.handle;
-		link.handle = undefined;
-		if (links.get(link.hostId) === link) links.delete(link.hostId);
-		void handle?.sendRows([]).finally(() => {
-			handle.dispose();
-			deps.revoked(link.hostId);
-		});
-	};
-
 	const revoke = (link: Link) => {
 		for (const kind of KINDS) abortKind(link, kind);
 		link.rows = [];
@@ -77,11 +68,8 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			drop(link);
 			return deps.revoked(link.hostId);
 		}
-		if (!link.handle.state.connected) {
-			link.revoking = true;
-			return;
-		}
-		deliverRevoke(link);
+		link.revoking = true;
+		if (link.handle.state.connected) void link.handle.sendRows([]);
 	};
 
 	const run = (link: Link, kind: Kind, command: BrowserRuntimeCommand, signal: AbortSignal) => {
@@ -145,11 +133,12 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			const socket = new WebSocket(target, { headers, perMessageDeflate: false, handshakeTimeout: 10_000 });
 			socket.once("close", (code: number, reason: Buffer) => {
 				const text = reason.toString();
-				if (code !== MOVED || !text.startsWith("moved:") || links.get(link.hostId) !== link) return;
-				if (link.revoking) {
+				if (links.get(link.hostId) !== link) return;
+				if (link.revoking && (code === STOPPED || code === MOVED)) {
 					drop(link);
 					return deps.revoked(link.hostId);
 				}
+				if (code !== MOVED || !text.startsWith("moved:")) return;
 				link.moved = true;
 				link.rows = [];
 				for (const kind of KINDS) abortKind(link, kind);
@@ -181,7 +170,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 				if (links.get(link.hostId) !== link || link.moved) return;
 				if (state.connected) link.takeover = false;
 				if (link.revoking) {
-					if (state.connected) deliverRevoke(link);
+					if (state.connected) void link.handle?.sendRows([]);
 					return;
 				}
 				if (state.connected) deps.state(link.hostId, "connected");

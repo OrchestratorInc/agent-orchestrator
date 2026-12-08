@@ -243,8 +243,12 @@ func TestEmptyRowsClearsRecord(t *testing.T) {
 	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
 	pro.hello(t, KindBrowser, KindScreen)
 	waitServing(t, l, KindScreen, "MacBook Pro")
+	closed := pro.closeStatusAsync(t)
 	if err := pro.enc.Encode(map[string]any{"type": "rows", "rows": []string{}}); err != nil {
 		t.Fatal(err)
+	}
+	if code, reason := closed(); code != CloseStopped || reason != "stopped" {
+		t.Fatalf("closed with %d %q; want the stopped acknowledgement", code, reason)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -323,5 +327,24 @@ func TestDamagedRecordFailsUntilAMacConnects(t *testing.T) {
 	waitServing(t, l, KindBrowser, "MacBook Air")
 	if _, on := l.Serving(KindScreen); on {
 		t.Fatal("screen still routed to the lender after the Mac rewrote the record")
+	}
+}
+
+func TestReconnectWithNoRowsIsAcknowledged(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lend.json"), []byte(`{"macHostId":"h-pro","macName":"MacBook Pro","browser":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := New(dir, nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "0")
+	closed := pro.closeStatusAsync(t)
+	_ = pro.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{}})
+	if code, _ := closed(); code != CloseStopped {
+		t.Fatalf("closed with %d; want the stopped acknowledgement", code)
+	}
+	if _, on := l.Serving(KindBrowser); on {
+		t.Fatal("record still lends the browser")
 	}
 }

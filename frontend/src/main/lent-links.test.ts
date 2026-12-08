@@ -14,7 +14,7 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function daemon(hostId = "h1", accept = () => true, identified: Promise<void> = Promise.resolve()): Promise<{ url: string; peers: Peer[]; probes: Array<string | undefined>; stop: () => Promise<void> }> {
+async function daemon(hostId = "h1", accept = () => true, identified: Promise<void> = Promise.resolve(), onEmpty: (peer: Peer) => "ack" | "drop" = () => "ack"): Promise<{ url: string; peers: Peer[]; probes: Array<string | undefined>; stop: () => Promise<void> }> {
 	const probes: Array<string | undefined> = [];
 	const server = createServer(async (request, response) => {
 		probes.push(request.headers.authorization);
@@ -39,6 +39,10 @@ async function daemon(hostId = "h1", accept = () => true, identified: Promise<vo
 				buffer = buffer.slice(newline + 1);
 				peer.lines.push(line);
 				if (line.type === "hello") ws.send(`${JSON.stringify({ type: "hello-ok" })}\n`);
+				if ((line.type === "hello" || line.type === "rows") && Array.isArray(line.rows) && line.rows.length === 0) {
+					if (onEmpty(peer) === "ack") ws.close(4002, "stopped");
+					else ws.terminate();
+				}
 			}
 		});
 	});
@@ -207,6 +211,19 @@ describe("lent links", () => {
 		identify();
 		await vi.waitFor(() => expect(peers[0]?.lines).toContainEqual({ type: "rows", rows: [] }), { timeout: 5_000 });
 		await vi.waitFor(() => expect(deps.revoked).toHaveBeenCalledWith("h1"));
+	});
+
+	it("keeps the turn-off until the host acknowledges it, redialing if the connection drops first", async () => {
+		let answers = 0;
+		const { url, peers } = await daemon("h1", () => true, Promise.resolve(), () => (++answers === 1 ? "drop" : "ack"));
+		let hosts = [host(url, { browser: true })];
+		const connectionsAtRevoke: number[] = [];
+		const { handle } = links(() => hosts, { revoked: vi.fn(() => void connectionsAtRevoke.push(peers.length)) });
+		await vi.waitFor(() => expect(peers[0]?.lines[0]).toMatchObject({ type: "hello", rows: ["browser"] }));
+		hosts = [host(url, { pendingOff: true })];
+		handle.update();
+		await vi.waitFor(() => expect(connectionsAtRevoke).toEqual([2]), { timeout: 5_000 });
+		expect(peers[1].lines[0]).toMatchObject({ type: "hello", rows: [] });
 	});
 
 	it("delivers a saved turn-off after a restart", async () => {
