@@ -227,4 +227,10 @@ run: |
     // someone sets the variable.
     expect(contents).not.toMatch(/VITE_AO_TEAMS:\s*["']?on\b/);
   });
+
+  it("only runs maker-zip on macOS in the unsigned artifact builder", async () => {
+    const contents = await readFile(artifactBuilder, "utf8");
+
+    expect(contents).toContain("npm run make -- --targets @electron-forge/maker-zip");
+  });
 });
