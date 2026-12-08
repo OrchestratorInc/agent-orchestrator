@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,13 @@ func seedSignaled(st *fakeStore, id domain.SessionID, state domain.ActivityState
 func sigAt(state domain.ActivityState, event string, firedAt time.Time) ports.ActivitySignal {
 	s := sig(state, event, "", "")
 	s.Timestamp = firedAt
+	return s
+}
+
+// sigAtL is sigAt with the runtime launch tag production hooks carry.
+func sigAtL(state domain.ActivityState, event string, firedAt time.Time, launchID string) ports.ActivitySignal {
+	s := sigAt(state, event, firedAt)
+	s.LaunchID = launchID
 	return s
 }
 
@@ -647,6 +655,79 @@ func TestNeedsInput_StalePhantomWhileNextTurnActiveDropped(t *testing.T) {
 
 			// A notification stamped after the prompt boundary is the turn's
 			// own question and lands.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(65*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after genuine mid-turn question = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_PhantomSuppressionDoesNotContaminateSubagentFacts(t *testing.T) {
+	// The phantom is rejected before subagent reduction: reduceSubagentActivity
+	// would otherwise fold the notification into the parent facts
+	// (ParentState=waiting_input), the invalid-signal metadata path would
+	// persist them, and a later child signal would inherit the false
+	// needs-input parent state instead of recovering active. A suppressed
+	// phantom must leave the stored facts byte-for-byte untouched.
+	base := time.Unix(1700000000, 0)
+	m, st, _ := newManager()
+	seedSignaled(st, "mer-1", domain.ActivityActive)
+	seeded := st.sessions["mer-1"]
+	seeded.Harness = domain.HarnessClaudeCode
+	seeded.Activity.LastActivityAt = base
+	seeded.Metadata.RuntimeLaunchID = "L1"
+	seeded.Metadata.ClaudeActivityFacts = `{"launchId":"L1","parentState":"active","parentAt":` +
+		strconv.FormatInt(base.UnixNano(), 10) + `}`
+	st.sessions["mer-1"] = seeded
+
+	mustApply(t, m, "mer-1", sigAtL(domain.ActivityIdle, "stop", base.Add(time.Second), "L1"))
+	afterStop := st.sessions["mer-1"].Metadata.ClaudeActivityFacts
+
+	mustApply(t, m, "mer-1", sigAtL(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second), "L1"))
+	if got := stateOf(st, "mer-1"); got != domain.ActivityIdle {
+		t.Fatalf("state after suppressed phantom = %q, want idle", got)
+	}
+	if facts := st.sessions["mer-1"].Metadata.ClaudeActivityFacts; facts != afterStop {
+		t.Fatalf("suppressed phantom changed subagent facts: %s -> %s", afterStop, facts)
+	}
+}
+
+func TestNeedsInput_StalePhantomAfterCoordinationPromptDropped(t *testing.T) {
+	// Coordination prompts deliberately leave LatestUserPromptAt at the last
+	// human prompt; the gate's activity boundary is the per-launch
+	// accepted-prompt stamp instead. A phantom fired between the stop and a
+	// coordination prompt cannot drag the active session into waiting_input,
+	// move LastActivityAt backward, or ping the user; a question stamped after
+	// the coordination prompt is genuine and lands.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+			mustApply(t, m, "mer-1", ports.ActivitySignal{
+				Valid:                        true,
+				State:                        domain.ActivityActive,
+				Event:                        "user-prompt-submit",
+				Timestamp:                    base.Add(62 * time.Second),
+				ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination,
+			})
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
+				t.Fatalf("state after stale phantom arriving mid-turn = %q, want active", got)
+			}
+			if laa := st.sessions["mer-1"].Activity.LastActivityAt; !laa.Equal(base.Add(62 * time.Second)) {
+				t.Fatalf("LastActivityAt after stale phantom = %v, want %v (unchanged)", laa, base.Add(62*time.Second))
+			}
+
 			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(65*time.Second)))
 			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
 				t.Fatalf("state after genuine mid-turn question = %q, want waiting_input", got)

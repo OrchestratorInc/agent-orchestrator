@@ -294,6 +294,13 @@ type Manager struct {
 	// only a stop does. In-memory only (like flights): a daemon restart or the
 	// next markSpawned forgets it, and then nothing suppresses. Guarded by mu.
 	turnEnds map[domain.SessionID]time.Time
+	// turnStarts stamps, per session, the emission time of the last ACCEPTED
+	// user-prompt-submit of the current launch: the activity-turn boundary the
+	// needs-input gate compares against. It is NOT LatestUserPromptAt — that
+	// high-water deliberately ignores coordination prompts to preserve the last
+	// human checkpoint, while every accepted prompt still starts an activity
+	// turn. Same in-memory per-launch contract as turnEnds. Guarded by mu.
+	turnStarts map[domain.SessionID]time.Time
 	// pendingLaunches closes the small ordering gap between starting a supervised
 	// process and durably recording its generation in MarkSpawned. A hook from
 	// that exact generation waits on ready instead of being discarded as stale.
@@ -335,6 +342,7 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 		flights:                     map[domain.SessionID]*toolFlight{},
 		steps:                       map[domain.SessionID][]domain.SessionStep{},
 		turnEnds:                    map[domain.SessionID]time.Time{},
+		turnStarts:                  map[domain.SessionID]time.Time{},
 		pendingLaunches:             map[domain.SessionID]pendingLaunch{},
 		kimiChildren:                map[domain.SessionID]kimiChildState{},
 		steerActive:                 func(domain.AgentHarness) bool { return false },
@@ -696,6 +704,7 @@ retryProjection:
 		delete(m.steps, id)
 		delete(m.kimiChildren, id)
 		delete(m.turnEnds, id)
+		delete(m.turnStarts, id)
 		m.mu.Unlock()
 		return nil
 	}
@@ -972,6 +981,75 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	// A claude-family needs-input notification is decided here, BEFORE
+	// subagent reduction (#3738): those CLIs also fire
+	// Notification(agent_needs_input) on a ~60s client-side idle timer even
+	// when the finished turn asked no question. Rejecting before reduction
+	// keeps the phantom's shape out of the parent activity facts — a
+	// suppressed signal that had already folded ParentState=waiting_input into
+	// them would otherwise be persisted by the invalid-signal metadata path
+	// and poison a later child signal into a false needs-input transition.
+	// The affirmative evidence is an accepted stop of THIS launch
+	// (m.turnEnds): FirstSignalAt alone cannot key the gate, because any
+	// accepted signal — including an idle-preserving notification — stamps the
+	// receipt without proving a turn ever ended, and spawn/restore seed idle
+	// with no receipt at all. With a stop observed, emission order classifies
+	// the notification: fired at or after that stop is the idle timer's
+	// artifact and is dropped; fired after the current turn's prompt boundary
+	// but before the stop is a mid-turn question whose delivery arrived late —
+	// it is exempt from the late-signal drop below so #6686 cannot silence a
+	// real question; fired before that prompt boundary belongs to an earlier
+	// idle period and is dropped as stale. Without an observed stop, or
+	// without a timestamp, nothing suppresses and the existing behavior
+	// stands. The stale rejection also applies while the next turn is already
+	// in flight: the client's timer only runs while its CLI is idle, so a
+	// notification stamped before that turn's prompt boundary is an earlier
+	// period's artifact arriving late, never the turn's own question —
+	// otherwise it would drag the active session into waiting_input, move
+	// LastActivityAt backward, and ping the user. The boundary is the
+	// per-launch accepted-prompt stamp (m.turnStarts), not LatestUserPromptAt:
+	// coordination prompts deliberately leave that at the last human prompt.
+	isFamilyNeedsInput := s.Valid && !s.Timestamp.IsZero() && s.Event == "notification" &&
+		s.State == domain.ActivityWaitingInput && claudeHookFamily(rec.Harness)
+	if isFamilyNeedsInput {
+		if rec.Activity.State != domain.ActivityIdle {
+			// A turn is in flight. A notification stamped after the current
+			// turn's prompt boundary is a genuine mid-turn ask and lands;
+			// without a recorded boundary the existing behavior stands.
+			turnStart, started := m.turnStarts[id]
+			if started && !s.Timestamp.After(turnStart) {
+				slog.Default().Info("lifecycle: dropped stale needs-input notification",
+					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "pre-prompt")
+				s.Valid = false
+			}
+		} else if !rec.FirstSignalAt.IsZero() {
+			turnEnd, observed := m.turnEnds[id]
+			turnStart, started := m.turnStarts[id]
+			switch {
+			case !observed:
+				// No turn end observed in this launch: the idle may be seeded,
+				// and the receipt may come from a signal that never proved a
+				// turn. Nothing may suppress.
+			case !s.Timestamp.Before(turnEnd):
+				// Fired at or after the observed turn end: the idle timer's
+				// artifact, not a question.
+				slog.Default().Info("lifecycle: dropped phantom needs-input notification",
+					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "post-stop")
+				s.Valid = false
+			case !started || s.Timestamp.After(turnStart):
+				// Fired inside the current turn (after its prompt boundary,
+				// before its end): a genuine question delivered late; keep it.
+			default:
+				// Fired before the current turn's prompt boundary: an earlier
+				// idle period's timer. The late-signal contract for a
+				// turn-scoped notification cannot accept it, so drop it here —
+				// the generic late-signal drop below never sees this branch.
+				slog.Default().Info("lifecycle: dropped stale needs-input notification",
+					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "pre-prompt")
+				s.Valid = false
+			}
+		}
+	}
 	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
@@ -1019,70 +1097,12 @@ retryProjection:
 	// good (#6686). Once a signal has made the session idle, one that fired
 	// before that idle keeps its metadata but cannot change the state. The
 	// spawn's seeded idle is not a signal, so an early first hook still lands,
-	// and an exited session stays resumable.
-	//
-	// A claude-family needs-input notification is decided here on affirmative
-	// current-launch evidence rather than idle alone (#3738): those CLIs also
-	// fire Notification(agent_needs_input) on a ~60s client-side idle timer
-	// even when the finished turn asked no question. The evidence is an
-	// accepted stop of THIS launch (m.turnEnds): FirstSignalAt alone cannot
-	// key the gate, because any accepted signal — including an idle-preserving
-	// notification — stamps the receipt without proving a turn ever ended, and
-	// spawn/restore seed idle with no receipt at all. With a stop observed,
-	// emission order classifies the notification: fired at or after that stop
-	// is the idle timer's artifact and is dropped; fired after the current
-	// turn's prompt boundary but before the stop is a mid-turn question whose
-	// delivery arrived late — it is exempt from the late-signal drop below so
-	// #6686 cannot silence a real question; fired before that prompt boundary
-	// belongs to an earlier idle period and is dropped as stale. Without an
-	// observed stop, or without a timestamp, nothing suppresses and the
-	// existing behavior stands. The stale rejection also applies while the
-	// next turn is already in flight: the client's timer only runs while its
-	// CLI is idle, so a notification stamped before that turn's prompt
-	// boundary is an earlier period's artifact arriving late, never the turn's
-	// own question — otherwise it would drag the active session into
-	// waiting_input, move LastActivityAt backward, and ping the user.
+	// and an exited session stays resumable. A claude-family needs-input
+	// notification was classified before subagent reduction above; a kept one
+	// is exempt — it is either a genuine late-delivered question or the
+	// existing behavior's landing.
 	lateSignal := false
-	if s.Valid && !s.Timestamp.IsZero() && s.Event == "notification" &&
-		s.State == domain.ActivityWaitingInput && claudeHookFamily(rec.Harness) {
-		if rec.Activity.State != domain.ActivityIdle {
-			// A turn is in flight. A notification stamped after the current
-			// turn's prompt boundary is a genuine mid-turn ask and lands;
-			// without a recorded boundary the existing behavior stands.
-			if !rec.Metadata.LatestUserPromptAt.IsZero() &&
-				!s.Timestamp.After(rec.Metadata.LatestUserPromptAt) {
-				slog.Default().Info("lifecycle: dropped stale needs-input notification",
-					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "pre-prompt")
-				s.Valid = false
-			}
-		} else if !rec.FirstSignalAt.IsZero() {
-			turnEnd, observed := m.turnEnds[id]
-			switch {
-			case !observed:
-				// No turn end observed in this launch: the idle may be seeded,
-				// and the receipt may come from a signal that never proved a
-				// turn. Nothing may suppress.
-			case !s.Timestamp.Before(turnEnd):
-				// Fired at or after the observed turn end: the idle timer's
-				// artifact, not a question.
-				slog.Default().Info("lifecycle: dropped phantom needs-input notification",
-					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "post-stop")
-				s.Valid = false
-			case rec.Metadata.LatestUserPromptAt.IsZero() ||
-				s.Timestamp.After(rec.Metadata.LatestUserPromptAt):
-				// Fired inside the current turn (after its prompt boundary,
-				// before its end): a genuine question delivered late; keep it.
-			default:
-				// Fired before the current turn's prompt boundary: an earlier
-				// idle period's timer. The late-signal contract for a
-				// turn-scoped notification cannot accept it, so drop it here —
-				// the generic late-signal drop below never sees this branch.
-				slog.Default().Info("lifecycle: dropped stale needs-input notification",
-					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "pre-prompt")
-				s.Valid = false
-			}
-		}
-	} else if s.Valid && s.State != domain.ActivityExited && !s.Timestamp.IsZero() &&
+	if s.Valid && !isFamilyNeedsInput && !s.Timestamp.IsZero() &&
 		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
 		s.Timestamp.Before(rec.Activity.LastActivityAt) {
 		s.Valid, lateSignal = false, true
@@ -1090,10 +1110,19 @@ retryProjection:
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
 	}
-	if s.Valid && s.Event == "stop" {
-		// An accepted stop is this launch's affirmative turn-end evidence: the
-		// needs-input gate above keys on it, never on the bare receipt.
-		m.turnEnds[id] = timeOr(s.Timestamp, now)
+	if s.Valid {
+		switch s.Event {
+		case "stop":
+			// An accepted stop is this launch's affirmative turn-end evidence:
+			// the needs-input gate above keys on it, never on the bare receipt.
+			m.turnEnds[id] = timeOr(s.Timestamp, now)
+		case "user-prompt-submit":
+			// An accepted prompt is the current turn's activity boundary,
+			// whatever its checkpoint provenance: coordination prompts
+			// deliberately leave LatestUserPromptAt alone (last-human
+			// high-water), so the gate keys on this stamp instead.
+			m.turnStarts[id] = timeOr(s.Timestamp, now)
+		}
 	}
 	// A late prompt was still submitted: its metadata-only projection is what
 	// records its delivery as accepted, so it is not skipped.
@@ -1873,6 +1902,7 @@ func (m *Manager) markSpawned(
 		// Forget the previous launch's turn-end evidence with it: one launch's
 		// observed stop can never suppress the next launch's input requests.
 		delete(m.turnEnds, id)
+		delete(m.turnStarts, id)
 		rec.Metadata = mergeMetadata(rec.Metadata, metadata)
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
 			strings.TrimSpace(metadata.ControllerGeneration) != "" {
