@@ -98,7 +98,18 @@ func TestServeConnReplacesPreviousConn(t *testing.T) {
 	secondServer, secondClient := net.Pipe()
 	defer secondClient.Close()
 	go broker.ServeConn(context.Background(), secondServer)
-	lentHello(t, secondClient, []string{"browser"})
+	secondEnc, secondDec := lentHello(t, secondClient, []string{"browser"})
+	go func() {
+		for {
+			var ping wireMessage
+			if secondDec.Decode(&ping) != nil {
+				return
+			}
+			if ping.Type == "ping" {
+				_ = secondEnc.Encode(wireMessage{Type: "pong"})
+			}
+		}
+	}()
 
 	var msg wireMessage
 	for {
@@ -142,5 +153,54 @@ func TestDetachStopsCommandsWithoutClosingTheConnection(t *testing.T) {
 	var timeout net.Error
 	if !errors.As(err, &timeout) || !timeout.Timeout() {
 		t.Fatalf("detached connection read err = %v; want it still open", err)
+	}
+}
+
+func TestQueuedCommandIsNotWrittenAfterDetach(t *testing.T) {
+	broker := New(nil, "")
+	server, client := net.Pipe()
+	defer client.Close()
+	go broker.ServeConn(context.Background(), server)
+	_, dec := lentHello(t, client, []string{"screen"})
+	waitConnected(t, broker)
+	commands := make(chan wireMessage, 4)
+	go func() {
+		for {
+			var msg wireMessage
+			if dec.Decode(&msg) != nil {
+				return
+			}
+			if msg.Type == "command" {
+				commands <- msg
+			}
+		}
+	}()
+
+	<-broker.writeGate
+	done := make(chan error, 1)
+	go func() {
+		_, err := broker.Execute(context.Background(), "s1", "click", nil)
+		done <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		broker.mu.Lock()
+		queued := len(broker.pending)
+		broker.mu.Unlock()
+		if queued == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("command never queued")
+		}
+	}
+	broker.Detach(server)
+	broker.writeGate <- struct{}{}
+	if err := <-done; !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Execute = %v; want ErrUnavailable", err)
+	}
+	select {
+	case msg := <-commands:
+		t.Fatalf("detached connection received %+v", msg)
+	case <-time.After(100 * time.Millisecond):
 	}
 }

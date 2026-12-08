@@ -509,6 +509,15 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 	case <-b.writeGate:
 	}
 	defer func() { b.writeGate <- struct{}{} }()
+	if msg.Type == "command" {
+		b.mu.Lock()
+		_, queued := b.pending[msg.RequestID]
+		current := b.conn == conn
+		b.mu.Unlock()
+		if !queued || !current {
+			return ErrUnavailable
+		}
+	}
 
 	deadline := time.Now().Add(30 * time.Second)
 	if requested, ok := ctx.Deadline(); ok && requested.Before(deadline) {

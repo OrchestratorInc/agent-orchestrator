@@ -364,7 +364,7 @@ func TestBrokerWriteObservesContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	err := broker.write(ctx, client, wireMessage{Type: "command", RequestID: "blocked"})
+	err := broker.write(ctx, client, wireMessage{Type: "cancel", RequestID: "blocked"})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("write error = %v", err)
 	}
