@@ -1,10 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { CancelledError, QueryClient } from "@tanstack/react-query";
 import {
 	createMemoryHistory,
 	createRootRoute,
 	createRoute,
 	createRouter,
+	ErrorComponentProps,
 	Outlet,
 	RouterProvider,
 } from "@tanstack/react-router";
@@ -41,7 +42,12 @@ describe("router error fallback", () => {
 		expect(screen.getByText("Something went wrong!")).toBeInTheDocument();
 	});
 
-	it("swallows a cancelled query end-to-end through the router boundary", () => {
+	it("swallows a cancelled query end-to-end through the router boundary", async () => {
+		// RouterProvider returns from render() before router.load() commits the
+		// index route, so absence of the crash heading must be asserted only
+		// after a settled positive signal: the boundary actually caught the
+		// cancelled error. Otherwise an empty DOM passes any assertion.
+		const caught: unknown[] = [];
 		const rootRoute = createRootRoute({ component: () => <Outlet /> });
 		const indexRoute = createRoute({
 			getParentRoute: () => rootRoute,
@@ -53,9 +59,14 @@ describe("router error fallback", () => {
 		const router = createRouter({
 			routeTree: rootRoute.addChildren([indexRoute]),
 			history: createMemoryHistory({ initialEntries: ["/"] }),
-			defaultErrorComponent: RouteErrorFallback,
+			defaultErrorComponent: (props: ErrorComponentProps) => {
+				caught.push(props.error);
+				return <RouteErrorFallback {...props} />;
+			},
 		});
 		render(<RouterProvider router={router} />);
+		await waitFor(() => expect(caught.length).toBeGreaterThan(0));
+		expect(caught[0]).toBeInstanceOf(CancelledError);
 		expect(screen.queryByText("Something went wrong!")).toBeNull();
 	});
 });
