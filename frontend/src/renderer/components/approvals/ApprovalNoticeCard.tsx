@@ -90,7 +90,7 @@ export function ApprovalNoticeCard({
 				{provider ? (
 					<AgentAvatar className="size-3.5 shrink-0" decorative provider={provider} />
 				) : (
-					<CircleAlert className="size-3.5 shrink-0 text-status-needs-you" aria-hidden="true" />
+					<CircleAlert className="size-icon-sm shrink-0 text-status-needs-you" aria-hidden="true" />
 				)}
 				<span className="min-w-0 truncate">
 					<span className="font-medium text-status-needs-you">{what}</span>

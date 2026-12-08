@@ -207,7 +207,7 @@ export function SideComposer({
 												aria-label={t("sideChat.remove", { value1: file.name })}
 												onClick={() => onRemoveFile(index)}
 											>
-												<X className="size-3" />
+												<X className="size-icon-xs" />
 											</Button>
 										</li>
 									))}
@@ -231,7 +231,7 @@ export function SideComposer({
 												aria-label={t("sideChat.remove", { value1: file.name })}
 												onClick={() => onRemoveFile(index + draft.attachments.length)}
 											>
-												<X className="size-3" />
+												<X className="size-icon-xs" />
 											</Button>
 										</li>
 									))}
@@ -329,7 +329,7 @@ export function SideComposer({
 								onClick={() => filePicker.current?.click()}
 								className="shrink-0"
 							>
-								<Plus aria-hidden="true" className="size-3.5" />
+								<Plus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 							<TurnSettingsBar
 								models={models}
@@ -351,9 +351,9 @@ export function SideComposer({
 							{running && !canSend ? (
 								<Square aria-hidden="true" className="size-2.5 fill-current" />
 							) : sending ? (
-								<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							) : (
-								<ArrowUp aria-hidden="true" className="size-3.5" />
+								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							)}
 						</Button>
 					</div>
@@ -2029,7 +2029,7 @@ export function useIndependentSideChats(
 						aria-label={t("sideChat.newSideChat")}
 						onClick={() => void create(undefined, true).catch(() => undefined)}
 					>
-						<Plus aria-hidden="true" className="size-icon-md" />
+						<Plus aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</div>
 			</div>

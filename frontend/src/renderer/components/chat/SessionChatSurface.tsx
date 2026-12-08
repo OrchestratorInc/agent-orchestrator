@@ -124,6 +124,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	shellError,
 	onOpenFiles,
 	onOpenFile,
+	onOpenFileDefault,
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
@@ -152,6 +153,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomePrompts,
 	composerTray,
 	timelineStart,
+	timelineStartWithOlder,
+	openDocked,
+	hideComposer,
 }: {
 	/**
 	 * Keeps only the timeline items this returns true for, such as a bot's chat
@@ -168,6 +172,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	composerTray?: ReactNode;
 	/** Shown before the first message, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Shows `timelineStart` even while older messages are still unread, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
+	/** Opens with the composer docked at the bottom even while the chat is empty, so no welcome page shows (a bot's chat). */
+	openDocked?: boolean;
+	/** Leaves the composer out, such as while a bot's setup questions are open. */
+	hideComposer?: boolean;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -207,6 +217,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFiles?: () => void;
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
+	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
+	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
@@ -458,10 +470,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const connectorAsk = useMemo(() => connectorAskIn(snapshot?.items ?? []), [snapshot?.items]);
 	const connectorAgent = agentLabel(snapshot?.harness ?? session.provider);
 	const ownSignIn = snapshot ? can(snapshot, "mcp_sign_in") : false;
+	const ownToggle = snapshot ? can(snapshot, "mcp_toggle") : false;
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const connectorsMenu = useMemo(
-		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} onSignedIn={offerConnectorRestart} /> : undefined,
-		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, session.id],
+		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
+		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, ownToggle, session.id],
 	);
 	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
@@ -976,7 +989,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
 			<Centered>
-				<Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
+				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
 				<span className="text-xs text-muted-foreground">Loading conversation…</span>
 			</Centered>
 		);
@@ -989,7 +1002,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
 			<Centered>
-				<AlertTriangle aria-hidden="true" className="size-4 text-warning" />
+				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{unavailable.message}
@@ -1005,7 +1018,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if ((error && !optimisticArrival) || !renderSnapshot) {
 		return (
 			<Centered>
-				<AlertTriangle aria-hidden="true" className="size-4 text-destructive" />
+				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{hostUnreachable && error ? t("remote.hostOffline") : error ?? "Could not load this conversation."}
 				</p>
@@ -1060,6 +1073,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				welcomePrompts={welcomePrompts}
 				composerTray={composerTray}
 				timelineStart={timelineStart}
+				timelineStartWithOlder={timelineStartWithOlder}
+				hideComposer={hideComposer}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
@@ -1092,7 +1107,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// A stand-in is on screen until the conversation is read; an existing
 				// session may hold messages, so its composer opens docked. One still
 				// being created has none and opens centered, like the start before it.
-				historyUnread={!conversationShown && !renderShellFallback && session.provisionState !== "provisioning"}
+				historyUnread={openDocked || (!conversationShown && !renderShellFallback && session.provisionState !== "provisioning")}
 				agentResuming={agentResuming}
 				hasOlder={hasOlder}
 				loadingOlder={isLoadingOlder}
@@ -1198,6 +1213,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				rollbackError={commands.rollbackError}
 				onOpenFiles={onOpenFiles}
 				onOpenFile={onOpenFile}
+				onOpenFileDefault={onOpenFileDefault}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
 				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}

@@ -292,7 +292,7 @@ export function FolderImport({
 										className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
 										onClick={() => setShowOther(!showOther)}
 									>
-										<ChevronRight aria-hidden="true" className={cn("size-3.5 transition-transform", otherOpen && "rotate-90")} />
+										<ChevronRight aria-hidden="true" className={cn("size-icon-sm transition-transform", otherOpen && "rotate-90")} />
 										{t("sessionImport.otherFolders", { count: other.length })}
 									</Pressable>
 								) : null}
@@ -347,7 +347,7 @@ function PreviewState({ pending, error, empty, emptyText, children }: { pending:
 	if (pending) {
 		return (
 			<p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-				<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+				<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 				{t("sessionImport.reading")}
 			</p>
 		);

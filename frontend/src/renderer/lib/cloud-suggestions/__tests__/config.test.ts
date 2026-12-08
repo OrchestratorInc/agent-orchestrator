@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudCpCloudSuggestions } from "../../cloud-cp/types";
 import { CLOUD_SUGGESTIONS_RANGES, cloudSuggestionsConfigFor, cloudSuggestionsFromOffering, DEFAULT_CLOUD_SUGGESTIONS_CONFIG, parseCloudSuggestionsConfig } from "../config";

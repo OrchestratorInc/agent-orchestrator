@@ -115,13 +115,13 @@ export function ComposerSuggestMenu({
 						</span>
 					) : null}
 				</span>
-				{badge ? <span className="shrink-0 text-micro text-muted-foreground">{badge}</span> : null}
+				{badge ? <span className="shrink-0 text-caption text-muted-foreground">{badge}</span> : null}
 				{active ? (
 					<span
 						aria-label="Press Tab or Enter to insert"
 						className="flex shrink-0 items-center text-muted-foreground"
 					>
-						<CornerDownLeft aria-hidden="true" className="size-3" />
+						<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
 					</span>
 				) : null}
 			</Pressable>
@@ -181,7 +181,7 @@ export function ComposerSuggestMenu({
 						items.length > 0 && "mt-1 border-t border-border",
 					)}
 				>
-					<Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />
+					<Loader2 aria-hidden="true" className="size-icon-xs shrink-0 animate-spin" />
 					{loadingNote}
 				</p>
 			) : null}
@@ -190,7 +190,7 @@ export function ComposerSuggestMenu({
 				// Said out loud rather than letting a capped list read as the whole
 				// worktree: a file that is missing because of the cap looks identical to
 				// one that does not exist.
-				<p className="mt-1 border-t border-border px-2 pt-1.5 pb-0.5 text-micro text-muted-foreground">
+				<p className="mt-1 border-t border-border px-2 pt-1.5 pb-0.5 text-caption text-muted-foreground">
 					Showing part of a large worktree — type more to narrow it.
 				</p>
 			) : null}
