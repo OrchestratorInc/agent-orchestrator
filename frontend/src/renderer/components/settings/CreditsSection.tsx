@@ -18,7 +18,7 @@ import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { formatMoney } from "../../lib/cloud-billing-format";
 
 /**
- * Usage credits on Settings > Billing: the balance, Top up (any whole number
+ * Usage credits on the Usage page's AO Cloud view: the balance, Top up (any whole number
  * of credits at the price the control plane reads from Stripe, paid on
  * Stripe's page) and the switch to keep working on credits past the plan's
  * usage limits. Nothing shows on a control plane without credits (the
