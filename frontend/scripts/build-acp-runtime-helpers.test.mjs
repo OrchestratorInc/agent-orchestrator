@@ -1520,9 +1520,16 @@ function onMessage(message) {
 });
 
 describe("patchAcpLazySchemas", () => {
+	function sdk(version, schemas) {
+		const sdkDir = temporaryDirectory();
+		mkdirSync(join(sdkDir, "dist", "schema"), { recursive: true });
+		writeFileSync(join(sdkDir, "package.json"), JSON.stringify({ version }));
+		writeFileSync(join(sdkDir, "dist", "schema", "zod.gen.js"), schemas);
+		return sdkDir;
+	}
+
 	it("wraps every exported schema in z.lazy once", () => {
-		const schemaPath = join(temporaryDirectory(), "zod.gen.js");
-		writeFileSync(schemaPath, `import * as z from "zod/v4";
+		const sdkDir = sdk("1.3.0", `import * as z from "zod/v4";
 /**
  * Id.
  */
@@ -1534,9 +1541,9 @@ export const zRequest = z.object({
     }).nullish(),
 });
 //# sourceMappingURL=zod.gen.js.map`);
-		expect(patchAcpLazySchemas(schemaPath)).toBe(true);
-		expect(patchAcpLazySchemas(schemaPath)).toBe(false);
-		expect(readFileSync(schemaPath, "utf8")).toBe(`import * as z from "zod/v4";
+		expect(patchAcpLazySchemas(sdkDir)).toBe(true);
+		expect(patchAcpLazySchemas(sdkDir)).toBe(false);
+		expect(readFileSync(join(sdkDir, "dist", "schema", "zod.gen.js"), "utf8")).toBe(`import * as z from "zod/v4";
 /**
  * Id.
  */
@@ -1551,9 +1558,11 @@ export const zRequest = z.lazy(() => z.object({
 	});
 
 	it("fails the build when an export no longer matches", () => {
-		const schemaPath = join(temporaryDirectory(), "zod.gen.js");
-		writeFileSync(schemaPath, "export const zId = z.string()\n");
-		expect(() => patchAcpLazySchemas(schemaPath)).toThrow("lazy schema patch");
+		expect(() => patchAcpLazySchemas(sdk("1.3.0", "export const zId = z.string()\n"))).toThrow("lazy schema patch");
+	});
+
+	it("fails the build on an SDK version it was not checked against", () => {
+		expect(() => patchAcpLazySchemas(sdk("1.3.1", "export const zId = z.string();\n"))).toThrow("found 1.3.1");
 	});
 });
 

@@ -102,7 +102,7 @@ patchClaudeFoldedPromptSettlement(claudeAdapter);
 patchClaudeStaleIdleDebt(claudeAdapter);
 patchClaudeSteerSettlement(claudeAdapter);
 patchClaudeCompactionStatus(claudeAdapter);
-patchAcpLazySchemas(join(outDir, "node_modules", "@agentclientprotocol", "sdk", "dist", "schema", "zod.gen.js"));
+patchAcpLazySchemas(join(outDir, "node_modules", "@agentclientprotocol", "sdk"));
 
 // The Claude Agent SDK declares platform-native Claude executables as optional
 // dependencies. --omit=optional excludes them; this removal is defense-in-depth.
@@ -156,6 +156,17 @@ for (const name of nativeClaudePackages) {
 	if (existsSync(join(anthropicDir, name))) {
 		throw new Error(`ACP runtime contains packaged Claude Code dependency ${name}`);
 	}
+}
+// Start the patched adapter once, so a patch that stops it loading fails the
+// build instead of every Claude chat.
+const probe = spawnSync(expectedNode, [expectedAdapter], {
+	input: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n',
+	encoding: "utf8",
+	timeout: 60_000,
+	windowsHide: true,
+});
+if (!probe.stdout?.includes('"protocolVersion"')) {
+	throw new Error(`patched claude-agent-acp did not answer initialize: ${probe.error?.message ?? probe.stderr}`);
 }
 writeFileSync(markerPath, `${JSON.stringify({ signature: buildSignature, node: NODE_VERSION }, null, 2)}\n`);
 

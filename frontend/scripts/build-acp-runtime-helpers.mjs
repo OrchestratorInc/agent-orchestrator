@@ -1017,10 +1017,19 @@ export function patchClaudeSteerSettlement(adapterPath) {
 	return true;
 }
 
+const ACP_SDK_VERSION = "1.3.0";
+
 // The ACP SDK builds all of its ~260 request and response schemas at import,
 // about 13 MB of heap per adapter, while an adapter parses only a few of them.
-// z.lazy builds each schema on its first parse.
-export function patchAcpLazySchemas(schemaPath) {
+// z.lazy builds each schema on its first parse. A lazy schema has no .shape or
+// .extend, which later SDK versions use at import, so only the version this
+// was checked against is patched.
+export function patchAcpLazySchemas(sdkDir) {
+	const { version } = JSON.parse(readFileSync(join(sdkDir, "package.json"), "utf8"));
+	if (version !== ACP_SDK_VERSION) {
+		throw new Error(`AO's lazy schema patch was checked against @agentclientprotocol/sdk ${ACP_SDK_VERSION}, found ${version}`);
+	}
+	const schemaPath = join(sdkDir, "dist", "schema", "zod.gen.js");
 	const source = readFileSync(schemaPath, "utf8");
 	const patched = source.replace(
 		/^export const (z\w+) = (?!z\.lazy\(\(\) => )([\s\S]*?);\n(?=\/\*\*|export const |\/\/# |$)/gm,
