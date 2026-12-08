@@ -2428,7 +2428,7 @@
 	"settings.project.removeCleanupStep": "Remove step {{number}}",
 	"settings.project.cleanupScratchUnavailable": "Automatic cleanup commands are available for Git worktrees. Scratch workspaces preserve nonempty folders for safety.",
 	"settings.project.environment": "Environment",
-	"settings.project.environmentRemovalsHint": "ここに列挙した変数は、起動前にワーカーの環境から取り除かれます — プロキシなど継承された値を削除するのに使います。AO 自身が設定するものはすべて受け取ります。",
+	"settings.project.environmentRemovalsHint": "ここに列挙した変数は、起動前にワーカーの環境から取り除かれます — プロキシなど継承された値を削除するのに使います。AO 自身が設定するものはすべて受け取ります。PATH は AO 自身が固定するため、ここでは削除できません。",
 	"settings.project.environmentVariables": "Environment variables",
 	"settings.project.environmentCount_one": "{{count}} variable",
 	"settings.project.environmentCount_other": "{{count}} variables",

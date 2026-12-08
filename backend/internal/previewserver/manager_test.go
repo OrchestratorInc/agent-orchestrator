@@ -318,9 +318,10 @@ func TestPreviewEnvironmentDoesNotInheritDaemonCredentials(t *testing.T) {
 	}
 }
 
-// A configured removal strips the name from both sources a dev server could
-// inherit it from — the ambient daemon base and the project map — while an
-// explicit configured value for the same name is a pin that still wins.
+// A configured removal deletes the name from both sources a dev server could
+// inherit it from — the ambient daemon base, the project map, and an explicit
+// configured value for the same name (removals run after the configured map
+// is merged). Only AO's own pins win.
 func TestPreviewEnvironmentAppliesRemovalsToBaseAndProject(t *testing.T) {
 	env := previewEnvironment(
 		[]string{"PATH=/usr/bin", "HOME=/home/test", "HTTP_PROXY=http://ambient:1", "KEEP_ME=yes"},

@@ -2410,7 +2410,7 @@
 	"settings.project.removeCleanupStep": "Remove step {{number}}",
 	"settings.project.cleanupScratchUnavailable": "Automatic cleanup commands are available for Git worktrees. Scratch workspaces preserve nonempty folders for safety.",
 	"settings.project.environment": "Environment",
-	"settings.project.environmentRemovalsHint": "此处列出的变量会在启动前从 worker 环境中移除 — 用于删除继承的值（如代理）。AO 自身设置的内容仍会全部提供。",
+	"settings.project.environmentRemovalsHint": "此处列出的变量会在启动前从 worker 环境中移除 — 用于删除继承的值（如代理）。AO 自身设置的内容仍会全部提供。PATH 由 AO 自身固定，无法在此移除。",
 	"settings.project.environmentVariables": "Environment variables",
 	"settings.project.environmentCount_one": "{{count}} variable",
 	"settings.project.environmentCount_other": "{{count}} variables",

@@ -58,17 +58,22 @@ export function ProjectEnvironmentSettings({ projectId, onSaveState }: { project
 	});
 	if (query.isLoading) return <div className="project-settings-form" aria-busy="true" aria-label={t("settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
 	if (query.isError || !query.data) return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)"><p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p><Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button></div>;
-	const save = async (env: Record<string, string>, envRemove: string[]) => {
+	const save = async (env: Record<string, string>, envRemove: string[], removalsTouched: boolean) => {
 		// Refresh before the whole-config PUT so this page cannot erase changes made elsewhere.
 		const current = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 		if (current.error) throw apiErrorException(current.error);
 		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t("settings.project.degraded"));
 		const project = current.data.project as Project;
+		// A removal draft this editor never touched must not erase removals
+		// another editor added since mount: keep the refreshed list, while an
+		// intentional clear still submits an empty one.
+		const effectiveRemove = removalsTouched ? envRemove : project.config?.envRemove ?? [];
 		const { error: updateError } = await apiClient.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
-			body: { displayName: project.name, config: { ...project.config, env, envRemove: envRemove.length ? envRemove : undefined } },
+			body: { displayName: project.name, config: { ...project.config, env, envRemove: effectiveRemove.length ? effectiveRemove : undefined } },
 		});
 		if (updateError) throw apiErrorException(updateError);
+		return effectiveRemove;
 	};
 	return <VariablesEditor key={projectId} initial={query.data.config?.env} initialRemove={query.data.config?.envRemove} removals description={t("settings.project.environmentDescription")} persist={save} onSaveState={onSaveState} onSaved={() => {
 		void queryClient.invalidateQueries({ queryKey: ["project", projectId] });
@@ -101,6 +106,7 @@ export function CloudProjectEnvironmentSettings({ projectId, cloudOrgId, onSaveS
 		persist={async (env) => {
 			const saved = await client.putProjectEnvironment(cloudOrgId, projectId, env);
 			queryClient.setQueryData(queryKey, saved);
+			return [];
 		}}
 		onSaveState={onSaveState} onSaved={() => undefined} />;
 }
@@ -116,7 +122,7 @@ function VariablesEditor({ initial, initialRemove, removals = false, description
 	note?: string;
 	/** Names only: a Cloud member who is not an owner or admin cannot see or change the values. */
 	readOnly?: boolean;
-	persist: (env: Record<string, string>, envRemove: string[]) => Promise<void>;
+	persist: (env: Record<string, string>, envRemove: string[], removalsTouched: boolean) => Promise<string[]>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	onSaved: () => void;
 }) {
@@ -159,10 +165,13 @@ function VariablesEditor({ initial, initialRemove, removals = false, description
 		return env;
 	})();
 	const unsaveable = dirty && (envDraft === null || removalsDraft === null);
+	// Whether this editor changed the removal draft: an untouched draft must not
+	// erase removals another editor added between mount and save.
+	const removalsTouched = JSON.stringify(filledRemovals) !== savedRemove;
 	const mutation = useMutation({
-		mutationFn: async ({ env, envRemove }: { env: Record<string, string>; envRemove: string[] }) => {
-			await persist(env, envRemove);
-			return { env, envRemove };
+		mutationFn: async ({ env, envRemove, removalsTouched }: { env: Record<string, string>; envRemove: string[]; removalsTouched: boolean }) => {
+			const persistedRemove = await persist(env, envRemove, removalsTouched);
+			return { env, envRemove: persistedRemove };
 		},
 		onSuccess: ({ env, envRemove }) => {
 			setSaved(JSON.stringify(env));
@@ -229,14 +238,14 @@ function VariablesEditor({ initial, initialRemove, removals = false, description
 		setError(null);
 		// Autosave does not send the same draft again after this save fails.
 		attempted.current = JSON.stringify([env, removalsDraft]);
-		mutation.mutate({ env, envRemove: removals && removalsDraft ? removalsDraft : [] });
+		mutation.mutate({ env, envRemove: removals && removalsDraft ? removalsDraft : [], removalsTouched });
 	};
 	// Autosave: a draft with valid, unique names saves shortly after the last edit.
 	useEffect(() => {
 		if (readOnly || !dirty || mutation.isPending || activeTab !== "variables" || envDraft === null || (removals && removalsDraft === null)) return;
 		const key = JSON.stringify([envDraft, removalsDraft]);
 		if (attempted.current === key) return;
-		const timer = window.setTimeout(() => { attempted.current = key; mutation.mutate({ env: envDraft, envRemove: removals && removalsDraft ? removalsDraft : [] }); }, 700);
+		const timer = window.setTimeout(() => { attempted.current = key; mutation.mutate({ env: envDraft, envRemove: removals && removalsDraft ? removalsDraft : [], removalsTouched }); }, 700);
 		return () => window.clearTimeout(timer);
 	}, [activeTab, dirty, mutation, removeRows, rows]); // eslint-disable-line react-hooks/exhaustive-deps
 	return <form id="project-settings-form" className="project-settings-form flex min-h-full flex-col gap-(--size-settings-section-inner-gap)" onSubmit={(event) => { event.preventDefault(); save(); }}>

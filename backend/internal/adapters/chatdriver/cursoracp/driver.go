@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -99,13 +100,30 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 		// The preload only speeds Cursor up; any problem launches it without one.
 		if preload, err := writeNetPreload(cfg.DataDir); err == nil && preloadPathUsable(preload) {
 			existing, ok := cfg.Env["NODE_OPTIONS"]
-			if !ok {
+			// A configured removal also strips the ambient fallback: the project
+			// asked for the variable to be absent, and AO's own preload below is
+			// not an inherited value.
+			if !ok && !envNameRemoved("NODE_OPTIONS", cfg.EnvRemove) {
 				existing = os.Getenv("NODE_OPTIONS")
 			}
 			env = map[string]string{"NODE_OPTIONS": nodeOptionsWithPreload(existing, preload)}
 		}
 	}
 	return args, env, nil
+}
+
+// envNameRemoved reports whether name is listed in envRemove, exactly or —
+// on Windows, like the launch environment's own removal — case-folded.
+func envNameRemoved(name string, envRemove []string) bool {
+	for _, listed := range envRemove {
+		if listed == name {
+			return true
+		}
+		if runtime.GOOS == "windows" && strings.EqualFold(listed, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionPreamble leads the first prompt with AO's standing instructions (and a

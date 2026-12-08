@@ -2473,7 +2473,7 @@
 	"settings.project.removeCleanupStep": "Remove step {{number}}",
 	"settings.project.cleanupScratchUnavailable": "Automatic cleanup commands are available for Git worktrees. Scratch workspaces preserve nonempty folders for safety.",
 	"settings.project.environment": "Environment",
-	"settings.project.environmentRemovalsHint": "As variáveis listadas aqui são removidas dos ambientes dos workers antes do lançamento — use-as para eliminar valores herdados como proxies. Os workers ainda recebem tudo o que o próprio AO define.",
+	"settings.project.environmentRemovalsHint": "As variáveis listadas aqui são removidas dos ambientes dos workers antes do lançamento — use-as para eliminar valores herdados como proxies. Os workers ainda recebem tudo o que o próprio AO define. O PATH é fixado pelo próprio AO e não pode ser removido aqui.",
 	"settings.project.environmentVariables": "Environment variables",
 	"settings.project.environmentCount_one": "{{count}} variable",
 	"settings.project.environmentCount_other": "{{count}} variables",

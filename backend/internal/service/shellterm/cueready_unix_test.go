@@ -121,7 +121,7 @@ func TestCueReadinessHandsZshBackTheUsersZDOTDIR(t *testing.T) {
 				}
 				return ""
 			}
-			env, err := agentlaunch.LoginShellEnv(t.TempDir()+":/usr/bin", getenv, nil, t.TempDir())
+			env, err := agentlaunch.LoginShellEnv(t.TempDir()+":/usr/bin", getenv, nil, nil, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}

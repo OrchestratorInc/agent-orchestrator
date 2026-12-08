@@ -35,8 +35,10 @@ const bashEnvWrapper = "# Written by Orchestrator: runs your BASH_ENV, then keep
 // LoginShellEnv returns the variables that keep the first directory of the
 // pinned PATH first in zsh and bash once the user's startup files have run.
 // configured and getenv supply the user's own ZDOTDIR, BASH_ENV and
-// PROMPT_COMMAND, which still run. It returns nil on Windows.
-func LoginShellEnv(path string, getenv func(string) string, configured map[string]string, dataDir string) (map[string]string, error) {
+// PROMPT_COMMAND, which still run; a name in envRemove resolves as unset even
+// when the project map or the daemon environment carries it, so a removed
+// startup file cannot run through the wrappers. It returns nil on Windows.
+func LoginShellEnv(path string, getenv func(string) string, configured map[string]string, envRemove []string, dataDir string) (map[string]string, error) {
 	if runtime.GOOS == "windows" {
 		return nil, nil
 	}
@@ -52,7 +54,14 @@ func LoginShellEnv(path string, getenv func(string) string, configured map[strin
 		return nil, fmt.Errorf("write Orchestrator login-shell wrappers: %w", err)
 	}
 	bashEnv := filepath.Join(dir, "bash_env")
+	removed := make(map[string]struct{}, len(envRemove))
+	for _, key := range envRemove {
+		removed[key] = struct{}{}
+	}
 	lookup := func(key string) string {
+		if _, drop := removed[key]; drop {
+			return ""
+		}
 		if value, ok := configured[key]; ok {
 			return value
 		}

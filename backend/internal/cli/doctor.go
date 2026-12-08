@@ -498,7 +498,7 @@ func (c *commandContext) checkAOLoginShell(ctx context.Context, daemonExe, dataD
 	if current := os.Getenv("PATH"); current != "" {
 		path += string(os.PathListSeparator) + current
 	}
-	loginEnv, err := agentlaunch.LoginShellEnv(path, os.Getenv, nil, dataDir)
+	loginEnv, err := agentlaunch.LoginShellEnv(path, os.Getenv, nil, nil, dataDir)
 	if err != nil {
 		return couldNotRun(err)
 	}

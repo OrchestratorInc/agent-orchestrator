@@ -2883,7 +2883,7 @@
 	"settings.project.cloudScriptsAdminOnly": "Only organization owners and admins can change these scripts.",
 	"settings.project.environment": "Environment",
 	"settings.project.environmentVariables": "Environment variables",
-	"settings.project.environmentRemovalsHint": "Variables listed here are stripped from worker environments before launch — use them to remove inherited values such as proxies. Workers still receive everything AO itself sets.",
+	"settings.project.environmentRemovalsHint": "Variables listed here are stripped from worker environments before launch — use them to remove inherited values such as proxies. Workers still receive everything AO itself sets. PATH is pinned by AO itself and cannot be removed here.",
 	"settings.project.environmentHint": "Used by new agents, terminals, setup commands, reviewers, and previews. Running processes keep their current values; restart them to apply changes. Values are stored in local project settings without encryption. Masking only hides them on this screen. Orchestrator does not create or auto-read a .env file.",
 	"settings.project.environmentDescription": "Variables for new agents, terminals and previews. Stored without encryption.",
 	"settings.project.environmentCount_one": "{{count}} variable",

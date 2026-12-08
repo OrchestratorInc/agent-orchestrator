@@ -62,7 +62,7 @@ func runLoginShell(t *testing.T, env map[string]string, stdin string, argv ...st
 func TestLoginShellEnvKeepsThePinFirst(t *testing.T) {
 	pin, stale, home := loginShellHome(t)
 	path := pin + ":/usr/bin:/bin"
-	loginEnv, err := LoginShellEnv(path, func(string) string { return "" }, nil, filepath.Join(t.TempDir(), "data"))
+	loginEnv, err := LoginShellEnv(path, func(string) string { return "" }, nil, nil, filepath.Join(t.TempDir(), "data"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +120,12 @@ func TestLoginShellEnvRunsTheUsersOwnHooks(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	path := pin + ":/usr/bin:/bin"
 	user := map[string]string{"BASH_ENV": userBashEnv, "PROMPT_COMMAND": "history -a"}
-	loginEnv, err := LoginShellEnv(path, func(key string) string { return user[key] }, nil, dataDir)
+	loginEnv, err := LoginShellEnv(path, func(key string) string { return user[key] }, nil, nil, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The daemon itself started from a shell carrying these wrappers.
-	again, err := LoginShellEnv(path, func(key string) string { return loginEnv[key] }, nil, dataDir)
+	again, err := LoginShellEnv(path, func(key string) string { return loginEnv[key] }, nil, nil, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestLoginShellEnvHandsInteractiveShellsBackTheirZDOTDIR(t *testing.T) {
 	pin, _, home := loginShellHome(t)
 	dataDir := filepath.Join(t.TempDir(), "data")
 	path := pin + ":/usr/bin:/bin"
-	env, err := LoginShellEnv(path, func(string) string { return "" }, nil, dataDir)
+	env, err := LoginShellEnv(path, func(string) string { return "" }, nil, nil, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestLoginShellEnvHandsInteractiveShellsBackTheirZDOTDIR(t *testing.T) {
 }
 
 func TestLoginShellEnvRejectsARelativePin(t *testing.T) {
-	if _, err := LoginShellEnv("relative:/usr/bin", func(string) string { return "" }, nil, t.TempDir()); err == nil {
+	if _, err := LoginShellEnv("relative:/usr/bin", func(string) string { return "" }, nil, nil, t.TempDir()); err == nil {
 		t.Fatal("relative pin accepted")
 	}
 }

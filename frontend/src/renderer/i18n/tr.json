@@ -2883,7 +2883,7 @@
 	"settings.project.environmentHint": "Yeni aracılar, terminaller, kurulum komutları, inceleyiciler ve önizlemeler tarafından kullanılır. Çalışan süreçler mevcut değerlerini korur. Değişiklikleri uygulamak için süreçleri yeniden başlatın. Değerler yerel proje ayarlarında şifrelenmeden saklanır. Maskeleme yalnızca bu ekranda gizler. Orchestrator bir .env dosyası oluşturmaz veya otomatik olarak okumaz.",
 	"settings.project.environmentDescription": "Yeni aracılar, terminaller ve önizlemeler için değişkenler. Şifrelenmeden saklanır.",
 	"settings.project.environmentRemovals": "Kaldırılan değişkenler",
-	"settings.project.environmentRemovalsHint": "Burada listelenen değişkenler, başlatılmadan önce worker ortamlarından kaldırılır — proxyler gibi kalıtsal değerleri silmek için kullanın. Workerlar yine de AO'nun kendisinin ayarladığı her şeyi alır.",
+	"settings.project.environmentRemovalsHint": "Burada listelenen değişkenler, başlatılmadan önce worker ortamlarından kaldırılır — proxyler gibi kalıtsal değerleri silmek için kullanın. Workerlar yine de AO'nun kendisinin ayarladığı her şeyi alır. PATH, AO'nun kendisi tarafından sabitlenir ve buradan kaldırılamaz.",
 	"settings.project.addRemovedVariable": "Kaldırılacak değişken ekle",
 	"settings.project.removeRemovedVariable": "Kaldırma listesinden {{name}} çıkar",
 	"settings.project.envRemoveInvalid": "Kaldırılacak değişken adları geçerli ve benzersiz olmalı ve AO_ ile başlamamalıdır.",

@@ -1792,7 +1792,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	m.augmentAgentRuntimeEnv(agent, env)
 	pinRuntimePermissionEnv(env, adapterConfig.Permissions)
 	if validator, ok := agent.(ports.AgentLaunchAuthValidator); ok {
-		status, authErr := validator.ValidateLaunchAuth(ctx, ws.Path, env)
+		status, authErr := validator.ValidateLaunchAuth(ctx, ws.Path, envWithRemovedBlanked(env, project.Config.EnvRemove))
 		if authErr != nil {
 			m.logger.Debug("spawn: launch authentication probe inconclusive; continuing",
 				"sessionID", id, "harness", cfg.Harness, "error", agentlaunch.RedactValues(authErr.Error(), project.Config.Env))
@@ -4674,7 +4674,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	m.applyImportedConfigEnv(ctx, rec, env)
 	pinRuntimePermissionEnv(env, agentConfig.Permissions)
 	if validator, ok := agent.(ports.AgentLaunchAuthValidator); ok {
-		status, authErr := validator.ValidateLaunchAuth(ctx, launchPath, env)
+		status, authErr := validator.ValidateLaunchAuth(ctx, launchPath, envWithRemovedBlanked(env, launch.envRemove))
 		if authErr != nil {
 			m.logger.Debug("restore: launch authentication probe inconclusive; continuing",
 				"sessionID", rec.ID, "harness", rec.Harness, "error", authErr)
@@ -7906,6 +7906,41 @@ func spawnEnvForOS(id domain.SessionID, project domain.ProjectID, issue domain.I
 	return env
 }
 
+// projectRemoved reports whether key is named in envRemove, exactly or — on
+// Windows, like the rest of the launch environment — case-folded.
+func projectRemoved(key string, envRemove []string, caseInsensitive bool) bool {
+	for _, name := range envRemove {
+		if name == key {
+			return true
+		}
+		if caseInsensitive && strings.EqualFold(name, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// envWithRemovedBlanked returns env with an explicit empty entry for each
+// removed name, so a lookup that reads env treats a removed variable as
+// absent instead of falling back to the daemon environment (nativeconfig
+// and the credential resolvers both honor an explicit empty entry). The
+// input map is never mutated; without removals env is returned unchanged.
+func envWithRemovedBlanked(env map[string]string, envRemove []string) map[string]string {
+	if len(envRemove) == 0 {
+		return env
+	}
+	filtered := make(map[string]string, len(env)+len(envRemove))
+	for key, value := range env {
+		filtered[key] = value
+	}
+	for _, name := range envRemove {
+		if _, set := filtered[name]; !set {
+			filtered[name] = ""
+		}
+	}
+	return filtered
+}
+
 // runtimeEnv is spawnEnv plus the hook PATH pin: the session's PATH puts the
 // running daemon's own directory first, so the bare `ao` in workspace hook
 // commands resolves to the daemon that installed them rather than whatever
@@ -7960,6 +7995,38 @@ func (m *Manager) loadHarnessEndpointEnv(harness domain.AgentHarness, projectEnv
 // A nonempty accountID replaces the session's binding for this lookup.
 func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectID, issue domain.IssueID, projectEnv map[string]string, accountID string, harness domain.AgentHarness, envRemove []string) (map[string]string, error) {
 	caseInsensitive := envKeysCaseInsensitive
+	// A configured removal strips the name from the project map before anything
+	// reads it — endpoint resolution, provider-key admission, withheld-value
+	// restoration — so a removed variable is unset for the launch rather than
+	// re-added from the project map or a withheld fallback. The protected
+	// AO_*/PATH setters below keep their precedence.
+	if len(envRemove) > 0 {
+		removed := make(map[string]struct{}, len(envRemove))
+		for _, name := range envRemove {
+			removed[name] = struct{}{}
+		}
+		isRemoved := func(key string) bool {
+			if _, ok := removed[key]; ok {
+				return true
+			}
+			if !caseInsensitive {
+				return false
+			}
+			for name := range removed {
+				if strings.EqualFold(name, key) {
+					return true
+				}
+			}
+			return false
+		}
+		filtered := make(map[string]string, len(projectEnv))
+		for key, value := range projectEnv {
+			if !isRemoved(key) {
+				filtered[key] = value
+			}
+		}
+		projectEnv = filtered
+	}
 	endpointEnv, err := m.loadHarnessEndpointEnv(harness, projectEnv, caseInsensitive)
 	if err != nil {
 		return nil, err
@@ -7985,13 +8052,16 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		}
 		return false
 	}
+	// A removed name is not restored from AO's stored provider keys or from a
+	// withheld original either: the project asked for it to be absent, and the
+	// protected AO-owned values below are unaffected by the removal.
 	if m.dataDir != "" {
 		keys, _, err := providerkeys.ForSession(m.dataDir, string(harness))
 		if err != nil {
 			m.logger.Warn("provider environment unavailable", "error", err)
 		}
 		for key, value := range keys {
-			if !projectSets(key) {
+			if !projectSets(key) && !projectRemoved(key, envRemove, caseInsensitive) {
 				setProtectedEnv(env, key, value, caseInsensitive)
 			}
 		}
@@ -8001,7 +8071,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		// exported nothing; a value AO never touched is kept. An unreadable
 		// store withholds the harness's subscription keys rather than none.
 		for key, value := range providerkeys.Withheld(m.dataDir, string(harness)) {
-			if !projectSets(key) {
+			if !projectSets(key) && !projectRemoved(key, envRemove, caseInsensitive) {
 				setProtectedEnv(env, key, value, caseInsensitive)
 			}
 		}
@@ -8051,7 +8121,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		return env, accountErr
 	}
 	setProtectedEnv(env, "PATH", path, caseInsensitive)
-	loginEnv, err := agentlaunch.LoginShellEnv(path, os.Getenv, projectEnv, m.dataDir)
+	loginEnv, err := agentlaunch.LoginShellEnv(path, os.Getenv, projectEnv, envRemove, m.dataDir)
 	if err != nil {
 		m.logger.Warn("login shells in the session may run another ao: their startup files can reorder the pinned PATH",
 			"session", id, "error", err)

@@ -127,7 +127,7 @@ func (m *Manager) preflightAccountTarget(
 	config := restoredAgentConfig(rec, project.Config)
 	pinRuntimePermissionEnv(env, config.Permissions)
 	m.augmentAgentRuntimeEnv(agent, env)
-	if err := m.preflightLaunchAuth(ctx, agent, rec, env); err != nil {
+	if err := m.preflightLaunchAuth(ctx, agent, rec, env, project.Config.EnvRemove); err != nil {
 		return err
 	}
 	// Account folders link their history to the computer's own, so the target

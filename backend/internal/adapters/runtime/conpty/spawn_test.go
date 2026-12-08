@@ -347,7 +347,7 @@ func TestInteractiveTerminalEnvRemovesConfiguredNames(t *testing.T) {
 // hostOptionsEqual compares HostOptions field-wise: the struct holds a slice,
 // so == panics on it since EnvRemove was added.
 func hostOptionsEqual(a, b HostOptions) bool {
-	return a.StartOnAttach == b.StartOnAttach && a.LazySurface == b.LazySurface && slices.Equal(a.EnvRemove, b.EnvRemove) && a.ReplayFile == b.ReplayFile && a.OutputLines == b.OutputLines
+	return a.StartOnAttach == b.StartOnAttach && a.LazySurface == b.LazySurface && slices.Equal(a.EnvRemove, b.EnvRemove) && a.ReplayFile == b.ReplayFile && a.OutputLines == b.OutputLines && a.Cols == b.Cols && a.Rows == b.Rows
 }
 
 func TestCreatePassesHostOptionsToSpawner(t *testing.T) {

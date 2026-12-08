@@ -565,9 +565,14 @@ func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionR
 		return ""
 	}
 	var env map[string]string
+	envRemove := []string(nil)
 	if project, err := m.loadProject(ctx, rec.ProjectID); err == nil {
 		env = m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, project.Config.EnvRemove)
+		envRemove = project.Config.EnvRemove
 	}
+	// A configured removal resolves as absent: the agent runs without the
+	// variable, so the fork lookup must not fall back to the daemon's copy.
+	env = envWithRemovedBlanked(env, envRemove)
 	dir, err := configs.NativeSessionConfigDir(ctx, env)
 	if err != nil || dir == "" {
 		return ""

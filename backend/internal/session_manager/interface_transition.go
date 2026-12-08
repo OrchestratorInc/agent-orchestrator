@@ -1111,20 +1111,22 @@ func (m *Manager) preflightInterfaceTarget(
 	pinRuntimePermissionEnv(env, config.Permissions)
 	m.augmentAgentRuntimeEnv(agent, env)
 	m.applyImportedConfigEnv(ctx, rec, env)
-	if err := m.preflightLaunchAuth(ctx, agent, rec, env); err != nil {
+	if err := m.preflightLaunchAuth(ctx, agent, rec, env, project.Config.EnvRemove); err != nil {
 		return err
 	}
 	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, env)
 }
 
 // preflightLaunchAuth refuses a target whose login the provider reports as
-// unauthorized in the exact launch environment. An inconclusive probe passes.
-func (m *Manager) preflightLaunchAuth(ctx context.Context, agent ports.Agent, rec domain.SessionRecord, env map[string]string) error {
+// unauthorized in the exact launch environment. A configured removal resolves
+// as absent for the probe, so an inherited variable the launch strips cannot
+// veto it. An inconclusive probe passes.
+func (m *Manager) preflightLaunchAuth(ctx context.Context, agent ports.Agent, rec domain.SessionRecord, env map[string]string, envRemove []string) error {
 	validator, ok := agent.(ports.AgentLaunchAuthValidator)
 	if !ok {
 		return nil
 	}
-	status, authErr := validator.ValidateLaunchAuth(ctx, rec.Metadata.WorkspacePath, env)
+	status, authErr := validator.ValidateLaunchAuth(ctx, rec.Metadata.WorkspacePath, envWithRemovedBlanked(env, envRemove))
 	if authErr != nil {
 		m.logger.Debug("interface transition: launch authentication probe inconclusive; continuing",
 			"sessionID", rec.ID, "harness", rec.Harness, "error", authErr)

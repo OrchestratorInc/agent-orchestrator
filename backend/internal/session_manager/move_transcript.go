@@ -121,7 +121,11 @@ func (m *Manager) cloudTranscriptOptions(ctx context.Context, rec domain.Session
 		return nativetransfer.ClaudeExportOptions{}, ErrCloudTranscriptUnsupported
 	}
 	// The session's account decides which config folder holds its conversation.
-	configDir, err := m.nativeConfigDir(ctx, rec.Harness, m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, project.Config.EnvRemove))
+	// A configured removal resolves as absent: the agent runs without the
+	// variable, so the lookup must not fall back to the daemon's copy.
+	configDir, err := m.nativeConfigDir(ctx, rec.Harness, envWithRemovedBlanked(
+		m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, project.Config.EnvRemove),
+		project.Config.EnvRemove))
 	if err != nil {
 		return nativetransfer.ClaudeExportOptions{}, err
 	}

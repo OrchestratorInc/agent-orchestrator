@@ -306,13 +306,13 @@ func (s *Service) pinnedEnv(projectEnv map[string]string, envRemove []string) ma
 	// Configured removals run before the PATH pin below, so a removal can
 	// strip inherited values but the daemon PATH pin always wins.
 	agentlaunch.ApplyRemovals(merged, envRemove)
-	return agentlaunch.MergeEnv(merged, s.pinnedChildEnv(projectEnv))
+	return agentlaunch.MergeEnv(merged, s.pinnedChildEnv(projectEnv, envRemove))
 }
 
 // pinnedChildEnv returns AO's own values for a terminal: the pinned PATH and
 // the login-shell wrappers that keep it first. They must stay on MergeEnv's
 // child side, since it drops every AO_ key from the project side.
-func (s *Service) pinnedChildEnv(projectEnv map[string]string) map[string]string {
+func (s *Service) pinnedChildEnv(projectEnv map[string]string, envRemove []string) map[string]string {
 	child := map[string]string{}
 	path, err := agentlaunch.PinnedPATH(s.executable, os.Getenv, projectEnv, s.dataDir)
 	if err != nil {
@@ -320,7 +320,7 @@ func (s *Service) pinnedChildEnv(projectEnv map[string]string) map[string]string
 		return child
 	}
 	child["PATH"] = path
-	loginEnv, err := agentlaunch.LoginShellEnv(path, os.Getenv, projectEnv, s.dataDir)
+	loginEnv, err := agentlaunch.LoginShellEnv(path, os.Getenv, projectEnv, envRemove, s.dataDir)
 	if err != nil {
 		s.log.Warn("shell terminal startup files may put another ao first on PATH", "err", err)
 	}
