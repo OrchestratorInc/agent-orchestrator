@@ -84,6 +84,15 @@ describe("OtherComputersSection", () => {
 		});
 	});
 
+	it("reads the device rows again when lending changes, so a takeover shows the row off", async () => {
+		devices = [{ deviceId: "dev-1", name: "Air", hostId: "h1", on: true }];
+		renderSection("screen");
+		expect(await screen.findByRole("switch", { name: "MacBook Air" })).toBeChecked();
+		devices = [{ deviceId: "dev-1", name: "Air", hostId: "h1", on: false }];
+		for (const [listener] of bridgeMocks.onLendChanged.mock.calls as unknown as Array<[() => void]>) listener();
+		await waitFor(() => expect(screen.getByRole("switch", { name: "MacBook Air" })).not.toBeChecked());
+	});
+
 	it("covers every device a re-paired computer left, and turns each one off", async () => {
 		bridgeMocks.hosts = [{ hostId: "h1", label: "MacBook Air", url: "https://air.example" }];
 		devices = [{ deviceId: "dev-1", name: "Air", hostId: "h1", on: false }, { deviceId: "dev-2", name: "Air", hostId: "h1", on: true }];

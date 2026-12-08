@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import type { RemoteHostView } from "../../../main/remotes-ipc";
@@ -34,6 +34,10 @@ export function OtherComputersSection({ kind, titleHidden }: { kind: Kind; title
 	const remote = useQuery({ queryKey: remoteQueryKey, queryFn: fetchRemote, enabled: kind === "screen", retry: false });
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	useEffect(
+		() => (kind === "screen" ? aoBridge.remotes.onLendChanged(() => void queryClient.invalidateQueries({ queryKey: remoteQueryKey })) : undefined),
+		[kind, queryClient],
+	);
 
 	const devicesReady = kind !== "screen" || remote.isSuccess;
 	const devices = kind === "screen" ? remote.data?.devices ?? [] : [];

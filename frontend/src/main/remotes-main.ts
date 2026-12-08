@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { IncompatibleRemoteVersionError, checkHostUpdate, pairDevice, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteHealth } from "./remote-request";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
-import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, holdsAccountToken, holdsPairingPassword, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
+import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, forgetRevoking, holdsAccountToken, holdsPairingPassword, readRemotes, readRevoking, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
 import { captureMainError, ExpectedIpcError } from "./main-error-capture";
 import { isUnreachableFetchError } from "./network-unreachable";
 
@@ -184,9 +184,9 @@ export function registerRemotesIpc(
 		if (!id) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
 		return id;
 	};
-	const owned = async () => {
+	const owned = async (read = readRemotes) => {
 		const account = await accountID();
-		const entries = await readRemotes(file);
+		const entries = await read(file);
 		if (!account) return entries;
 		// Legacy rows stay local-only: show them without attributing them to the
 		// signed-in account, while keeping other accounts isolated.
@@ -258,13 +258,37 @@ export function registerRemotesIpc(
 	const lendRevoked = async (hostId: string) => {
 		const entry = (await owned().catch(() => [] as RemoteEntry[])).find((saved) => saved.hostId === hostId);
 		if (entry?.lend?.pendingOff) await updateRemote(file, entry.url, { lend: {} });
+		else if (!entry) await forgetRevoking(file, hostId);
 	};
-	const lendMoved = async (hostId: string, to: { name: string; at: string }) =>
-		saveLend(await ownedHost(hostId), { movedTo: to });
+	const turnOffDevices = async (hostId: string) => {
+		const base = localDaemonBase();
+		if (!base) return;
+		try {
+			const response = await daemonFetch(`${base}/api/v1/computer-use/remote`, { redirect: "error", signal: AbortSignal.timeout(8_000) });
+			const body = response.ok ? await response.json().catch(() => ({})) as { devices?: Array<{ deviceId: string; hostId?: string; on: boolean }> } : {};
+			for (const device of body.devices ?? []) {
+				if (device.hostId !== hostId || !device.on) continue;
+				const off = await daemonFetch(`${base}/api/v1/computer-use/remote/devices/${encodeURIComponent(device.deviceId)}`, {
+					method: "PUT", redirect: "error", signal: AbortSignal.timeout(8_000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: false }),
+				});
+				if (!off.ok) throw new AoError("COMPUTER_USE_DEVICE_OFF_FAILED", `turning off a paired computer's screen row failed (${off.status})`);
+			}
+		} catch (error) {
+			console.warn("[remotes] could not turn off a moved host's paired-computer rows", error);
+		}
+	};
+	const lendMoved = async (hostId: string, to: { name: string; at: string }) => {
+		const entry = await ownedHost(hostId);
+		await turnOffDevices(hostId);
+		await saveLend(entry, { movedTo: to });
+	};
 	const lendHosts = async () => {
 		try {
 			await accountID();
-			return (await owned()).filter((entry) => entry.lend?.browser || entry.lend?.screen || entry.lend?.pendingOff);
+			return [
+				...(await owned()).filter((entry) => entry.lend?.browser || entry.lend?.screen || entry.lend?.pendingOff),
+				...await owned(readRevoking),
+			];
 		} catch {
 			return [];
 		}
