@@ -51,6 +51,12 @@ export function recordedShareId(all: Records, host: string, sessionId: string, a
 	return undefined;
 }
 
+/** Remembers which link each file is (found in the person's list), in one write. */
+export async function rememberShareLinks(host: string, sessionId: string, links: ReadonlyArray<{ path: string; shareId: string }>): Promise<void> {
+	const all = await loadShareRecords();
+	await saveRecords({ ...all, ...Object.fromEntries(links.map(({ path, shareId }) => [recordKey(host, sessionId, path), shareId])) });
+}
+
 /** The files each page link was published with, by link id; an unreadable store reads as none. */
 export function loadSharePageFiles(): Promise<PageFileRecords> {
 	pageFiles ??= AsyncStorage.getItem(PAGE_FILES_KEY)

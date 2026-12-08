@@ -4,6 +4,7 @@ import { resolveArtifactReference } from "../artifactPageInliner";
 import { isSafeArtifactPath, parseArtifacts, sortArtifacts } from "../artifacts";
 import type { ArtifactsBackend, ArtifactSource } from "../artifactsBackend";
 import { parseVersion, parseVersionSummaries } from "../artifactVersions";
+import { loadShareRecords, recordedShareId, rememberShareLinks } from "../artifactShareLinks";
 import { forgetOnCloudAccountChange } from "./accountCaches";
 import type { CloudClient } from "./client";
 import type { CloudArtifact, CloudArtifactShare } from "./types";
@@ -137,26 +138,29 @@ async function inCloudWords<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The session's files with the public link of each one its creator published,
- * as the gallery and the viewer's menus show a machine file's (shareUrl).
+ * The session's files with the link of each one its creator published, as
+ * the gallery and the viewer's menus show a machine file's (shareUrl).
  * Cloud keeps no record of which file a link came from (the desktop keeps
- * its own), so a link is a file's when it names the file's name and the
- * sha256 of the version on screen, as the desktop publishes it (the file's
- * last path segment). A file committed again since keeps no link here: the
- * link still serves the version it was published at.
+ * its own), so a link is a file's when this phone recorded it (`recorded`,
+ * kept however often the file changes since), or when it names the file's
+ * name and the sha256 of the version on screen, as the desktop publishes it
+ * (the file's last path segment). `shareId` names the link either way.
  */
-export function withCloudShareLinks(artifacts: readonly CloudArtifact[], shares: readonly CloudArtifactShare[]): Array<CloudArtifact & { shareUrl?: string; shareAccess?: "anyone" | "restricted" }> {
-	const links = new Map<string, { url: string; access: "anyone" | "restricted" }>();
-	for (const share of shares) {
-		if (share.revokedAt) continue;
-		const url = share.viewerUrl ?? share.contentUrl;
-		if (url) links.set(`${share.sha256}\n${share.name}`, { url, access: share.access ?? "anyone" });
-	}
-	if (!links.size) return [...artifacts];
+export function withCloudShareLinks(
+	artifacts: readonly CloudArtifact[],
+	shares: readonly CloudArtifactShare[],
+	recorded: (artifact: CloudArtifact) => string | undefined = () => undefined,
+): Array<CloudArtifact & { shareUrl?: string; shareAccess?: "anyone" | "restricted"; shareId?: string }> {
+	const active = shares.filter((share) => !share.revokedAt && (share.viewerUrl ?? share.contentUrl));
+	if (!active.length) return [...artifacts];
+	const byId = new Map(active.map((share) => [share.id, share]));
+	const byVersion = new Map(active.map((share) => [`${share.sha256}\n${share.name}`, share]));
 	return artifacts.map((artifact) => {
+		const id = recorded(artifact);
 		const name = artifact.path.split("/").pop() || artifact.name;
-		const link = artifact.sha256 ? links.get(`${artifact.sha256}\n${name}`) ?? links.get(`${artifact.sha256}\n${artifact.name}`) : undefined;
-		return link ? { ...artifact, shareUrl: link.url, shareAccess: link.access } : artifact;
+		const share = (id ? byId.get(id) : undefined)
+			?? (artifact.sha256 ? byVersion.get(`${artifact.sha256}\n${name}`) ?? byVersion.get(`${artifact.sha256}\n${artifact.name}`) : undefined);
+		return share ? { ...artifact, shareUrl: (share.viewerUrl ?? share.contentUrl)!, shareAccess: share.access ?? "anyone", shareId: share.id } : artifact;
 	});
 }
 
@@ -235,19 +239,25 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 			}
 		},
 	};
+	// Not the signed prefix: a renewed one reads the same files, and caches keep them.
+	const key = JSON.stringify(["cloud", client.baseUrl, orgId]);
 	return {
-		// Not the signed prefix: a renewed one reads the same files, and caches keep them.
-		key: JSON.stringify(["cloud", client.baseUrl, orgId]),
+		key,
 		cloud: true,
 		canChange,
 		// Only the session's creator publishes its files, so only their list looks for links.
 		list: (_sessionId, signal) => inCloudWords(async () => {
-			const [{ artifacts }, shares] = await Promise.all([
+			const [{ artifacts }, shares, records] = await Promise.all([
 				client.listSessionArtifacts(orgId, sessionId, signal),
 				canChange ? readShareLinks(client, signal) : Promise.resolve([]),
+				canChange ? loadShareRecords() : Promise.resolve({}),
 			]);
 			// Links matched in the person's own Cloud list.
-			return sortArtifacts(parseArtifacts(withCloudShareLinks(artifacts, shares), { verifiedLinks: true }));
+			const linked = withCloudShareLinks(artifacts, shares, (artifact) => recordedShareId(records, key, sessionId, artifact));
+			// One found by its version is remembered, so it stays the file's once the file changes.
+			const found = linked.flatMap((artifact) => artifact.shareId && recordedShareId(records, key, sessionId, artifact) !== artifact.shareId ? [{ path: artifact.path, shareId: artifact.shareId }] : []);
+			if (found.length) void rememberShareLinks(key, sessionId, found);
+			return sortArtifacts(parseArtifacts(linked, { verifiedLinks: true }));
 		}),
 		text: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		// As written: Cloud writes no theme into a page.

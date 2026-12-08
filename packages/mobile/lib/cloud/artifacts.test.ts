@@ -183,6 +183,27 @@ describe("a cloud session's artifacts backend", () => {
 		expect(listArtifactShares).not.toHaveBeenCalled();
 	});
 
+	// A link found by its version (one the desktop published) or one this phone
+	// published stays the file's after the file changes, so Republish can update it.
+	it("keeps a file's link once the file changes, for a link it found or published", async () => {
+		const sha = (digit: string) => digit.repeat(64);
+		const files = (versions: Record<string, string>) => vi.fn(async () => ({ artifacts: Object.entries(versions).map(([path, digest]) => ({ path, name: path, kind: "markdown", size: 3, sha256: digest, updatedAt: "2026-12-08T10:00:00Z" })) }));
+		const shares = vi.fn(async () => ({ limit: 5, used: 1, shares: [
+			{ id: "d1", name: "desk.md", sha256: sha("a"), contentUrl: "https://d1.orchestratorusercontent.com/", viewerUrl: "https://orchestrator.inc/artifact/d1" },
+		] }));
+		const cloudFiles = (cloud: CloudClient) => cloudArtifactsBackend({ client: cloud, orgId: "org", sessionId: "keep-links", root: ROOT, canChange: true, renew: () => {} });
+		const linkOf = async (versions: Record<string, string>) => (await cloudFiles(client({ listSessionArtifacts: files(versions), listArtifactShares: shares })).list("keep-links")).find((file) => file.path === "desk.md")?.shareUrl;
+
+		// Unchanged: found by its version, and remembered.
+		expect(await linkOf({ "desk.md": sha("a") })).toBe("https://orchestrator.inc/artifact/d1");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		// Committed again: still its link, though the link serves the older version.
+		expect(await linkOf({ "desk.md": sha("b") })).toBe("https://orchestrator.inc/artifact/d1");
+		// Another session's file of the same name and a new version is not.
+		const other = cloudArtifactsBackend({ client: client({ listSessionArtifacts: files({ "desk.md": sha("b") }), listArtifactShares: shares }), orgId: "org", sessionId: "elsewhere", root: ROOT, canChange: true, renew: () => {} });
+		expect((await other.list("elsewhere"))[0]?.shareUrl).toBeUndefined();
+	});
+
 	it("still lists the files when the links can't be read (a control plane without share links answers 404)", async () => {
 		const files = backend(client({
 			listSessionArtifacts: vi.fn(async () => ({ artifacts: [{ path: "a.md", name: "a.md", kind: "markdown", size: 3, sha256: "a".repeat(64), updatedAt: "2026-11-08T09:00:00Z" }] })),
