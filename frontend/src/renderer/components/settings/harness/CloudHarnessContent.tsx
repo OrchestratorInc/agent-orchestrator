@@ -41,7 +41,7 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	if (connections.isPending || !cloudAgents.agents) return null;
 	return <>
 		{/* Mounted once connections and agents are known, so the layout measures its width on mount. */}
-		<CloudHarnessPages agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
