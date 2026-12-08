@@ -114,6 +114,7 @@ linters:
             - "**/internal/storage/sqlite/*.go"
             - "**/internal/storage/sqlite/searchtext/*.go"
             - "**/internal/storage/sqlite/timestamps/*.go"
+            - "**/internal/storage/sqlite/store/*.go"
             - "!$test"
           deny:
             - pkg: errors
@@ -135,7 +136,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?|storage/sqlite(/searchtext|/timestamps)?)/[\w.-]+$)
+      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?|storage/sqlite(/searchtext|/timestamps|/store)?)/[\w.-]+$)
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,
