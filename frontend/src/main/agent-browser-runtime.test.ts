@@ -1021,6 +1021,23 @@ describe("lent raw args", () => {
 		}
 	});
 
+	it("refuses global options that reach the Mac's files or browser setup on any lent command", () => {
+		for (const argv of [
+			["snapshot", "--config", "/Users/me/.ssh/config"],
+			["snapshot", "--config=/tmp/c.json"],
+			["open", "https://example.com", "--allow-file-access"],
+			["click", "@e1", "--ca-cert", "/tmp/ca.pem"],
+			["wait", "1000", "--action-policy", "/tmp/p.json"],
+			["get", "url", "--download-path=/tmp"],
+			["snapshot", "-p", "ios"],
+			["snapshot", "--engine", "firefox"],
+		]) {
+			expect(() => lentRawArgs(argv, dir), argv.join(" ")).toThrow(expect.objectContaining({ code: "AGENT_BROWSER_COMMAND_BLOCKED" }));
+		}
+		expect(lentRawArgs(["snapshot", "-i", "-c", "--depth", "3", "--json"], dir).argv).toEqual(["snapshot", "-i", "-c", "--depth", "3", "--json"]);
+		expect(lentRawArgs(["select", "@e2", "--by", "label", "Two"], dir).argv).toEqual(["select", "@e2", "--by", "label", "Two"]);
+	});
+
 	it("rebuilds a lent screenshot with exactly one private output path", () => {
 		expect(lentRawArgs(["screenshot", "--screenshot-format", "jpeg", "--screenshot-quality=80", "#main", "/etc/shot.jpg"], dir).argv)
 			.toEqual(["screenshot", "--screenshot-format", "jpeg", "--screenshot-quality", "80", "#main", `${dir}/shot.jpg`]);

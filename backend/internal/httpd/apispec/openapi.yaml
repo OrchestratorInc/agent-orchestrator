@@ -5805,6 +5805,42 @@ paths:
       summary: Run this computer's agents' computer use on this computer again
       tags:
       - computer-use
+    patch:
+      operationId: updateComputerUseRemoteTarget
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersUpdateComputerUseRemoteTargetRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseRemoteSettings'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Give the stored target a saved host's new address and credential
+      tags:
+      - computer-use
   /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}:
     get:
       operationId: getComputerUseScreenshot
@@ -28103,6 +28139,19 @@ components:
           type: string
         secret:
           type: string
+      type: object
+    ControllersUpdateComputerUseRemoteTargetRequest:
+      properties:
+        credential:
+          type: string
+        hostId:
+          type: string
+        url:
+          type: string
+      required:
+      - hostId
+      - url
+      - credential
       type: object
     ControllersUsageCloudHour:
       properties:

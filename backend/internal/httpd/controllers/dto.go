@@ -2813,6 +2813,14 @@ type UpdateComputerUseRemoteDeviceRequest struct {
 	On *bool `json:"on"`
 }
 
+// UpdateComputerUseRemoteTargetRequest is a saved host's new address and
+// credential, applied to the stored target when it names that host.
+type UpdateComputerUseRemoteTargetRequest struct {
+	HostID     string `json:"hostId"`
+	URL        string `json:"url"`
+	Credential string `json:"credential"`
+}
+
 // ComputerUseRemoteDevicePath names the paired device a row belongs to.
 type ComputerUseRemoteDevicePath struct {
 	DeviceID string `path:"deviceId" description:"The paired device's ID."`

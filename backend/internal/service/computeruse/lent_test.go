@@ -228,3 +228,21 @@ func TestLentCallScope(t *testing.T) {
 		t.Fatal("caller picked the driver session")
 	}
 }
+
+func TestUpdateRemoteTargetChangesOnlyTheNamedHost(t *testing.T) {
+	s := New(&fakeDriver{daemonUp: true}, t.TempDir())
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	setTarget(t, s, "http://old:3011")
+	if _, err := s.UpdateRemoteTarget(context.Background(), "host-other", "http://x:3011", "aod_other"); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := s.remoteState(); state.Target.URL != "http://old:3011" || state.Credential != "aod_secret" {
+		t.Fatalf("another host's refresh changed the target: %+v", state.Target)
+	}
+	if _, err := s.UpdateRemoteTarget(context.Background(), "host-mac", "http://new:3011", "aod_new"); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := s.remoteState(); state.Target.URL != "http://new:3011" || state.Credential != "aod_new" || state.Target.HostID != "host-mac" {
+		t.Fatalf("target = %+v credential=%q; want the new address and credential", state.Target, state.Credential)
+	}
+}

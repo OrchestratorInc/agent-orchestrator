@@ -896,6 +896,17 @@ describe("registerRemotesIpc", () => {
 			expect(onLendChange).toHaveBeenCalledTimes(2);
 		});
 
+		it("keeps the last row's turn-off until the lent links deliver it", async () => {
+			const { file, remotes } = await registered();
+			await remotes.setLend("h_workbox", "browser", true);
+			expect(remotes.lendTurnedOn("h_workbox")).toBe(true);
+			await remotes.setLend("h_workbox", "browser", false);
+			expect((await remotes.lendHosts()).map((entry) => entry.lend)).toEqual([{ pendingOff: true }]);
+			await remotes.lendRevoked("h_workbox");
+			expect(await remotes.lendHosts()).toEqual([]);
+			expect((await saved(file))[0].lend).toEqual({});
+		});
+
 		it("tells the lent links when a lent host's address is edited", async () => {
 			const ipc = fakeIpc();
 			const onLendChange = vi.fn();
@@ -907,6 +918,36 @@ describe("registerRemotesIpc", () => {
 			onLendChange.mockClear();
 			await expect(ipc.invoke("remotes:update", "http://192.0.2.1:1", { url: "https://moved.example" })).resolves.toBe("online");
 			expect(onLendChange).toHaveBeenCalledTimes(1);
+		});
+
+		it("keeps a host's rows when it is paired again through Add, and tells the lent links", async () => {
+			const file = await tempFile();
+			const ipc = fakeIpc();
+			const onLendChange = vi.fn();
+			const remotes = registerRemotes(ipc.ipcMain, {
+				file, requireAccount: signedIn, onLendChange, probe: async () => "online", identity: async () => "h_workbox",
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+			});
+			await remotes.setLend("h_workbox", "browser", true);
+			onLendChange.mockClear();
+			await expect(ipc.invoke("remotes:add", { label: "workbox", url: "https://moved.example", password: "again" })).resolves.toBe("online");
+			expect((await saved(file)).find((entry) => entry.hostId === "h_workbox")).toMatchObject({ url: "https://moved.example", lend: { browser: true } });
+			expect(onLendChange).toHaveBeenCalledTimes(1);
+		});
+
+		it("tells the lent links when the account sync moves a host paired here", async () => {
+			const file = await tempFile();
+			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_box", label: "box", url: "http://192.0.2.9:1", password: "pairing-password", accountUserId: TEST_ACCOUNT, lend: { browser: true } }] }), "utf8");
+			const ipc = fakeIpc();
+			const onLendChange = vi.fn();
+			registerRemotes(ipc.ipcMain, {
+				file, requireAccount: signedIn, onLendChange,
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				cloudRequest: cloudListing({ hostId: "h_box", label: "box", url: "https://moved.example" }),
+			});
+			await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
+			expect((await saved(file))[0]).toMatchObject({ url: "https://moved.example", password: "pairing-password", lend: { browser: true } });
+			expect(onLendChange).toHaveBeenCalled();
 		});
 
 		it("keeps an account host's rows when the account sync refreshes it, and tells the lent links", async () => {
@@ -958,6 +999,22 @@ describe("registerRemotesIpc", () => {
 				await ipc.invoke("remotes:remove", "http://192.0.2.1:1");
 				expect(deletes(calls)).toEqual(cleared ? [TARGET] : []);
 			}
+		});
+
+		it("takes its host's new address and credential after an edit", async () => {
+			const calls: Array<{ url: string; init: RequestInit }> = [];
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, {
+				file: await tempFile(), requireAccount: signedIn, probe: async () => "online", identity: async () => "h_workbox",
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				localDaemonBase: () => "http://127.0.0.1:3001",
+				daemonFetch: daemonWithTarget(calls, "h_workbox"),
+			});
+			await expect(ipc.invoke("remotes:update", "http://192.0.2.1:1", { url: "https://moved.example" })).resolves.toBe("online");
+			const patch = calls.find((call) => call.init.method === "PATCH");
+			expect(patch?.url).toBe(TARGET);
+			expect(JSON.parse(String(patch?.init.body))).toMatchObject({ hostId: "h_workbox", url: "https://moved.example" });
+			expect(deletes(calls)).toEqual([]);
 		});
 
 		it("is cleared once no one signed in has its host", async () => {

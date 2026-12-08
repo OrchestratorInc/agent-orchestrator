@@ -74,8 +74,12 @@ export type LendKind = "browser" | "screen";
 export type RemotesIpc = {
 	setLend: (hostId: string, kind: LendKind, on: boolean) => Promise<void>;
 	lendMoved: (hostId: string, to: { name: string; at: string }) => Promise<void>;
-	/** The signed-in account's hosts with a lend row on; none while signed out. */
+	/** The signed-in account's hosts with a lend row on or a turn-off not yet delivered; none while signed out. */
 	lendHosts: () => Promise<RemoteEntry[]>;
+	/** Forgets a host's undelivered turn-off once the host has it. */
+	lendRevoked: (hostId: string) => Promise<void>;
+	/** Whether the user turned a row on for the host since this app started. */
+	lendTurnedOn: (hostId: string) => boolean;
 	/** Clears the daemon's carried-over computer-use target when no one signed in has its host; call when the account changes. */
 	reconcileComputerUseTarget: () => Promise<void>;
 	/** Applies a clear missed while the daemon was down; call when it becomes ready. */
@@ -190,7 +194,7 @@ export function registerRemotesIpc(
 	};
 
 	let missedWhileDown = false;
-	const clearComputerUseTarget = async (when: (hostId: string) => boolean | Promise<boolean>) => {
+	const clearComputerUseTarget = async (when: (hostId: string) => boolean | Promise<boolean>, update?: RemoteEntry) => {
 		const base = localDaemonBase();
 		if (!base) {
 			missedWhileDown = true;
@@ -201,10 +205,15 @@ export function registerRemotesIpc(
 			const body = response.ok ? await response.json().catch(() => ({})) as { target?: { hostId?: string } } : {};
 			const hostId = body.target?.hostId;
 			if (!hostId || !(await when(hostId))) return;
-			const cleared = await daemonFetch(`${base}/api/v1/computer-use/remote/target`, { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(8_000) });
-			if (!cleared.ok) throw new Error(`clearing the computer-use target failed (${cleared.status})`);
+			const changed = await daemonFetch(`${base}/api/v1/computer-use/remote/target`, update
+				? {
+					method: "PATCH", redirect: "error", signal: AbortSignal.timeout(8_000), headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ hostId: update.hostId, url: update.url, credential: update.password }),
+				}
+				: { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(8_000) });
+			if (!changed.ok) throw new Error(`changing the computer-use target failed (${changed.status})`);
 		} catch (error) {
-			console.warn("[remotes] could not clear the computer-use target", error);
+			console.warn("[remotes] could not change the computer-use target", error);
 		}
 	};
 	const unowned = async (hostId: string) => !(await owned().catch(() => [] as RemoteEntry[])).some((entry) => entry.hostId === hostId);
@@ -230,20 +239,27 @@ export function registerRemotesIpc(
 		await updateRemote(file, entry.url, { lend });
 		onLendChange();
 	};
+	const turnedOn = new Set<string>();
 	const setLend = async (hostId: string, kind: LendKind, on: boolean) => {
 		if (kind !== "browser" && kind !== "screen") throw new ExpectedIpcError("Unknown row.");
 		const entry = await ownedHost(hostId);
-		const { movedTo: _movedTo, ...rows } = entry.lend ?? {};
-		if (on) rows[kind] = true;
-		else delete rows[kind];
-		await saveLend(entry, rows);
+		const { movedTo: _movedTo, pendingOff: _pendingOff, ...rows } = entry.lend ?? {};
+		if (on) {
+			rows[kind] = true;
+			turnedOn.add(hostId);
+		} else delete rows[kind];
+		await saveLend(entry, rows.browser || rows.screen ? rows : { pendingOff: true });
+	};
+	const lendRevoked = async (hostId: string) => {
+		const entry = (await owned().catch(() => [] as RemoteEntry[])).find((saved) => saved.hostId === hostId);
+		if (entry?.lend?.pendingOff) await updateRemote(file, entry.url, { lend: {} });
 	};
 	const lendMoved = async (hostId: string, to: { name: string; at: string }) =>
 		saveLend(await ownedHost(hostId), { movedTo: to });
 	const lendHosts = async () => {
 		try {
 			await accountID();
-			return (await owned()).filter((entry) => entry.lend?.browser || entry.lend?.screen);
+			return (await owned()).filter((entry) => entry.lend?.browser || entry.lend?.screen || entry.lend?.pendingOff);
 		} catch {
 			return [];
 		}
@@ -287,9 +303,10 @@ export function registerRemotesIpc(
 		remember(account, typed, paired, health);
 		if (health === "online") {
 			const previous = (await owned()).find((saved) => saved.hostId === hostId);
-			await addRemote(file, entry);
+			await addRemote(file, previous?.lend ? { ...entry, lend: previous.lend } : entry);
 			if (previous && previous.url !== entry.url) await disconnect(previous.url);
 			await disconnect(entry.url);
+			if (previous?.lend) onLendChange();
 		}
 		return health;
 	}));
@@ -298,8 +315,11 @@ export function registerRemotesIpc(
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
 		const editable: RemoteChanges = { label: changes.label, url: changes.url, password: changes.password };
 		const current = (await readRemotes(file)).find((entry) => entry.url === url);
-		const saved = (health: RemoteHealth) => {
-			if (health === "online" && current?.lend) onLendChange();
+		const saved = async (health: RemoteHealth) => {
+			if (health !== "online") return health;
+			if (current?.lend) onLendChange();
+			const edited = (await readRemotes(file)).find((entry) => entry.hostId && entry.hostId === current?.hostId);
+			if (edited) await clearComputerUseTarget((hostId) => hostId === edited.hostId, edited);
 			return health;
 		};
 		if (editable.password !== undefined && current) {
@@ -402,6 +422,7 @@ export function registerRemotesIpc(
 		// password this launch cannot decrypt is kept the same way.
 		if (local && (local.sealedPassword || (local.password && !holdsAccountToken(local)))) {
 			if (local.label !== host.label || local.url !== host.url) await updateRemote(file, local.url, { label: host.label, url: host.url });
+			if (local.lend && local.url !== host.url) onLendChange();
 			return;
 		}
 		const lend = local?.accountUserId === account ? local.lend : undefined;
@@ -533,6 +554,8 @@ export function registerRemotesIpc(
 		setLend: (hostId, kind, on) => ordered(() => setLend(hostId, kind, on)),
 		lendMoved: (hostId, to) => ordered(() => lendMoved(hostId, to)),
 		lendHosts,
+		lendRevoked: (hostId) => ordered(() => lendRevoked(hostId)),
+		lendTurnedOn: (hostId) => turnedOn.has(hostId),
 		reconcileComputerUseTarget: () => ordered(() => clearComputerUseTarget(unowned)),
 		syncComputerUseTarget: () => ordered(syncComputerUseTarget),
 	};

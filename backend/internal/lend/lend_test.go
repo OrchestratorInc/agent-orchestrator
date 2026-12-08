@@ -188,6 +188,33 @@ func TestTakeoverWaitsForAValidHelloWithRows(t *testing.T) {
 	}
 }
 
+func TestReconnectWithoutTakeoverLosesToATakeoverThatFinishedFirst(t *testing.T) {
+	l := New(t.TempDir(), nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "0")
+	pro.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+
+	proClosed := pro.closeStatusAsync(t)
+	late := dialMac(t, server, "h-pro", "MacBook Pro", "0")
+	air := dialMac(t, server, "h-air", "MacBook Air", "1")
+	air.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Air")
+	if code, _ := proClosed(); code != CloseMoved {
+		t.Fatalf("pro closed with %d; want moved", code)
+	}
+
+	lateClosed := late.closeStatusAsync(t)
+	_ = late.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{KindBrowser}})
+	if code, reason := lateClosed(); code != CloseMoved || reason != "moved:MacBook Air" {
+		t.Fatalf("late reconnect closed with %d %q; want moved:MacBook Air", code, reason)
+	}
+	if mac, on := l.Serving(KindBrowser); !on || mac != "MacBook Air" || !l.Status().Connected {
+		t.Fatalf("Serving = %q,%v connected=%v; want MacBook Air still lending", mac, on, l.Status().Connected)
+	}
+}
+
 func TestSameMacReconnectReplaces(t *testing.T) {
 	l := New(t.TempDir(), nil)
 	server := httptest.NewServer(l)

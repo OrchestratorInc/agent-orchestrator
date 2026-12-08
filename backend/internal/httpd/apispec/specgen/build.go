@@ -1511,6 +1511,12 @@ func computerUseOperations() []operation {
 			summary: "Run this computer's agents' computer use on this computer again",
 			resps:   remoteResps(),
 		},
+		{
+			method: http.MethodPatch, path: "/api/v1/computer-use/remote/target", id: "updateComputerUseRemoteTarget", tag: "computer-use",
+			summary: "Give the stored target a saved host's new address and credential",
+			reqBody: controllers.UpdateComputerUseRemoteTargetRequest{},
+			resps:   remoteResps(http.StatusBadRequest),
+		},
 	}
 }
 

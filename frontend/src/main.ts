@@ -4447,6 +4447,10 @@ const refreshLentLinks = async (): Promise<void> => {
 			lendStates.set(stateHostId, state);
 			notifyLendChanged();
 		},
+		revoked: (revokedHostId) => void remotesIpc.lendRevoked(revokedHostId).catch((error: unknown) => {
+			console.warn("[lend] could not save the delivered turn-off", error);
+		}),
+		turnedOn: (turnedOnHostId) => remotesIpc.lendTurnedOn(turnedOnHostId),
 	});
 };
 onDaemonReady = () => {
@@ -5112,6 +5116,8 @@ function notifyRenderersOfCloudSession(
 	// file names the owner), so one who signed in since the last run never sees them.
 	if (!account || (notifiedCloudUserId !== undefined && account.user.id !== notifiedCloudUserId)) {
 		void sessionShareUrls.clear().catch(() => undefined);
+	}
+	if (!account || account.user.id !== notifiedCloudUserId) {
 		// Lent links use the account's saved hosts too.
 		void refreshLentLinks();
 		void remotesIpc.reconcileComputerUseTarget();

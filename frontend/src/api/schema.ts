@@ -2043,7 +2043,8 @@ export interface paths {
         delete: operations["clearComputerUseRemoteTarget"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Give the stored target a saved host's new address and credential */
+        patch: operations["updateComputerUseRemoteTarget"];
         trace?: never;
     };
     "/api/v1/computer-use/sessions/{sessionId}/screenshots/{name}": {
@@ -9713,6 +9714,11 @@ export interface components {
             /** @enum {string} */
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
+        };
+        ControllersUpdateComputerUseRemoteTargetRequest: {
+            credential: string;
+            hostId: string;
+            url: string;
         };
         ControllersUsageCloudHour: {
             /** Format: int64 */
@@ -21154,6 +21160,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComputerUseRemoteSettings"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateComputerUseRemoteTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersUpdateComputerUseRemoteTargetRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseRemoteSettings"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Internal Server Error */

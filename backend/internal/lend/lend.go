@@ -55,8 +55,9 @@ type Lender struct {
 }
 
 type peer struct {
-	ws  *websocket.Conn
-	mac Record
+	ws       *websocket.Conn
+	mac      Record
+	takeover bool
 }
 
 // New loads the saved record from dataDir.
@@ -66,7 +67,9 @@ func New(dataDir string, log *slog.Logger) *Lender {
 	}
 	l := &Lender{log: log, path: filepath.Join(dataDir, fileName), broker: browserruntime.New(log, ""), pending: map[net.Conn]peer{}}
 	if data, err := os.ReadFile(l.path); err == nil {
-		_ = json.Unmarshal(data, &l.record)
+		if err := json.Unmarshal(data, &l.record); err != nil {
+			log.Warn("lend: damaged record", "path", l.path, "err", err)
+		}
 	}
 	l.broker.OnRows(l.setRows)
 	l.broker.OnHello(l.admit)
@@ -101,7 +104,7 @@ func (l *Lender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
 	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	l.mu.Lock()
-	l.pending[conn] = peer{ws: ws, mac: Record{MacHostID: macID, MacName: macName}}
+	l.pending[conn] = peer{ws: ws, mac: Record{MacHostID: macID, MacName: macName}, takeover: takeover}
 	l.mu.Unlock()
 
 	l.broker.ServeConn(ctx, conn)
@@ -118,6 +121,15 @@ func (l *Lender) admit(conn net.Conn, rows []string) bool {
 	l.mu.Lock()
 	next, ok := l.pending[conn]
 	delete(l.pending, conn)
+	owner := l.record
+	if l.current != nil {
+		owner = l.curMac
+	}
+	if ok && owner.MacHostID != "" && owner.MacHostID != next.mac.MacHostID && !next.takeover {
+		l.mu.Unlock()
+		_ = next.ws.Close(CloseMoved, "moved:"+owner.MacName)
+		return false
+	}
 	if !ok || (l.current != nil && l.curMac.MacHostID != next.mac.MacHostID && len(rows) == 0) {
 		l.mu.Unlock()
 		return false
@@ -155,7 +167,12 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 		Screen:    slices.Contains(rows, KindScreen),
 	}
 	data, _ := json.Marshal(l.record)
-	if err := os.WriteFile(l.path, data, 0o600); err != nil {
+	tmp := l.path + ".tmp"
+	err := os.WriteFile(tmp, data, 0o600)
+	if err == nil {
+		err = os.Rename(tmp, l.path)
+	}
+	if err != nil {
 		l.log.Warn("lend: save record", "err", err)
 	}
 }

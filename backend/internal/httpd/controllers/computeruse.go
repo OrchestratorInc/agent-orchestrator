@@ -26,6 +26,7 @@ type ComputerUse interface {
 	RemoteSettings(ctx context.Context) (computeruse.RemoteSettings, error)
 	SetRemoteDevice(ctx context.Context, deviceID string, on bool) (computeruse.RemoteSettings, error)
 	ClearRemoteTarget(ctx context.Context) (computeruse.RemoteSettings, error)
+	UpdateRemoteTarget(ctx context.Context, hostID, url, credential string) (computeruse.RemoteSettings, error)
 	RemoteOffer(ctx context.Context) (computeruse.RemoteOffer, error)
 	RemoteAgentTools(ctx context.Context, deviceID, name, hostID string) ([]computeruse.AgentTool, error)
 	ServeRemoteCall(ctx context.Context, request computeruse.RemoteCallRequest) (computeruse.RemoteCallResult, error)
@@ -60,6 +61,7 @@ func (c *ComputerUseController) Register(r chi.Router) {
 	r.Get("/computer-use/remote", c.remoteSettings)
 	r.Put("/computer-use/remote/devices/{deviceId}", c.setRemoteDevice)
 	r.Delete("/computer-use/remote/target", c.clearRemoteTarget)
+	r.Patch("/computer-use/remote/target", c.updateRemoteTarget)
 	r.Get("/computer-use/lent/tools", c.lentAgentTools)
 	r.Post("/computer-use/lent/call", c.lentCall)
 	r.Get("/computer-use/sessions/{sessionId}/timeline", c.timeline)
@@ -166,6 +168,19 @@ func (c *ComputerUseController) clearRemoteTarget(w http.ResponseWriter, r *http
 		return
 	}
 	writeRemoteSettings(w, r)(c.Svc.ClearRemoteTarget(r.Context()))
+}
+
+func (c *ComputerUseController) updateRemoteTarget(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/computer-use/remote/target")
+		return
+	}
+	var request UpdateComputerUseRemoteTargetRequest
+	if err := decodeJSONStrict(r, &request); err != nil || request.HostID == "" || request.URL == "" || request.Credential == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "COMPUTER_USE_REMOTE_INVALID", "hostId, url and credential are required", nil)
+		return
+	}
+	writeRemoteSettings(w, r)(c.Svc.UpdateRemoteTarget(r.Context(), request.HostID, request.URL, request.Credential))
 }
 
 func (c *ComputerUseController) remoteOffer(w http.ResponseWriter, r *http.Request) {

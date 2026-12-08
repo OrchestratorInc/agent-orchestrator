@@ -75,6 +75,19 @@ func (s *Service) ClearRemoteTarget(context.Context) (RemoteSettings, error) {
 	})
 }
 
+// UpdateRemoteTarget gives the stored target a new address and credential
+// when it names hostID, after the user changed them for that host.
+func (s *Service) UpdateRemoteTarget(_ context.Context, hostID, url, credential string) (RemoteSettings, error) {
+	return s.updateRemote(func(state *remoteState) error {
+		if state.Target == nil || state.Target.HostID != hostID {
+			return nil
+		}
+		state.Target.URL = url
+		state.Credential = credential
+		return nil
+	})
+}
+
 func (s *Service) lentRequest(ctx context.Context, sessionID, action string, args map[string]interface{}, out any) error {
 	s.mu.Lock()
 	l := s.lender

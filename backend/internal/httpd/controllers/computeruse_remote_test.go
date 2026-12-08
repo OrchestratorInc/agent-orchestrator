@@ -25,6 +25,12 @@ type remoteComputerUseService struct {
 	callErr     error
 	lentHost    string
 	cleared     bool
+	updated     []string
+}
+
+func (s *remoteComputerUseService) UpdateRemoteTarget(_ context.Context, hostID, url, credential string) (computeruse.RemoteSettings, error) {
+	s.updated = []string{hostID, url, credential}
+	return computeruse.RemoteSettings{}, nil
 }
 
 func (s *remoteComputerUseService) ClearRemoteTarget(context.Context) (computeruse.RemoteSettings, error) {
@@ -119,6 +125,18 @@ func TestComputerUseRemoteTargetClears(t *testing.T) {
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/computer-use/remote/target", nil))
 	if w.Code != http.StatusOK || !svc.cleared {
 		t.Fatalf("status=%d cleared=%v body=%s", w.Code, svc.cleared, w.Body)
+	}
+}
+
+func TestComputerUseRemoteTargetUpdates(t *testing.T) {
+	svc := &remoteComputerUseService{}
+	router := chi.NewRouter()
+	(&ComputerUseController{Svc: svc}).Register(router)
+	w := httptest.NewRecorder()
+	body := strings.NewReader(`{"hostId":"host-mac","url":"http://new:3011","credential":"aod_new"}`)
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/computer-use/remote/target", body))
+	if w.Code != http.StatusOK || !reflect.DeepEqual(svc.updated, []string{"host-mac", "http://new:3011", "aod_new"}) {
+		t.Fatalf("status=%d updated=%v body=%s", w.Code, svc.updated, w.Body)
 	}
 }
 

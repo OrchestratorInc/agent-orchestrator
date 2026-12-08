@@ -17,6 +17,8 @@ export type LentLinkDeps = {
 	computerUse(path: "tools" | "call", hostId: string, body: unknown, signal: AbortSignal): Promise<unknown>;
 	moved(hostId: string, to: { name: string; at: string }): void;
 	state(hostId: string, state: "connected" | "unreachable"): void;
+	revoked(hostId: string): void;
+	turnedOn?(hostId: string): boolean;
 };
 
 type Link = {
@@ -57,19 +59,29 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		if (links.get(link.hostId) === link) links.delete(link.hostId);
 	};
 
+	const deliverRevoke = (link: Link) => {
+		const handle = link.handle;
+		link.handle = undefined;
+		if (links.get(link.hostId) === link) links.delete(link.hostId);
+		void handle?.sendRows([]).finally(() => {
+			handle.dispose();
+			deps.revoked(link.hostId);
+		});
+	};
+
 	const revoke = (link: Link) => {
 		for (const kind of KINDS) abortKind(link, kind);
 		link.rows = [];
 		link.takeover = false;
-		const handle = link.handle;
-		if (!handle || link.moved) return drop(link);
-		if (!handle.state.connected) {
+		if (!link.handle || link.moved) {
+			drop(link);
+			return deps.revoked(link.hostId);
+		}
+		if (!link.handle.state.connected) {
 			link.revoking = true;
 			return;
 		}
-		link.handle = undefined;
-		links.delete(link.hostId);
-		void handle.sendRows([]).finally(() => handle.dispose());
+		deliverRevoke(link);
 	};
 
 	const run = (link: Link, kind: Kind, command: BrowserRuntimeCommand, signal: AbortSignal) => {
@@ -107,7 +119,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 	const dial = (link: Link) => {
 		const { url, headers } = deps.connection(link.host);
 		const me = deps.identity();
-		const target = new URL(`${url.replace(/\/$/, "")}/api/v1/lend`);
+		const target = new URL(`${(url.includes("://") ? url : `http://${url}`).replace(/\/+$/, "")}/api/v1/lend`);
 		target.protocol = target.protocol === "https:" ? "wss:" : "ws:";
 		target.searchParams.set("macHostId", me.hostId);
 		target.searchParams.set("macName", me.name);
@@ -134,7 +146,10 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			socket.once("close", (code: number, reason: Buffer) => {
 				const text = reason.toString();
 				if (code !== MOVED || !text.startsWith("moved:") || links.get(link.hostId) !== link) return;
-				if (link.revoking) return drop(link);
+				if (link.revoking) {
+					drop(link);
+					return deps.revoked(link.hostId);
+				}
 				link.moved = true;
 				link.rows = [];
 				for (const kind of KINDS) abortKind(link, kind);
@@ -155,8 +170,8 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		return stream;
 	};
 
-	const start = (host: RemoteEntry & { hostId: string }, rows: Kind[], takeover: boolean) => {
-		const link: Link = { hostId: host.hostId, host, rows, takeover, moved: false, inflight: new Map() };
+	const start = (host: RemoteEntry & { hostId: string }, rows: Kind[], takeover: boolean, revoking = false) => {
+		const link: Link = { hostId: host.hostId, host, rows, takeover, moved: false, revoking, inflight: new Map() };
 		links.set(link.hostId, link);
 		link.handle = connectBrowserRuntime("", {
 			dial: () => dial(link),
@@ -166,7 +181,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 				if (links.get(link.hostId) !== link || link.moved) return;
 				if (state.connected) link.takeover = false;
 				if (link.revoking) {
-					if (state.connected) drop(link);
+					if (state.connected) deliverRevoke(link);
 					return;
 				}
 				if (state.connected) deps.state(link.hostId, "connected");
@@ -180,12 +195,20 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		const seen = new Set<string>();
 		for (const host of deps.hosts()) {
 			const rows = rowsOf(host);
-			if (!host.hostId || rows.length === 0) continue;
+			if (!host.hostId || (rows.length === 0 && !host.lend?.pendingOff)) continue;
 			seen.add(host.hostId);
 			const link = links.get(host.hostId);
-			if (!link || link.revoking || link.host.url !== host.url || link.host.password !== host.password) {
+			const moved = !link || link.host.url !== host.url || link.host.password !== host.password;
+			if (rows.length === 0) {
+				if (moved) {
+					if (link) drop(link);
+					start({ ...host, hostId: host.hostId }, [], false, true);
+				} else if (!link.revoking) revoke(link);
+				continue;
+			}
+			if (moved || link.revoking) {
 				if (link) drop(link);
-				start({ ...host, hostId: host.hostId }, rows, !link || link.revoking ? initialized : link.takeover);
+				start({ ...host, hostId: host.hostId }, rows, !link || link.revoking ? initialized || !!deps.turnedOn?.(host.hostId) : link.takeover);
 				continue;
 			}
 			if (link.moved) continue;

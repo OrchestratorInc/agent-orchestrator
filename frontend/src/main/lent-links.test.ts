@@ -14,10 +14,11 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function daemon(hostId = "h1", accept = () => true): Promise<{ url: string; peers: Peer[]; probes: Array<string | undefined>; stop: () => Promise<void> }> {
+async function daemon(hostId = "h1", accept = () => true, identified: Promise<void> = Promise.resolve()): Promise<{ url: string; peers: Peer[]; probes: Array<string | undefined>; stop: () => Promise<void> }> {
 	const probes: Array<string | undefined> = [];
-	const server = createServer((request, response) => {
+	const server = createServer(async (request, response) => {
 		probes.push(request.headers.authorization);
+		await identified;
 		response.setHeader("content-type", "application/json");
 		response.end(request.url === "/api/v1/identity" ? JSON.stringify({ hostId, apiVersion: 1 }) : "{}");
 	});
@@ -64,6 +65,7 @@ function links(hosts: () => RemoteEntry[], overrides: Partial<Parameters<typeof 
 		computerUse: vi.fn(async () => []),
 		moved: vi.fn(),
 		state: vi.fn(),
+		revoked: vi.fn(),
 		...overrides,
 	};
 	const handle = startLentLinks(deps);
@@ -195,6 +197,33 @@ describe("lent links", () => {
 		expect(peers).toHaveLength(1);
 	});
 
+	it("delivers a last-row turn-off made while the hello waits on the identity check", async () => {
+		let identify = () => undefined as void;
+		const { url, peers } = await daemon("h1", () => true, new Promise<void>((resolve) => { identify = resolve; }));
+		let hosts = [host(url, { browser: true })];
+		const { handle, deps } = links(() => hosts);
+		hosts = [host(url, { pendingOff: true })];
+		handle.update();
+		identify();
+		await vi.waitFor(() => expect(peers[0]?.lines).toContainEqual({ type: "rows", rows: [] }), { timeout: 5_000 });
+		await vi.waitFor(() => expect(deps.revoked).toHaveBeenCalledWith("h1"));
+	});
+
+	it("delivers a saved turn-off after a restart", async () => {
+		const { url, peers } = await daemon();
+		const { deps } = links(() => [host(url, { pendingOff: true })]);
+		await vi.waitFor(() => expect(peers[0]?.lines[0]).toMatchObject({ type: "hello", rows: [] }));
+		expect(peers[0].query.get("takeover")).toBe("0");
+		await vi.waitFor(() => expect(deps.revoked).toHaveBeenCalledWith("h1"));
+	});
+
+	it("takes over for a row the user turned on before the first update", async () => {
+		const { url, peers } = await daemon();
+		links(() => [host(url, { browser: true })], { turnedOn: (hostId: string) => hostId === "h1" });
+		await vi.waitFor(() => expect(peers).toHaveLength(1));
+		expect(peers[0].query.get("takeover")).toBe("1");
+	});
+
 	it("sends no credential to a computer that answers with another host ID", async () => {
 		const { url, peers, probes } = await daemon("someone-else");
 		const { deps } = links(() => [host(url, { browser: true })]);
@@ -202,6 +231,12 @@ describe("lent links", () => {
 		expect(peers).toHaveLength(0);
 		expect(probes.length).toBeGreaterThan(0);
 		expect(probes.every((authorization) => authorization === undefined)).toBe(true);
+	});
+
+	it("lends to a host saved without a scheme", async () => {
+		const { url, peers } = await daemon();
+		links(() => [host(url.replace("http://", ""), { browser: true })]);
+		await vi.waitFor(() => expect(peers[0]?.lines[0]).toMatchObject({ type: "hello", rows: ["browser"] }));
 	});
 
 	it("state reports connected and unreachable", async () => {

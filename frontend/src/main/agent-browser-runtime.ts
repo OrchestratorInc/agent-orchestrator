@@ -1008,7 +1008,15 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 	return { nonce: value.nonce, origin: value.origin };
 }
 
-const LENT_PATH_FLAGS = ["-b", "--baseline", "-o", "--output", "--screenshot-dir"];
+const LENT_PATH_FLAGS = [
+	"-b", "--baseline", "-o", "--output", "--screenshot-dir",
+	"--restore-save", "--restore-check-url", "--restore-check-text", "--restore-check-fn", "--session-name",
+	"--enable", "--user-agent", "--proxy-bypass", "--ignore-https-errors", "--ca-cert", "--no-ca-cert", "--use-system-ca",
+	"--allow-file-access", "--hide-scrollbars", "-p", "--provider", "--device", "--input-mode", "--headed", "--webgpu",
+	"--no-webmcp", "--pin-tab", "--no-pin-tab", "--color-scheme", "--download-path", "--action-policy", "--confirm-actions",
+	"--confirm-interactive", "--idle-timeout", "--engine", "--no-auto-dialog", "--model", "-v", "--verbose", "-q", "--quiet",
+	"--config", "--debug", "--version",
+];
 const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
 const SCREENSHOT_VALUES: Record<string, RegExp> = {
 	"--threshold": /^(0(\.\d+)?|1(\.0+)?|\.\d+)$/,
