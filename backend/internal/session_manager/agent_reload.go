@@ -215,8 +215,8 @@ func (m *Manager) dropUncataloguedEffort(ctx context.Context, rec domain.Session
 
 // reloadTerminal restarts an idle terminal agent on its native conversation:
 // the version-refresh restart, without its stale-release and viewer checks,
-// because the agent asked for it. Text typed into the terminal is never lost,
-// and a command the agent left running keeps the reload waiting.
+// because the agent asked for it. A draft in the composer or a command the
+// agent left running keeps the reload waiting.
 func (m *Manager) reloadTerminal(ctx context.Context, rec domain.SessionRecord, catalog *ports.AgentModelCatalog) (dropped string, done bool, err error) {
 	if err := m.beginAgentOperation(ctx, rec.ID, agentOperationResume); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -227,6 +227,9 @@ func (m *Manager) reloadTerminal(ctx context.Context, rec domain.SessionRecord, 
 	defer m.endAgentOperation(rec.ID, agentOperationResume)
 	if active, err := m.hasActiveInterfaceTransition(ctx, rec.ID); err != nil || active {
 		return "", false, err
+	}
+	if m.terminalBusyForReload(ctx, rec) {
+		return "", false, nil
 	}
 	lastInputAt, releaseInput := m.beginTerminalInputDrain(rec)
 	if releaseInput != nil {
@@ -242,15 +245,6 @@ func (m *Manager) reloadTerminal(ctx context.Context, rec domain.SessionRecord, 
 	}
 	if !terminalRefreshIdentityVerified(current) {
 		return "", false, ErrReloadUnsupported
-	}
-	if inspector, ok := m.runtime.(ports.WorkloadCommandInspector); ok {
-		commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(current.Metadata), ports.SupervisedProcessRef{
-			SessionID: current.ID, LaunchID: current.Metadata.RuntimeLaunchID,
-		})
-		if err != nil || commands > 0 {
-			// A command the agent started (tests, a dev server) would die with it.
-			return "", false, nil
-		}
 	}
 	releaseHarness, err := m.beginHarnessUse(current.Harness)
 	if err != nil {
@@ -268,6 +262,25 @@ func (m *Manager) reloadTerminal(ctx context.Context, rec domain.SessionRecord, 
 	}
 	m.logger.Info("terminal session restarted to reload its configuration", "sessionID", rec.ID, "harness", current.Harness)
 	return dropped, true, nil
+}
+
+// terminalBusyForReload reports a draft in the terminal's composer, which the
+// screen shows even when it was typed over a direct tmux attach, or a command
+// the agent left running (tests, a dev server) that a restart would stop. Both
+// are read before input is closed: keystrokes that arrive while it is closed
+// are dropped, not queued.
+func (m *Manager) terminalBusyForReload(ctx context.Context, rec domain.SessionRecord) bool {
+	if m.composerHoldsDraft(ctx, rec, m.lastTerminalInputAt(rec)) {
+		return true
+	}
+	inspector, ok := m.runtime.(ports.WorkloadCommandInspector)
+	if !ok {
+		return false
+	}
+	commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(rec.Metadata), ports.SupervisedProcessRef{
+		SessionID: rec.ID, LaunchID: rec.Metadata.RuntimeLaunchID,
+	})
+	return err != nil || commands > 0
 }
 
 func reloadNote(inPlace bool, droppedEffort string) string {

@@ -153,3 +153,36 @@ func TestReloadAgentRefusesWhatCannotReload(t *testing.T) {
 		t.Fatalf("exited agent: err = %v, want ErrAgentExited", err)
 	}
 }
+
+type commandsRuntime struct {
+	*transitionRuntime
+	commands int
+}
+
+func (r *commandsRuntime) RunningWorkloadCommands(context.Context, ports.RuntimeHandle, ports.SupervisedProcessRef) (int, error) {
+	return r.commands, nil
+}
+
+// A terminal restart would lose a draft typed over a direct tmux attach, which
+// no input timestamp records, and stop a command the agent left running. Only
+// an empty composer with nothing running lets the reload go ahead.
+func TestTerminalReloadWaitsForADraftAndRunningCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		screen   string
+		commands int
+		busy     bool
+	}{
+		{"draft in the composer", draftTerminalOutput, 0, true},
+		{"command still running", idleTerminalOutput, 1, true},
+		{"empty composer, nothing running", idleTerminalOutput, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, rt, _ := draftProbeManager(transitionSurfaceAgent{}, tc.screen)
+			m.runtime = &commandsRuntime{transitionRuntime: rt, commands: tc.commands}
+			if got := m.terminalBusyForReload(context.Background(), draftProbeRecord(domain.ActivityIdle)); got != tc.busy {
+				t.Fatalf("busy = %v, want %v", got, tc.busy)
+			}
+		})
+	}
+}

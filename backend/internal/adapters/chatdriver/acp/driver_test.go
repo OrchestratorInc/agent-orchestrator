@@ -1944,19 +1944,24 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	if effort != "" {
 		t.Fatalf("turn set effort %q, want the agent's own left in place", effort)
 	}
-	// The refusal was for that model only: another model that offers the
-	// level gets it.
+	// Another selection replaces the refused one, so picking that effort again
+	// later is the caller's choice and is sent.
 	agent.mu.Lock()
 	agent.rejectOptionID = ""
 	agent.mu.Unlock()
-	if err := conv.(*conversation).applyTurnSettings(context.Background(), ports.ChatTurnSettings{Model: "bifrost/other", Effort: "medium"}); err != nil {
-		t.Fatalf("settings for another model: %v", err)
-	}
-	agent.mu.Lock()
-	effort = agent.options["effort"]
-	agent.mu.Unlock()
-	if effort != "medium" {
-		t.Fatalf("turn on another model set effort %q, want medium", effort)
+	for _, pick := range []ports.ChatTurnSettings{
+		{Model: "bifrost/reasoning", Effort: "low"},
+		{Model: "bifrost/reasoning", Effort: "medium"},
+	} {
+		if err := conv.(*conversation).applyTurnSettings(context.Background(), pick); err != nil {
+			t.Fatalf("apply %+v: %v", pick, err)
+		}
+		agent.mu.Lock()
+		effort = agent.options["effort"]
+		agent.mu.Unlock()
+		if effort != pick.Effort {
+			t.Fatalf("after picking %q the agent has effort %q", pick.Effort, effort)
+		}
 	}
 
 	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {
