@@ -4576,6 +4576,9 @@ func TestSCMObservation_ReviewFeedbackSkipsThreadsResolvedSinceThePoll(t *testin
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "still open") {
 		t.Fatalf("relayed %v, want only the thread still open at the provider", msg.msgs)
 	}
+	if strings.Contains(msg.msgs[0], "resolved since") || !strings.Contains(msg.msgs[0], "1 unresolved review thread(s) are open") {
+		t.Fatalf("relayed %q, want the resolved thread left out of the batch and its open-thread count", msg.msgs[0])
+	}
 }
 
 // One re-read reports T1 resolved; the next partial window leaves T1 out while
