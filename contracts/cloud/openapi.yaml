@@ -14902,6 +14902,9 @@ components:
               type: string
             name:
               type: string
+        ownerName:
+          type: string
+          description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:
