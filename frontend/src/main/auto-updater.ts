@@ -1,5 +1,5 @@
 import { autoUpdater as stockAutoUpdater } from "electron-updater";
-import { StableGitHubProvider } from "./stable-github-provider";
+import { NoReleaseCandidateProvider, StableGitHubProvider } from "./stable-github-provider";
 import { MacDifferentialV2Updater } from "./mac-differential-v2-updater";
 import macV2TrustedKeys from "../../scripts/mac-differential-v2-trust.json";
 import macDifferentialRollout from "../../scripts/mac-differential-rollout.json";
@@ -174,8 +174,10 @@ async function reconcileAndPersist(
 //
 // When settings.feature is set, the feed tracks the pr<N> prerelease channel
 // (e.g. "pr2270") with allowPrerelease enabled. Otherwise it uses the home
-// channel (latest vs nightly). An older binary cannot safely read a database
+// channel (latest, nightly or rc). An older binary cannot safely read a database
 // already migrated by this one, so a channel switch must wait for a newer build.
+// The Release Candidate channel never reads releases.atom: only the strict
+// discovery in configureDirectPrereleaseFeed can offer a build on it.
 export function configureFeed(
   settings: Pick<UpdateSettings, "channel" | "feature">,
 ): void {
@@ -185,9 +187,13 @@ export function configureFeed(
   }
   const coordinates = readAppUpdateYml();
   if (coordinates) {
-    autoUpdater.setFeedURL(settings.channel === "latest" && !settings.feature
-      ? { provider: "custom", updateProvider: StableGitHubProvider, ...coordinates }
-      : { provider: "github", ...coordinates });
+    autoUpdater.setFeedURL(settings.feature
+      ? { provider: "github", ...coordinates }
+      : settings.channel === "latest"
+        ? { provider: "custom", updateProvider: StableGitHubProvider, ...coordinates }
+        : settings.channel === "rc"
+          ? { provider: "custom", updateProvider: NoReleaseCandidateProvider, ...coordinates }
+          : { provider: "github", ...coordinates });
   }
   if (settings.feature !== null && settings.feature !== undefined) {
     // Feature build: pin to the pr<N> semver prerelease identifier channel.
@@ -198,12 +204,12 @@ export function configureFeed(
   }
 
   const channel: UpdateChannel = settings.channel;
-  autoUpdater.channel = channel; // "latest" | "nightly"
+  autoUpdater.channel = channel; // "latest" | "nightly" | "rc"
   // Nightly builds ship as GitHub *prereleases*. With allowPrerelease false
   // (the default) electron-updater only inspects the latest NON-prerelease
   // release and looks for nightly-mac.yml there, which 404s. Enable prerelease
   // scanning on the nightly channel only; stable must never pull prereleases.
-  autoUpdater.allowPrerelease = channel === "nightly";
+  autoUpdater.allowPrerelease = channel !== "latest";
   autoUpdater.allowDowngrade = false;
 }
 
@@ -900,18 +906,51 @@ interface GitHubReleaseSummary {
 // Never use cached discovery on a network failure or for another repository.
 let releaseDiscoveryCache: { url: string; etag: string; releases: GitHubReleaseSummary[] } | undefined;
 
+const RELEASE_CANDIDATE_TAG = /^v\d+\.\d+\.\d+-rc\.\d+$/;
+const STABLE_TAG = /^v\d+\.\d+\.\d+$/;
+
 /**
- * Resolve a completed Nightly release through GitHub's API. electron-updater's
- * GitHub provider discovers prereleases through releases.atom, which can lag
+ * The manifest channel a published release serves for `channel`, or undefined
+ * when it is not a candidate. A candidate must carry its own platform manifest:
+ * a listed tag without one is not an installable update.
+ *
+ * Release Candidate is strict: only exact vX.Y.Z-rc.N prereleases, never a
+ * nightly, pr<N> or loosely shaped "rc" tag. A published Stable is also a
+ * candidate, so an RC promoted to Stable (vX.Y.Z > vX.Y.Z-rc.N) moves its
+ * testers onto the Stable build instead of leaving them on the RC.
+ */
+export function releaseFeedChannel(
+  release: GitHubReleaseSummary,
+  channel: string,
+  suffix = platformSuffix(),
+): string | undefined {
+  if (release.draft) return undefined;
+  const hasManifest = (feed: string) =>
+    release.assets?.some((asset) => asset.name === `${feed}${suffix}.yml`) === true;
+  if (channel === "rc") {
+    if (release.prerelease && RELEASE_CANDIDATE_TAG.test(release.tag_name) && hasManifest("rc")) return "rc";
+    if (!release.prerelease && STABLE_TAG.test(release.tag_name) && hasManifest("latest")) return "latest";
+    return undefined;
+  }
+  const parsed = semver.valid(release.tag_name);
+  return release.prerelease && parsed !== null && semver.prerelease(parsed)?.[0] === channel && hasManifest(channel)
+    ? channel
+    : undefined;
+}
+
+/**
+ * Resolve a completed Nightly, pinned feature or Release Candidate build
+ * through GitHub's API. electron-updater's GitHub provider discovers
+ * prereleases through releases.atom, which can lag
  * behind a just-published release even when the release and manifest are ready.
- * This is used only for user-requested checks; failures fall back to the normal
- * provider so API rate limits or an outage never break update checks.
+ * Failures fall back to the channel's configured provider (for RC, one that
+ * offers nothing) so API rate limits or an outage never break update checks.
  */
 async function fetchLatestCompletedPrereleaseTag(
   owner: string,
   repo: string,
   channel: string,
-): Promise<{ tag: string; body?: string } | undefined> {
+): Promise<{ tag: string; body?: string; feedChannel: string } | undefined> {
   try {
     const url = `https://api.github.com/repos/${owner}/${repo}/releases?per_page=100`;
     const cached = releaseDiscoveryCache?.url === url ? releaseDiscoveryCache : undefined;
@@ -935,19 +974,11 @@ async function fetchLatestCompletedPrereleaseTag(
       const etag = response.headers.get("etag");
       releaseDiscoveryCache = etag ? { url, etag, releases } : undefined;
     }
-    const manifestName = `${channel}${platformSuffix()}.yml`;
     const newest = releases
-      .filter((release) => {
-        const parsed = semver.valid(release.tag_name);
-        return (
-          !release.draft &&
-          release.prerelease &&
-          parsed !== null &&
-          semver.prerelease(parsed)?.[0] === channel &&
-          release.assets?.some((asset) => asset.name === manifestName) === true
-        );
-      })
-      .sort((left, right) => semver.rcompare(left.tag_name, right.tag_name))[0];
+      .map((release) => ({ release, feedChannel: releaseFeedChannel(release, channel) }))
+      .filter((candidate): candidate is { release: GitHubReleaseSummary; feedChannel: string } =>
+        candidate.feedChannel !== undefined)
+      .sort((left, right) => semver.rcompare(left.release.tag_name, right.release.tag_name))[0];
     if (newest === undefined) return undefined;
     // The body comes back on the same response, so carrying it costs nothing.
     // Every channel resolved this way needs it: the direct feed below is
@@ -956,8 +987,9 @@ async function fetchLatestCompletedPrereleaseTag(
     // them. Without this the "what's new" section could never say anything on
     // nightly or on a pinned feature build.
     return {
-      tag: newest.tag_name,
-      ...(typeof newest.body === "string" ? { body: newest.body } : {}),
+      tag: newest.release.tag_name,
+      feedChannel: newest.feedChannel,
+      ...(typeof newest.release.body === "string" ? { body: newest.release.body } : {}),
     };
   } catch {
     return undefined;
@@ -968,7 +1000,7 @@ function directPrereleaseChannel(
   settings: Pick<UpdateSettings, "channel" | "feature">,
 ): string | undefined {
   if (settings.feature) return `pr${settings.feature.pr}`;
-  return settings.channel === "nightly" ? "nightly" : undefined;
+  return settings.channel === "latest" ? undefined : settings.channel;
 }
 
 /**
@@ -998,13 +1030,18 @@ async function configureDirectPrereleaseFeed(
     channel,
   );
   if (!release) return undefined;
-  const { tag } = release;
+  const { tag, feedChannel } = release;
   const runningVersion = app.getVersion();
   if (
     semver.valid(runningVersion) !== null &&
     semver.prerelease(runningVersion)?.[0] === channel &&
     semver.lt(tag, runningVersion)
   ) {
+    return undefined;
+  }
+  // Upgrade only: RC never points at a build that is not strictly newer, so
+  // joining or leaving it can never stage a downgrade.
+  if (channel === "rc" && semver.valid(runningVersion) !== null && !semver.gt(tag, runningVersion)) {
     return undefined;
   }
 
@@ -1029,16 +1066,17 @@ async function configureDirectPrereleaseFeed(
   autoUpdater.setFeedURL({
     provider: "generic",
     url: `https://github.com/${coordinates.owner}/${coordinates.repo}/releases/download/${tag}`,
-    channel,
+    channel: feedChannel,
     useMultipleRangeRequest: false,
   });
-  return () => {
-    autoUpdater.setFeedURL({
-      provider: "github",
-      owner: coordinates.owner,
-      repo: coordinates.repo,
-    });
-  };
+  if (autoUpdater.channel !== feedChannel) {
+    // The generic provider reads updater.channel before its own option. RC
+    // resolving to a promoted Stable must fetch that release's latest manifest.
+    autoUpdater.channel = feedChannel;
+    // Assigning channel turns downgrades back on inside electron-updater.
+    autoUpdater.allowDowngrade = false;
+  }
+  return () => configureFeed(settings);
 }
 
 /** Platform suffix matching the feed.mjs naming convention. */
@@ -1290,8 +1328,46 @@ function stagedBuildIsStale(
   return (
     stagedAtMs !== undefined &&
     stagedChannel !== undefined &&
-    stagedChannel !== effectiveChannel(settings)
+    !stagedChannelFits(stagedChannel, settings)
   );
+}
+
+/** A build staged from `staged` may stay armed for `settings`. RC also keeps a promoted Stable it resolved. */
+function stagedChannelFits(
+  staged: string,
+  settings: Pick<UpdateSettings, "channel" | "feature">,
+): boolean {
+  const effective = effectiveChannel(settings);
+  return staged === effective || (effective === "rc" && staged === "latest");
+}
+
+/**
+ * The channel a pending settings change moves to, recorded before the change
+ * queues behind an in-flight download. A download that completes for a channel
+ * the user already left (switching away from RC, or Developer Mode turned off)
+ * must never reach the OS installer. MacUpdater decides the Squirrel handoff by
+ * reading autoInstallOnAppQuit synchronously after "update-downloaded", and the
+ * Windows/Linux quit handler re-reads it, so refusing in that event is the one
+ * point that disarms the build on every platform.
+ */
+let requestedChannelChange: { settings: Pick<UpdateSettings, "channel" | "feature"> } | undefined;
+
+function noteRequestedChannelChange(
+  settings: Pick<UpdateSettings, "channel" | "feature">,
+): NonNullable<typeof requestedChannelChange> {
+  const marker = {
+    settings: {
+      // Mirrors the persistence gate: RC without Developer Mode is saved as Stable.
+      channel: settings.channel === "rc" && !developerModeRequested ? "latest" as const : settings.channel,
+      feature: settings.feature,
+    },
+  };
+  requestedChannelChange = marker;
+  return marker;
+}
+
+function settleRequestedChannelChange(marker: typeof requestedChannelChange): void {
+  if (requestedChannelChange === marker) requestedChannelChange = undefined;
 }
 
 /**
@@ -2223,6 +2299,18 @@ function wireUpdaterEvents(): void {
     recordUpdateDiagnostic("archive-downloaded", { targetVersion: info?.version });
     clearDownloadStallWatchdog();
     downloadStalled = false;
+    const downloadedChannel = autoUpdater.channel ?? undefined;
+    if (requestedChannelChange && downloadedChannel !== undefined &&
+        !stagedChannelFits(downloadedChannel, requestedChannelChange.settings)) {
+      // Left this channel while it downloaded. Nothing valid is installable
+      // until the selected channel stages a replacement, so install-on-quit
+      // stays off and the macOS Squirrel handoff right after this event is skipped.
+      recordUpdateDiagnostic("download-refused-left-channel", { targetVersion: info?.version, channel: downloadedChannel });
+      discardStagedBuild();
+      applyInstallOnQuitPolicy();
+      broadcast(withActiveRequest({ state: "idle" }));
+      return;
+    }
     emitUpdateOutcome({
       event: "ao.updates.downloaded",
       phase: "download",
@@ -2715,9 +2803,14 @@ export async function setUpdateSettings(
   stateDir: string,
   settings: UpdateSettings,
 ): Promise<void> {
-  await runSerializedUpdaterOperation("settings-write", () =>
-    persistUpdaterSettings(stateDir, settings),
-  );
+  const change = noteRequestedChannelChange(settings);
+  try {
+    await runSerializedUpdaterOperation("settings-write", () =>
+      persistUpdaterSettings(stateDir, settings),
+    );
+  } finally {
+    settleRequestedChannelChange(change);
+  }
 }
 
 export interface UpdateCheckOptions {
@@ -2758,6 +2851,7 @@ export async function checkForUpdatesNow(
   // while the operation is still on the stack. Boxed because the assignment
   // happens inside the operation closure.
   const failed: { phase: UpdatePhase } = { phase: "check" };
+  const change = options.settings ? noteRequestedChannelChange(options.settings) : undefined;
   try {
     await runSerializedUpdaterOperation(
       "manual-check",
@@ -2769,6 +2863,8 @@ export async function checkForUpdatesNow(
         applyUpdaterPolicy(settings);
         reconcileAutomaticUpdateSchedule(stateDir, settings);
         configureFeed(settings);
+        // The new channel is live; its own download below must stage normally.
+        settleRequestedChannelChange(change);
         // Same reason as the automatic path: a channel switch leaves the old
         // channel's build armed, and only staging the new one over it helps.
         const staleStaged = stagedBuildIsStale(settings);
@@ -2830,6 +2926,8 @@ export async function checkForUpdatesNow(
         ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
       });
     }
+  } finally {
+    settleRequestedChannelChange(change);
   }
 }
 
@@ -2879,12 +2977,19 @@ export async function returnToHome(
         autoUpdater.autoDownload = !stagingDiskShortfall && (staleStaged || (hasStagedBuild() && !isNativeInstallReady()));
         applyInstallOnQuitPolicy();
         broadcastUpdaterStatus({ state: "checking" });
-        const result = await checkForUpdatesWithDeadline();
-        settleCheckStatus(result);
-        // Same ownership rule as the other two paths: leaving a pinned build is
-        // a channel switch, so the replacement download is forced here too.
-        if (result?.downloadPromise) failed.phase = "download";
-        await awaitStartedDownload(result);
+        // Nightly and RC homes resolve through the same exact-tag discovery as
+        // every other check; RC has no other way to find a build.
+        const restoreFeed = await configureDirectPrereleaseFeed(settings);
+        try {
+          const result = await checkForUpdatesWithDeadline();
+          settleCheckStatus(result);
+          // Same ownership rule as the other two paths: leaving a pinned build is
+          // a channel switch, so the replacement download is forced here too.
+          if (result?.downloadPromise) failed.phase = "download";
+          await awaitStartedDownload(result);
+        } finally {
+          restoreFeed?.();
+        }
       },
       requestId,
     );
@@ -2972,20 +3077,43 @@ export async function setMacDifferentialUpdates(
 ): Promise<void> {
   if (typeof enabled !== "boolean") return;
   developerModeRequested = enabled;
+  // Turning Developer Mode off leaves the RC channel for Stable. Record that
+  // before queueing so an RC download already in flight cannot arm itself.
+  const leavingRc = !enabled && (
+    requestedChannelChange?.settings.channel === "rc" ||
+    (!lastAppliedUpdateSettings.feature && lastAppliedUpdateSettings.channel === "rc"));
+  const change = leavingRc
+    ? noteRequestedChannelChange({ channel: "latest", feature: null })
+    : undefined;
   // Revoke eligibility synchronously, even while a previous operation is busy.
   // An already-started dependency download retains its captured options.
   if (!enabled) {
     developerModeHydrated = false;
     applyUpdaterPolicy(FAIL_CLOSED_UPDATE_SETTINGS);
   }
-  await runSerializedUpdaterOperation("settings-write", async () => {
-    const settings = await updateUpdateSettings(stateDir, (current) => ({
-      ...current,
-      macDifferentialUpdates: enabled,
-    }));
-    developerModeHydrated = enabled && developerModeRequested;
-    applyUpdaterPolicy(settings);
-  });
+  try {
+    await runSerializedUpdaterOperation("settings-write", async () => {
+      // Persistence drops a saved RC channel back to Stable without the mirror.
+      const settings = await updateUpdateSettings(stateDir, (current) => ({
+        ...current,
+        macDifferentialUpdates: enabled,
+      }));
+      developerModeHydrated = enabled && developerModeRequested;
+      applyUpdaterPolicy(settings);
+      configureFeed(settings);
+      // An RC build staged earlier must not install after leaving the channel.
+      // Stable never downgrades: until a newer Stable is staged over it,
+      // install-on-quit stays off (Windows/Linux); macOS keeps only a build
+      // Squirrel already took before this switch, the same as any channel switch.
+      if (stagedBuildIsStale(settings)) {
+        discardStagedBuild();
+        applyInstallOnQuitPolicy();
+        broadcast({ state: "idle" });
+      }
+    });
+  } finally {
+    settleRequestedChannelChange(change);
+  }
 }
 
 // getMacInstallBlocker is the macOS install preflight. An app launched straight
