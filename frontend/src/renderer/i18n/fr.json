@@ -1911,6 +1911,7 @@
 	"pr.card.checksLoading": "Vérification de la possibilité de fusion",
 	"pr.card.checksPassing": "Vérifications réussies",
 	"pr.card.checksPending": "Vérifications en cours",
+	"pr.card.checksStarting": "Démarrage des vérifications",
 	"pr.card.checksUnknown": "Vérifications inconnues",
 	"pr.card.closed": "Pull request fermée",
 	"pr.card.draft": "Pull request en brouillon",

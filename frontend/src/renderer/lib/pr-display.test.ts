@@ -15,6 +15,7 @@ import {
 	prDetailsStatus,
 	prDetailsStatusMessage,
 	prDiffSummary,
+	prAwaitingChecks,
 	prHasNoChecks,
 	prMergeRoute,
 	prMergeQueueDetail,
@@ -1555,6 +1556,50 @@ describe("prQuickStatus", () => {
 	it("keeps the plain wording when the checks are not listed", () => {
 		expect(prQuickStatus({ state: "open", ci: "pending" }).label).toBe("Checks running");
 		expect(prQuickStatus({ state: "open", ci: "failing" }, []).label).toBe("Checks failing");
+	});
+
+	it("says checks are starting on a PR whose checks are still to come", () => {
+		const status = prQuickStatus({ state: "open", ci: "unknown" }, [], "unknown", true);
+		expect(status.label).toBe("Checks starting");
+		expect(status.starting).toBe(true);
+		// Readable, not the passive grey of a settled "Open".
+		expect(status.className).toBe("text-muted-foreground");
+		expect(status.dotClassName).toBeUndefined();
+		// The sidebar's PR tab has the summary and no session facts.
+		expect(prQuickStatus({ state: "open" }, [], "unknown", true).label).toBe("Checks starting");
+	});
+
+	it("keeps a plain Open when no checks are expected, and never calls a settled state starting", () => {
+		const open = prQuickStatus({ state: "open", ci: "unknown" }, [], "unknown");
+		expect(open.label).toBe("Open");
+		expect(open.starting).toBeUndefined();
+		expect(prQuickStatus({ state: "merged", ci: "unknown" }, [], "unknown", true).label).toBe("Merged");
+		expect(prQuickStatus({ state: "draft", ci: "unknown" }, [], "unknown", true).label).toBe("Draft");
+		expect(prQuickStatus({ state: "open", ci: "unknown", mergeability: "conflicting" }, [], "unknown", true).label).toBe("Merge conflict");
+		expect(prQuickStatus({ state: "open", ci: "pending" }, [], "pending", true).label).toBe("Checks running");
+	});
+});
+
+describe("prAwaitingChecks", () => {
+	const at = Date.parse("2026-11-23T08:15:00Z");
+	const pr = (overrides: Partial<SessionPRSummary> = {}) => ({
+		updatedAt: "2026-11-23T08:15:00Z",
+		detailsObservedAt: "2026-11-23T08:15:05Z",
+		ci: { state: "unknown", autoInjectCI: false, failingChecks: [], checks: [] },
+		...overrides,
+	}) as unknown as SessionPRSummary;
+
+	it("holds from the PR's last change until it settles as having no checks", () => {
+		expect(prAwaitingChecks(pr(), at + 1_000)).toBe(true);
+		expect(prAwaitingChecks(pr(), at + PR_NO_CHECKS_SETTLE_MS - 1)).toBe(true);
+		expect(prAwaitingChecks(pr(), at + PR_NO_CHECKS_SETTLE_MS)).toBe(false);
+		expect(prHasNoChecks(pr(), at + PR_NO_CHECKS_SETTLE_MS)).toBe(true);
+	});
+
+	it("needs loaded details that list no checks", () => {
+		expect(prAwaitingChecks(pr({ detailsObservedAt: undefined }), at + 1_000)).toBe(false);
+		expect(prAwaitingChecks(pr({ ci: { state: "pending", autoInjectCI: false, failingChecks: [], checks: [] } } as Partial<SessionPRSummary>), at + 1_000)).toBe(false);
+		expect(prAwaitingChecks(pr({ ci: { state: "unknown", autoInjectCI: false, failingChecks: [], checks: [{ name: "build", status: "queued" }] } } as unknown as Partial<SessionPRSummary>), at + 1_000)).toBe(false);
 	});
 });
 

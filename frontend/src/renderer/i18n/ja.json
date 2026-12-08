@@ -1882,6 +1882,7 @@
 	"pr.card.checksLoading": "マージ可否を確認中",
 	"pr.card.checksPassing": "チェック成功",
 	"pr.card.checksPending": "チェック実行中",
+	"pr.card.checksStarting": "チェック開始中",
 	"pr.card.checksUnknown": "チェックの状態は不明",
 	"pr.card.closed": "プルリクエストはクローズ済み",
 	"pr.card.draft": "下書きのプルリクエスト",

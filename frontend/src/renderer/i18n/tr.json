@@ -1847,6 +1847,7 @@
 	"pr.card.checksLoading": "Birleştirme hazırlığı denetleniyor",
 	"pr.card.checksPassing": "Denetimler geçiyor",
 	"pr.card.checksPending": "Denetimler çalışıyor",
+	"pr.card.checksStarting": "Denetimler başlıyor",
 	"pr.card.checksUnknown": "Kontrollerin durumu bilinmiyor",
 	"pr.card.closed": "Çekme isteği kapatıldı",
 	"pr.card.draft": "Taslak çekme isteği",
