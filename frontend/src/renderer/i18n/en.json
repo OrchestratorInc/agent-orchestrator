@@ -3221,6 +3221,7 @@
 	"shell.rename": "Rename",
 	"shell.renameFailed": "Couldn't rename to {{name}}",
 	"shell.openDashboard": "Open board",
+	"shell.openDashboardFormer": "Open dashboard",
 	"shell.copied": "Copied to clipboard",
 	"shell.copyFailed": "Could not copy",
 	"shell.restartInstallUpdate": "Restart to install update",

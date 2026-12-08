@@ -3262,6 +3262,7 @@
 	"shell.rename": "Переименовать",
 	"shell.renameFailed": "Не удалось переименовать в {{name}}",
 	"shell.openDashboard": "Открыть доску",
+	"shell.openDashboardFormer": "Открыть панель управления",
 	"shell.copied": "Скопировано в буфер обмена",
 	"shell.copyFailed": "Не удалось скопировать",
 	"shell.restartInstallUpdate": "Перезапустить и установить обновление",

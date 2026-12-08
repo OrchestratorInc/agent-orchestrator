@@ -2758,6 +2758,7 @@
 	"shell.rename": "Umbenennen",
 	"shell.renameFailed": "Umbenennen in {{name}} fehlgeschlagen",
 	"shell.openDashboard": "Board öffnen",
+	"shell.openDashboardFormer": "Dashboard öffnen",
 	"shell.copied": "In die Zwischenablage kopiert",
 	"shell.copyFailed": "Kopieren fehlgeschlagen",
 	"shell.restartInstallUpdate": "Neu starten, um Update zu installieren",

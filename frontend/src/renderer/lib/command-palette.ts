@@ -533,9 +533,10 @@ export function buildProjectActions(workspace: WorkspaceSummary, ctx: ProjectAct
 		row("orchestrator", ctx.hasOrchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower"), { kind: "open-orchestrator", projectId: workspace.id }, { disabled: ctx.restarting });
 	}
 	if (!isStandalone && !isAgent) {
-		// It was "Open dashboard" until it took the app's own word; that search still
-		// finds it, in English and in the language on screen.
-		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } }, { keywords: ["dashboard", t("shell.dashboard")] });
+		// It was "Open dashboard" until it took the app's own word. A search for the
+		// old name still finds it: the English word, and the old word and whole old
+		// label in the language on screen (never shown, only matched).
+		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } }, { keywords: ["dashboard", t("shell.dashboard"), t("shell.openDashboardFormer")] });
 	}
 	if (archivedCount > 0) {
 		row("archive", t("shell.archivedSessions"), { kind: "open-archive", projectId: workspace.id }, { state: String(archivedCount) });

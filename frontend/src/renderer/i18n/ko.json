@@ -2758,6 +2758,7 @@
 	"shell.rename": "이름 바꾸기",
 	"shell.renameFailed": "{{name}}(으)로 이름을 바꾸지 못했습니다",
 	"shell.openDashboard": "보드 열기",
+	"shell.openDashboardFormer": "대시보드 열기",
 	"shell.copied": "클립보드에 복사됨",
 	"shell.copyFailed": "복사할 수 없음",
 	"shell.restartInstallUpdate": "다시 시작하여 업데이트 설치",

@@ -2808,6 +2808,7 @@
 	"shell.rename": "Renomear",
 	"shell.renameFailed": "Não foi possível renomear para {{name}}",
 	"shell.openDashboard": "Abrir quadro",
+	"shell.openDashboardFormer": "Abrir painel",
 	"shell.copied": "Copiado para a área de transferência",
 	"shell.copyFailed": "Não foi possível copiar",
 	"shell.restartInstallUpdate": "Reiniciar para instalar a atualização",

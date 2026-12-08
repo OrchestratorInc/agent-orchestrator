@@ -2758,6 +2758,7 @@
 	"shell.rename": "名前を変更",
 	"shell.renameFailed": "{{name}} に名前を変更できませんでした",
 	"shell.openDashboard": "ボードを開く",
+	"shell.openDashboardFormer": "ダッシュボードを開く",
 	"shell.copied": "クリップボードにコピーしました",
 	"shell.copyFailed": "コピーできませんでした",
 	"shell.restartInstallUpdate": "再起動してアップデートをインストール",
