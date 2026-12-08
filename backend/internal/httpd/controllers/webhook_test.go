@@ -2,12 +2,14 @@ package controllers_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -151,5 +153,46 @@ func TestAClaimWhoseWebhookCannotBeSavedGivesTheSessionBack(t *testing.T) {
 	want := []ownerCall{{"s-1", "key-0", "Old Bot"}, {"s-1", "key-1", "Grok"}, {"s-1", "key-0", "Old Bot"}}
 	if len(owners.calls) != len(want) || owners.calls[1] != want[1] || owners.calls[2] != want[2] {
 		t.Fatalf("calls = %+v, want claim then give back: %+v", owners.calls, want)
+	}
+}
+
+type slowFailingBots struct {
+	*webhook.Dispatcher
+	started, release chan struct{}
+}
+
+func (b slowFailingBots) SaveBot(string, webhook.Config) error {
+	close(b.started)
+	<-b.release
+	return errors.New("disk full")
+}
+
+func TestAReleaseDuringAFailingClaimStaysReleased(t *testing.T) {
+	owners := &fakeOwners{calls: []ownerCall{{"s-1", "key-0", "Old Bot"}}}
+	bots := slowFailingBots{webhook.NewDispatcher(t.TempDir(), "", nil), make(chan struct{}), make(chan struct{})}
+	router := chi.NewRouter()
+	(&controllers.WebhookController{Svc: bots, Owners: owners}).Register(router)
+	serve := func(method, body string) <-chan int {
+		done := make(chan int, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(method, "/sessions/s-1/owner", strings.NewReader(body)))
+			done <- w.Code
+		}()
+		return done
+	}
+	claim := serve(http.MethodPut, `{"id":"key-1","name":"Grok","webhookUrl":"https://x.example/hook","webhookKey":"k"}`)
+	<-bots.started
+	release := serve(http.MethodDelete, "")
+	time.Sleep(100 * time.Millisecond)
+	close(bots.release)
+	if code := <-claim; code == http.StatusOK {
+		t.Fatal("claim succeeded without its webhook")
+	}
+	if code := <-release; code != http.StatusOK {
+		t.Fatalf("release: %d", code)
+	}
+	if last := owners.calls[len(owners.calls)-1]; last != (ownerCall{"s-1", "", ""}) {
+		t.Fatalf("calls = %+v, want the release last", owners.calls)
 	}
 }

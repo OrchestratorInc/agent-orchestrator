@@ -177,6 +177,8 @@ func (c *WebhookController) removeOwner(w http.ResponseWriter, r *http.Request) 
 		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/owner")
 		return
 	}
+	c.claims.Lock()
+	defer c.claims.Unlock()
 	if err := c.Owners.SetOwner(r.Context(), sessionID(r), "", ""); err != nil {
 		envelope.WriteError(w, r, err)
 		return
