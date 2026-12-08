@@ -463,6 +463,35 @@ func TestACPReopenedItemsKeepTheirDeltaIdentity(t *testing.T) {
 	}
 }
 
+// A completion's detail replaces the row's, so a subagent's reasoning that ends
+// early, or reopens, must still name its launch or it leaves the subagent.
+func TestACPEndedChildReasoningKeepsItsLaunch(t *testing.T) {
+	c := liveConversation()
+	events := feed(t, c, false, frames(
+		toolCallChunk("task-1", "", acpsdk.ToolCallStatusInProgress),
+		thoughtChunk("sub_r", "task-1", "a"),
+		toolCallChunk("sub-call", "task-1", acpsdk.ToolCallStatusInProgress),
+		thoughtChunk("sub_r", "task-1", "b"),
+	)...)
+	var linked []string
+	for _, event := range events {
+		if event.ProviderItemID != "sub_r" || event.ActivityKind != domain.ActivityKindReasoning {
+			continue
+		}
+		if event.Kind != ports.ChatEventActivityStarted && event.Kind != ports.ChatEventActivityCompleted {
+			continue
+		}
+		if !strings.Contains(string(event.Detail), `"parentProviderItemId":"task-1"`) {
+			t.Fatalf("%s for sub_r lost its launch: detail %s", event.Kind, event.Detail)
+		}
+		linked = append(linked, string(event.Kind))
+	}
+	want := []string{"activity.started", "activity.completed", "activity.started"}
+	if !slices.Equal(linked, want) {
+		t.Fatalf("sub_r events = %v, want %v", linked, want)
+	}
+}
+
 func TestACPProviderCycleItemsDoNotEndEarly(t *testing.T) {
 	c := liveConversation()
 	c.activeTurn = ""

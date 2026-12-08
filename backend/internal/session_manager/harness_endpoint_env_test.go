@@ -62,12 +62,12 @@ type savedAPIKeyAccount struct {
 	ports.AgentAccountLaunchEnv
 }
 
-func (savedAPIKeyAccount) SessionLaunchEnv(context.Context, domain.SessionID) (map[string]string, error) {
+func (savedAPIKeyAccount) SessionLaunchEnv(context.Context, domain.SessionID, domain.AgentHarness) (map[string]string, error) {
 	return map[string]string{"ANTHROPIC_API_KEY": "sk-account", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"}, nil
 }
 
-func (a savedAPIKeyAccount) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, _ string) (map[string]string, error) {
-	return a.SessionLaunchEnv(ctx, id)
+func (a savedAPIKeyAccount) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, _ string) (map[string]string, error) {
+	return a.SessionLaunchEnv(ctx, id, harness)
 }
 
 // A bound account's saved key must never reach the custom endpoint: the base
@@ -152,12 +152,12 @@ type setupTokenAccount struct {
 	home string
 }
 
-func (a setupTokenAccount) SessionLaunchEnv(context.Context, domain.SessionID) (map[string]string, error) {
+func (a setupTokenAccount) SessionLaunchEnv(context.Context, domain.SessionID, domain.AgentHarness) (map[string]string, error) {
 	return (&agentaccount.Claude{}).LaunchEnv(a.home), nil
 }
 
-func (a setupTokenAccount) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, _ string) (map[string]string, error) {
-	return a.SessionLaunchEnv(ctx, id)
+func (a setupTokenAccount) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, _ string) (map[string]string, error) {
+	return a.SessionLaunchEnv(ctx, id, harness)
 }
 
 // Claude Code prefers CLAUDE_CODE_OAUTH_TOKEN over both API-key variables, so
@@ -377,7 +377,7 @@ func TestRuntimeEnvStopsLaunchOnBrokenEndpointBeforeResolvingAccount(t *testing.
 
 func TestDefaultChatSpawnRejectsBrokenEndpointBeforeCreatingSession(t *testing.T) {
 	launcher := &recordingLauncher{}
-	manager, store, runtime := newChatManager(launcher)
+	manager, store, runtime := newChatManager(t, launcher)
 	manager.defaults = fixedSessionModeDefaults(domain.SessionModeChat)
 	manager.dataDir = t.TempDir()
 	writeBrokenCodexEndpoint(t, manager.dataDir)

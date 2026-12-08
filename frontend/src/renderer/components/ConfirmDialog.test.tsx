@@ -21,7 +21,7 @@ test("starts on the confirm button for destructive confirms, so Enter confirms, 
 	const props = { title: "Kill?", description: "Sure?", confirmLabel: "Kill it", onConfirm: vi.fn(), onOpenChange: vi.fn() };
 	const { rerender } = render(<ConfirmDialog {...props} open destructive />);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Kill it" })).toHaveFocus());
-	expect(screen.getByRole("button", { name: "Close dialog" })).toHaveAttribute("tabindex", "-1");
+	expect(screen.queryByRole("button", { name: "Close dialog" })).toBeNull();
 
 	rerender(<ConfirmDialog {...props} open={false} destructive />);
 	await waitFor(() => expect(opener).toHaveFocus());

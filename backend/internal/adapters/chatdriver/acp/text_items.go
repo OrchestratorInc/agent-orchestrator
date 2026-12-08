@@ -89,6 +89,7 @@ func (c *conversation) endTextLocked(s *textStream) []endedText {
 		ended.text, ok = c.messages[s.current.id]
 	case itemThought:
 		ended.text, ok = c.thoughts[s.current.id]
+		ended.parentID = c.thoughtParents[s.current.id]
 	case itemNested:
 		var nested nestedMessageState
 		nested, ok = c.nestedMessages[s.current.id]
@@ -110,17 +111,22 @@ func (c *conversation) completeEndedText(turnID string, ended []endedText, emit 
 		case itemMessage:
 			emit(messageCompletedEvent(turnID, item.id, item.text))
 		case itemThought:
-			emit(reasoningCompletedEvent(turnID, item.id, item.text, domain.ActivityStatusCompleted))
+			emit(reasoningCompletedEvent(turnID, item.id, item.text, item.parentID, domain.ActivityStatusCompleted))
 		case itemNested:
 			emit(nestedMessageCompletedEvent(turnID, item.id, item.text, item.parentID, domain.ActivityStatusCompleted))
 		}
 	}
 }
 
-func reasoningStartedEvent(turnID, id string) ports.ChatEvent {
-	return ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
+// A child's reasoning keeps its launch in every event's detail: the latest detail replaces the row's.
+func reasoningStartedEvent(turnID, id, parentID string) ports.ChatEvent {
+	event := ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
 		ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
 		ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"}
+	if parentID != "" {
+		event.Detail = reasoningDetail(parentID)
+	}
+	return event
 }
 
 func nestedMessageStartedEvent(turnID, id, parentID string) ports.ChatEvent {
@@ -134,10 +140,14 @@ func messageCompletedEvent(turnID, id, text string) ports.ChatEvent {
 	return ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: turnID, ProviderItemID: id, Text: text}
 }
 
-func reasoningCompletedEvent(turnID, id, text string, status domain.ActivityStatus) ports.ChatEvent {
-	return ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+func reasoningCompletedEvent(turnID, id, text, parentID string, status domain.ActivityStatus) ports.ChatEvent {
+	event := ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
 		ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
 		ActivityStatus: status, Summary: "Reasoning", Text: text}
+	if parentID != "" {
+		event.Detail = reasoningDetail(parentID)
+	}
+	return event
 }
 
 func nestedMessageCompletedEvent(turnID, id, text, parentID string, status domain.ActivityStatus) ports.ChatEvent {

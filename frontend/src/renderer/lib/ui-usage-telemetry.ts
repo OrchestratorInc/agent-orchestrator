@@ -20,6 +20,8 @@ import {
 	type AttachmentSource,
 	type ControlStatKey,
 	type DirectCounter,
+	BROWSER_USAGE_COUNTERS,
+	type BrowserUsageKind,
 	type ErrorKind,
 	type ErrorPresentation,
 	type SendInput,
@@ -721,6 +723,13 @@ export class UiUsageRuntime {
 		this.bumpCounter("composer_draft_discarded_count");
 	}
 
+	/** A Browser panel action by a person or an agent. Never its address. */
+	browserUsed(kind: BrowserUsageKind): void {
+		if (this.optedOut()) return;
+		const counter = BROWSER_USAGE_COUNTERS[kind];
+		if (counter) this.bumpCounter(counter);
+	}
+
 	modelChanged(): void {
 		if (this.optedOut()) return;
 		this.bumpCounter("model_picker_change_count");
@@ -990,6 +999,7 @@ export const uiUsage = {
 	attachmentAdded: (source: AttachmentSource) => runtime?.attachmentAdded(source),
 	draftDiscarded: () => runtime?.draftDiscarded(),
 	modelChanged: () => runtime?.modelChanged(),
+	browserUsed: (kind: BrowserUsageKind) => runtime?.browserUsed(kind),
 	/** An app shortcut ran: by its chord (reported by main, or the page's own fallback) or from Cmd+K. */
 	shortcutUsed: (id: string, via: ShortcutVia) => runtime?.shortcutUsed(id, via),
 	featureUsed: (feature: UiFeature) => runtime?.featureUsed(feature),
@@ -1097,6 +1107,9 @@ export function startUiUsageTelemetry(): () => void {
 	// Each chord main claims, once per press however many components handle it.
 	// Menu bar items run the same actions but are not reported here.
 	const stopShortcuts = aoBridge.app.onShortcutPressed?.((id) => current.shortcutUsed(id, "key"));
+	// What main sees inside Browser panel tabs: a person's link click, an
+	// agent's navigation, or DevTools opening at a person's request.
+	const stopBrowserUsage = aoBridge.browser.onUsage?.((kind) => current.browserUsed(kind));
 	const onWindowState = () => current.windowStateChanged();
 	const onPageHide = () => current.checkpoint();
 	document.addEventListener("click", onClick, passiveCapture);
@@ -1138,6 +1151,7 @@ export function startUiUsageTelemetry(): () => void {
 		window.clearInterval(checkpoint);
 		window.clearTimeout(flushTimer);
 		stopShortcuts?.();
+		stopBrowserUsage?.();
 		cancelAnimationFrame(hoverFrame);
 		document.removeEventListener("click", onClick, passiveCapture);
 		document.removeEventListener("keydown", onKeyDown, passiveCapture);

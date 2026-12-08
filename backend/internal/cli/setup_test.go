@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
@@ -27,6 +28,7 @@ import (
 func clearCallerEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv(registry.CallerAIAgentEnv, "")
+	t.Setenv(caller.ShellTerminalEnv, "")
 	for _, tag := range registry.CallerEnvTags {
 		t.Setenv(tag.Env, "")
 	}
@@ -360,6 +362,28 @@ func TestSetupRepoWithoutRemoteGetsDefaultBranch(t *testing.T) {
 	project := stepNamed(t, res, "project")
 	if project.Status != setupFixed || !strings.Contains(project.Detail, "set default branch to main") || res.Project.DefaultBranch != "main" {
 		t.Fatalf("project step = %+v, project = %+v", project, res.Project)
+	}
+}
+
+func TestSetupFirstRegistrationCarriesDefaultBranch(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, false)
+	registerOnPost(d, repo, "")
+	d.set("POST /api/v1/projects", 201, fmt.Sprintf(`{"project":{"id":"calc","path":%q,"defaultBranch":"main"}}`, repo))
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--json")
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	var post addProjectRequest
+	if err := json.Unmarshal([]byte(d.bodies["POST /api/v1/projects"]), &post); err != nil || post.Config == nil || post.Config.DefaultBranch != "main" {
+		t.Fatalf("registration body = %s; want default branch main", d.bodies["POST /api/v1/projects"])
+	}
+	if d.saw("PUT /api/v1/projects/calc/config") {
+		t.Fatal("a first registration needed a second, manage-level call to save its default branch")
+	}
+	if project := stepNamed(t, decodeSetup(t, out), "project"); project.Status != setupFixed || !strings.Contains(project.Detail, "set default branch to main") {
+		t.Fatalf("project step = %+v", project)
 	}
 }
 
@@ -1480,6 +1504,146 @@ func TestSetupNeverSavesAnUninstalledAgent(t *testing.T) {
 	var body addProjectRequest
 	if err := json.Unmarshal([]byte(d.bodies["POST /api/v1/projects"]), &body); err == nil && body.Config != nil {
 		t.Fatalf("saved %+v for an agent that is not installed", body.Config)
+	}
+}
+
+// The daemon keeps a cached "not installed" through a probe. An agent CLI
+// installed after that ("install it, then run `ao setup` again") is found
+// once setup asks the daemon to check installations again.
+func TestSetupFindsAnAgentInstalledAfterTheDaemonLooked(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	var mu sync.Mutex
+	refreshed := false
+	d.setFunc("POST /api/v1/agents/gemini/probe", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if refreshed {
+			return 200, `{"agent":{"id":"gemini","authStatus":"authorized"},"supported":true,"installed":true}`
+		}
+		return 200, `{"agent":{"id":"gemini","authStatus":"unknown"},"supported":true,"installed":false}`
+	})
+	d.setFunc("POST /api/v1/agents/refresh", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		refreshed = true
+		return 200, `{"supported":[],"installed":[],"authorized":[]}`
+	})
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--agent", "gemini", "--json")
+	res := decodeSetup(t, out)
+	for _, s := range res.Steps {
+		if s.Step == setupStepAgent && s.Status != setupOK {
+			t.Fatalf("agent step = %s (%s), want ok after the refresh (exit %d: %v)", s.Status, s.Detail, ExitCode(err), err)
+		}
+	}
+	if !d.saw("POST /api/v1/agents/refresh") {
+		t.Fatal("setup never asked the daemon to check installations again")
+	}
+}
+
+// countRequests counts the fake daemon's requests for one route.
+func countRequests(d *taskDaemon, key string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for _, r := range d.requests {
+		if r == key {
+			n++
+		}
+	}
+	return n
+}
+
+// Two agents that stay missing (one per role) cost one refresh per run.
+func TestSetupRefreshesAtMostOncePerRun(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	d.set("POST /api/v1/agents/aider/probe", 200, `{"agent":{"id":"aider","authStatus":"unknown"},"supported":true,"installed":false}`)
+	d.set("POST /api/v1/agents/refresh", 200, `{"supported":[],"installed":[],"authorized":[]}`)
+	_, _, _ = executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--worker-agent", "gemini", "--orchestrator-agent", "aider", "--json")
+	if !d.saw("POST /api/v1/agents/gemini/probe") || !d.saw("POST /api/v1/agents/aider/probe") {
+		t.Fatal("setup did not check both missing agents")
+	}
+	if n := countRequests(d, "POST /api/v1/agents/refresh"); n != 1 {
+		t.Fatalf("setup refreshed %d times, want once", n)
+	}
+}
+
+// Plain `ao setup` with no installed agent checks installations again
+// before saying none is installed, so an agent installed after the daemon
+// looked is chosen.
+func TestSetupWithoutAgentFindsOneInstalledAfterTheDaemonLooked(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	missing := `{"agents":[{"id":"codex","label":"Agent B","installation":{"state":"not_installed"},"authentication":{"state":"unknown"},"effectiveReadiness":"not_ready"}]}`
+	var mu sync.Mutex
+	refreshed := false
+	d.setFunc("POST /api/v1/agents/readiness/ensure", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if refreshed {
+			return 200, setupReadinessBoth
+		}
+		return 200, missing
+	})
+	d.setFunc("POST /api/v1/agents/refresh", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		refreshed = true
+		return 200, `{"supported":[],"installed":[],"authorized":[]}`
+	})
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--json")
+	res := decodeSetup(t, out)
+	if res.Agent == nil || res.Agent.ID != "codex" {
+		t.Fatalf("agent = %+v, want codex found after the refresh (exit %d: %v)", res.Agent, ExitCode(err), err)
+	}
+	if n := countRequests(d, "POST /api/v1/agents/refresh"); n != 1 {
+		t.Fatalf("setup refreshed %d times, want once", n)
+	}
+}
+
+// A probe that fails after the refresh is reported, not hidden behind the
+// stale "not installed".
+func TestSetupReportsAProbeThatFailsAfterTheRefresh(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	var mu sync.Mutex
+	refreshed := false
+	d.setFunc("POST /api/v1/agents/gemini/probe", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if refreshed {
+			return 500, `{"error":{"code":"PROBE_FAILED","message":"probe broke"}}`
+		}
+		return 200, `{"agent":{"id":"gemini","authStatus":"unknown"},"supported":true,"installed":false}`
+	})
+	d.setFunc("POST /api/v1/agents/refresh", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		refreshed = true
+		return 200, `{"supported":[],"installed":[],"authorized":[]}`
+	})
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--agent", "gemini", "--json")
+	if got := ExitCode(err); got != setupExitFailed {
+		t.Fatalf("exit = %d (%v), want %d\n%s", got, err, setupExitFailed, out)
+	}
+	if !strings.Contains(out, "after checking installations again") {
+		t.Fatalf("output does not name the failed re-check:\n%s", out)
+	}
+}
+
+// An installed agent never costs a refresh of every agent.
+func TestSetupDoesNotRefreshForAnInstalledAgent(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	_, _, _ = executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--agent", "codex", "--json")
+	if d.saw("POST /api/v1/agents/refresh") {
+		t.Fatal("setup refreshed every agent although codex is installed")
 	}
 }
 

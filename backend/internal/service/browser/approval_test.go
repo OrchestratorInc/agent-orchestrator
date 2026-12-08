@@ -357,6 +357,80 @@ func TestUndescribableTargetAsksInsteadOfPassing(t *testing.T) {
 	}
 }
 
+func TestOnlyAnUnreadableElementMayBeAllowedForASite(t *testing.T) {
+	// The runtime read the page and reports the element itself unreadable (a
+	// closed shadow root): that may be remembered for the site. A read that
+	// failed or timed out, or a name that matched several controls, never may,
+	// even once such a rule exists.
+	binding := map[string]interface{}{"tabId": "t1", "document": float64(1), "ref": "e4"}
+	unreadable := map[string]interface{}{
+		"target":     map[string]interface{}{"role": "button", "name": "Purge cache", "pageUrl": "https://dash.example/"},
+		"partial":    true,
+		"unreadable": true,
+		"binding":    binding,
+	}
+	rt := &scriptedRuntime{describe: unreadable}
+	svc, gate, token := approvalService(t, rt)
+	asked := answer(t, gate, approval.DecisionAllowSite)
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "e4"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := <-asked; p.Category != approval.CategoryUnidentified {
+		t.Fatalf("prompt = %+v", p)
+	}
+	if rules := gate.SiteRules(); len(rules) != 1 || rules[0].Category != approval.CategoryUnidentified {
+		t.Fatalf("rules = %+v", rules)
+	}
+	// Another unreadable click on the site runs under the rule.
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "e4"}); err != nil || len(gate.Pending()) != 0 {
+		t.Fatalf("unreadable click under the rule: err=%v", err)
+	}
+
+	clicks := func() int {
+		n := 0
+		for _, action := range rt.received() {
+			if action == "click" {
+				n++
+			}
+		}
+		return n
+	}
+	before := clicks()
+	// The read failed, then timed out: never allowed by the rule.
+	rt.mu.Lock()
+	rt.describeErr = errors.New("extension did not answer")
+	rt.mu.Unlock()
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "e4"}); err == nil {
+		t.Fatal("a failed read ran under the unreadable rule")
+	}
+	rt.mu.Lock()
+	rt.describeErr, rt.describeHang = nil, true
+	rt.mu.Unlock()
+	svc.describeTimeout = 50 * time.Millisecond
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "e4"}); err == nil {
+		t.Fatal("a timed-out read ran under the unreadable rule")
+	}
+	// The name matched several controls: it asks, as a script.
+	rt.mu.Lock()
+	rt.describeHang = false
+	rt.describe = map[string]interface{}{
+		"target":  map[string]interface{}{"role": "button", "name": "Save changes", "pageUrl": "https://dash.example/"},
+		"partial": true,
+		"binding": binding,
+	}
+	rt.mu.Unlock()
+	asked = answer(t, gate, approval.DecisionDeny)
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "e4"}); apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
+		t.Fatalf("duplicate match: err = %v", err)
+	}
+	if p := <-asked; p.Category != approval.CategoryScript {
+		t.Fatalf("duplicate prompt = %+v", p)
+	}
+	if clicks() != before {
+		t.Fatalf("a click ran without the user: %v", rt.received())
+	}
+}
+
 func TestApprovalStorageFailureFailsClosed(t *testing.T) {
 	rt := &scriptedRuntime{describe: placeOrder()}
 	svc, _, token := approvalService(t, rt)
@@ -791,5 +865,19 @@ func TestDialogPromptNamesTheSite(t *testing.T) {
 	entries, _ := gate.Audit(5)
 	if len(entries) == 0 || entries[0].Site != "https://app.example" {
 		t.Fatalf("audit = %+v", entries)
+	}
+}
+
+func TestApprovedDragCarriesTheDropTargetBinding(t *testing.T) {
+	// The runtimes check at dispatch that the drag still drops onto the
+	// approved target: the binding must name it.
+	rt := &scriptedRuntime{describe: dropTarget("Delete forever")}
+	svc, gate, token := approvalService(t, rt)
+	answer(t, gate, approval.DecisionAllowOnce)
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "drag", map[string]interface{}{"ref": "e1", "targetRef": "e2"}); err != nil {
+		t.Fatal(err)
+	}
+	if binding, _ := rt.lastArgs["approvalBinding"].(map[string]interface{}); binding["ref"] != "e2" {
+		t.Fatalf("dispatched args = %v", rt.lastArgs)
 	}
 }

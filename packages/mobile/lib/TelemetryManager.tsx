@@ -3,6 +3,7 @@ import { useSegments } from "expo-router";
 import * as Updates from "expo-updates";
 import { useEffect, useRef } from "react";
 import { AppState, type AppStateStatus } from "react-native";
+import { onAccountEvent } from "./account";
 import { useCloud } from "./cloud/CloudProvider";
 import { captureMobileException, setMobileSentryContext } from "./sentry";
 import { useApp } from "./store";
@@ -10,6 +11,7 @@ import { updateIdOf } from "./telemetry/context";
 import {
 	initMobileTelemetry,
 	loadMobileOptOut,
+	mobileErrorReportingEnabled,
 	markLaunchBackgrounded,
 	markLaunchUsable,
 	markLaunchVisible,
@@ -17,6 +19,7 @@ import {
 	mobileTelemetry,
 	syncDesktopTelemetryIdentity,
 	telemetryActiveStorage,
+	trackAccountEvent,
 } from "./telemetry/runtime";
 import { surfaceForSegments } from "./telemetry/surfaces";
 import { createAppStateTelemetry } from "./telemetry/appStateTelemetry";
@@ -59,6 +62,9 @@ export function TelemetryManager() {
 	const connectedRef = useRef(connected);
 	connectedRef.current = connected;
 
+	// Sign-in outcomes and why the phone stopped being signed in.
+	useEffect(() => onAccountEvent(trackAccountEvent), []);
+
 	useEffect(() => {
 		initMobileTelemetry();
 		const version = Constants.nativeAppVersion ?? Constants.expoConfig?.version ?? "unknown";
@@ -72,7 +78,7 @@ export function TelemetryManager() {
 		void loadMobileOptOut().then(() => mobileTelemetry()?.active(telemetryActiveStorage));
 		// The telemetry preference and authenticated desktop identity govern
 		// Sentry through the same runtime callbacks.
-		if (mobileTelemetry()) {
+		if (mobileErrorReportingEnabled()) {
 			// Forward uncaught JS errors, preserving RN's own handler.
 			const errorUtils = (globalThis as unknown as { ErrorUtils?: ErrorUtilsLike }).ErrorUtils;
 			const prev = errorUtils?.getGlobalHandler?.();

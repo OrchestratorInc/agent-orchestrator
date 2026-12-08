@@ -26,7 +26,7 @@
 	margin-inline: auto;
 	padding: var(--space-8) var(--space-6) var(--space-10);
 	font-family: var(--font-family-base);
-	font-size: 16px;
+	font-size: var(--font-size-reading);
 	line-height: 1.65;
 }
 

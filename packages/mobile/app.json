@@ -2,7 +2,7 @@
 	"expo": {
 		"name": "Orchestrator",
 		"slug": "ao-mobile",
-		"version": "2.4.0",
+		"version": "2.5.0",
 		"runtimeVersion": {
 			"policy": "fingerprint"
 		},
@@ -77,6 +77,8 @@
 			"./plugins/withCircleDashedCheck",
 			"./plugins/withHarnessMenuIcons",
 			"./plugins/withAndroidDialogTheme",
+			"./plugins/withAndroidKeepNewIntent",
+			"./plugins/withAndroidHttp2Ping",
 			"./plugins/withIosSoftScrollEdge",
 			[
 				"expo-navigation-bar",

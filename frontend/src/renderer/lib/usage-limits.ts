@@ -6,9 +6,7 @@ export type ProviderAccounts = {
 	checkedAt: string | null;
 };
 
-const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude"];
-
-export const PROVIDER_HARNESS: Record<AgentAccountProvider, string> = { codex: "codex", claude: "claude-code" };
+const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude", "agy"];
 
 /** Each provider's subscription accounts. A per-token account has no limits, so it is left out. */
 export function groupAccounts(accounts: readonly AgentAccount[]): ProviderAccounts[] {
@@ -26,6 +24,21 @@ export function groupAccounts(accounts: readonly AgentAccount[]): ProviderAccoun
 /** Consumed share of a limit window, clamped to 0-100. Providers report it as used, so it is drawn as-is. */
 export function usedPercent(value: number): number {
 	return Math.max(0, Math.min(100, value));
+}
+
+/**
+ * When a limit window resets, as a person reads it at a glance: the clock time
+ * within the next day ("3:10 PM"), the weekday within the week ("Mon"), else
+ * the date. Null once the reset has passed or when none is known.
+ */
+export function formatResetTime(resetsAt: string | null | undefined, now: Date, locale: string): string | null {
+	if (!resetsAt) return null;
+	const at = new Date(resetsAt);
+	const ms = at.getTime() - now.getTime();
+	if (!Number.isFinite(ms) || ms <= 0) return null;
+	if (ms < 24 * 3_600_000) return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
+	if (ms < 7 * 24 * 3_600_000) return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at);
+	return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(at);
 }
 
 export function formatCountdown(resetsAt: string | null | undefined, now: Date): string | null {

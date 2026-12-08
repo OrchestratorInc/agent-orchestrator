@@ -113,9 +113,6 @@ export type TaskComposerAttachments = {
 export type TaskComposerSubmission = {
 	showFallbackAction: boolean;
 	error?: string;
-	// Shown under the error text: the host's own detail for that error, such
-	// as its error ID.
-	errorNote?: ReactNode;
 	status?: string;
 	errorAction?: { label: string; onClick: () => void; input?: { label: string; value: string; onChange: (value: string) => void } };
 	isSubmitting: boolean;
@@ -347,7 +344,7 @@ export function TaskComposerView({
 												<span className="truncate font-semibold leading-tight" title={attachment.name}>
 													{attachment.name}
 												</span>
-												<span className="text-[10px] text-muted-foreground leading-normal mt-0.5 truncate">
+												<span className="text-micro text-muted-foreground leading-normal mt-0.5 truncate">
 													File
 												</span>
 											</div>
@@ -393,10 +390,7 @@ export function TaskComposerView({
 							className="flex items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
 							role="alert"
 						>
-							<div className="min-w-0">
-								<span>{submission.error}</span>
-								{submission.errorNote}
-							</div>
+							<span>{submission.error}</span>
 							{submission.errorAction ? (
 								<div className="flex shrink-0 items-center gap-2">
 									{submission.errorAction.input ? <input
@@ -464,6 +458,7 @@ export function TaskComposerView({
 
 				<button
 					type="submit"
+					data-telemetry-id="task.start"
 					disabled={submission.isSubmitting || !canSubmit}
 					className="inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50"
 				>

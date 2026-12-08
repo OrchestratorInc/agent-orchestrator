@@ -1,0 +1,164 @@
+/**
+ * Small pictures of the images a step read, beside its row or its group's summary,
+ * so a reader sees at a glance which screenshots or images the agent looked at.
+ *
+ * A harness keeps an image result's size but not its bytes, so the picture comes
+ * from the file the step read, through the workspace's image route. Only a file
+ * inside the session's workspace has one: anything else draws no picture.
+ */
+
+import { useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import type { ConversationActivity } from "../../types/conversation";
+import { mediaCrossOrigin } from "../../lib/file-media";
+import { useChatArtifactFiles, useChatImageSrc, useChatSessionId } from "./chat-image-source";
+import { AttachmentLightbox } from "./AttachmentLightbox";
+
+const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+
+/** The workspace-relative path of the image a tool call read, when it read one inside this session's workspace. */
+export function toolImagePath(activity: ConversationActivity, sessionId: string): string | undefined {
+	if (activity.activityKind !== "mcp_tool" || activity.status !== "completed") return undefined;
+	const detail = activity.detail;
+	if (!detail || !hasImageContent(detail.content)) return undefined;
+	// Hermes moves the input to `arguments`, which wins over `input` as in mcp-tool.ts.
+	const args = (detail as { arguments?: unknown }).arguments;
+	const input = (args && typeof args === "object" ? args : detail.input && typeof detail.input === "object" ? detail.input : {}) as Record<string, unknown>;
+	const locations = (detail as { locations?: unknown }).locations;
+	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
+	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find(
+		(value): value is string => typeof value === "string" && value !== "",
+	);
+	if (!path || !IMAGE_PATH.test(path)) return undefined;
+	return workspaceRelative(path, detail.cwd, sessionId);
+}
+
+/**
+ * Whether a tool's result holds an image, by its shape: a result can be a whole file's
+ * text, so it is never serialized to look. Items are `{type: "image"}` or wrap one as
+ * `{type: "content", content: {type: "image"}}`.
+ */
+function hasImageContent(content: unknown): boolean {
+	if (!Array.isArray(content)) return false;
+	return content.some((item) => {
+		if (!item || typeof item !== "object") return false;
+		const record = item as { type?: unknown; content?: unknown };
+		if (record.type === "image") return true;
+		const inner = record.content as { type?: unknown } | undefined;
+		return Boolean(inner && typeof inner === "object" && inner.type === "image");
+	});
+}
+
+/**
+ * An Orchestrator worktree path: the session it belongs to, and the rest. A project
+ * orchestrator's worktree sits one level deeper, under `orchestrator/`.
+ */
+const AO_WORKTREE = /^.*\/\.ao\/(?:[^/]+\/)*worktrees\/[^/]+\/(?:orchestrator\/)?([^/]+)(?:\/(.*))?$/;
+
+/**
+ * A path as this session's workspace names it, from its root. Another session's
+ * worktree has files of the same names, so only this session's is taken. A relative
+ * path is relative to the step's folder, which may be a subfolder of the workspace.
+ */
+function workspaceRelative(path: string, cwd: string | undefined, sessionId: string): string | undefined {
+	const normalized = path.replace(/\\/g, "/");
+	const dir = cwd?.replace(/\\/g, "/").replace(/\/$/, "");
+	const inWorktree = dir ? AO_WORKTREE.exec(dir) : null;
+	// Where the step ran, within this session's worktree ("" at its root).
+	const sub = inWorktree && inWorktree[1] === sessionId ? (inWorktree[2] ?? "") : undefined;
+	if (!normalized.startsWith("/") && !/^[A-Za-z]:\//.test(normalized)) {
+		// Relative to another session's worktree, it names that session's file.
+		if (inWorktree && inWorktree[1] !== sessionId) return undefined;
+		const relative = normalized.replace(/^\.\//, "");
+		return sub ? `${sub}/${relative}` : relative;
+	}
+	const own = AO_WORKTREE.exec(normalized);
+	if (own) return own[1] === sessionId && own[2] ? own[2] : undefined;
+	// A step outside an Orchestrator worktree ran in the workspace itself.
+	if (dir && !inWorktree && normalized.startsWith(`${dir}/`)) return normalized.slice(dir.length + 1);
+	return undefined;
+}
+
+/** Up to `max` of the images these steps read, once each. */
+function toolImagePaths(activities: readonly ConversationActivity[], sessionId: string, max: number): string[] {
+	const paths: string[] = [];
+	for (const activity of activities) {
+		const path = toolImagePath(activity, sessionId);
+		if (path && !paths.includes(path)) paths.push(path);
+		if (paths.length === max) break;
+	}
+	return paths;
+}
+
+/**
+ * A step row's button with small pictures of the images its steps read beside it.
+ * Each picture opens its image in the same preview as a composer attachment, so it
+ * sits next to the row's button rather than inside it; a click on the rest of the
+ * line still opens the row. `children` gets whether pictures follow, so the button
+ * can stop filling the line.
+ */
+export function ToolImageThumbsRow({
+	activities,
+	onToggle,
+	max = 3,
+	children,
+}: {
+	activities: readonly ConversationActivity[];
+	onToggle?: () => void;
+	max?: number;
+	children: (withThumbs: boolean) => ReactNode;
+}) {
+	const sessionId = useChatSessionId();
+	const cloud = Boolean(useChatArtifactFiles()?.cloud);
+	// Looked up again only when the steps change, not on every live tick.
+	const paths = useMemo(() => (sessionId && !cloud ? toolImagePaths(activities, sessionId, max) : []), [activities, sessionId, cloud, max]);
+	if (paths.length === 0) return <>{children(false)}</>;
+	return (
+		// The line past the pictures is the row's too, as it is for a row without them.
+		<div
+			className="group/cmdrow flex min-h-7 min-w-0 cursor-pointer items-center"
+			onClick={(event) => {
+				if (event.target === event.currentTarget) onToggle?.();
+			}}
+		>
+			{children(true)}
+			<span data-tool-image-thumbs="" className="ml-1 flex shrink-0 items-center gap-1">
+				{paths.map((path) => <ToolImageThumb key={path} path={path} />)}
+			</span>
+		</div>
+	);
+}
+
+function ToolImageThumb({ path }: { path: string }) {
+	const { t } = useTranslation();
+	const src = useChatImageSrc(path);
+	const [failed, setFailed] = useState(false);
+	const [open, setOpen] = useState(false);
+	if (!src || failed) return null;
+	const name = path.split("/").pop() || path;
+	return (
+		<>
+			<button
+				type="button"
+				onClick={() => setOpen(true)}
+				aria-label={t("chat.image.open", { name })}
+				title={name}
+				className="block shrink-0 cursor-zoom-in rounded-[3px] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+			>
+				<img
+					// The daemon serves workspace files only to the app's own requests, so ask as the
+					// chat's other images do; a plain image request is refused.
+					crossOrigin={mediaCrossOrigin(src)}
+					src={src}
+					alt=""
+					loading="lazy"
+					decoding="async"
+					draggable={false}
+					onError={() => setFailed(true)}
+					className="block h-5 w-8 rounded-[3px] bg-surface object-cover object-top ring-1 ring-border"
+				/>
+			</button>
+			<AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />
+		</>
+	);
+}

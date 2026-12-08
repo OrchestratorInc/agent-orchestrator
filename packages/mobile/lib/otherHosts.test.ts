@@ -322,7 +322,10 @@ describe("another paired host's live runner", () => {
 			expect(snapshot.config).toBe(tunnelConfig);
 			await vi.advanceTimersByTimeAsync(60_001);
 			expect(connectToHost).toHaveBeenCalledTimes(2);
-			expect(snapshot.connection).toBe("connecting");
+			// A better verified route to a machine that is answering: it stays
+			// connected rather than reading as connecting until the new route's poll.
+			expect(snapshot.connection).toBe("open");
+			expect(snapshot.loading).toBe(false);
 			finishOldPoll(answer);
 			await vi.advanceTimersByTimeAsync(1);
 			expect(snapshot.config).toBe(lanConfig);

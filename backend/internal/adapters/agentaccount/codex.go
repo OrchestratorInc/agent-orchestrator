@@ -110,6 +110,9 @@ func (c *Codex) Identity(ctx context.Context, home string) (domain.AgentAccountI
 	if account.Email != nil {
 		out.Email = *account.Email
 	}
+	// A ChatGPT workspace is the login's organization: the same email in two
+	// workspaces is two accounts.
+	out.OrgID, out.OrgName = account.WorkspaceID, account.WorkspaceName
 	if out.SignedIn {
 		if capacity, err := client.ReadCapacity(ctx); err == nil && capacity.Plan != nil {
 			out.Plan = *capacity.Plan

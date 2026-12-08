@@ -16,7 +16,7 @@ export async function toggleAppDevTools(
 }
 
 export function reloadAppView(
-	browserHost: Pick<BrowserViewHost, "getLastFocusedPanelContents" | "reloadAgentTab"> | null,
+	browserHost: Pick<BrowserViewHost, "getLastFocusedPanelContents" | "reloadAgentTab" | "markPersonLoad"> | null,
 	getShell: () => Pick<WebContents, "reload" | "reloadIgnoringCache"> | null,
 	allowShellDebugging = false,
 	ignoreCache = false,
@@ -25,6 +25,8 @@ export function reloadAppView(
 	const target = browser ?? (allowShellDebugging ? getShell() : null);
 	if (!target) return;
 	if (!ignoreCache && browser && browserHost?.reloadAgentTab(browser)) return;
+	// A person's Reload of a panel tab: never the agent's, for usage counts.
+	if (browser) browserHost?.markPersonLoad(browser);
 	if (ignoreCache) target.reloadIgnoringCache();
 	else target.reload();
 }

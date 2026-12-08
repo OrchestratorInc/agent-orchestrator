@@ -194,7 +194,7 @@ function ComposerImageChip({ path }: { path: string }) {
 				<ImageIcon aria-hidden="true" className="size-3 shrink-0" />
 			)}
 			{/* Numbered like the sent message will be; the file name stays in the tooltip. */}
-			<span className="truncate">
+			<span className="-my-[0.15em] truncate py-[0.15em]">
 				{image ? t("chat.image.numbered", { index: index + 1 }) : t("chat.image.untitled")}
 			</span>
 		</span>
@@ -1633,7 +1633,7 @@ export const ComposerEditor = forwardRef<
 
 	const placeholderNode = useCallback(
 		() => (
-			<div className={cn(
+			<div aria-hidden="true" className={cn(
 				"py-1 leading-relaxed text-muted-foreground",
 				compact ? "text-sm!" : "text-base!",
 				COMPOSER_TEXT_INSET,
@@ -1644,7 +1644,7 @@ export const ComposerEditor = forwardRef<
 			)}>
 				{suggestion ? <span data-testid="prompt-suggestion">{suggestion.text}</span> : (
 					// Both stay mounted in one grid cell, so turning dictation on or off crossfades them.
-					<span className="grid *:col-start-1 *:row-start-1 *:transition-[opacity,filter] *:duration-300 *:ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:*:transition-none">
+					<span className="grid *:col-start-1 *:row-start-1 *:transition-[opacity,filter] *:duration-slow *:ease-out motion-reduce:*:transition-none">
 						<span aria-hidden={dictating} className={dictating ? "opacity-0 blur-[2px]" : "opacity-100 blur-0"}>
 							<FadingPlaceholder text={placeholder} />
 						</span>
@@ -1663,12 +1663,13 @@ export const ComposerEditor = forwardRef<
 			<ComposerImages.Provider value={images}>
 			<div className={cn("relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
+					placeholder={placeholderNode}
 					contentEditable={
 						<ContentEditable
 							aria-label={label}
-							aria-placeholder={placeholder}
+							// Like aria-placeholder, the hint describes only an empty field.
+							aria-description={empty ? placeholder : undefined}
 							aria-describedby={suggestion ? suggestionDescriptionId : undefined}
-							placeholder={placeholderNode}
 							aria-disabled={disabled || undefined}
 							role="combobox"
 							aria-expanded={menuOpen}
@@ -1702,7 +1703,7 @@ export const ComposerEditor = forwardRef<
 				{concealed ? <div aria-hidden="true">{placeholderNode()}</div> : null}
 				{suggestion ? (
 					<span id={suggestionDescriptionId} className="sr-only">
-						{t("chat.promptSuggestion.description", { prompt: suggestion.text })}
+						{placeholder} {t("chat.promptSuggestion.description", { prompt: suggestion.text })}
 					</span>
 				) : null}
 				<HistoryPlugin />

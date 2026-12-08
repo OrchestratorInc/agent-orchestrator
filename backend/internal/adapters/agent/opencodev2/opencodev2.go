@@ -185,6 +185,9 @@ const (
 // AgentLabel is how the TUI footer names the agent called name.
 func AgentLabel(name string) string { return agentLabel(name) }
 
+// SessionAgentLabel is the displayed name of the configured session agent.
+func SessionAgentLabel(sessionID string) string { return agentLabel(aoAgentName(sessionID)) }
+
 // CLIConfigContent returns OPENCODE_CLI_CONFIG_CONTENT with release highlights
 // off, keeping the other settings from env (falling back to the daemon's
 // environment), as a launch that types its own task gets it.

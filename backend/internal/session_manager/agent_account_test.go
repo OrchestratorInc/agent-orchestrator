@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -24,6 +25,7 @@ type transitionAccounts struct {
 	bindErr         error
 	launchOverrides []string
 	onLaunchWith    func() // runs as SessionLaunchEnvWith resolves, outside the lock
+	homeKey         string // the folder variable; CLAUDE_CONFIG_DIR when empty
 }
 
 func newTransitionAccounts(log *[]string) *transitionAccounts {
@@ -36,18 +38,22 @@ func newTransitionAccounts(log *[]string) *transitionAccounts {
 
 func (a *transitionAccounts) env(accountID string) map[string]string {
 	if home := a.homes[accountID]; home != "" {
-		return map[string]string{"CLAUDE_CONFIG_DIR": home}
+		key := a.homeKey
+		if key == "" {
+			key = "CLAUDE_CONFIG_DIR"
+		}
+		return map[string]string{key: home}
 	}
 	return map[string]string{}
 }
 
-func (a *transitionAccounts) SessionLaunchEnv(_ context.Context, id domain.SessionID) (map[string]string, error) {
+func (a *transitionAccounts) SessionLaunchEnv(_ context.Context, id domain.SessionID, _ domain.AgentHarness) (map[string]string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.env(a.bound[id]), nil
 }
 
-func (a *transitionAccounts) SessionLaunchEnvWith(_ context.Context, _ domain.SessionID, accountID string) (map[string]string, error) {
+func (a *transitionAccounts) SessionLaunchEnvWith(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, accountID string) (map[string]string, error) {
 	a.mu.Lock()
 	hook := a.onLaunchWith
 	a.launchOverrides = append(a.launchOverrides, accountID)
@@ -264,6 +270,133 @@ func TestAccountTransitionRefusesAnUnusableOrUnchangedAccountBeforeClaiming(t *t
 	}
 	if len(*log) != 0 {
 		t.Fatalf("controllers touched: %v", *log)
+	}
+}
+
+// An imported agy session resumes in the import's own folder whatever the
+// account, so a move to a saved account in another folder is refused before
+// the session is claimed. The computer's own login, which agy uses there, and
+// an account whose folder is the import's stay targets.
+func TestAccountTransitionRefusesMovingAnImportedAgySessionOutOfItsFolder(t *testing.T) {
+	ctx := context.Background()
+	manager, store, _, _, accounts, log := newAccountTransitionManager(t, domain.SessionModeTUI)
+	accounts.homeKey = "GEMINI_HOME"
+	accounts.homes["acct-import"] = "/imports/agy"
+	rec := store.sessions["session-1"]
+	rec.Harness = domain.HarnessAgy
+	rec.Metadata.ProviderConversationID = "native-1"
+	rec.Metadata.ImportSource = &domain.SessionImportSource{NativeID: "native-1", ConfigDir: "/imports/agy"}
+	store.sessions[rec.ID] = rec
+
+	if _, err := manager.StartAccountTransition(ctx, rec.ID, "acct-b", domain.SessionInterfaceTransitionDrain); !errors.Is(err, ports.ErrAgentAccountImportPinned) {
+		t.Fatalf("move out of the import's folder: err = %v, want ErrAgentAccountImportPinned", err)
+	}
+	if _, active, _ := store.GetActiveSessionInterfaceTransition(ctx, rec.ID); active {
+		t.Fatal("a refused move claimed the session")
+	}
+	if len(*log) != 0 {
+		t.Fatalf("controllers touched: %v", *log)
+	}
+	for _, target := range []string{"device-claude", "acct-import"} {
+		if err := manager.refuseImportPinnedMove(ctx, rec, target); err != nil {
+			t.Fatalf("move to %s refused: %v", target, err)
+		}
+	}
+	// A session that left the imported conversation launches in the account's
+	// folder again, so it moves like any other.
+	for _, conversation := range []string{"", "fresh-2"} {
+		rec.Metadata.ProviderConversationID = conversation
+		if err := manager.refuseImportPinnedMove(ctx, rec, "acct-b"); err != nil {
+			t.Fatalf("conversation %q: move refused: %v", conversation, err)
+		}
+	}
+}
+
+// An imported agy launch runs in the import's folder, which holds no account's
+// file sign-in: it signs in with the computer's own login, and the session
+// records that login rather than the account it was bound to. Only a launch
+// whose agent goes live records it; building the environment, as a check made
+// while the session's agent still runs does, changes nothing, and a launch that
+// fails first leaves the session on its account.
+func TestImportedAgyLaunchRunsOnTheComputersLogin(t *testing.T) {
+	ctx := context.Background()
+	manager, store, _, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeTUI)
+	accounts.homeKey = "GEMINI_HOME"
+	rec := store.sessions["session-1"]
+	rec.Harness = domain.HarnessAgy
+	rec.Metadata.ProviderConversationID = "native-1"
+	rec.Metadata.ImportSource = &domain.SessionImportSource{NativeID: "native-1", ConfigDir: "/imports/agy"}
+	accounts.bound[rec.ID] = "acct-b"
+	accountEnv := func() map[string]string {
+		return map[string]string{"GEMINI_HOME": "/accounts/b", agy.FileTokenEnv: "true"}
+	}
+	launchEnv := func() map[string]string {
+		env := accountEnv()
+		manager.applyImportedConfigEnv(ctx, rec, env)
+		return env
+	}
+	onComputersLogin := func(env map[string]string) bool {
+		_, set := env[agy.FileTokenEnv]
+		return !set && env["GEMINI_HOME"] == "/imports/agy"
+	}
+
+	// A check's environment: the import's folder, the record and the account's
+	// sign-in left as they are.
+	if env := launchEnv(); env["GEMINI_HOME"] != "/imports/agy" || env[agy.FileTokenEnv] != "true" {
+		t.Fatalf("check env = %v, want the import's folder with the account's sign-in", env)
+	}
+	if got := accounts.boundTo(rec.ID); got != "acct-b" {
+		t.Fatalf("building an environment changed the binding to %q", got)
+	}
+
+	// An account move owns the override and the binding while it runs, and
+	// commits its own target.
+	manager.setAccountOverride(rec.ID, "device-agy")
+	commit, release := manager.beginImportedComputerLogin(ctx, rec)
+	commit(ctx)
+	release()
+	if got := manager.accountOverride(rec.ID); got != "device-agy" {
+		t.Fatalf("a launch inside an account move changed its override to %q", got)
+	}
+	manager.clearAccountOverride(rec.ID)
+	if got := accounts.boundTo(rec.ID); got != "acct-b" {
+		t.Fatalf("a launch inside an account move changed the binding to %q", got)
+	}
+
+	// A launch that fails before its agent is live runs its environment on the
+	// computer's login but leaves the session on its account.
+	_, release = manager.beginImportedComputerLogin(ctx, rec)
+	if got := manager.accountOverride(rec.ID); got != "device-agy" {
+		t.Fatalf("launch override = %q, want the computer's own login", got)
+	}
+	if env := launchEnv(); !onComputersLogin(env) {
+		t.Fatalf("launch env = %v, want the import's folder on the computer's login", env)
+	}
+	release()
+	if got, override := accounts.boundTo(rec.ID), manager.accountOverride(rec.ID); got != "acct-b" || override != "" {
+		t.Fatalf("after a failed launch: binding = %q, override = %q, want acct-b and none", got, override)
+	}
+
+	// A binding that cannot change once the agent is live is left to the next
+	// launch; the override still ends.
+	accounts.bindErr = errors.New("store unavailable")
+	commit, release = manager.beginImportedComputerLogin(ctx, rec)
+	commit(ctx)
+	release()
+	if got, override := accounts.boundTo(rec.ID), manager.accountOverride(rec.ID); got != "acct-b" || override != "" {
+		t.Fatalf("after a failed record: binding = %q, override = %q, want acct-b and none", got, override)
+	}
+
+	// A launch whose agent goes live records the computer's login.
+	accounts.bindErr = nil
+	commit, release = manager.beginImportedComputerLogin(ctx, rec)
+	commit(ctx)
+	release()
+	if got, override := accounts.boundTo(rec.ID), manager.accountOverride(rec.ID); got != "device-agy" || override != "" {
+		t.Fatalf("after a live launch: binding = %q, override = %q, want device-agy and none", got, override)
+	}
+	if env := launchEnv(); !onComputersLogin(env) {
+		t.Fatalf("next launch env = %v, want the import's folder on the computer's login", env)
 	}
 }
 
@@ -619,5 +752,62 @@ func TestExitAgentsOnAccountRefusesWhileAResumeIsStarting(t *testing.T) {
 	m.endAgentResume("mer-1")
 	if err := m.ExitAgentsOnAccount(ctx, "acct-b"); err != nil {
 		t.Fatalf("an exited session with nothing starting: %v", err)
+	}
+}
+
+type slowMacChat struct {
+	*transitionChat
+	budgets []time.Duration
+}
+
+func (c *slowMacChat) StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error) {
+	deadline, _ := ctx.Deadline()
+	c.budgets = append(c.budgets, time.Until(deadline))
+	c.startErr = nil
+	if cfg.Env["CLAUDE_CONFIG_DIR"] == "/accounts/b" {
+		c.startErr = errors.New("history load timed out")
+	}
+	return c.transitionChat.StartChat(ctx, cfg)
+}
+
+func TestAccountTransitionGivesEachChatStartRoomForASlowHistoryLoad(t *testing.T) {
+	manager, store, _, base, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	chat := &slowMacChat{transitionChat: base}
+	manager.chat = chat
+
+	transition, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionFailed {
+		t.Fatalf("transition = %s %s %s, want failed after rollback", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+	}
+	if len(chat.budgets) != 2 {
+		t.Fatalf("chat starts = %d, want the target and the restored source", len(chat.budgets))
+	}
+	for i, budget := range chat.budgets {
+		if budget < ports.ChatStartLimit-time.Second {
+			t.Fatalf("chat start %d had %s, want the full %s", i, budget.Round(time.Second), ports.ChatStartLimit)
+		}
+	}
+}
+
+func TestAccountTransitionKeepsTheStepLimitForTerminalStarts(t *testing.T) {
+	manager, store, runtime, _, _, _ := newAccountTransitionManager(t, domain.SessionModeTUI)
+	runtime.createErrSequence = []error{errors.New("claude exited: not logged in"), nil}
+
+	transition, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitTransition(t, store, transition.ID)
+	if len(runtime.budgets) != 2 {
+		t.Fatalf("terminal starts = %d, want the target and the restored source", len(runtime.budgets))
+	}
+	for i, budget := range runtime.budgets {
+		if budget > interfaceTransitionStepLimit {
+			t.Fatalf("terminal start %d had %s, want at most %s", i, budget.Round(time.Second), interfaceTransitionStepLimit)
+		}
 	}
 }
