@@ -2475,20 +2475,36 @@ func (o *Observer) recordRename(ctx context.Context, repo ports.SCMRepo, pulls [
 
 // skipRenamedRepos drops a session's scan repository whose recorded current
 // name is another scan repository of the same session, so a checkout with
-// remotes under both a repository's old and new names lists it once.
+// remotes under both a repository's old and new names lists it once. The
+// dropped repository's head names move to the kept one.
 func (o *Observer) skipRenamedRepos(repos []sessionRepo) []sessionRepo {
 	if len(o.renames) == 0 {
 		return repos
 	}
-	scanned := map[string]bool{}
-	for _, sr := range repos {
-		scanned[string(sr.session.ID)+"\x00"+strings.ToLower(sr.repo.Host+"/"+repoFullName(sr.repo))] = true
+	scanned := map[string]int{}
+	for i, sr := range repos {
+		scanned[string(sr.session.ID)+"\x00"+strings.ToLower(sr.repo.Host+"/"+repoFullName(sr.repo))] = i
 	}
-	return slices.DeleteFunc(repos, func(sr sessionRepo) bool {
+	drop := make([]bool, len(repos))
+	for i, sr := range repos {
 		host := strings.ToLower(sr.repo.Host)
-		name, ok := o.renames[host+"/"+strings.ToLower(repoFullName(sr.repo))]
-		return ok && scanned[string(sr.session.ID)+"\x00"+host+"/"+name]
-	})
+		name, renamed := o.renames[host+"/"+strings.ToLower(repoFullName(sr.repo))]
+		kept, ok := scanned[string(sr.session.ID)+"\x00"+host+"/"+name]
+		if !renamed || !ok || kept == i {
+			continue
+		}
+		for head := range sr.headNames {
+			repos[kept].headNames[head] = struct{}{}
+		}
+		drop[i] = true
+	}
+	out := repos[:0]
+	for i, sr := range repos {
+		if !drop[i] {
+			out = append(out, sr)
+		}
+	}
+	return out
 }
 
 func ownerOf(full string) string {

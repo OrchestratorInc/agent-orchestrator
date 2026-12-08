@@ -1263,6 +1263,35 @@ func TestPoll_ListsARenamedRepositoryOnceWhenBothNamesAreRemotes(t *testing.T) {
 	}
 }
 
+func TestSkipRenamedReposKeepsTheDroppedCheckoutsHeadNames(t *testing.T) {
+	repo := func(full string) ports.SCMRepo {
+		owner, name, _ := strings.Cut(full, "/")
+		return ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: name, Repo: full}
+	}
+	sess := domain.SessionRecord{ID: "p-1"}
+	repos := checkoutSessionRepos(sess, "feat", true,
+		[]ports.SCMRepo{repo("o/r"), repo("fork/r")},
+		[]ports.SCMRepo{repo("NewOrg/r")},
+	)
+	obs := &Observer{renames: map[string]string{"github.com/o/r": "neworg/r"}}
+	got := obs.skipRenamedRepos(repos)
+	var kept *sessionRepo
+	for i := range got {
+		switch repoFullName(got[i].repo) {
+		case "o/r":
+			t.Fatalf("old name still scanned: %#v", got)
+		case "NewOrg/r":
+			kept = &got[i]
+		}
+	}
+	if kept == nil || len(got) != 2 {
+		t.Fatalf("scan repos = %#v, want fork/r and NewOrg/r", got)
+	}
+	if len(candidatesForHeadRepo([]sessionRepo{*kept}, "fork/r")) != 1 {
+		t.Fatalf("NewOrg/r head names = %v, want fork/r carried over from the dropped checkout", kept.headNames)
+	}
+}
+
 // PR #9302's shape: a renamed task's root branch owns a sibling PR listed
 // under the repository's pre-transfer name, whose head and base GitHub reports
 // under the new owner.
