@@ -66,7 +66,7 @@ export class ConsentManager {
 		const denials = await this.denials();
 		const deniedUntil = denials[sessionId];
 		if (deniedUntil && deniedUntil > this.now()) {
-			throw new BridgeError("BROWSER_CHROME_CONSENT_DENIED", "The user denied this Orchestrator-managed session access to Chrome; ask them to allow it from the Orchestrator Browser Bridge menu");
+			throw new BridgeError("BROWSER_CHROME_CONSENT_DENIED", "The user denied this Orchestrator-managed session access to Chrome. Retry the browser command after the 10-minute cooldown to get a new consent prompt.");
 		}
 		const existing = this.pending.get(sessionId);
 		if (existing) return existing.promise;
