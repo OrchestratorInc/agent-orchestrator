@@ -25,6 +25,7 @@ type Link = {
 	rows: Kind[];
 	takeover: boolean;
 	moved: boolean;
+	revoking?: boolean;
 	handle?: BrowserRuntimeLinkHandle;
 	inflight: Map<Kind, Set<AbortController>>;
 };
@@ -49,11 +50,26 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		link.inflight.delete(kind);
 	};
 
-	const close = (link: Link) => {
+	const drop = (link: Link) => {
 		for (const kind of KINDS) abortKind(link, kind);
-		const handle = link.handle;
+		link.handle?.dispose();
 		link.handle = undefined;
-		if (handle) void handle.sendRows([]).finally(() => handle.dispose());
+		if (links.get(link.hostId) === link) links.delete(link.hostId);
+	};
+
+	const revoke = (link: Link) => {
+		for (const kind of KINDS) abortKind(link, kind);
+		link.rows = [];
+		link.takeover = false;
+		const handle = link.handle;
+		if (!handle || link.moved) return drop(link);
+		if (!handle.state.connected) {
+			link.revoking = true;
+			return;
+		}
+		link.handle = undefined;
+		links.delete(link.hostId);
+		void handle.sendRows([]).finally(() => handle.dispose());
 	};
 
 	const run = (link: Link, kind: Kind, command: BrowserRuntimeCommand, signal: AbortSignal) => {
@@ -96,10 +112,21 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		target.searchParams.set("macHostId", me.hostId);
 		target.searchParams.set("macName", me.name);
 		target.searchParams.set("takeover", link.takeover ? "1" : "0");
-		link.takeover = false;
-		const toHost = new PassThrough();
-		const fromHost = new PassThrough();
-		const stream = Duplex.from({ readable: fromHost, writable: toHost });
+		const outgoing = new PassThrough();
+		let tunnel: Duplex | undefined;
+		const stream = new Duplex({
+			write: (chunk, encoding, callback) => void outgoing.write(chunk, encoding, callback),
+			final: (callback) => {
+				outgoing.end();
+				callback();
+			},
+			read: () => void tunnel?.resume(),
+			destroy: (error, callback) => {
+				tunnel?.destroy();
+				outgoing.destroy();
+				callback(error);
+			},
+		});
 		readRemoteIdentity(link.host).then((actual) => {
 			if (actual !== link.hostId) throw new Error("remote host identity changed");
 			if (stream.destroyed) return;
@@ -107,6 +134,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			socket.once("close", (code: number, reason: Buffer) => {
 				const text = reason.toString();
 				if (code !== MOVED || !text.startsWith("moved:") || links.get(link.hostId) !== link) return;
+				if (link.revoking) return drop(link);
 				link.moved = true;
 				link.rows = [];
 				for (const kind of KINDS) abortKind(link, kind);
@@ -114,10 +142,15 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 				link.handle = undefined;
 				deps.moved(link.hostId, { name: text.slice("moved:".length), at: new Date().toISOString() });
 			});
-			const tunnel = webSocketTunnelStream(socket);
-			toHost.pipe(tunnel).pipe(fromHost);
-			tunnel.once("close", () => stream.destroy());
-			stream.once("close", () => tunnel.destroy());
+			const opened = webSocketTunnelStream(socket);
+			tunnel = opened;
+			outgoing.pipe(opened);
+			opened.on("data", (chunk) => {
+				if (!stream.push(chunk)) opened.pause();
+			});
+			opened.once("end", () => stream.push(null));
+			opened.once("close", () => stream.destroy());
+			opened.on("error", (error) => stream.destroy(error));
 		}).catch((error: Error) => stream.destroy(error));
 		return stream;
 	};
@@ -131,6 +164,11 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			execute: (command, signal) => execute(link, command, signal),
 			onStateChange: (state) => {
 				if (links.get(link.hostId) !== link || link.moved) return;
+				if (state.connected) link.takeover = false;
+				if (link.revoking) {
+					if (state.connected) drop(link);
+					return;
+				}
 				if (state.connected) deps.state(link.hostId, "connected");
 				else if (!state.connecting) deps.state(link.hostId, "unreachable");
 			},
@@ -145,8 +183,9 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			if (!host.hostId || rows.length === 0) continue;
 			seen.add(host.hostId);
 			const link = links.get(host.hostId);
-			if (!link) {
-				start({ ...host, hostId: host.hostId }, rows, initialized);
+			if (!link || link.revoking || link.host.url !== host.url || link.host.password !== host.password) {
+				if (link) drop(link);
+				start({ ...host, hostId: host.hostId }, rows, !link || link.revoking ? initialized : link.takeover);
 				continue;
 			}
 			if (link.moved) continue;
@@ -157,9 +196,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			void link.handle?.sendRows(rows);
 		}
 		for (const [hostId, link] of links) {
-			if (seen.has(hostId)) continue;
-			links.delete(hostId);
-			close(link);
+			if (!seen.has(hostId) && !link.revoking) revoke(link);
 		}
 		initialized = true;
 	};
@@ -168,8 +205,11 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 	return {
 		update,
 		stop() {
-			for (const link of links.values()) close(link);
-			links.clear();
+			for (const link of [...links.values()]) {
+				if (link.revoking) drop(link);
+				else revoke(link);
+			}
+			for (const link of links.values()) drop(link);
 		},
 	};
 }

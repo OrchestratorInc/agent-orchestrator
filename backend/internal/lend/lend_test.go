@@ -198,8 +198,10 @@ func TestSameMacReconnectReplaces(t *testing.T) {
 	second := dialMac(t, server, "h-pro", "MacBook Pro", "0")
 	second.hello(t, KindBrowser)
 	waitServing(t, l, KindBrowser, "MacBook Pro")
-	if !l.Status().Connected {
-		t.Fatal("second connection not served")
+	for deadline := time.Now().Add(5 * time.Second); !l.Status().Connected; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("second connection not served")
+		}
 	}
 	if code, _ := firstClosed(); code == CloseMoved {
 		t.Fatal("same Mac was told it moved")

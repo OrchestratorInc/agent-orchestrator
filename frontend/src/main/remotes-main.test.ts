@@ -896,6 +896,19 @@ describe("registerRemotesIpc", () => {
 			expect(onLendChange).toHaveBeenCalledTimes(2);
 		});
 
+		it("tells the lent links when a lent host's address is edited", async () => {
+			const ipc = fakeIpc();
+			const onLendChange = vi.fn();
+			const remotes = registerRemotes(ipc.ipcMain, {
+				file: await tempFile(), requireAccount: signedIn, onLendChange, probe: async () => "online", identity: async () => "h_workbox",
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+			});
+			await remotes.setLend("h_workbox", "browser", true);
+			onLendChange.mockClear();
+			await expect(ipc.invoke("remotes:update", "http://192.0.2.1:1", { url: "https://moved.example" })).resolves.toBe("online");
+			expect(onLendChange).toHaveBeenCalledTimes(1);
+		});
+
 		it("keeps an account host's rows when the account sync refreshes it, and tells the lent links", async () => {
 			const file = await tempFile();
 			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_box", label: "box", url: "http://192.0.2.9:1", password: "a".repeat(64), accountUserId: TEST_ACCOUNT, lend: { browser: true } }] }), "utf8");

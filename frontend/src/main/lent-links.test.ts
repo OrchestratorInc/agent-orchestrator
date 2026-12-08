@@ -14,7 +14,7 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function daemon(hostId = "h1"): Promise<{ url: string; peers: Peer[]; probes: Array<string | undefined>; stop: () => Promise<void> }> {
+async function daemon(hostId = "h1", accept = () => true): Promise<{ url: string; peers: Peer[]; probes: Array<string | undefined>; stop: () => Promise<void> }> {
 	const probes: Array<string | undefined> = [];
 	const server = createServer((request, response) => {
 		probes.push(request.headers.authorization);
@@ -24,6 +24,10 @@ async function daemon(hostId = "h1"): Promise<{ url: string; peers: Peer[]; prob
 	const wss = new WebSocketServer({ server, path: "/api/v1/lend" });
 	const peers: Peer[] = [];
 	wss.on("connection", (ws, request) => {
+		if (!accept()) {
+			ws.terminate();
+			return;
+		}
 		const peer: Peer = { ws, query: new URL(request.url ?? "", "http://x").searchParams, lines: [] };
 		peers.push(peer);
 		let buffer = "";
@@ -147,6 +151,46 @@ describe("lent links", () => {
 		await vi.waitFor(() => expect(peers).toHaveLength(1));
 		peers[0].ws.close(4001, "moved:Studio Mac");
 		await vi.waitFor(() => expect(deps.moved).toHaveBeenCalledWith("h1", { name: "Studio Mac", at: expect.any(String) }));
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		expect(peers).toHaveLength(1);
+	});
+
+	it("keeps a turn-on takeover until a dial is accepted", async () => {
+		let up = false;
+		const { url, peers } = await daemon("h1", () => up);
+		let hosts: RemoteEntry[] = [];
+		const { handle, deps } = links(() => hosts);
+		hosts = [host(url, { browser: true })];
+		handle.update();
+		await vi.waitFor(() => expect(deps.state).toHaveBeenCalledWith("h1", "unreachable"));
+		up = true;
+		await vi.waitFor(() => expect(peers).toHaveLength(1), { timeout: 5_000 });
+		expect(peers[0].query.get("takeover")).toBe("1");
+	});
+
+	it("moves the link when the host's address changes", async () => {
+		const first = await daemon();
+		const second = await daemon();
+		let hosts = [host(first.url, { browser: true })];
+		const { handle } = links(() => hosts);
+		await vi.waitFor(() => expect(first.peers[0]?.lines[0]).toMatchObject({ type: "hello" }));
+		hosts = [host(second.url, { browser: true })];
+		handle.update();
+		await vi.waitFor(() => expect(second.peers[0]?.lines[0]).toMatchObject({ type: "hello", rows: ["browser"] }));
+		await vi.waitFor(() => expect(first.peers[0].ws.readyState).toBe(first.peers[0].ws.CLOSED));
+	});
+
+	it("delivers the last row's turn-off once an unreachable host is back", async () => {
+		let up = false;
+		const { url, peers } = await daemon("h1", () => up);
+		let hosts = [host(url, { browser: true })];
+		const { handle, deps } = links(() => hosts);
+		await vi.waitFor(() => expect(deps.state).toHaveBeenCalledWith("h1", "unreachable"));
+		hosts = [];
+		handle.update();
+		up = true;
+		await vi.waitFor(() => expect(peers[0]?.lines[0]).toMatchObject({ type: "hello", rows: [] }), { timeout: 5_000 });
+		expect(peers[0].query.get("takeover")).toBe("0");
 		await new Promise((resolve) => setTimeout(resolve, 600));
 		expect(peers).toHaveLength(1);
 	});

@@ -298,6 +298,10 @@ export function registerRemotesIpc(
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
 		const editable: RemoteChanges = { label: changes.label, url: changes.url, password: changes.password };
 		const current = (await readRemotes(file)).find((entry) => entry.url === url);
+		const saved = (health: RemoteHealth) => {
+			if (health === "online" && current?.lend) onLendChange();
+			return health;
+		};
 		if (editable.password !== undefined && current) {
 			const typed: RemoteEntry = { ...current, url: editable.url ?? url, password: editable.password, fallbackPassword: undefined, sealedFallbackPassword: undefined };
 			const localHostId = await requireLocalIdentity();
@@ -317,12 +321,9 @@ export function registerRemotesIpc(
 			editable.fallbackPassword = paired.entry.fallbackPassword;
 			const health = await updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
 			remember(account, typed, paired, health);
-			// Only an edit the host answered is saved, so only then can the
-			// daemon's copy be out of date.
-			return health;
+			return saved(health);
 		}
-		const health = await updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
-		return health;
+		return saved(await updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account)));
 	}));
 	ipcMain.handle("remotes:remove", async (_event, url: string) => ordered(async () => {
 		const removed = (await owned()).find((entry) => entry.url === url);
