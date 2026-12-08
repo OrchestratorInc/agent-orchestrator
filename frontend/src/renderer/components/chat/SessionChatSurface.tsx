@@ -1204,8 +1204,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onCompact={commands.compact}
 				compacting={commands.compacting}
 				compactUnavailable={commands.compactUnavailable}
-				onRollback={commands.rollback}
-				onPreviewRollback={commands.previewRollback}
+				// Only drivers that can discard provider history offer rollback; the rest
+				// would show the control and then refuse it.
+				onRollback={can(renderSnapshot, "rollback") ? commands.rollback : undefined}
+				onPreviewRollback={can(renderSnapshot, "rollback") ? commands.previewRollback : undefined}
 				rollbackPending={commands.rollbackPending}
 				rollbackError={commands.rollbackError}
 				onOpenFiles={onOpenFiles}
