@@ -345,21 +345,43 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 	}
 	ctx, cancel := pastQueuedSwitchLimit(ctx)
 	defer cancel()
-	// Without a controller nothing can cancel the message or drain the queue, so
-	// it stays queued with its switch for the chat's next drain.
+	if failure != "" {
+		return errors.Join(err, s.failQueuedSwitch(ctx, id, conversation.ID, queued.TurnID, failure))
+	}
 	controller, controllerErr := s.Controller(id)
 	if controllerErr != nil {
-		return errors.Join(err, controllerErr)
+		return controllerErr
 	}
-	switch {
-	case switched:
+	if switched {
 		return controller.drainAfterQueuedSwitch(ctx, queued.TurnID)
-	case failure != "":
-		// The user may have cancelled the message while the switch was being
-		// prepared. It fails only if it is still next in the queue.
-		return errors.Join(err, controller.failQueuedSwitch(ctx, queued.TurnID, failure))
 	}
 	return controller.drain(ctx)
+}
+
+// failQueuedSwitch fails the queued message turnID, whose switch cannot run, and
+// lets the queue go on. The user may have cancelled or moved the message while the
+// switch was being prepared, so it fails only if it is still next in the queue.
+//
+// A failed switch can leave the chat with no agent: the new one did not start and
+// the old one did not come back. Nothing can cancel or move a queued message
+// then, and the gate keeps an agent from starting while the message is failed.
+func (s *Service) failQueuedSwitch(ctx context.Context, id domain.SessionID, conversationID, turnID, reason string) error {
+	gate := s.controllerGate(domain.SessionConversationOwner(id))
+	if err := gate.lock(ctx); err != nil {
+		return err
+	}
+	if controller, err := s.Controller(id); err == nil {
+		gate.unlock()
+		return controller.failQueuedSwitch(ctx, turnID, reason)
+	}
+	defer gate.unlock()
+	next, err := s.store.NextQueuedTurn(ctx, conversationID)
+	if errors.Is(err, domain.ErrNoQueuedTurn) || (err == nil && next.TurnID != turnID) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return s.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, reason, s.now())
 }
 
 // applyPicksToActiveTarget gives the agent already running the model, effort
