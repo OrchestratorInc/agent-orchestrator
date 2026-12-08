@@ -6086,6 +6086,13 @@ type UpdateBotRequest struct {
 	Settings *domain.BotSettings `json:"settings,omitempty"`
 }
 
+// SetBotObjectiveRequest is the body of PUT /api/v1/bots/{botId}/objective.
+type SetBotObjectiveRequest struct {
+	// Objective is a pointer so an omitted or null objective is refused
+	// rather than read as a reset; "" resets on purpose.
+	Objective *string `json:"objective" nullable:"false" maxLength:"8000" description:"The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective."`
+}
+
 // ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
 type ReplaceBotReposRequest struct {
 	Repos []BotRepoRequest `json:"repos" maxItems:"64"`
@@ -6104,15 +6111,18 @@ type BotRepoResponse struct {
 
 // BotResponse is a bot with its repos.
 type BotResponse struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Color         string             `json:"color"`
-	Settings      domain.BotSettings `json:"settings"`
-	Runtime       string             `json:"runtime"`
-	HomeSessionID string             `json:"homeSessionId,omitempty"`
-	Repos         []BotRepoResponse  `json:"repos"`
-	CreatedAt     time.Time          `json:"createdAt"`
-	UpdatedAt     time.Time          `json:"updatedAt"`
+	ID       string             `json:"id"`
+	Name     string             `json:"name"`
+	Color    string             `json:"color"`
+	Settings domain.BotSettings `json:"settings"`
+	// Objective is the objective the bot works toward: settings.objective,
+	// or the default objective when that is empty.
+	Objective     string            `json:"objective" description:"The objective the bot works toward: settings.objective, or the default objective when that is empty."`
+	Runtime       string            `json:"runtime"`
+	HomeSessionID string            `json:"homeSessionId,omitempty"`
+	Repos         []BotRepoResponse `json:"repos"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
 }
 
 // BotEnvelope wraps one bot.
