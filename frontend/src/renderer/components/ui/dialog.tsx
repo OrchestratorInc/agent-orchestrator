@@ -54,6 +54,7 @@ function DialogContent({
 			{overlay === undefined ? <DialogOverlay /> : overlay}
 			<DialogPrimitive.Content
 				data-slot="dialog-content"
+				data-has-dialog-x={showCloseButton ? "" : undefined}
 				className={cn(
 					"fixed left-[50%] top-[50%] z-50 w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex flex-col gap-4 bg-overlay shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none border border-(--color-border-overlay) p-4 sm:rounded-lg",
 					className,

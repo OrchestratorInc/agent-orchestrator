@@ -496,7 +496,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		    see _shell.tsx), except while Settings has it step aside. */}
 		<FocusScope asChild loop trapped={!settingsAside}>
 		<div
-			className={cn("first-run-onboarding onboarding-backdrop fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
+			className={cn("first-run-onboarding fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
 			data-testid="first-run-onboarding"
 			// Settings opened from here (a harness's installers): step aside, keeping the page.
 			data-aside={settingsAside ? "" : undefined}
@@ -706,8 +706,7 @@ function RowSpinner() {
 /** One row of a shared list (settings card: filled, no outline, hairline
  * dividers): optional leading glyph, label, and a trailing state or the single
  * action that fixes it. */
-/** The steps' row lists: an opaque surface with a hairline edge, so the
- * halftone wallpaper never shows through the rows. */
+/** The steps' row lists: an opaque surface with a hairline edge. */
 const ROW_LIST = "overflow-hidden rounded-xl border border-border bg-(--schematic-solid)";
 /** CheckRows as an open list, without the box or the lines between rows. */
 const OPEN_ROW_LIST = "[&>li]:!border-t-0 [&>li]:!px-0";

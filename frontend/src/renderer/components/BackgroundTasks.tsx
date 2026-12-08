@@ -139,8 +139,15 @@ export function useNow(tasks: BackgroundTask[]): number {
 	const ticking = live.some((task) => !!task.startedAt);
 	useEffect(() => {
 		if (!ticking) return;
-		const timer = window.setInterval(() => setNow(Date.now()), young ? 1_000 : 10_000);
-		return () => window.clearInterval(timer);
+		const update = () => {
+			if (!document.hidden) setNow(Date.now());
+		};
+		const timer = window.setInterval(update, young ? 1_000 : 10_000);
+		document.addEventListener("visibilitychange", update);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", update);
+		};
 	}, [ticking, young]);
 	return now;
 }

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -642,6 +643,72 @@ func TestReviewTriggerSendsWhatTheCLISends(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("trigger body lacks %s: %s", want, body)
 		}
+	}
+}
+
+func TestSessionRestoreResumesAnAgentThatExitedLikeTheCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name, session, want string
+	}{
+		{"agent exited", `{"isTerminated":false,"provisionState":"ready","activity":{"state":"exited"}}`, "/resume-agent"},
+		{"start failed", `{"isTerminated":false,"provisionState":"failed","activity":{"state":"idle"}}`, "/resume-agent"},
+		{"terminated", `{"isTerminated":true,"provisionState":"ready","activity":{"state":"exited"}}`, "/restore"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation":  fixed(200, bypassConversation),
+				"GET /api/v1/sessions/ao-2":               fixed(200, `{"session":`+tc.session+`}`),
+				"POST /api/v1/sessions/ao-2/resume-agent": fixed(200, `{"ok":true,"sessionId":"ao-2","resumeMode":"native","session":{"id":"ao-2","status":"working"}}`),
+				"POST /api/v1/sessions/ao-2/restore":      fixed(200, `{"ok":true,"sessionId":"ao-2","restoreMode":"native","session":{"id":"ao-2","status":"working"}}`),
+			})
+			text, isError := callTool(t, "session_restore", map[string]any{"sessionId": "ao-2"})
+			if isError {
+				t.Fatalf("session_restore: %s", text)
+			}
+			var posts []string
+			for _, call := range daemon.seen() {
+				if call.method == http.MethodPost {
+					posts = append(posts, call.path)
+				}
+			}
+			if len(posts) != 1 || posts[0] != "/api/v1/sessions/ao-2"+tc.want {
+				t.Fatalf("posts = %v, want only %s", posts, tc.want)
+			}
+			if !strings.Contains(text, `"restoreMode":"native"`) || !strings.Contains(text, `"status":"working"`) {
+				t.Fatalf("result = %s", text)
+			}
+		})
+	}
+}
+
+func TestSessionRestoreWaitsForARetriedStart(t *testing.T) {
+	for _, tc := range []struct {
+		name, settled, want string
+		wantError           bool
+	}{
+		{"start succeeds", `{"id":"ao-2","isTerminated":false,"provisionState":"ready","status":"idle","activity":{"state":"idle"}}`, `"provisionState":"ready"`, false},
+		{"start fails again", `{"id":"ao-2","isTerminated":false,"provisionState":"failed","provisionError":"worktree setup failed"}`, "session ao-2 failed to start: worktree setup failed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			daemon := startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+				"GET /api/v1/sessions/ao-2": func() (int, string) {
+					if reads.Add(1) == 1 {
+						return 200, `{"session":{"isTerminated":false,"provisionState":"failed","activity":{"state":"idle"}}}`
+					}
+					return 200, `{"session":` + tc.settled + `}`
+				},
+				"POST /api/v1/sessions/ao-2/resume-agent": fixed(200, `{"ok":true,"sessionId":"ao-2","resumeMode":"fresh","session":{"id":"ao-2","provisionState":"provisioning"}}`),
+			})
+			text, isError := callTool(t, "session_restore", map[string]any{"sessionId": "ao-2"})
+			if isError != tc.wantError || !strings.Contains(text, tc.want) {
+				t.Fatalf("isError = %v, result = %s", isError, text)
+			}
+			if reads.Load() < 2 {
+				t.Fatalf("session reads = %d, want a re-read after the retried start: %+v", reads.Load(), daemon.seen())
+			}
+		})
 	}
 }
 
