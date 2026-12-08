@@ -287,6 +287,13 @@ type Manager struct {
 	// steps is each session's recent tool calls for the memory window, from
 	// tool-use hooks (see steps.go). Guarded by mu.
 	steps map[domain.SessionID][]domain.SessionStep
+	// turnEnds stamps, per session, the emission time of the last ACCEPTED stop
+	// hook of the current launch: the affirmative "a turn ended" evidence the
+	// claude-family needs-input gate keys on (#3738). A bare signal receipt
+	// cannot prove a turn end — any accepted signal stamps FirstSignalAt — so
+	// only a stop does. In-memory only (like flights): a daemon restart or the
+	// next markSpawned forgets it, and then nothing suppresses. Guarded by mu.
+	turnEnds map[domain.SessionID]time.Time
 	// pendingLaunches closes the small ordering gap between starting a supervised
 	// process and durably recording its generation in MarkSpawned. A hook from
 	// that exact generation waits on ready instead of being discarded as stale.
@@ -327,6 +334,7 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 		react:                       newReactionState(),
 		flights:                     map[domain.SessionID]*toolFlight{},
 		steps:                       map[domain.SessionID][]domain.SessionStep{},
+		turnEnds:                    map[domain.SessionID]time.Time{},
 		pendingLaunches:             map[domain.SessionID]pendingLaunch{},
 		kimiChildren:                map[domain.SessionID]kimiChildState{},
 		steerActive:                 func(domain.AgentHarness) bool { return false },
@@ -687,6 +695,7 @@ retryProjection:
 		delete(m.flights, id)
 		delete(m.steps, id)
 		delete(m.kimiChildren, id)
+		delete(m.turnEnds, id)
 		m.mu.Unlock()
 		return nil
 	}
@@ -1015,24 +1024,47 @@ retryProjection:
 	// A claude-family needs-input notification is decided here on affirmative
 	// current-launch evidence rather than idle alone (#3738): those CLIs also
 	// fire Notification(agent_needs_input) on a ~60s client-side idle timer
-	// even when the finished turn asked no question. FirstSignalAt is the
-	// receipt this launch has proved — spawn/restore seed idle with it unset
-	// and markSpawned clears it per launch — so a seeded idle never suppresses
-	// and one launch's turn end cannot silence the next launch's input
-	// request. With a receipt stamped, emission order separates the artifact
-	// from a real ask: the timer fires only once idle, so a notification
-	// stamped at or after the Stop that entered idle (LastActivityAt) is the
-	// phantom and is dropped, while one stamped before it is a mid-turn
-	// question whose delivery arrived late and still lands. A notification
-	// without a timestamp stays ambiguous and keeps the existing behavior.
+	// even when the finished turn asked no question. The evidence is an
+	// accepted stop of THIS launch (m.turnEnds): FirstSignalAt alone cannot
+	// key the gate, because any accepted signal — including an idle-preserving
+	// notification — stamps the receipt without proving a turn ever ended, and
+	// spawn/restore seed idle with no receipt at all. With a stop observed,
+	// emission order classifies the notification: fired at or after that stop
+	// is the idle timer's artifact and is dropped; fired after the current
+	// turn's prompt boundary but before the stop is a mid-turn question whose
+	// delivery arrived late — it is exempt from the late-signal drop below so
+	// #6686 cannot silence a real question; fired before that prompt boundary
+	// belongs to an earlier idle period and is dropped as stale. Without an
+	// observed stop, or without a timestamp, nothing suppresses and the
+	// existing behavior stands.
 	lateSignal := false
 	if s.Valid && !s.Timestamp.IsZero() && rec.Activity.State == domain.ActivityIdle &&
 		!rec.FirstSignalAt.IsZero() {
 		if s.Event == "notification" && s.State == domain.ActivityWaitingInput &&
 			claudeHookFamily(rec.Harness) {
-			if !s.Timestamp.Before(rec.Activity.LastActivityAt) {
-				slog.Default().Debug("lifecycle: dropped phantom needs-input notification",
-					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp)
+			turnEnd, observed := m.turnEnds[id]
+			switch {
+			case !observed:
+				// No turn end observed in this launch: the idle may be seeded,
+				// and the receipt may come from a signal that never proved a
+				// turn. Nothing may suppress.
+			case !s.Timestamp.Before(turnEnd):
+				// Fired at or after the observed turn end: the idle timer's
+				// artifact, not a question.
+				slog.Default().Info("lifecycle: dropped phantom needs-input notification",
+					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "post-stop")
+				s.Valid = false
+			case rec.Metadata.LatestUserPromptAt.IsZero() ||
+				s.Timestamp.After(rec.Metadata.LatestUserPromptAt):
+				// Fired inside the current turn (after its prompt boundary,
+				// before its end): a genuine question delivered late; keep it.
+			default:
+				// Fired before the current turn's prompt boundary: an earlier
+				// idle period's timer. The late-signal contract for a
+				// turn-scoped notification cannot accept it, so drop it here —
+				// the generic late-signal drop below never sees this branch.
+				slog.Default().Info("lifecycle: dropped stale needs-input notification",
+					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "pre-prompt")
 				s.Valid = false
 			}
 		} else if s.State != domain.ActivityExited &&
@@ -1042,6 +1074,11 @@ retryProjection:
 	}
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
+	}
+	if s.Valid && s.Event == "stop" {
+		// An accepted stop is this launch's affirmative turn-end evidence: the
+		// needs-input gate above keys on it, never on the bare receipt.
+		m.turnEnds[id] = timeOr(s.Timestamp, now)
 	}
 	// A late prompt was still submitted: its metadata-only projection is what
 	// records its delivery as accepted, so it is not skipped.
@@ -1818,6 +1855,9 @@ func (m *Manager) markSpawned(
 		// a relaunch with broken hooks degrades to no_signal instead of inheriting
 		// a stale "signals worked once" fact.
 		rec.FirstSignalAt = time.Time{}
+		// Forget the previous launch's turn-end evidence with it: one launch's
+		// observed stop can never suppress the next launch's input requests.
+		delete(m.turnEnds, id)
 		rec.Metadata = mergeMetadata(rec.Metadata, metadata)
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
 			strings.TrimSpace(metadata.ControllerGeneration) != "" {
