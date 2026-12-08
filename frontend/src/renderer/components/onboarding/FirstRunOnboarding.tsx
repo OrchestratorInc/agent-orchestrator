@@ -92,18 +92,19 @@ import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPrev
 import { SchematicPhoneScreen, SchematicScene, type SceneFocus } from "./OnboardingSchematic";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-// Four pages: what Orchestrator is (with its three-part story playing in the
-// preview), the optional account, the tools a worker needs (GitHub CLI and a
-// coding agent), and the defaults new projects start with (the agent they run
-// on, review, auto-fix, archive on merge, assigned issues). Log in and Your
-// tools are skipped when there is nothing to do on them; the defaults page
-// always shows. Then the real app takes over with Add Project open: no tour, the
+// Three pages: the tools a worker needs (GitHub CLI and a coding agent), the
+// defaults new projects start with (the agent they run on, review, auto-fix,
+// archive on merge, assigned issues), where the preview plays the
+// orchestrator chat starting its workers, and last the optional AO Cloud
+// account. Your tools and Log in are skipped when there is nothing to do on
+// them, the first page included; the defaults page always shows. Then the real app takes over with Add Project open: no tour, the
 // app has to make the first project and task obvious on its own
 // (FirstTaskFunnel only measures whether it does).
-const STEPS = ["welcome", "signin", "tools", "defaults"] as const;
+const STEPS = ["tools", "defaults", "signin"] as const;
 type Step = (typeof STEPS)[number];
 // Where a step stored by the earlier seven-page flow resumes.
 const LEGACY_STEPS: Record<string, Step> = {
+	welcome: "tools",
 	github: "tools",
 	agents: "tools",
 	orchestrator: "tools",
@@ -111,7 +112,7 @@ const LEGACY_STEPS: Record<string, Step> = {
 	project: "tools",
 };
 /** Each page's step in the onboarding funnel (onboarding-steps.ts). */
-const FUNNEL_STEP: Record<Step, OnboardingStep> = { welcome: "welcome", signin: "sign_in", tools: "tools", defaults: "work_defaults" };
+const FUNNEL_STEP: Record<Step, OnboardingStep> = { signin: "sign_in", tools: "tools", defaults: "work_defaults" };
 // Resume on the same page after a relaunch mid-setup (per-viewer convenience).
 const STEP_STORAGE_KEY = "ao.firstRun.step";
 /** Longest the Tools page's view waits for its checks before reporting what it knows. */
@@ -125,39 +126,26 @@ const FADE = { duration: MOTION_S.normal, ease: EASE_OUT } as const;
 /** The copy column's width beside the stage. */
 const COPY_WIDTH = 520;
 
-/** "How Orchestrator works": the three steps the welcome preview plays, in
- * order: the request, the workers at it, then CI and code review. */
-const ORCH_POINTS = [
-	{ title: "firstRun.orchPoint1Title", body: "firstRun.orchPoint1Body" },
-	{ title: "firstRun.orchPoint2Title", body: "firstRun.orchPoint2Body" },
-	{ title: "firstRun.orchPointCiTitle", body: "firstRun.orchPointCiBody" },
-] as const;
-const STORY_POINTS = ORCH_POINTS.length;
-/** The part where pull requests go through CI and code review on GitHub. */
-const CI_POINT = 2;
-/** How far the welcome's other steps recede while one plays. */
-const INACTIVE_POINT_OPACITY = 0.35;
-/** The welcome's steps come up and recede on this curve. */
-const CAPTION_EASE = EASE_OUT;
-/** How long each part of the story holds before the next plays. */
-const POINT_HOLD_MS = [4200, 3800, 10200] as const;
-/** The order the example work settles (task indexes), a beat apart, in the CI
- * part: first the three with pull requests, each beat long enough for its
- * round trip to GitHub (OnboardingSchematic), then the one waiting on you, the
- * board held a moment once it's all sorted. */
-const SORT_ORDER = [3, 2, 0, 1] as const;
-const SORT_BEAT_MS = 2200;
-/** The last page holds its sorted board this long before the trips play again. */
-const FINISH_HOLD_MS = 3500;
-
+/** How long each part of the defaults page's preview holds before the next
+ * plays: the request on the orchestrator chat, then the workers it starts. */
+const POINT_HOLD_MS = [2400, 3600] as const;
+const STORY_POINTS = POINT_HOLD_MS.length;
 
 function readStoredStep(): Step {
 	try {
 		const stored = window.localStorage.getItem(STEP_STORAGE_KEY);
 		if (STEPS.includes(stored as Step)) return stored as Step;
-		return (stored && LEGACY_STEPS[stored]) || "welcome";
+		return (stored && LEGACY_STEPS[stored]) || STEPS[0];
 	} catch {
-		return "welcome";
+		return STEPS[0];
+	}
+}
+
+function hasStoredStep(): boolean {
+	try {
+		return window.localStorage.getItem(STEP_STORAGE_KEY) !== null;
+	} catch {
+		return false;
 	}
 }
 
@@ -189,9 +177,9 @@ export function FirstRunOnboarding() {
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
 	const [open, setOpen] = useState(false);
-	// The page the flow shows now, reported by the flow itself (storage only
-	// resumes a run and can fail to write).
-	const [liveStep, setLiveStep] = useState<Step | null>(null);
+	// Whether the person has moved through the flow (or resumed it past its
+	// start on a later launch), reported by the flow itself.
+	const [personMoved, setPersonMoved] = useState(false);
 	const setOnboardingOpen = useUiStore((state) => state.setFirstRunOnboardingOpen);
 	useEffect(() => {
 		setOnboardingOpen(open);
@@ -262,23 +250,23 @@ export function FirstRunOnboarding() {
 		setOpen(true);
 	}, [replayRequest]);
 
-	// A project registered from outside the app while the welcome page is up
+	// A project registered from outside the app while the first page is up
 	// (`ao setup` or `ao project add` in a terminal, often run by a coding
 	// agent) means setup already happened: close the flow instead of walking
-	// the person through it. Only on the first page, so a person who has
-	// started the flow is never interrupted, and never during a replay.
+	// the person through it. Only before the person has moved on, so someone
+	// who has started the flow is never interrupted, and never during a replay.
 	useEffect(() => {
-		if (!open || runKind.current === "replay" || projectCount === 0 || liveStep !== "welcome") return;
+		if (!open || runKind.current === "replay" || projectCount === 0 || personMoved) return;
 		supersedeOnboardingRun();
 		setOpen(false);
 		markSeen();
-	}, [open, projectCount, liveStep]);
+	}, [open, projectCount, personMoved]);
 
 	if (!open) return null;
 	return (
 		<OnboardingFlow
 			runKind={runKind.current}
-			onStepChange={setLiveStep}
+			onPersonMoved={() => setPersonMoved(true)}
 			onFinish={({ skipped = false } = {}) => {
 				completeOnboardingRun(skipped ? "skipped_setup" : "finished");
 				setOpen(false);
@@ -302,21 +290,23 @@ export function FirstRunOnboarding() {
 	);
 }
 
-function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void; onStepChange?: (step: Step) => void }) {
+function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void; onPersonMoved?: () => void }) {
 	const { t } = useTranslation();
 	// Settings open over the app (a harness's installers, from Your tools).
 	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global");
 	const [step, setStepState] = useState<Step>(readStoredStep);
-	const setStep = (next: Step) => {
+	// A run resumed from storage was already under way on an earlier launch.
+	const resumed = useRef(hasStoredStep());
+	useEffect(() => {
+		if (resumed.current) onPersonMoved?.();
+	}, [onPersonMoved]);
+	const setStep = (next: Step, { byPerson = true }: { byPerson?: boolean } = {}) => {
 		storeStep(next);
 		setStepState(next);
 		// Tell the parent right away, so its close-on-project check never
-		// acts on the page the person just left.
-		onStepChange?.(next);
+		// acts once the person has started the flow.
+		if (byPerson) onPersonMoved?.();
 	};
-	useEffect(() => {
-		onStepChange?.(step);
-	}, [onStepChange, step]);
 	const index = STEPS.indexOf(step);
 	// Started, or resumed on a later launch, before any page reports its view.
 	const openedOn = useRef(step);
@@ -337,8 +327,8 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 	}, []);
 	const wide = rowWidth >= 900;
 	// Pages with nothing to do are passed over in both directions, decided when
-	// the person moves (these checks start on the welcome page, so they have
-	// usually settled by then); a page still checking is shown, never flashed.
+	// the person moves; a page still checking is shown, never flashed. The page
+	// the flow opens on waits for its own check instead (below).
 	const cloud = useCloudSession();
 	const toolsGate = useSystemRequirementsGate();
 	const ghAuth = useGitHubAuthRequirement();
@@ -368,16 +358,37 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		if (next) setStep(next);
 		else onFinish();
 	};
+	// The nearest earlier page with something to do, if any: Back's target.
+	const previousStep = STEPS.slice(0, index).reverse().find((candidate) => !skips(candidate));
 	const goBack = () => {
-		for (let i = index - 1; i >= 0; i--) {
-			const previous = STEPS[i]!;
-			if (i === 0 || !skips(previous)) {
-				reportOnboardingBack(FUNNEL_STEP[step], FUNNEL_STEP[previous]);
-				setStep(previous);
-				return;
-			}
-		}
+		if (!previousStep) return;
+		reportOnboardingBack(FUNNEL_STEP[step], FUNNEL_STEP[previousStep]);
+		setStep(previousStep);
 	};
+	// The page the flow opens on is passed over too when it has nothing to do,
+	// once its check answers; until then its copy stays hidden, so a page that
+	// is about to be passed over never flashes. Only until the person moves.
+	const toolsSettled = !toolsGate.checking && !ghAuth.isPending && agentReadiness.data !== undefined;
+	const settled = (candidate: Step) =>
+		candidate === "signin" ? cloud.status !== "loading" : candidate === "tools" ? toolsSettled : true;
+	const [opening, setOpening] = useState(true);
+	// A check that never answers doesn't hold the first page back for long.
+	useEffect(() => {
+		const timer = window.setTimeout(() => setOpening(false), TOOLS_VIEW_WAIT_MS);
+		return () => window.clearTimeout(timer);
+	}, []);
+	useEffect(() => {
+		if (!opening) return;
+		if (!settled(step)) return;
+		if (!skips(step)) {
+			setOpening(false);
+			return;
+		}
+		const next = STEPS.slice(index + 1).find((candidate) => !skips(candidate));
+		skipOnboardingStep(FUNNEL_STEP[step], "already_done");
+		// The defaults page is never passed over, so there is always a next.
+		if (next) setStep(next, { byPerson: false });
+	});
 	// Pages report their view here and their completion from goNext, never on
 	// leaving, since Back leaves a page without finishing it.
 	// Unknown (not sent) until the check answers, rather than a false 0.
@@ -394,8 +405,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		else if (agents && !agentReady) missing.push("agent_auth");
 		return missing.join(",") || undefined;
 	};
-	useOnboardingStep("welcome", step === "welcome", { autoComplete: false });
-	useOnboardingStep("sign_in", step === "signin", { autoComplete: false });
+	useOnboardingStep("sign_in", step === "signin" && !opening, { autoComplete: false });
 	const toolsViewed = () => ({ missing: toolsMissing(), agents_ready: readyAgentCount });
 	// Tools' view carries what it found missing, so it waits for the checks
 	// behind that (a resumed run can open straight onto it), or TOOLS_VIEW_WAIT_MS.
@@ -407,7 +417,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		return () => window.clearTimeout(timer);
 	}, [step, toolsWaitOver]);
 	useOnboardingStep("work_defaults", step === "defaults", { autoComplete: false });
-	useOnboardingStep("tools", step === "tools", {
+	useOnboardingStep("tools", step === "tools" && !opening, {
 		autoComplete: false,
 		viewReady: toolsChecksAnswered || toolsWaitOver,
 		viewed: step === "tools" ? toolsViewed() : undefined,
@@ -417,46 +427,20 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 	useEffect(() => {
 		if (cloud.status === "authenticated") finishOnboardingAction("cloud_sign_in", "succeeded");
 	}, [cloud.status]);
-	// The welcome story plays on its own and loops; each loop replays the chat.
+	// The defaults page's preview plays on its own and loops: the request on
+	// the orchestrator chat, then the workers it starts; each loop replays it.
 	const [point, setPoint] = useState(0);
 	const [cycle, setCycle] = useState(0);
 	useEffect(() => {
-		if (step !== "welcome") return;
+		if (step !== "defaults") return;
 		const timer = window.setTimeout(() => {
 			if (point === STORY_POINTS - 1) setCycle((current) => current + 1);
 			setPoint((point + 1) % STORY_POINTS);
 		}, POINT_HOLD_MS[point]);
 		return () => window.clearTimeout(timer);
 	}, [step, point]);
-	// The CI point sorts the board one card at a time, a beat apart, so each
-	// trip to GitHub reads on its own.
-	// The beat is keyed to the loop and point it belongs to, so a new run starts
-	// from 0 on its first frame instead of flashing the previous run's board.
-	// The last page plays the same trips on a loop: how a worker's PR finishes.
-	const [finishCycle, setFinishCycle] = useState(0);
-	useEffect(() => {
-		if (step !== "defaults") return;
-		const timer = window.setInterval(() => setFinishCycle((current) => current + 1), SORT_ORDER.length * SORT_BEAT_MS + FINISH_HOLD_MS);
-		return () => window.clearInterval(timer);
-	}, [step]);
-	const sorting = (step === "welcome" && point === CI_POINT) || step === "defaults";
-	const sortKey = step === "defaults" ? `defaults:${finishCycle}` : `${cycle}:${point}`;
-	const [sort, setSort] = useState({ key: "", beat: 0 });
-	useEffect(() => {
-		if (!sorting) return;
-		let beat = 0;
-		const timer = window.setInterval(() => {
-			beat += 1;
-			setSort({ key: sortKey, beat });
-			if (beat >= SORT_ORDER.length) window.clearInterval(timer);
-		}, SORT_BEAT_MS);
-		return () => window.clearInterval(timer);
-	}, [sorting, sortKey]);
-	const sortBeat = !sorting ? SORT_ORDER.length : sort.key === sortKey ? sort.beat : 0;
-	const githubShown = sorting;
 	// What the funnel records about a page as it's finished.
 	function pageCompletion(): Record<string, unknown> {
-		if (step === "welcome") return { story_points_seen: cycle > 0 ? STORY_POINTS : point + 1, story_completed: cycle > 0 };
 		if (step === "tools") return { agents_ready: readyAgentCount, gh_ready: ghReady };
 		const chosen = readProjectDefaults();
 		if (step === "defaults") {
@@ -479,19 +463,16 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 			step={step}
 			point={point}
 			cycle={cycle}
-			finishCycle={finishCycle}
-			sortBeat={sortBeat}
 			pickerAgents={toolAgents.pickerAgents}
 			selectedAgentId={toolAgents.selectedId}
 			phoneShown={step === "signin"}
 			phoneDelay={0}
-			githubShown={githubShown}
 		/>
 	);
 
 	return (
-		// Back on every page but the welcome, which has nothing before it.
-		<BackContext.Provider value={step === "welcome" ? undefined : goBack}>
+		// Back on every page that has an earlier page with something to do.
+		<BackContext.Provider value={previousStep ? goBack : undefined}>
 		{/* A modal: Tab and Shift+Tab stay inside it (the shell behind is inert,
 		    see _shell.tsx), except while Settings has it step aside. */}
 		<FocusScope asChild loop trapped={!settingsAside}>
@@ -512,7 +493,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 			<div ref={rowRef} className="relative flex min-h-0 flex-1 flex-row-reverse overflow-hidden">
 				<div className="relative z-10 min-h-0 shrink-0" style={{ width: wide ? COPY_WIDTH : "100%" }}>
 					<AnimatePresence initial={false}>
-						<motion.div
+						{opening ? null : <motion.div
 							key={step}
 							className="absolute inset-0 flex"
 							initial={reduceMotion ? false : { opacity: 0 }}
@@ -522,7 +503,6 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 							exit={{ opacity: 0, transition: { duration: 0 } }}
 							transition={FADE}
 						>
-							{step === "welcome" ? <WelcomeStep point={point} onNext={() => goNext()} /> : null}
 							{step === "signin" ? <SignInStep onNext={() => goNext()} onSkip={() => goNext({ skipped: true })} /> : null}
 							{step === "tools" ? (
 								<ToolsStep
@@ -535,7 +515,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 								/>
 							) : null}
 							{step === "defaults" ? <WorkDefaultsStep onNext={() => goNext()} /> : null}
-						</motion.div>
+						</motion.div>}
 					</AnimatePresence>
 				</div>
 				{wide ? (
@@ -845,21 +825,19 @@ function useExampleTasks() {
  */
 type WorkStage = "none" | "working" | "sorted";
 
-function exampleCards(tasks: ReturnType<typeof useExampleTasks>, stage: WorkStage, sortBeat: number = SORT_ORDER.length): PreviewCard[] {
+function exampleCards(tasks: ReturnType<typeof useExampleTasks>, stage: WorkStage): PreviewCard[] {
 	const [task1, task2, task3, task4] = tasks;
 	if (stage === "none") return [];
 	const working = (task: (typeof tasks)[number]): PreviewCard => ({ ...task, column: "building", status: "working", displayStatus: "Working", working: true, minutesAgo: 0 });
 	if (stage === "working") return tasks.map(working);
 	// Most of the work lands ready to merge; one change is in review and one
-	// worker waits on you. Cards not yet reached keep working in Building.
-	const settled: PreviewCard[] = [
+	// worker waits on you.
+	return [
 		{ ...task1, column: "ready", status: "mergeable", displayStatus: "Mergeable", pr: 41, minutesAgo: 2 },
 		{ ...task2, column: "building", status: "needs_input", minutesAgo: 4 },
 		{ ...task3, column: "ready", status: "mergeable", displayStatus: "Mergeable", pr: 42, minutesAgo: 1 },
 		{ ...task4, column: "needs_review", status: "review_pending", displayStatus: "Review pending", pr: 43, minutesAgo: 3 },
 	];
-	const reached = new Set<number>(SORT_ORDER.slice(0, sortBeat));
-	return tasks.map((task, index) => (reached.has(index) ? settled[index]! : working(task)));
 }
 
 /**
@@ -872,40 +850,33 @@ function OnboardingScene({
 	step,
 	point,
 	cycle,
-	finishCycle,
-	sortBeat,
 	pickerAgents,
 	selectedAgentId,
 	phoneShown,
 	phoneDelay,
-	githubShown,
 }: {
 	step: Step;
 	point: number;
 	cycle: number;
-	/** The last page's loop of trips to GitHub, so each one's cards arrive again. */
-	finishCycle: number;
-	sortBeat: number;
 	pickerAgents: Array<{ id: string; label: string; dimmed?: boolean }>;
 	selectedAgentId?: string;
 	phoneShown: boolean;
 	phoneDelay: number;
-	githubShown: boolean;
 }) {
 	const { t } = useTranslation();
 	const tasks = useExampleTasks();
 	const project = t("firstRun.projectPlaceholder");
-	const welcome = step === "welcome";
-	const stage: WorkStage = welcome ? (point === 0 ? "none" : point === 1 ? "working" : "sorted") : "sorted";
+	// The defaults page plays the orchestrator chat: the request, then the
+	// workers it starts. The other pages show the board with the work sorted.
+	const story = step === "defaults";
+	const stage: WorkStage = story ? "none" : "sorted";
 	const picking = step === "tools";
-	const page: ScenePage = welcome && point === 0 ? "chat" : picking ? "new" : "board";
-	const finishing = step === "defaults";
-	const cards = exampleCards(tasks, stage, welcome || finishing ? sortBeat : undefined);
-	// While the chat leads a new loop, the board (fading out behind it) keeps
-	// the last loop's work instead of flashing empty; the next loop's board
-	// mounts fresh so its cards arrive again.
+	const page: ScenePage = story ? "chat" : picking ? "new" : "board";
+	const cards = exampleCards(tasks, stage);
+	// While the chat plays, the board (fading out behind it) keeps the sorted
+	// work instead of flashing empty.
 	const boardCards = stage === "none" ? exampleCards(tasks, "sorted") : cards;
-	const boardKey = finishing ? `finish-${finishCycle}` : stage === "none" ? `${cycle}-previous` : `${cycle}`;
+	const boardKey = stage === "none" ? `${cycle}-previous` : `${cycle}`;
 	const sidebarCards = cards
 		.slice()
 		.sort((a, b) => tasks.findIndex((task) => task.id === a.id) - tasks.findIndex((task) => task.id === b.id));
@@ -923,15 +894,15 @@ function OnboardingScene({
 			phone={<ExamplePhone />}
 			phoneShown={phoneShown}
 			phoneDelay={phoneDelay}
-			githubShown={githubShown}
-			focus={welcome ? STORY_FOCUS[point]! : picking ? "new" : step === "signin" ? "devices" : finishing ? "ci" : "overview"}
+			githubShown={false}
+			focus={story ? STORY_FOCUS[point]! : picking ? "new" : step === "signin" ? "devices" : "overview"}
 		/>
 	);
 }
 
-/** What the camera frames through the welcome story: the request, the
- * workers at it, then the CI round trips. */
-const STORY_FOCUS: readonly SceneFocus[] = ["chat", "working", "ci"];
+/** What the camera frames through the defaults page's preview: the request,
+ * then the workers it starts. */
+const STORY_FOCUS: readonly SceneFocus[] = ["chat", "working"];
 
 /** The same example work on the mobile app's Workers tab, as the story ends. */
 function ExamplePhone() {
@@ -947,55 +918,6 @@ function ExamplePhone() {
 				{ ...task4, status: "review_pending", pr: 43, minutesAgo: 3 },
 			]}
 		/>
-	);
-}
-
-// ── 0. Welcome ──────────────────────────────────────────────────────────────
-
-function WelcomeStep({ point, onNext }: { point: number; onNext: () => void }) {
-	const { t } = useTranslation();
-	const reduceMotion = useReducedMotion();
-	return (
-		<StepSplit title={t("firstRun.welcomeTitle")} body={t("firstRun.welcomeIntro")}>
-			{/* Narrates the preview as numbered steps on a thin rail: the whole
-			    story at once, the step playing brought up with its number filled
-			    and the rest dimmed. */}
-			<ol className="flex flex-col pt-6 pb-8">
-				{ORCH_POINTS.map(({ title, body }, i) => {
-					const active = i === point;
-					const last = i === ORCH_POINTS.length - 1;
-					return (
-						<motion.li
-							key={title}
-							className={cn("relative grid grid-cols-[1.5rem_1fr] gap-x-3.5", !last && "pb-5")}
-							aria-current={active ? "step" : undefined}
-							initial={false}
-							animate={{ opacity: active ? 1 : INACTIVE_POINT_OPACITY }}
-							transition={reduceMotion ? { duration: 0 } : { duration: 0.4, ease: CAPTION_EASE }}
-						>
-							{/* The rail from this step's number down to the next one's. */}
-							{!last ? <span aria-hidden="true" className="absolute bottom-1 left-3 top-8 w-px -translate-x-1/2 bg-border" /> : null}
-							<span
-								aria-hidden="true"
-								className={cn(
-									"grid size-6 place-items-center rounded-full border text-caption font-medium tabular-nums transition-colors duration-normal motion-reduce:transition-none",
-									active ? "border-transparent bg-foreground text-background" : "border-border text-muted-foreground",
-								)}
-							>
-								{i + 1}
-							</span>
-							<span className="flex flex-col gap-1 pt-0.5">
-								<span className="text-sm font-medium text-foreground">{t(title)}</span>
-								<span className="max-w-sm text-pretty text-sm leading-relaxed text-muted-foreground">{t(body)}</span>
-							</span>
-						</motion.li>
-					);
-				})}
-			</ol>
-			<StepAction>
-				<NextButton onClick={onNext} autoFocus>{t("firstRun.getStarted")}</NextButton>
-			</StepAction>
-		</StepSplit>
 	);
 }
 
@@ -1094,7 +1016,7 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 			)}
 			{/* The local email/password dialog is only mounted by the cloud gate. */}
 			{localAuth.available && !cloudEnabled ? <CloudLocalSignInDialog /> : null}
-			{/* Continue once logged in, else Skip beside Create account: one row with
+			{/* Continue once logged in, else Not now beside Create account: one row with
 			    Back, the way past the step quieter than the primary. */}
 			<StepAction>
 				{account ? (
@@ -1110,7 +1032,7 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 								onSkip();
 							}}
 						>
-							{t("firstRun.skip")}
+							{t("firstRun.notNow")}
 						</Button>
 						<NextButton onClick={signIn} disabled={browserWaiting} busy={browserWaiting}>
 							{t("firstRun.signInBrowser")}
