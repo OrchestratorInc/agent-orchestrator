@@ -689,7 +689,7 @@ func TestKanbanFactsCarryHumanPromptAndSettleTimes(t *testing.T) {
 		{name: "only a session message is not a human prompt", md: domain.SessionMetadata{LatestInteractionAt: message}, want: time.Time{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := toContractKanbanSessionFacts(domain.SessionRecord{Metadata: tt.md}, false, domain.ReportRecord{}, true).HumanPromptAt
+			got := toContractKanbanSessionFacts(domain.SessionRecord{Metadata: tt.md}, false, domain.ReportClaims{}, true).HumanPromptAt
 			if !got.Equal(tt.want) {
 				t.Fatalf("HumanPromptAt = %v, want %v", got, tt.want)
 			}
@@ -720,9 +720,10 @@ func TestSessionKanbanReadsTheAgentsLatestReport(t *testing.T) {
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: idle}
 	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Activity: idle}
 	at := time.Now().Add(-time.Hour)
-	st.claims = map[domain.SessionID]domain.ReportRecord{
-		"mer-1": {State: domain.ReportDone, Note: "Shipped the fix", CreatedAt: at},
-		"mer-2": {State: domain.ReportNeedsInput, Note: "A or B?", CreatedAt: at},
+	question := domain.ReportRecord{State: domain.ReportNeedsInput, Note: "A or B?", CreatedAt: at}
+	st.claims = map[domain.SessionID]domain.ReportClaims{
+		"mer-1": {Latest: domain.ReportRecord{State: domain.ReportDone, Note: "Shipped the fix", CreatedAt: at}},
+		"mer-2": {Latest: question, Hold: question},
 	}
 	svc := &Service{store: st}
 	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})

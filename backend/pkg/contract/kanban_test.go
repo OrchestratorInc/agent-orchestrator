@@ -1970,3 +1970,102 @@ func TestDeriveKanbanPresentationEveryNeedsAttentionCardSaysWhatItNeeds(t *testi
 		}
 	}
 }
+
+// immybot-451: the agent asked a person whether to push, a checkpoint later
+// restated that the push is held, and a person's message since did not answer
+// it. The card says what it asked, not that AO's reminders ran out.
+func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 8, 12, 30, 0, 0, time.Local)
+	asked := now.Add(-3 * 24 * time.Hour)
+	restated := asked.Add(22 * time.Hour)
+	question := contract.KanbanReport{State: contract.ReportNeedsInput, Note: "Push held: it would publish to QA Manager. Push?", At: asked}
+	restatement := contract.KanbanReport{State: contract.ReportCheckpoint, Note: "Still holding the push", At: restated}
+	held := func(mut func(*contract.KanbanSessionFacts)) contract.KanbanSessionFacts {
+		s := contract.KanbanSessionFacts{
+			SessionFacts: contract.SessionFacts{Activity: contract.ActivityIdle, LastActivityAt: now.Add(-time.Hour), HasSignal: true},
+			AutoInjectCI: true, AutoInjectReview: true,
+			LastReport: restatement, LastHold: question,
+			HumanPromptAt: restated.Add(24 * time.Hour),
+		}
+		if mut != nil {
+			mut(&s)
+		}
+		return s
+	}
+	failing := contract.KanbanPRFacts{URL: "pr/11824", CI: contract.CIFailing, Mergeability: contract.MergeConflicting, FollowUpsExhausted: true}
+	ready := contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeBlocked}
+	tests := []struct {
+		name     string
+		session  contract.KanbanSessionFacts
+		pr       contract.KanbanPRFacts
+		column   contract.KanbanColumn
+		status   contract.DisplayStatus
+		nextStep string
+	}{
+		{
+			name:     "a restated hold keeps the question on the card",
+			session:  held(nil),
+			pr:       failing,
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayCIFailing,
+			nextStep: "Waiting on your answer: Push held: it would publish to QA Manager. Push?",
+		},
+		{
+			name: "a checkpoint after a person's answer moves past it",
+			session: held(func(s *contract.KanbanSessionFacts) {
+				s.HumanPromptAt = asked.Add(time.Hour)
+			}),
+			pr:       failing,
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayCIFailing,
+			nextStep: "Reminded 3 times, needs you",
+		},
+		{
+			name: "a done report moves past it",
+			session: held(func(s *contract.KanbanSessionFacts) {
+				s.LastReport = contract.KanbanReport{State: contract.ReportDone, Note: "Pushed", At: restated}
+			}),
+			pr:       failing,
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayCIFailing,
+			nextStep: "Reminded 3 times, needs you",
+		},
+		{
+			name: "a stuck agent with a ready pr waits on a person",
+			session: held(func(s *contract.KanbanSessionFacts) {
+				s.LastReport = contract.KanbanReport{State: contract.ReportStuck, Note: "No QA access", At: restated}
+			}),
+			pr:       ready,
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayIdle,
+			nextStep: "Stuck: No QA access",
+		},
+		{
+			name: "a working agent is in the working lane",
+			session: held(func(s *contract.KanbanSessionFacts) {
+				s.Activity = contract.ActivityActive
+			}),
+			pr:     failing,
+			column: contract.KanbanBuilding,
+			status: contract.DisplayFixingCI,
+		},
+		{
+			name:     "merged work stays finished",
+			session:  held(nil),
+			pr:       contract.KanbanPRFacts{URL: "pr/1", Merged: true, SettledAt: now.Add(-24 * time.Hour)},
+			column:   contract.KanbanFinished,
+			status:   contract.DisplayMerged,
+			nextStep: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := contract.DeriveKanbanPresentation(tt.session, []contract.KanbanPRFacts{tt.pr}, now, time.Minute)
+			if got.Column != tt.column || got.DisplayStatus != tt.status || got.NextStep != tt.nextStep {
+				t.Fatalf("got %+v, want %s / %s / %q", got, tt.column, tt.status, tt.nextStep)
+			}
+		})
+	}
+}

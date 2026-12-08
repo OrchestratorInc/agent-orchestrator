@@ -518,62 +518,6 @@ func (q *Queries) IncrementUnacknowledgedReportBatch(ctx context.Context, arg In
 	return items, nil
 }
 
-const listLatestClaimsBySessions = `-- name: ListLatestClaimsBySessions :many
-WITH wanted_session AS (
-    SELECT CAST(j.value AS TEXT) AS session_id
-    FROM json_each(?) AS j
-)
-SELECT r.session_id, r.state, r.note, r.created_at
-FROM reports r
-JOIN wanted_session ON wanted_session.session_id = r.session_id
-WHERE r.state != ''
-  AND NOT EXISTS (
-      SELECT 1
-      FROM reports newer
-      WHERE newer.session_id = r.session_id
-        AND newer.state != ''
-        AND (newer.created_at > r.created_at
-             OR (newer.created_at = r.created_at AND newer.id > r.id))
-  )
-`
-
-type ListLatestClaimsBySessionsRow struct {
-	SessionID string
-	State     string
-	Note      string
-	CreatedAt time.Time
-}
-
-// Each listed session's newest report that makes a claim (done, needs input,
-// stuck, a checkpoint), for the board. A message-only report makes none.
-func (q *Queries) ListLatestClaimsBySessions(ctx context.Context, jsonEach interface{}) ([]ListLatestClaimsBySessionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listLatestClaimsBySessions, jsonEach)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListLatestClaimsBySessionsRow{}
-	for rows.Next() {
-		var i ListLatestClaimsBySessionsRow
-		if err := rows.Scan(
-			&i.SessionID,
-			&i.State,
-			&i.Note,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPendingReportSchedule = `-- name: ListPendingReportSchedule :many
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id FROM reports
 WHERE delivery_state = 'pending'
@@ -772,6 +716,87 @@ func (q *Queries) ListPendingReportsOfDoneProjects(ctx context.Context) ([]Repor
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReportClaimsBySessions = `-- name: ListReportClaimsBySessions :many
+WITH wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+)
+SELECT r.session_id, r.state, r.note, r.created_at,
+    CAST(NOT EXISTS (
+        SELECT 1
+        FROM reports newer
+        WHERE newer.session_id = r.session_id
+          AND newer.state != ''
+          AND (newer.created_at > r.created_at
+               OR (newer.created_at = r.created_at AND newer.id > r.id))
+    ) AS INTEGER) AS is_latest
+FROM reports r
+JOIN wanted_session ON wanted_session.session_id = r.session_id
+WHERE r.state != ''
+  AND (
+      NOT EXISTS (
+          SELECT 1
+          FROM reports newer
+          WHERE newer.session_id = r.session_id
+            AND newer.state != ''
+            AND (newer.created_at > r.created_at
+                 OR (newer.created_at = r.created_at AND newer.id > r.id))
+      )
+      OR (
+          r.state IN ('needs_input', 'stuck')
+          AND NOT EXISTS (
+              SELECT 1
+              FROM reports newer
+              WHERE newer.session_id = r.session_id
+                AND newer.state IN ('needs_input', 'stuck')
+                AND (newer.created_at > r.created_at
+                     OR (newer.created_at = r.created_at AND newer.id > r.id))
+          )
+      )
+  )
+`
+
+type ListReportClaimsBySessionsRow struct {
+	SessionID string
+	State     string
+	Note      string
+	CreatedAt time.Time
+	IsLatest  int64
+}
+
+// Each listed session's newest report that makes a claim (done, needs input,
+// stuck, a checkpoint), marked is_latest, and its newest question or stuck
+// report, which a later checkpoint may only restate; one row when they are the
+// same report. A message-only report makes no claim.
+func (q *Queries) ListReportClaimsBySessions(ctx context.Context, jsonEach interface{}) ([]ListReportClaimsBySessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReportClaimsBySessions, jsonEach)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReportClaimsBySessionsRow{}
+	for rows.Next() {
+		var i ListReportClaimsBySessionsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.State,
+			&i.Note,
+			&i.CreatedAt,
+			&i.IsLatest,
 		); err != nil {
 			return nil, err
 		}

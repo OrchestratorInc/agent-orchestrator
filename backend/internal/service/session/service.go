@@ -59,7 +59,7 @@ type Store interface {
 	ListCurrentHeadReviewRunsForSession(ctx context.Context, id domain.SessionID) ([]domain.CurrentHeadReviewRun, error)
 	ListCurrentHeadReviewRunsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.CurrentHeadReviewRun, error)
 	ListInterruptedSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
-	ListLatestClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportRecord, error)
+	ListReportClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
 	ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]string, error)
 	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
@@ -2023,7 +2023,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	if err != nil {
 		return nil, errors.Errorf("list interrupted sessions: %w", err)
 	}
-	claims, err := s.store.ListLatestClaims(ctx, ids)
+	claims, err := s.store.ListReportClaims(ctx, ids)
 	if err != nil {
 		return nil, errors.Errorf("list latest report claims: %w", err)
 	}
@@ -2166,7 +2166,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, claim domain.ReportRecord, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, claims domain.ReportClaims, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2229,7 +2229,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 			}
 		}
 	}
-	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claim, now, s.harnessSignals(rec.Harness))
+	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claims, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
@@ -2640,7 +2640,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("interrupted turn %s: %w", rec.ID, err)
 	}
-	claims, err := s.store.ListLatestClaims(ctx, []domain.SessionID{rec.ID})
+	claims, err := s.store.ListReportClaims(ctx, []domain.SessionID{rec.ID})
 	if err != nil {
 		return domain.Session{}, errors.Errorf("latest report claim %s: %w", rec.ID, err)
 	}

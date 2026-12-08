@@ -1029,3 +1029,61 @@ func TestSweepPRFollowUpsStartsNoAgentItCouldNotCount(t *testing.T) {
 		t.Fatalf("resumes = %d, want the whole budget of %d", *resumes, followUpResumeAttempts)
 	}
 }
+
+// claimsStore reports each session's report claims.
+type claimsStore struct {
+	*fakeStore
+	claims map[domain.SessionID]domain.ReportClaims
+}
+
+func (c claimsStore) ListReportClaims(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error) {
+	out := map[domain.SessionID]domain.ReportClaims{}
+	for _, id := range ids {
+		if claims, ok := c.claims[id]; ok {
+			out[id] = claims
+		}
+	}
+	return out, nil
+}
+
+// immybot-451: an agent that asked a person something is waiting on them, not
+// leaving work, so the sweep sends it nothing and does not start it. A later
+// checkpoint restating the hold keeps it; one after a person's answer ends it.
+func TestSweepPRFollowUpsLeavesAnAgentWaitingOnAPersonsAnswer(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	asked := f.now.Add(-2 * time.Hour)
+	question := domain.ReportRecord{State: domain.ReportNeedsInput, Note: "Push?", CreatedAt: asked}
+	store := claimsStore{fakeStore: f.st, claims: map[domain.SessionID]domain.ReportClaims{"mer-1": {Latest: question, Hold: question}}}
+	f.m.store = store
+	for range domain.PRFollowUpLimit + 1 {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("msgs = %v, want nothing sent while it waits on a person", f.msg.msgs)
+	}
+	if _, ok := f.m.FollowUpPlan("pr1"); ok {
+		t.Fatal("a follow-up was planned for an agent waiting on a person")
+	}
+	stopped := f.st.sessions["mer-1"]
+	f.st.sessions["mer-1"] = withActivity(stopped, domain.ActivityExited)
+	f.sweep(t)
+	if len(f.calls) != 0 {
+		t.Fatalf("resumes = %v, want a waiting agent left stopped", f.calls)
+	}
+	f.st.sessions["mer-1"] = stopped
+	// A checkpoint restating the hold does not end it.
+	store.claims["mer-1"] = domain.ReportClaims{Latest: domain.ReportRecord{State: domain.ReportCheckpoint, Note: "Still holding", CreatedAt: asked.Add(time.Hour)}, Hold: question}
+	f.sweep(t)
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("msgs = %v, want a restated hold to keep the agent left alone", f.msg.msgs)
+	}
+	// A person answered, and the agent reported progress since.
+	answered := f.st.sessions["mer-1"]
+	answered.Metadata.LatestUserPromptAt = asked.Add(30 * time.Minute)
+	f.st.sessions["mer-1"] = answered
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("msgs = %v, want the follow-up once the hold ended", f.msg.msgs)
+	}
+}
