@@ -796,8 +796,8 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
  * neutral tint that drifts from it on coloured themes. Light keeps the
  * neutral tint: its near-white --secondary would barely show on the bar. */
 html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspector__topbar--modular, .browser-popout-overlay--tab-pills) {
-	--color-interactive-hover: var(--secondary);
-	--color-interactive-active: color-mix(in oklab, var(--secondary), var(--color-text-primary) 5%);
+	--color-interactive-hover: color-mix(in oklab, var(--secondary) 60%, transparent);
+	--color-interactive-active: color-mix(in oklab, var(--secondary) 85%, transparent);
 	/* Utilities read the bridge (inlined theme), so it follows too. */
 	--bridge-interactive-hover: var(--color-interactive-hover);
 	--bridge-interactive-active: var(--color-interactive-active);
@@ -8503,6 +8503,17 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 html[data-new-desktop-ui] .session-inspector__tab-button[aria-selected="true"]:hover,
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: var(--secondary);
+}
+
+/* Dark: the selected tab lifts a step above --secondary (below), so a top bar
+ * control can hover at the full --secondary and still read as a step under
+ * the tab you are on. With the flag off the selected tab is --secondary
+ * itself, and the hover keeps its lighter 60% step. */
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspector__topbar--modular, .browser-popout-overlay--tab-pills) {
+	--color-interactive-hover: var(--secondary);
+	--color-interactive-active: color-mix(in oklab, var(--secondary), var(--color-text-primary) 5%);
+	--bridge-interactive-hover: var(--color-interactive-hover);
+	--bridge-interactive-active: var(--color-interactive-active);
 }
 
 /* Dark: the theme's secondary sits too close to the frame to mark the tab you
