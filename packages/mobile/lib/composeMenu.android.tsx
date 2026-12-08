@@ -32,6 +32,15 @@ export const SUBMENU = { ...KEEP_KEYBOARD, dismissOnClickOutside: false } as con
 export const TAP_MS = 500;
 
 /**
+ * The menu an outside tap closed last, and when: one for the whole screen, as
+ * one tap closes one menu. The chat's plus and its model capsule each have
+ * their own triggers, and a record kept per trigger outlived a tap on the
+ * other: the plus tapped soon after a tap on the capsule that closed the
+ * plus's menu was taken for that tap and opened nothing.
+ */
+let closedMenu: { owner: object; menu: string; at: number } | null = null;
+
+/**
  * Triggers that open their menu and close it again, as a toggle.
  *
  * A popup that leaves the keyboard up does not take focus, so a tap on the
@@ -44,23 +53,24 @@ export const TAP_MS = 500;
  * Opening ticks a light haptic.
  */
 export function useMenuTriggers() {
-	const closed = useRef<{ menu: string; at: number } | null>(null);
+	const owner = useRef({}).current;
 	return useMemo(() => ({
 		/** The popup's onDismissRequest: an outside tap, or a tap on the trigger, closing `menu`. */
 		onDismiss: (menu: string, close: () => void) => () => {
-			closed.current = { menu, at: Date.now() };
+			closedMenu = { owner, menu, at: Date.now() };
 			close();
 		},
 		/** The trigger's click: opens `menu`, or closes it while `open`. */
 		onTrigger: (menu: string, open: boolean, show: () => void, close: () => void) => () => {
-			// Only the click that follows the closing tap is that tap: the next opens.
-			const last = closed.current;
-			closed.current = null;
+			// Only the click that follows the closing tap is that tap: the next
+			// click on any trigger, this one or another's, opens.
+			const last = closedMenu;
+			closedMenu = null;
 			if (open) {
 				close();
 				return;
 			}
-			if (last?.menu === menu && Date.now() - last.at < TAP_MS) return;
+			if (last?.owner === owner && last.menu === menu && Date.now() - last.at < TAP_MS) return;
 			haptics.tap();
 			show();
 		},
