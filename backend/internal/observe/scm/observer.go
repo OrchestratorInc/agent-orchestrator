@@ -812,17 +812,17 @@ func (o *Observer) lockSession(id domain.SessionID) func() {
 	}
 }
 
-func (o *Observer) latestLocalPR(ctx context.Context, subj *subject) domain.PullRequest {
+func (o *Observer) latestLocalPR(ctx context.Context, subj *subject) (domain.PullRequest, error) {
 	prs, err := o.store.ListPRsBySession(ctx, subj.session.ID)
 	if err != nil {
-		return subj.known
+		return domain.PullRequest{}, err
 	}
 	for _, pr := range prs {
 		if sameTrackedPR(pr, subj.known) {
-			return pr
+			return pr, nil
 		}
 	}
-	return subj.known
+	return subj.known, nil
 }
 
 func sameTrackedPR(a, b domain.PullRequest) bool {
@@ -875,7 +875,11 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 
 	// Nil out transient per-observation failure metadata before persistence.
 	obs.Error = nil
-	local := o.latestLocalPR(writeCtx, subj)
+	local, err := o.latestLocalPR(writeCtx, subj)
+	if err != nil {
+		o.logger.Warn("scm observer: reload local PR before apply failed", "session", subj.session.ID, "pr", subj.known.URL, "err", err)
+		return dispatchFailed
+	}
 	// Never let a stale pre-merge or older non-merged observation roll back local state.
 	if local.Merged && !obs.PR.Merged {
 		return dispatchUnchanged

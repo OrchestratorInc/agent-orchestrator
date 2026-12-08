@@ -1329,16 +1329,6 @@ func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionI
 		delete(m.teardownAdmitted, id)
 		m.mu.Unlock()
 	}()
-	m.mu.Lock()
-	stillAdmitted := m.teardownAdmitted[id]
-	if stillAdmitted {
-		done, err := m.sessionComplete(checkCtx, id)
-		stillAdmitted = err == nil && done
-	}
-	m.mu.Unlock()
-	if !stillAdmitted {
-		return
-	}
 	if err := m.terminateCompletedSession(checkCtx, id); err != nil {
 		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)
 	}
