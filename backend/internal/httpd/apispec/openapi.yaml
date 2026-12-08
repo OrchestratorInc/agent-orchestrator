@@ -9027,6 +9027,198 @@ paths:
       summary: Remember project permissions for future sessions
       tags:
       - projects
+  /api/v1/projects/{id}/repos:
+    get:
+      operationId: listProjectRepos
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectReposResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List a project's repos
+      tags:
+      - projects
+    post:
+      operationId: addProjectRepo
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddProjectRepoInput'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Add a repo from anywhere on disk to a project
+      tags:
+      - projects
+  /api/v1/projects/{id}/repos/{name}:
+    delete:
+      operationId: removeProjectRepo
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: 'Repo name: the folder its checkout takes in a session.'
+        in: path
+        name: name
+        required: true
+        schema:
+          description: 'Repo name: the folder its checkout takes in a session.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Remove a repo added to a project; scanned repos follow the folder
+      tags:
+      - projects
+    patch:
+      operationId: updateProjectRepo
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: 'Repo name: the folder its checkout takes in a session.'
+        in: path
+        name: name
+        required: true
+        schema:
+          description: 'Repo name: the folder its checkout takes in a session.'
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectRepoInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Replace one repo's own setup
+      tags:
+      - projects
   /api/v1/projects/{id}/tasks/prepare:
     post:
       operationId: prepareTask
@@ -22490,6 +22682,22 @@ components:
           type:
           - "null"
           - string
+        repos:
+          items:
+            $ref: '#/components/schemas/AddProjectRepoInput'
+          type: array
+      required:
+      - path
+      type: object
+    AddProjectRepoInput:
+      properties:
+        name:
+          type: string
+        path:
+          minLength: 1
+          type: string
+        setup:
+          $ref: '#/components/schemas/WorkspaceRepoSetup'
       required:
       - path
       type: object
@@ -32494,6 +32702,8 @@ components:
           type: string
         repo:
           type: string
+        rootManaged:
+          type: boolean
         workspaceRepos:
           items:
             $ref: '#/components/schemas/WorkspaceRepo'
@@ -32605,6 +32815,15 @@ components:
       oneOf:
       - $ref: '#/components/schemas/Project'
       - $ref: '#/components/schemas/DegradedProject'
+      type: object
+    ProjectReposResponse:
+      properties:
+        repos:
+          items:
+            $ref: '#/components/schemas/WorkspaceRepo'
+          type: array
+      required:
+      - repos
       type: object
     ProjectResponse:
       properties:
@@ -37181,6 +37400,13 @@ components:
       - content
       - expectedFileFingerprint
       type: object
+    UpdateProjectRepoInput:
+      properties:
+        setup:
+          $ref: '#/components/schemas/WorkspaceRepoSetup'
+      required:
+      - setup
+      type: object
     UpdateProjectSettingsInput:
       properties:
         config:
@@ -38362,14 +38588,43 @@ components:
           type: string
         name:
           type: string
+        origin:
+          enum:
+          - scan
+          - added
+          - project
+          type: string
         relativePath:
           type: string
         repo:
+          type: string
+        setup:
+          $ref: '#/components/schemas/WorkspaceRepoSetup'
+        sourcePath:
           type: string
       required:
       - name
       - relativePath
       - repo
+      type: object
+    WorkspaceRepoSetup:
+      properties:
+        env:
+          additionalProperties:
+            type: string
+          type: object
+        postCreate:
+          items:
+            type: string
+          type: array
+        preRemove:
+          items:
+            type: string
+          type: array
+        symlinks:
+          items:
+            type: string
+          type: array
       type: object
     WorkspaceSummary:
       properties:

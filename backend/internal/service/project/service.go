@@ -71,6 +71,12 @@ type Manager interface {
 	// Remove unregisters a project, stopping its sessions and reclaiming
 	// managed workspaces.
 	Remove(ctx context.Context, id domain.ProjectID) (RemoveResult, error)
+	// ListRepos, AddRepo, UpdateRepo and RemoveRepo manage the repos of a
+	// project in either Orchestrator mode.
+	ListRepos(ctx context.Context, id domain.ProjectID) ([]WorkspaceRepo, error)
+	AddRepo(ctx context.Context, id domain.ProjectID, in AddRepoInput) (Project, error)
+	UpdateRepo(ctx context.Context, id domain.ProjectID, name string, in UpdateRepoInput) (Project, error)
+	RemoveRepo(ctx context.Context, id domain.ProjectID, name string) (Project, error)
 }
 
 // SessionTeardowner is the narrow session-service surface project removal
@@ -96,6 +102,8 @@ type Service struct {
 	preferredAgent func(context.Context) domain.AgentHarness
 	logger         *slog.Logger
 	githubRepos    ports.GitHubRepositoryResolver
+	dataDir        string
+	projectFiles   ProjectFilesWriter
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -132,6 +140,12 @@ type Deps struct {
 	// GitHubRepos resolves a github.com origin to its current owner/name so
 	// Get can report CanonicalRepo after a rename. Left nil, it is omitted.
 	GitHubRepos ports.GitHubRepositoryResolver
+	// DataDir is where Orchestrator creates the roots it owns
+	// (<DataDir>/projects/<id>). Left empty, owned roots cannot be made.
+	DataDir string
+	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
+	// orchestrator folders. Left nil, only the owned root's copy is written.
+	ProjectFiles ProjectFilesWriter
 }
 
 // New returns a project service backed by the given durable store.
@@ -155,6 +169,8 @@ func NewWithDeps(d Deps) *Service {
 		preferredAgent: d.PreferredAgent,
 		logger:         d.Logger,
 		githubRepos:    d.GitHubRepos,
+		dataDir:        d.DataDir,
+		projectFiles:   d.ProjectFiles,
 	}
 	if s.clock == nil {
 		s.clock = time.Now
@@ -275,6 +291,9 @@ func (m *Service) canonicalGitHubRepo(ctx context.Context, origin string) ports.
 // check and the store write — two concurrent calls for the same path would both
 // pass FindProjectByPath and then race on those mutations.
 func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
+	if strings.TrimSpace(in.Path) == "" && (in.Name != nil || in.Repos != nil) {
+		return m.addOwned(ctx, in)
+	}
 	path, err := normalizePath(in.Path)
 	if err != nil {
 		return Project{}, err
@@ -1059,6 +1078,7 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 		DefaultBranch: defaultBranch,
 		Agent:         string(m.defaultHarness),
 		FolderMissing: folderMissing,
+		RootManaged:   row.RootManaged,
 	}
 	p.Config = projectConfigPtr(row.Config)
 	return p

@@ -121,6 +121,12 @@ type ProjectIDParam struct {
 	ID string `path:"id" description:"Project identifier (registry key)."`
 }
 
+// ProjectRepoParam addresses one repo of a project.
+type ProjectRepoParam struct {
+	ID   string `path:"id" description:"Project identifier (registry key)."`
+	Name string `path:"name" description:"Repo name: the folder its checkout takes in a session."`
+}
+
 // TaskPreparationTokenParam identifies an unclaimed speculative task workspace.
 type TaskPreparationTokenParam struct {
 	Token string `path:"token" description:"Opaque speculative task-worktree token."`
@@ -287,6 +293,11 @@ type ListProjectsResponse struct {
 // ProjectResponse is the { project } body shared by POST /projects (201).
 type ProjectResponse struct {
 	Project projectsvc.Project `json:"project"`
+}
+
+// ProjectReposResponse lists a project's repos.
+type ProjectReposResponse struct {
+	Repos []projectsvc.WorkspaceRepo `json:"repos"`
 }
 
 // ClonePrepareStreamEvent is the data of one server-sent event on

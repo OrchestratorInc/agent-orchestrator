@@ -1,6 +1,16 @@
 -- name: DeleteScannedWorkspaceReposByProject :exec
 DELETE FROM workspace_repos WHERE project_id = ? AND origin = 'scan';
 
+-- name: DeleteWorkspaceReposByProject :exec
+DELETE FROM workspace_repos WHERE project_id = ?;
+
+-- name: DeleteAddedWorkspaceRepo :execrows
+DELETE FROM workspace_repos WHERE project_id = ? AND name = ? AND origin = 'added';
+
+-- name: UpdateWorkspaceRepoSetup :execrows
+UPDATE workspace_repos SET setup = sqlc.arg(setup)
+WHERE project_id = sqlc.arg(project_id) AND name = sqlc.arg(name);
+
 -- name: UpsertWorkspaceRepo :exec
 -- A scanned row never replaces an added row of the same name.
 INSERT INTO workspace_repos (project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status, source_path, setup, origin)
@@ -19,7 +29,7 @@ WHERE workspace_repos.origin = excluded.origin;
 SELECT project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status, source_path, setup, origin
 FROM workspace_repos
 WHERE project_id = ?
-ORDER BY name;
+ORDER BY relative_path, name;
 
 -- name: UpsertSessionWorktree :exec
 INSERT INTO session_worktrees (session_id, repo_name, branch, base_sha, base_ref, creation_sha, worktree_path, preserved_ref, state)
@@ -51,3 +61,7 @@ DELETE FROM session_worktrees WHERE session_id = ?;
 -- A task's background branch rename records the branch each repository holds.
 UPDATE session_worktrees SET branch = sqlc.arg(branch)
 WHERE session_id = sqlc.arg(session_id) AND repo_name = sqlc.arg(repo_name);
+
+-- name: RecordSessionWorkspaceLayouts :exec
+UPDATE sessions SET workspace_layout = sqlc.arg(workspace_layout)
+WHERE project_id = sqlc.arg(project_id) AND workspace_layout = '';

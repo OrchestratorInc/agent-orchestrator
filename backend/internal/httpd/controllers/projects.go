@@ -40,6 +40,10 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/projects/{id}/permissions", c.setPermissions)
 	r.Delete("/projects/{id}/permissions", c.forgetPermissions)
 	r.Patch("/projects/{id}/instructions", c.setInstructions)
+	r.Get("/projects/{id}/repos", c.listRepos)
+	r.Post("/projects/{id}/repos", c.addRepo)
+	r.Patch("/projects/{id}/repos/{name}", c.updateRepo)
+	r.Delete("/projects/{id}/repos/{name}", c.removeRepo)
 	r.Delete("/projects/{id}", c.remove)
 }
 
@@ -346,6 +350,68 @@ func (c *ProjectsController) setInstructions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p, err := c.Mgr.SetInstructions(r.Context(), projectID(r), in)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ProjectResponse{Project: p})
+}
+
+func (c *ProjectsController) listRepos(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/projects/{id}/repos")
+		return
+	}
+	repos, err := c.Mgr.ListRepos(r.Context(), projectID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ProjectReposResponse{Repos: repos})
+}
+
+func (c *ProjectsController) addRepo(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/repos")
+		return
+	}
+	var in projectsvc.AddRepoInput
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	p, err := c.Mgr.AddRepo(r.Context(), projectID(r), in)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusCreated, ProjectResponse{Project: p})
+}
+
+func (c *ProjectsController) updateRepo(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/projects/{id}/repos/{name}")
+		return
+	}
+	var in projectsvc.UpdateRepoInput
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	p, err := c.Mgr.UpdateRepo(r.Context(), projectID(r), chi.URLParam(r, "name"), in)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ProjectResponse{Project: p})
+}
+
+func (c *ProjectsController) removeRepo(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "DELETE", "/api/v1/projects/{id}/repos/{name}")
+		return
+	}
+	p, err := c.Mgr.RemoveRepo(r.Context(), projectID(r), chi.URLParam(r, "name"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

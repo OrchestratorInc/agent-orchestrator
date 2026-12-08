@@ -12,6 +12,23 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const deleteAddedWorkspaceRepo = `-- name: DeleteAddedWorkspaceRepo :execrows
+DELETE FROM workspace_repos WHERE project_id = ? AND name = ? AND origin = 'added'
+`
+
+type DeleteAddedWorkspaceRepoParams struct {
+	ProjectID domain.ProjectID
+	Name      string
+}
+
+func (q *Queries) DeleteAddedWorkspaceRepo(ctx context.Context, arg DeleteAddedWorkspaceRepoParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAddedWorkspaceRepo, arg.ProjectID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteScannedWorkspaceReposByProject = `-- name: DeleteScannedWorkspaceReposByProject :exec
 DELETE FROM workspace_repos WHERE project_id = ? AND origin = 'scan'
 `
@@ -27,6 +44,15 @@ DELETE FROM session_worktrees WHERE session_id = ?
 
 func (q *Queries) DeleteSessionWorktrees(ctx context.Context, sessionID domain.SessionID) error {
 	_, err := q.db.ExecContext(ctx, deleteSessionWorktrees, sessionID)
+	return err
+}
+
+const deleteWorkspaceReposByProject = `-- name: DeleteWorkspaceReposByProject :exec
+DELETE FROM workspace_repos WHERE project_id = ?
+`
+
+func (q *Queries) DeleteWorkspaceReposByProject(ctx context.Context, projectID domain.ProjectID) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkspaceReposByProject, projectID)
 	return err
 }
 
@@ -102,7 +128,7 @@ const listWorkspaceRepos = `-- name: ListWorkspaceRepos :many
 SELECT project_id, name, relative_path, repo_origin_url, default_branch, registered_at, git_status, source_path, setup, origin
 FROM workspace_repos
 WHERE project_id = ?
-ORDER BY name
+ORDER BY relative_path, name
 `
 
 type ListWorkspaceReposRow struct {
@@ -152,6 +178,21 @@ func (q *Queries) ListWorkspaceRepos(ctx context.Context, projectID domain.Proje
 	return items, nil
 }
 
+const recordSessionWorkspaceLayouts = `-- name: RecordSessionWorkspaceLayouts :exec
+UPDATE sessions SET workspace_layout = ?1
+WHERE project_id = ?2 AND workspace_layout = ''
+`
+
+type RecordSessionWorkspaceLayoutsParams struct {
+	WorkspaceLayout string
+	ProjectID       *domain.ProjectID
+}
+
+func (q *Queries) RecordSessionWorkspaceLayouts(ctx context.Context, arg RecordSessionWorkspaceLayoutsParams) error {
+	_, err := q.db.ExecContext(ctx, recordSessionWorkspaceLayouts, arg.WorkspaceLayout, arg.ProjectID)
+	return err
+}
+
 const setSessionWorktreeBranch = `-- name: SetSessionWorktreeBranch :exec
 UPDATE session_worktrees SET branch = ?1
 WHERE session_id = ?2 AND repo_name = ?3
@@ -167,6 +208,25 @@ type SetSessionWorktreeBranchParams struct {
 func (q *Queries) SetSessionWorktreeBranch(ctx context.Context, arg SetSessionWorktreeBranchParams) error {
 	_, err := q.db.ExecContext(ctx, setSessionWorktreeBranch, arg.Branch, arg.SessionID, arg.RepoName)
 	return err
+}
+
+const updateWorkspaceRepoSetup = `-- name: UpdateWorkspaceRepoSetup :execrows
+UPDATE workspace_repos SET setup = ?1
+WHERE project_id = ?2 AND name = ?3
+`
+
+type UpdateWorkspaceRepoSetupParams struct {
+	Setup     string
+	ProjectID domain.ProjectID
+	Name      string
+}
+
+func (q *Queries) UpdateWorkspaceRepoSetup(ctx context.Context, arg UpdateWorkspaceRepoSetupParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateWorkspaceRepoSetup, arg.Setup, arg.ProjectID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const upsertSessionWorktree = `-- name: UpsertSessionWorktree :exec

@@ -54,6 +54,38 @@ ao project add --path /path/to/side-quests --as-workspace --name "side-quests"
 
 ---
 
+### ao project repo
+
+List, add and remove a project's repos. A repo can come from anywhere on disk. It must be a git repo with at least one commit and an `origin` remote. Adding a repo to a project whose folder is your own repo moves the project onto a root Orchestrator owns (`~/.ao/data/projects/<id>/`), with your repo as one of its folders; new sessions then start in that root and each repo is a folder inside it. `REPOS.md` in the root lists the repos.
+
+**Syntax:**
+```
+ao project repo ls <project-id> [--json]
+ao project repo add <project-id> --path <path> [--name <folder>]
+ao project repo rm <project-id> <repo-name>
+```
+
+**Flags (add):**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--path string` | Path to the git repo; with `--host`, a path on that machine | Required |
+| `--name string` | Folder name for the repo in each session | The repo folder's own name |
+
+`rm` only removes repos added this way. Repos found in a workspace folder follow that folder. Live sessions keep their checkout of a removed repo until they end.
+
+**Examples:**
+
+```bash
+# Add a second repo to a project
+ao project repo add agent-orchestrator --path ~/code/landing
+
+# See where each repo lives
+ao project repo ls agent-orchestrator
+```
+
+---
+
 ### ao project ls
 
 List registered projects. Aliases: `ls`, `list`.

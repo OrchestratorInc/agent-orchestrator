@@ -1,0 +1,196 @@
+package project_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+type repoFixture struct {
+	mgr     *project.Service
+	store   *sqlite.Store
+	dataDir string
+	src     string
+}
+
+func newRepoFixture(t *testing.T) repoFixture {
+	t.Helper()
+	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
+	configureCommitter(t)
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	dataDir := t.TempDir()
+	return repoFixture{
+		mgr:     project.NewWithDeps(project.Deps{Store: store, DataDir: dataDir}),
+		store:   store,
+		dataDir: dataDir,
+		src:     t.TempDir(),
+	}
+}
+
+func (f repoFixture) repo(t *testing.T, name string) string {
+	t.Helper()
+	return gitRepoWithCommit(t, filepath.Join(f.src, name))
+}
+
+func (f repoFixture) seedSession(t *testing.T, projectID string) domain.SessionRecord {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Second)
+	rec, err := f.store.CreateSession(context.Background(), domain.SessionRecord{
+		ProjectID: domain.ProjectID(projectID),
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessClaudeCode,
+		Activity:  domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	return rec
+}
+
+func TestAddRepoConvertsSingleRepoProjectOntoOwnedRoot(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	ao := f.repo(t, "ao")
+	landing := f.repo(t, "landing")
+	cfg := &domain.ProjectConfig{DefaultBranch: "main", PostCreate: []string{"npm ci"}, Env: map[string]string{"A": "1"}}
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: ao, ProjectID: ptr("ao"), Config: cfg}); err != nil {
+		t.Fatalf("add project: %v", err)
+	}
+	old := f.seedSession(t, "ao")
+
+	p, err := f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: landing})
+	if err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+	root := domain.OwnedProjectRoot(f.dataDir, "ao")
+	if p.Kind != domain.ProjectKindWorkspace || !p.RootManaged || p.Path != root {
+		t.Fatalf("project = kind %q managed %v path %q, want a workspace on %s", p.Kind, p.RootManaged, p.Path, root)
+	}
+	if len(p.WorkspaceRepos) != 2 || p.WorkspaceRepos[0].Name != "ao" || p.WorkspaceRepos[1].Name != "landing" {
+		t.Fatalf("repos = %+v, want ao and landing", p.WorkspaceRepos)
+	}
+	original := p.WorkspaceRepos[0]
+	if original.SourcePath != ao || original.Origin != "added" || original.Setup == nil || original.Setup.PostCreate[0] != "npm ci" {
+		t.Fatalf("original repo = %+v, want ao's own folder carrying its post-create step", original)
+	}
+	if p.Config == nil || len(p.Config.PostCreate) != 0 || p.Config.DefaultBranch != "" || p.Config.Env["A"] != "1" {
+		t.Fatalf("config = %+v, want setup moved off the project and env kept", p.Config)
+	}
+	ignore, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		t.Fatalf("read root .gitignore: %v", err)
+	}
+	for _, want := range []string{"/ao/", "/landing/", "/REPOS.md"} {
+		if !strings.Contains(string(ignore), want+"\n") {
+			t.Fatalf(".gitignore = %q, want %s", ignore, want)
+		}
+	}
+	if status := gitIn(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("owned root git status = %q, want clean", status)
+	}
+	if text, err := os.ReadFile(filepath.Join(root, domain.ProjectReposFileName)); err != nil || !strings.Contains(string(text), "`landing/`") {
+		t.Fatalf("REPOS.md = %q, %v; want it to list landing", text, err)
+	}
+	got, ok, err := f.store.GetSession(ctx, old.ID)
+	if err != nil || !ok || got.WorkspaceLayout != domain.SessionWorkspaceLayoutSingle {
+		t.Fatalf("old session layout = %q (ok=%v err=%v), want single", got.WorkspaceLayout, ok, err)
+	}
+	if _, err := f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: landing, Name: "site"}); err == nil {
+		t.Fatal("adding the same folder twice was accepted")
+	} else {
+		wantCode(t, err, "PROJECT_REPO_ALREADY_ADDED")
+	}
+}
+
+func TestAddRepoOwnsAV1WorkspaceRootInPlace(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	parent := filepath.Join(f.src, "web")
+	gitRepoWithCommit(t, filepath.Join(parent, "api"))
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: parent, ProjectID: ptr("web"), AsWorkspace: true}); err != nil {
+		t.Fatalf("add workspace: %v", err)
+	}
+	landing := f.repo(t, "landing")
+	p, err := f.mgr.AddRepo(ctx, "web", project.AddRepoInput{Path: landing})
+	if err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+	if p.Path != parent || !p.RootManaged {
+		t.Fatalf("project path %q managed %v, want the same root owned in place", p.Path, p.RootManaged)
+	}
+	if len(p.WorkspaceRepos) != 2 || p.WorkspaceRepos[0].Origin != "scan" || p.WorkspaceRepos[1].Origin != "added" {
+		t.Fatalf("repos = %+v, want api (scan) and landing (added)", p.WorkspaceRepos)
+	}
+	if log := gitIn(t, parent, "log", "-1", "--format=%s"); strings.TrimSpace(log) != "chore: configure Orchestrator workspace ignores" {
+		t.Fatalf("last root commit = %q", log)
+	}
+
+	_, err = f.mgr.RemoveRepo(ctx, "web", "api")
+	wantCode(t, err, "PROJECT_REPO_SCANNED")
+	p, err = f.mgr.RemoveRepo(ctx, "web", "landing")
+	if err != nil {
+		t.Fatalf("remove repo: %v", err)
+	}
+	if len(p.WorkspaceRepos) != 1 {
+		t.Fatalf("repos after remove = %+v", p.WorkspaceRepos)
+	}
+	if ignore, _ := os.ReadFile(filepath.Join(parent, ".gitignore")); strings.Contains(string(ignore), "/landing/") {
+		t.Fatalf(".gitignore still lists landing: %q", ignore)
+	}
+	if status := gitIn(t, parent, "status", "--porcelain"); status != "" {
+		t.Fatalf("root git status after remove = %q, want clean", status)
+	}
+}
+
+func TestAddRepoRefusesReposThatAreNotValidChildren(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "ao"), ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("add project: %v", err)
+	}
+	noOrigin := gitRepoWithCommitNoOrigin(t, filepath.Join(f.src, "local"))
+	_, err := f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: noOrigin})
+	wantCode(t, err, "WORKSPACE_CHILD_ORIGIN_REQUIRED")
+	_, err = f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: f.repo(t, "x"), Name: "REPOS.md"})
+	wantCode(t, err, "INVALID_REPO_NAME")
+	if got, _, _ := f.store.GetProject(ctx, "ao"); got.RootManaged || got.Kind != domain.ProjectKindSingleRepo {
+		t.Fatalf("a refused add changed the project: %+v", got)
+	}
+}
+
+func TestCreateOwnedProjectWithAndWithoutRepos(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	empty, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs bot"), Repos: []project.AddRepoInput{}})
+	if err != nil {
+		t.Fatalf("create empty project: %v", err)
+	}
+	if empty.ID != "docs-bot" || empty.Kind != domain.ProjectKindWorkspace || !empty.RootManaged || empty.Path != domain.OwnedProjectRoot(f.dataDir, "docs-bot") {
+		t.Fatalf("empty project = %+v", empty)
+	}
+	site := f.repo(t, "site")
+	full, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs bot"), Repos: []project.AddRepoInput{{Path: f.repo(t, "docs")}, {Path: site}}})
+	if err != nil {
+		t.Fatalf("create project with repos: %v", err)
+	}
+	if full.ID != "docs-bot-2" || len(full.WorkspaceRepos) != 2 || full.Repo != "https://example.com/docs.git" {
+		t.Fatalf("project = %+v, want a second id, two repos and the first repo's origin", full)
+	}
+	if status := gitIn(t, full.Path, "status", "--porcelain"); status != "" {
+		t.Fatalf("owned root git status = %q, want clean", status)
+	}
+}

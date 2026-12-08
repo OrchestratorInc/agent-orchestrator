@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2482,7 +2483,37 @@ func (m *Manager) loadProject(ctx context.Context, projectID domain.ProjectID) (
 	if !ok {
 		return domain.ProjectRecord{}, nil
 	}
-	return row, nil
+	return m.withRepoEnv(ctx, row), nil
+}
+
+// withRepoEnv layers each workspace repo's own env over the project's, in
+// list order, so a later repo wins.
+func (m *Manager) withRepoEnv(ctx context.Context, project domain.ProjectRecord) domain.ProjectRecord {
+	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return project
+	}
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		m.logger.Warn("load project: list repos for env", "projectID", project.ID, "error", err)
+		return project
+	}
+	var env map[string]string
+	for _, repo := range repos {
+		if len(repo.Setup.Env) == 0 {
+			continue
+		}
+		if env == nil {
+			env = maps.Clone(project.Config.Env)
+			if env == nil {
+				env = map[string]string{}
+			}
+		}
+		maps.Copy(env, repo.Setup.Env)
+	}
+	if env != nil {
+		project.Config.Env = env
+	}
+	return project
 }
 
 type defaultBranchRefreshTarget struct {
@@ -7688,6 +7719,9 @@ func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.Sessio
 	if err != nil {
 		return "", errors.Errorf("list workspace repos for prompt: %w", err)
 	}
+	if project.RootManaged {
+		return ownedRootPrompt(kind, repos), nil
+	}
 	switch kind {
 	case domain.KindOrchestrator:
 		return workspaceOrchestratorPrompt(repos), nil
@@ -7695,6 +7729,31 @@ func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.Sessio
 		return workspaceWorkerPrompt(repos), nil
 	default:
 		return "", nil
+	}
+}
+
+// ownedRootPrompt describes a project whose root Orchestrator owns: the
+// starting folder holds only Orchestrator's files and the work is in the
+// repo folders below it.
+func ownedRootPrompt(kind domain.SessionKind, repos []domain.WorkspaceRepoRecord) string {
+	var list strings.Builder
+	for _, repo := range repos {
+		fmt.Fprintf(&list, "- %s: %s\n", repo.Name, repo.RelativePath)
+	}
+	if len(repos) == 0 {
+		list.WriteString("- (none yet)\n")
+	}
+	intro := "## Project repos\n\n" +
+		"This project's repos are folders below the folder you start in. That starting folder is Orchestrator's own root: it only holds Orchestrator's files, so never work or commit there. " +
+		"`" + domain.ProjectReposFileName + "` in it lists the repos and is rewritten whenever the user adds or removes one; read it again when a repo you expect is missing or a new one is mentioned.\n\n" +
+		"Repositories:\n" + list.String()
+	switch kind {
+	case domain.KindOrchestrator:
+		return intro + "\nWhen spawning workers, name the repo folder or folders they should work in. Work can span repos, so track deliverables, pull requests and checks by repo."
+	case domain.KindWorker:
+		return intro + "\nWork inside the repo folder or folders your task names, and keep changes scoped to them."
+	default:
+		return ""
 	}
 }
 
@@ -8303,8 +8362,41 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 	if err := runPostCreate(ctx, workspacePath, project.Path, project.Config.PostCreate, project.Config.Env, aoEnv); err != nil {
 		return err
 	}
+	if err := m.provisionWorkspaceRepos(ctx, project, workspacePath, aoEnv); err != nil {
+		return err
+	}
+	m.writeSessionReposFile(ctx, project, workspacePath)
 	// Setup may have installed a repository hook that needs a dispatcher.
 	m.refreshAttributionHooks(ctx, project, workspacePath, coAuthor)
+	return nil
+}
+
+// provisionWorkspaceRepos runs each child repo's own setup inside its
+// checkout, after the project's: links, then post-create commands.
+func (m *Manager) provisionWorkspaceRepos(ctx context.Context, project domain.ProjectRecord, workspacePath string, aoEnv map[string]string) error {
+	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return nil
+	}
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		return errors.Errorf("list workspace repos for setup: %w", err)
+	}
+	for _, repo := range repos {
+		if len(repo.Setup.Symlinks) == 0 && len(repo.Setup.PostCreate) == 0 {
+			continue
+		}
+		dir := filepath.Join(workspacePath, filepath.FromSlash(repo.RelativePath))
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		source := repo.SourcePathUnder(project.Path)
+		if err := applySymlinks(source, dir, repo.Setup.Symlinks); err != nil {
+			return errors.Errorf("repo %s: %w", repo.Name, err)
+		}
+		if err := runPostCreate(ctx, dir, source, repo.Setup.PostCreate, project.Config.Env, aoEnv); err != nil {
+			return errors.Errorf("repo %s: %w", repo.Name, err)
+		}
+	}
 	return nil
 }
 

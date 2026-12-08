@@ -29,6 +29,9 @@ type Project struct {
 	Config         *domain.ProjectConfig `json:"config,omitempty"`
 	WorkspaceRepos []WorkspaceRepo       `json:"workspaceRepos,omitempty"`
 	FolderMissing  bool                  `json:"folderMissing"`
+	// RootManaged is set when Path is a git root Orchestrator owns; it only
+	// holds Orchestrator's own files.
+	RootManaged bool `json:"rootManaged,omitempty"`
 
 	// CanonicalRepo is GitHub's current owner/name for a github.com Repo,
 	// which differs from Repo's path after a rename or transfer. Omitted for
@@ -57,4 +60,11 @@ type WorkspaceRepo struct {
 	RelativePath string `json:"relativePath"`
 	Repo         string `json:"repo"`
 	GitStatus    string `json:"gitStatus,omitempty"`
+	// SourcePath is where the repo lives when it is outside the project root.
+	SourcePath string `json:"sourcePath,omitempty"`
+	// Origin is "scan" for a repo found in the project folder, "added" for
+	// one added through the repo API, or "project" for a single-repo
+	// project's own folder.
+	Origin string                     `json:"origin,omitempty" enum:"scan,added,project"`
+	Setup  *domain.WorkspaceRepoSetup `json:"setup,omitempty"`
 }

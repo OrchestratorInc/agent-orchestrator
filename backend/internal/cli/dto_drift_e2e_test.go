@@ -127,7 +127,8 @@ func authorizedCodexInventory() agentsvc.Inventory {
 // the CLI's request body. Every other method is a no-op so it satisfies the
 // projectsvc.Manager interface.
 type fakeProjectManager struct {
-	added projectsvc.AddInput
+	added     projectsvc.AddInput
+	addedRepo projectsvc.AddRepoInput
 }
 
 var _ projectsvc.Manager = (*fakeProjectManager)(nil)
@@ -324,6 +325,20 @@ func TestE2E_SpawnAndProjectAddDTORoundTrip(t *testing.T) {
 			t.Errorf("output missing %q; got: %s", "registered project", out.String())
 		}
 	})
+
+	t.Run("project repo add", func(t *testing.T) {
+		projects := &fakeProjectManager{}
+		startDriftTestDaemon(t, &fakeSessionService{}, projects)
+		var out bytes.Buffer
+		root := NewRootCommand(Deps{Out: &out, Err: &out, HTTPClient: &http.Client{}, ProcessAlive: func(int) bool { return true }})
+		root.SetArgs([]string{"project", "repo", "add", "mer", "--path", "/src/landing", "--name", "site"})
+		if err := root.Execute(); err != nil {
+			t.Fatalf("project repo add execute: %v\noutput: %s", err, out.String())
+		}
+		if got := projects.addedRepo; got.Path != "/src/landing" || got.Name != "site" {
+			t.Errorf("AddRepoInput = %+v, want path /src/landing and name site", got)
+		}
+	})
 }
 
 func (f *fakeProjectManager) SetPermissions(_ context.Context, id domain.ProjectID, in projectsvc.SetPermissionsInput) (projectsvc.Project, error) {
@@ -343,4 +358,21 @@ func (f *fakeProjectManager) SetInstructions(_ context.Context, id domain.Projec
 		cfg.OrchestratorRules = *in.OrchestratorRules
 	}
 	return projectsvc.Project{ID: id, Config: cfg}, nil
+}
+
+func (f *fakeProjectManager) ListRepos(context.Context, domain.ProjectID) ([]projectsvc.WorkspaceRepo, error) {
+	return nil, nil
+}
+
+func (f *fakeProjectManager) AddRepo(_ context.Context, id domain.ProjectID, in projectsvc.AddRepoInput) (projectsvc.Project, error) {
+	f.addedRepo = in
+	return projectsvc.Project{ID: id}, nil
+}
+
+func (f *fakeProjectManager) UpdateRepo(_ context.Context, id domain.ProjectID, _ string, _ projectsvc.UpdateRepoInput) (projectsvc.Project, error) {
+	return projectsvc.Project{ID: id}, nil
+}
+
+func (f *fakeProjectManager) RemoveRepo(_ context.Context, id domain.ProjectID, _ string) (projectsvc.Project, error) {
+	return projectsvc.Project{ID: id}, nil
 }

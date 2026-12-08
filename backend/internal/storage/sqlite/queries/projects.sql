@@ -60,3 +60,10 @@ UPDATE projects SET archived_at = ? WHERE id = ? AND archived_at IS NULL;
 UPDATE sessions SET session_permissions = sqlc.arg(permissions)
 WHERE project_id = sqlc.arg(project_id) AND kind = sqlc.arg(kind)
   AND LENGTH(session_permissions) = 0;
+
+-- name: SetProjectOwnedRoot :execrows
+UPDATE projects SET path = sqlc.arg(path), kind = sqlc.arg(kind), root_managed = 1
+WHERE id = sqlc.arg(id) AND archived_at IS NULL;
+
+-- name: SetProjectConfig :exec
+UPDATE projects SET config = ? WHERE id = ? AND archived_at IS NULL;
