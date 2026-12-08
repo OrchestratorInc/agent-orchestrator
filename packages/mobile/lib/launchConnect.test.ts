@@ -97,9 +97,19 @@ describe("launch connect", () => {
 		await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
 		asking.connect.leftFront();
 		answer(true);
-		expect(await asking.connect.route(paired)).not.toBeNull();
+		await new Promise((done) => setTimeout(done, 0));
 		expect(asking.calls).toEqual([]);
 		expect(asking.connect.takeSessions(route!)).toBeNull();
+	});
+
+	it("asks the address who it is again once the app has been away", async () => {
+		// It can be another machine's by the time the phone wakes; the credential waits for a fresh answer.
+		const { connect, calls } = lab();
+		connect.start();
+		await connect.route(paired);
+		connect.leftFront();
+		expect(await connect.route(paired)).not.toBeNull();
+		expect(calls).toEqual([`identity ${tunnel.host}`, `sessions ${tunnel.host} aod_current`, `identity ${tunnel.host}`]);
 	});
 
 	it("gives no route to a machine paired again since the bundle loaded", async () => {

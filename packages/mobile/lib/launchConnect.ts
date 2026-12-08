@@ -96,9 +96,12 @@ export function createLaunchConnect<Sessions>(deps: LaunchConnectDeps<Sessions>)
 		/**
 		 * The app went to the background. A read still waiting is dropped, so the
 		 * store asks again on return rather than taking one that was cut short.
+		 * So is the route's answer: an address can be another machine's by the
+		 * time the phone wakes, so it is asked again before the credential goes.
 		 */
 		leftFront() {
 			read = undefined;
+			verified = undefined;
 			front.abort();
 		},
 	};
