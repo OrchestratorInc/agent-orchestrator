@@ -21,11 +21,14 @@ export function composerFieldMaxHeight(windowHeight: number | undefined): number
 
 /**
  * Whether the draft is long enough to offer the full-screen editor: three lines
- * or more. `contentHeight` is the field's native content size, which includes
- * its vertical padding, as its one-line resting height does.
+ * or more. `contentHeight` is the field's height, `verticalPadding` the part of
+ * it that is not text. Counted in lines rather than from the field's resting
+ * height, which is rounded up past one line; half a line of slack absorbs the
+ * rounding of the measured height.
  */
-export function composerDraftIsLong(contentHeight: number, restingHeight: number, lineHeight: number): boolean {
-	return contentHeight >= restingHeight + lineHeight * 2;
+export function composerDraftIsLong(contentHeight: number, verticalPadding: number, lineHeight: number): boolean {
+	if (!(lineHeight > 0)) return false;
+	return contentHeight - verticalPadding >= lineHeight * 2.5;
 }
 
 /**

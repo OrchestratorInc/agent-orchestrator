@@ -372,6 +372,9 @@ function Composer({
 	const editorOpen = useRef(false);
 	editorOpen.current = editor != null;
 	const chatFocused = useIsFocused();
+	// Read after the pill is measured: the chat may have lost focus meanwhile.
+	const chatFocusedNow = useRef(chatFocused);
+	chatFocusedNow.current = chatFocused;
 	useEffect(() => {
 		if (!chatFocused) setEditor(null);
 	}, [chatFocused]);
@@ -890,6 +893,7 @@ function Composer({
 		// the editor only takes the keyboard when it is up.
 		const typing = (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
 		const origin = await measurePill();
+		if (!chatFocusedNow.current) return;
 		setEditor({
 			origin,
 			typing,
@@ -1234,7 +1238,7 @@ function Composer({
 								pasteLayout(event);
 								// The field's own height, grown by its text: read to offer the
 								// editor, never to size the field.
-								const long = composerDraftIsLong(event.nativeEvent.layout.height, fieldStyle.minHeight, COMPOSER_LINE_HEIGHT * (fieldSize.field.minHeight / COMPOSER_FIELD_HEIGHT));
+								const long = composerDraftIsLong(event.nativeEvent.layout.height, FIELD_FRAMED ? 0 : COMPOSER_FIELD_PADDING, COMPOSER_LINE_HEIGHT * (fieldSize.field.minHeight / COMPOSER_FIELD_HEIGHT));
 								if (long !== draftLong) setDraftLong(long);
 							}}
 							accessibilityLabel="Message the agent"
@@ -1282,7 +1286,7 @@ function Composer({
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
 			</View>}
-			{editor ? <WindowOverlay><ComposerEditorHost editor={editor} onDismissed={() => setEditor(null)} /></WindowOverlay> : null}
+			{editor ? <WindowOverlay><ComposerEditorHost editor={editor} sendBlocked={sendBlocked} onDismissed={() => setEditor(null)} /></WindowOverlay> : null}
 		</Animated.View>
 	);
 }

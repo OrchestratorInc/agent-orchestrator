@@ -113,6 +113,7 @@ export function ComposerEditor({
 	placeholder,
 	sendLabel,
 	canSendEmpty,
+	sendBlocked,
 	origin,
 	measureOrigin,
 	focusComposer,
@@ -126,6 +127,8 @@ export function ComposerEditor({
 	placeholder: string;
 	sendLabel: string;
 	canSendEmpty: boolean;
+	/** The composer cannot send right now (one is going out, the draft is still loading): Send waits, Collapse does not. */
+	sendBlocked: boolean;
 	/** The pill it grows out of, in window points; null to just fade in. */
 	origin: ComposerFrame | null;
 	measureOrigin(): Promise<ComposerFrame | null>;
@@ -158,7 +161,7 @@ export function ComposerEditor({
 	// tap into it puts the caret where it lands.
 	const placedCaret = useRef(!typing);
 	const cursor = useRef(initialText.length);
-	const canSend = Boolean(text.trim()) || canSendEmpty;
+	const canSend = !sendBlocked && (Boolean(text.trim()) || canSendEmpty);
 
 	// The page it fills, from its own layout, and the card's place on it.
 	const [page, setPage] = useState<{ width: number; height: number } | null>(null);
@@ -226,7 +229,7 @@ export function ComposerEditor({
 	};
 
 	const close = (send: boolean) => {
-		if (closing.current) return;
+		if (closing.current || (send && !canSend)) return;
 		closing.current = true;
 		haptics.tap();
 		// Typing carries on in the composer: hand it the keyboard now, so the
@@ -364,8 +367,10 @@ export function ComposerEditor({
  * it leaves (collapse, back, send), the composer learns once, with the caret
  * where it was left.
  */
-export function ComposerEditorHost({ editor, onDismissed }: {
+export function ComposerEditorHost({ editor, sendBlocked, onDismissed }: {
 	editor: ComposerEditorOpening;
+	/** Live from the composer, unlike the rest of the opening. */
+	sendBlocked: boolean;
 	onDismissed(): void;
 }) {
 	const cursor = useRef(editor.initialText.length);
@@ -375,6 +380,7 @@ export function ComposerEditorHost({ editor, onDismissed }: {
 		placeholder={editor.placeholder}
 		sendLabel={editor.sendLabel}
 		canSendEmpty={editor.canSendEmpty}
+		sendBlocked={sendBlocked}
 		origin={editor.origin}
 		measureOrigin={editor.measureOrigin}
 		focusComposer={editor.focusComposer}

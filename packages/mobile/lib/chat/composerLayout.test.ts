@@ -23,10 +23,24 @@ describe("composer field cap", () => {
 });
 
 describe("long draft", () => {
-	it("starts at the third line", () => {
-		expect(composerDraftIsLong(44, 44, 20)).toBe(false);
-		expect(composerDraftIsLong(64, 44, 20)).toBe(false);
-		expect(composerDraftIsLong(84, 44, 20)).toBe(true);
+	it("starts at the third line on Android, padding inside the field", () => {
+		// The production line height (19) with the field's 24 of padding.
+		expect(composerDraftIsLong(44, 24, 19)).toBe(false);
+		expect(composerDraftIsLong(62, 24, 19)).toBe(false);
+		expect(composerDraftIsLong(81, 24, 19)).toBe(true);
+	});
+
+	it("starts at the third line on iOS, padding outside the field", () => {
+		// One line sits in the field's rounded-up 20 resting height.
+		expect(composerDraftIsLong(20, 0, 19)).toBe(false);
+		expect(composerDraftIsLong(38, 0, 19)).toBe(false);
+		expect(composerDraftIsLong(57, 0, 19)).toBe(true);
+		expect(composerDraftIsLong(56.5, 0, 19)).toBe(true);
+	});
+
+	it("follows a scaled line", () => {
+		expect(composerDraftIsLong(24 + 38 * 2, 24, 38)).toBe(false);
+		expect(composerDraftIsLong(24 + 38 * 3, 24, 38)).toBe(true);
 	});
 });
 
