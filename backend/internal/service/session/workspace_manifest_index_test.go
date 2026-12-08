@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,35 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+func TestReconcileScratchManifestKeepsReadableSiblings(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceFile(t, root, "a-locked/hidden.txt", "hidden")
+	writeWorkspaceFile(t, root, "b-unreadable.txt", "hidden")
+	writeWorkspaceFile(t, root, "z-visible.txt", "visible")
+	for _, name := range []string{"a-locked", "b-unreadable.txt"} {
+		path := filepath.Join(root, name)
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+	}
+	if _, err := os.ReadDir(filepath.Join(root, "a-locked")); !errors.Is(err, fs.ErrPermission) {
+		t.Skip("requires a user subject to directory read permissions")
+	}
+	st := newFakeStore()
+	st.sessions["standalone-1"] = domain.SessionRecord{
+		ID: "standalone-1", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: root},
+	}
+	svc := NewWithDeps(Deps{Store: st})
+	manifest, err := svc.ReconcileWorkspaceManifest(t.Context(), "standalone-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Files) != 1 || manifest.Files[0].Path != "z-visible.txt" {
+		t.Fatalf("manifest files = %+v, want only z-visible.txt", manifest.Files)
+	}
+}
 
 func TestWorkspaceManifestIndexServesStaleSnapshotWhileRefreshing(t *testing.T) {
 	repo := newWorkspaceRepo(t)

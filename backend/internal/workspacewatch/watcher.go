@@ -19,6 +19,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -318,7 +319,14 @@ func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 			}
 		}
 	} else if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
+			if fspath.IsUnavailableDescendant(root, path, walkErr) {
+				delete(dirs, path)
+				return nil
+			}
 			return walkErr
 		}
 		if !entry.IsDir() {
@@ -436,7 +444,9 @@ func handleEvent(ctx context.Context, limiter *dirWatchLimiter, root string, git
 	}
 	if event.Has(fsnotify.Create) {
 		if info, statErr := os.Stat(name); statErr == nil && info.IsDir() {
-			_ = addCreatedTree(ctx, limiter, root, git, name)
+			if err := addCreatedTree(ctx, limiter, root, git, name); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "walk newly created workspace directory", "error", err)
+			}
 		}
 	}
 	return true
@@ -444,7 +454,14 @@ func handleEvent(ctx context.Context, limiter *dirWatchLimiter, root string, git
 
 func addCreatedTree(ctx context.Context, limiter *dirWatchLimiter, root string, git gitWorkspace, created string) error {
 	return filepath.WalkDir(created, func(path string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
+			if fspath.IsUnavailableDescendant(root, path, walkErr) {
+				limiter.release(path)
+				return nil
+			}
 			return walkErr
 		}
 		if !entry.IsDir() {
