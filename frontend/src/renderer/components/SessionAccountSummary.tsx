@@ -138,7 +138,7 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 		<div className="flex items-center justify-between gap-3">
 			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
-				{moving ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{choice.options.length < 2
 					? <p className="max-w-56 truncate text-sm text-secondary-foreground">{choice.options.find((option) => option.id === choice.value)?.label}</p>
 					: <Select value={choice.value ?? ""} disabled={choice.disabled} onValueChange={choice.onPick}>
@@ -250,7 +250,7 @@ function SessionAccountPicker({ session, transition, currentId, options, label, 
 		<div className="flex items-center justify-between gap-3">
 			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
-				{moving ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{options.length < 2
 					? <p className="max-w-56 truncate text-sm text-secondary-foreground">{options.find((option) => option.id === currentId)?.name}</p>
 					: <Select value={currentId ?? ""} disabled={moving} onValueChange={(value) => void move(value)}>

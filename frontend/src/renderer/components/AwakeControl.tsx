@@ -67,7 +67,7 @@ function MacAwakeControl({ className, tabIndex }: AwakeControlProps) {
 					>
 						<NavRowHighlight active={highlighted} disabled={!stay.supported} />
 						<span className="relative z-[1] grid place-items-center">
-							<Coffee className="size-icon-md" aria-hidden="true" />
+							<Coffee className="size-icon-sm" aria-hidden="true" />
 							{stay.attention && <TriangleAlert data-testid="awake-inactive-indicator" className="absolute -right-1 -top-1 size-2.5 fill-background text-error" strokeWidth={2.5} aria-hidden="true" />}
 						</span>
 					</Pressable>
@@ -131,7 +131,7 @@ function MacAwakeMenuItem({ stay }: { stay: StayAwake }) {
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span>{t("awake.title", "Stay Awake")}</span>
 				{problem ? (
-					<span className="whitespace-pre-line text-[length:var(--font-size-xs)] leading-snug text-error">{problem}</span>
+					<span className="whitespace-pre-line text-[length:var(--font-size-caption)] leading-snug text-error">{problem}</span>
 				) : null}
 			</span>
 		</DropdownMenuSwitchItem>

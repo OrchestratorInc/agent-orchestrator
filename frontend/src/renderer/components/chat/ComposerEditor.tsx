@@ -175,7 +175,7 @@ function ComposerImageChip({ path }: { path: string }) {
 				contentEditable={false}
 				className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-dashed border-border-strong px-1.5 py-0.5 align-middle text-[0.9em] leading-none text-muted-foreground select-none"
 			>
-				<ImageIcon aria-hidden="true" className="size-3 shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 				…
 			</span>
 		);
@@ -191,7 +191,7 @@ function ComposerImageChip({ path }: { path: string }) {
 			{image?.src ? (
 				<img src={image.src} alt="" className="size-4 shrink-0 rounded-sm object-cover" />
 			) : (
-				<ImageIcon aria-hidden="true" className="size-3 shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 			)}
 			{/* Numbered like the sent message will be; the file name stays in the tooltip. */}
 			<span className="-my-[0.15em] truncate py-[0.15em]">
@@ -408,7 +408,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 						: "text-foreground",
 				)}
 			>
-				<Icon aria-hidden="true" className="size-3 shrink-0" />
+				<Icon aria-hidden="true" className="size-icon-xs shrink-0" />
 				{this.__display}
 			</span>
 		);

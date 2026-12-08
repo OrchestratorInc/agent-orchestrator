@@ -326,7 +326,7 @@ export function AutomationsView() {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<CalendarClock className="size-icon-md" aria-hidden="true" />}>{t("automations.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<CalendarClock className="size-icon-sm" aria-hidden="true" />}>{t("automations.title")}</PageTopbarTitle>} />
 			<main className="@container/automations relative flex min-h-0 flex-1 overflow-hidden">
 			{/* A narrow window shows the list or the open details, never both squeezed. */}
 			<ScrollArea.Root type="hover" scrollHideDelay={500} className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", selected && "@max-3xl/automations:hidden")}>
@@ -1473,7 +1473,7 @@ function AutomationFormDialog({
 					<div className="flex min-h-0 flex-col gap-4 p-6 md:overflow-y-auto">
 						{Object.keys(validationErrors).length > 0 ? (
 							<div role="alert" className={cn(onboardingAlertErrorClass, "flex items-start gap-2")}>
-								<TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+								<TriangleAlert className="mt-0.5 size-icon-md shrink-0" aria-hidden="true" />
 								<span>{t("automations.validation.summary")}</span>
 							</div>
 						) : null}

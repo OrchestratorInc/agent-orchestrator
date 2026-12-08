@@ -20,7 +20,7 @@ export function UsageLimitMarker() {
 	const { t } = useTranslation();
 	return (
 		<div data-testid="usage-limit-marker" className="flex min-w-0 items-center gap-2.5 py-1">
-			<Gauge aria-hidden="true" className="size-4 shrink-0 text-warning" />
+			<Gauge aria-hidden="true" className="size-icon-md shrink-0 text-warning" />
 			<strong className="text-balance text-xs font-medium text-foreground">{t("chat.usageLimit.title")}</strong>
 		</div>
 	);
@@ -76,7 +76,7 @@ export function UsageLimitNotice({
 					type="button" size="sm" variant="primary" onClick={onResume}
 					disabled={pending || disabled}
 				>
-					{pending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-3.5" />}
+					{pending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-icon-sm" />}
 					{t("chat.usageLimit.resume")}
 				</Button>
 			) : null}

@@ -331,7 +331,7 @@ export function TaskComposerView({
 													if (!submission.isSubmitting) attachments.onRemove(attachment.id);
 												}}
 											>
-												<X className="size-3" aria-hidden="true" />
+												<X className="size-icon-xs" aria-hidden="true" />
 											</button>
 										</div>
 									) : (
@@ -344,7 +344,7 @@ export function TaskComposerView({
 												<span className="truncate font-semibold leading-tight" title={attachment.name}>
 													{attachment.name}
 												</span>
-												<span className="text-micro text-muted-foreground leading-normal mt-0.5 truncate">
+												<span className="text-caption text-muted-foreground leading-normal mt-0.5 truncate">
 													File
 												</span>
 											</div>
@@ -357,7 +357,7 @@ export function TaskComposerView({
 													if (!submission.isSubmitting) attachments.onRemove(attachment.id);
 												}}
 											>
-												<X className="size-3" aria-hidden="true" />
+												<X className="size-icon-xs" aria-hidden="true" />
 											</button>
 										</div>
 									)}
@@ -453,7 +453,7 @@ export function TaskComposerView({
 						if (!submission.isSubmitting) fileInputRef.current?.click();
 					}}
 				>
-					<Paperclip className="size-icon-base" aria-hidden="true" />
+					<Paperclip className="size-icon-md" aria-hidden="true" />
 				</button>
 
 				<button
@@ -462,7 +462,7 @@ export function TaskComposerView({
 					disabled={submission.isSubmitting || !canSubmit}
 					className="inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50"
 				>
-					{submission.isSubmitting ? <Loader2 className="size-icon-base animate-spin" aria-hidden="true" /> : null}
+					{submission.isSubmitting ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : null}
 					{submission.isSubmitting ? labels.starting : labels.start}
 				</button>
 			</div>

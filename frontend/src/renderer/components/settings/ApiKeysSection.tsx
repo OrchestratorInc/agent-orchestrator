@@ -100,7 +100,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 				grouped
 				action={
 					<Button disabled={orgId === ""} onClick={() => setCreatingFor(identity)} size="sm" type="button" variant="quiet">
-						<Plus aria-hidden="true" className="size-icon-base" />
+						<Plus aria-hidden="true" className="size-icon-md" />
 						{t("settings.apiKeys.new")}
 					</Button>
 				}
@@ -146,7 +146,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 								type="button"
 								variant="quiet"
 							>
-								<Trash2 aria-hidden="true" className="size-icon-base" />
+								<Trash2 aria-hidden="true" className="size-icon-md" />
 							</Button>
 						</SettingsRow>
 					))

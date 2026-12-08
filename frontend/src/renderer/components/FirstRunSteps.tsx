@@ -40,7 +40,7 @@ function FirstRunHeader({ onBack, onClose, disabled, title, description }: { onB
 	return (
 		<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
 			<Button type="button" variant="secondary" size="icon" aria-label={t("createProject.cloneBack")} disabled={disabled} onClick={onBack}>
-				<ChevronLeft className="size-4" aria-hidden="true" />
+				<ChevronLeft className="size-icon-md" aria-hidden="true" />
 			</Button>
 			<div className="min-w-0 flex-1 pr-8">
 				<Dialog.Title className="text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{title}</Dialog.Title>

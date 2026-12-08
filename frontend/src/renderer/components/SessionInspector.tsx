@@ -880,7 +880,7 @@ export const SessionInspector = memo(function SessionInspector({
 							{launcherTabs.map((item) => (
 								// A panel already open is still listed: picking it goes to its tab.
 								<DropdownMenuItem data-testid={`inspector-launcher-item-${item.id}`} key={item.id} onSelect={() => openLauncherTab(item.id)}>
-									<span className="inline-flex size-icon-base shrink-0 items-center justify-center [&_svg]:size-icon-base">{item.icon}</span>
+									<span className="inline-flex size-icon-md shrink-0 items-center justify-center [&_svg]:size-icon-md">{item.icon}</span>
 									<span className="truncate">{item.label}</span>
 									{item.badge ? <span aria-hidden="true" className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary" /> : null}
 									{item.shortcut || item.count ? (
@@ -1242,7 +1242,7 @@ function LinkedPRCard({ external, pr }: { external: boolean; pr: SessionPRRefere
 				<ProductExternalLink className="inline-flex min-w-0 items-center gap-1 font-mono text-xs font-medium text-settings-label underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" href={pr.url}>
 					<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />
 					<span className="truncate">{pr.host}/{pr.repo} {pr.provider === "gitlab" ? "MR" : "PR"} #{pr.number}</span>
-					<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" />
+					<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" />
 				</ProductExternalLink>
 				<CopyButton compact label={t("link.copy")} text={pr.url} />
 			</div>
@@ -1252,13 +1252,13 @@ function LinkedPRCard({ external, pr }: { external: boolean; pr: SessionPRRefere
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Pressable aria-label={t("inspector.linkedPRInfo")} className="inline-flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-muted hover:text-foreground">
-								<Info aria-hidden="true" className="size-icon-2xs" />
+								<Info aria-hidden="true" className="size-icon-xs" />
 							</Pressable>
 						</TooltipTrigger>
 						<TooltipContent className="max-w-72 leading-normal text-pretty">{t("inspector.linkedPRInfo")}</TooltipContent>
 					</Tooltip>
 				</div>
-				{external ? <span className="shrink-0 rounded-full border border-(--color-border-settings-input) px-1.5 py-0.5 text-glyph leading-none text-settings-muted">{t("inspector.externalRepository")}</span> : null}
+				{external ? <span className="shrink-0 rounded-full border border-(--color-border-settings-input) px-1.5 py-0.5 text-caption leading-none text-settings-muted">{t("inspector.externalRepository")}</span> : null}
 			</div>
 		</article>
 	);
@@ -1516,7 +1516,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 					{stoppedTurn === turnKey ? t("inspector.stopRequested") : interrupt.isPending ? t("inspector.stoppingTurn") : t("inspector.stopTurn")}
 				</Button>
 			</div>
-			{interrupt.error ? <p className="mt-1 text-2xs text-error" role="alert">{interrupt.error.message}</p> : null}
+			{interrupt.error ? <p className="mt-1 text-caption text-error" role="alert">{interrupt.error.message}</p> : null}
 		</div>
 	) : null;
 
@@ -1686,7 +1686,7 @@ function PRViewSummaryCard({
 			headerless={layout === "focus"}
 			// The commits row under this card states the same diff: say it once, there.
 			hideDiffCounts={layout === "focus" && Boolean(work?.diff && work.diff.additions === pr.additions && work.diff.deletions === pr.deletions)}
-			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
+			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
@@ -1925,7 +1925,7 @@ function ClassicPRSummaryCard({
 		<CardPRLinkContext.Provider value={openPRFor}>
 		<InspectorPullRequestCardView
 			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
-			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
+			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />}
 			externalLink={opensInApp ? SessionCardLink : ProductExternalLink}
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
@@ -2288,7 +2288,7 @@ function PRTimelineLink({ pr, verb }: { pr: SessionPRSummary; verb: string }) {
 		>
 			<span>{verb} </span>
 			<b>PR #{pr.number}</b>
-			<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />
+			<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
 		</AppLink>
 	);
 }
@@ -3627,7 +3627,7 @@ function BrowserView({
 		return (
 			<div className="h-full min-h-0" data-browser-dock-target="" role="tabpanel">
 				<div className={cn(inspectorEmptyClass, "flex flex-col items-center gap-2 py-10 px-5 text-center")}>
-					<p className="text-md-sm text-muted-foreground">{t("inspector.browserInCenter")}</p>
+					<p className="text-control text-muted-foreground">{t("inspector.browserInCenter")}</p>
 					<Button onClick={() => onTogglePopOut?.(false)} size="sm" type="button" variant="secondary">
 						{t("inspector.returnToPanel")}
 					</Button>
@@ -3665,7 +3665,7 @@ function FilesView({ filesView, onOpenFiles }: { filesView?: ReactNode; onOpenFi
 	return (
 		<div role="tabpanel">
 			<div className={cn(inspectorEmptyClass, "flex flex-col items-center gap-2 px-5 py-10 text-center")}>
-				<p className="text-md-sm text-muted-foreground">{t("inspector.filesUnavailable")}</p>
+				<p className="text-control text-muted-foreground">{t("inspector.filesUnavailable")}</p>
 				<Button disabled={!onOpenFiles} onClick={() => onOpenFiles?.()} size="sm" type="button" variant="secondary">
 					{t("inspector.openFiles")}
 				</Button>

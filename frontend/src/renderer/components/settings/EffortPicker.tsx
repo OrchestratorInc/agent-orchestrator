@@ -83,7 +83,7 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 			return <OptionMenuItem key={choice.value} radio active={active}
 				onSelect={() => onChange(isDefault && defaultValue !== null && !keepDefaultPick ? defaultValue : choice.value)} className={cn(rowSize, compact && !active ? "text-muted-foreground" : "text-foreground")}>
 				<span className="flex-1">{choice.label || formatEffortLabel(choice.value, t)}</span>
-				<Check aria-hidden="true" className={`ml-3 size-3 shrink-0 ${active ? "" : "invisible"}`} />
+				<Check aria-hidden="true" className={`ml-3 size-icon-xs shrink-0 ${active ? "" : "invisible"}`} />
 			</OptionMenuItem>;
 		})}
 		{unknown && defaultValue !== null ? <OptionMenuItem onSelect={() => onChange(defaultValue)}>{t("settings.models.clearEffort")}</OptionMenuItem> : null}

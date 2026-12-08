@@ -54,7 +54,7 @@ export function ChatLoginBand({ harness, agent, host, state, queued, onLogin, on
 			</>
 		);
 	} else if (state === "failed") {
-		mark = <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-destructive" />;
+		mark = <CircleAlert aria-hidden="true" className="size-icon-md shrink-0 text-destructive" />;
 		title = t("chat.login.sendFailed");
 		detail = error;
 		// Still signed out, the band keeps the signed-out band's actions: the login
@@ -72,7 +72,7 @@ export function ChatLoginBand({ harness, agent, host, state, queued, onLogin, on
 		mark = <AgentAvatar provider={harness} decorative className="size-4 shrink-0" />;
 		title = t("chat.login.status.sending");
 	} else if (state === "sending" || state === "loggedIn") {
-		mark = <Check aria-hidden="true" className="size-4 shrink-0 text-status-ready" />;
+		mark = <Check aria-hidden="true" className="size-icon-md shrink-0 text-status-ready" />;
 		title = t("chat.login.loggedIn", { agent });
 		detail = state === "sending" ? t("chat.login.sendingMessage") : t("chat.login.sendAgain");
 		action = state === "loggedIn" && onSendAgain

@@ -29,7 +29,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
   >
     <svg
       aria-hidden="true"
-      class="icon icon-check size-3.5 shrink-0 text-success"
+      class="icon icon-check size-icon-sm shrink-0 text-success"
       fill="none"
       height="20"
       stroke="currentColor"
@@ -66,7 +66,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
     </span>
     <svg
       aria-hidden="true"
-      class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-run:text-muted-foreground rotate-90"
+      class="icon icon-chevron-right size-icon-xs shrink-0 text-passive transition-transform group-hover/script-run:text-muted-foreground rotate-90"
       fill="none"
       height="20"
       stroke="currentColor"
@@ -99,7 +99,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
       >
         <svg
           aria-hidden="true"
-          class="icon icon-check size-3.5 shrink-0 text-success"
+          class="icon icon-check size-icon-sm shrink-0 text-success"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -132,7 +132,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
         </span>
         <svg
           aria-hidden="true"
-          class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground"
+          class="icon icon-chevron-right size-icon-xs shrink-0 text-passive transition-transform group-hover/script-step:text-muted-foreground"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -162,7 +162,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
       >
         <svg
           aria-hidden="true"
-          class="icon icon-check size-3.5 shrink-0 text-success"
+          class="icon icon-check size-icon-sm shrink-0 text-success"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -195,7 +195,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
         </span>
         <svg
           aria-hidden="true"
-          class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground"
+          class="icon icon-chevron-right size-icon-xs shrink-0 text-passive transition-transform group-hover/script-step:text-muted-foreground"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -245,7 +245,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
   >
     <svg
       aria-hidden="true"
-      class="icon icon-x size-3.5 shrink-0 text-error"
+      class="icon icon-x size-icon-sm shrink-0 text-error"
       fill="none"
       height="20"
       stroke="currentColor"
@@ -285,7 +285,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
     </span>
     <svg
       aria-hidden="true"
-      class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-run:text-muted-foreground rotate-90"
+      class="icon icon-chevron-right size-icon-xs shrink-0 text-passive transition-transform group-hover/script-run:text-muted-foreground rotate-90"
       fill="none"
       height="20"
       stroke="currentColor"
@@ -318,7 +318,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
       >
         <svg
           aria-hidden="true"
-          class="icon icon-check size-3.5 shrink-0 text-success"
+          class="icon icon-check size-icon-sm shrink-0 text-success"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -351,7 +351,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
         </span>
         <svg
           aria-hidden="true"
-          class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground"
+          class="icon icon-chevron-right size-icon-xs shrink-0 text-passive transition-transform group-hover/script-step:text-muted-foreground"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -381,7 +381,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
       >
         <svg
           aria-hidden="true"
-          class="icon icon-x size-3.5 shrink-0 text-error"
+          class="icon icon-x size-icon-sm shrink-0 text-error"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -417,7 +417,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
         </span>
         <svg
           aria-hidden="true"
-          class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground rotate-90"
+          class="icon icon-chevron-right size-icon-xs shrink-0 text-passive transition-transform group-hover/script-step:text-muted-foreground rotate-90"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -457,7 +457,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
           >
             <svg
               aria-hidden="true"
-              class="icon icon-copy size-3.5"
+              class="icon icon-copy size-icon-sm"
               fill="none"
               height="20"
               stroke="currentColor"
@@ -519,7 +519,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
     >
       <svg
         aria-hidden="true"
-        class="icon icon-circle size-3 shrink-0 text-passive"
+        class="icon icon-circle size-icon-xs shrink-0 text-passive"
         fill="none"
         height="24"
         stroke="currentColor"
@@ -586,7 +586,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
   >
     <svg
       aria-hidden="true"
-      class="icon icon-loader-circle size-3.5 shrink-0 animate-spin text-status-working"
+      class="icon icon-loader-circle size-icon-sm shrink-0 animate-spin text-status-working"
       fill="none"
       height="20"
       stroke="currentColor"
@@ -639,7 +639,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
       >
         <svg
           aria-hidden="true"
-          class="icon icon-check size-3.5 shrink-0 text-success"
+          class="icon icon-check size-icon-sm shrink-0 text-success"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -672,7 +672,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
         </span>
         <svg
           aria-hidden="true"
-          class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground"
+          class="icon icon-chevron-right size-icon-xs shrink-0 text-passive transition-transform group-hover/script-step:text-muted-foreground"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -702,7 +702,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
       >
         <svg
           aria-hidden="true"
-          class="icon icon-loader-circle size-3.5 shrink-0 animate-spin text-status-working"
+          class="icon icon-loader-circle size-icon-sm shrink-0 animate-spin text-status-working"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -741,7 +741,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
         </span>
         <svg
           aria-hidden="true"
-          class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground rotate-90"
+          class="icon icon-chevron-right size-icon-xs shrink-0 text-passive transition-transform group-hover/script-step:text-muted-foreground rotate-90"
           fill="none"
           height="20"
           stroke="currentColor"
@@ -782,7 +782,7 @@ Pulling cache
           >
             <svg
               aria-hidden="true"
-              class="icon icon-copy size-3.5"
+              class="icon icon-copy size-icon-sm"
               fill="none"
               height="20"
               stroke="currentColor"
@@ -815,7 +815,7 @@ Pulling cache
     >
       <svg
         aria-hidden="true"
-        class="icon icon-circle size-3 shrink-0 text-passive"
+        class="icon icon-circle size-icon-xs shrink-0 text-passive"
         fill="none"
         height="24"
         stroke="currentColor"

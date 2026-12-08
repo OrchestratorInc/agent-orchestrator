@@ -76,7 +76,9 @@
 	/* Text */
 	--color-text-primary: var(--foreground);
 	--color-text-muted: var(--muted-foreground);
-	--color-text-passive: var(--chart-3);
+	/* The quietest text tier still has to be read: 4.5:1 on the canvas, and
+	   clearly below muted (7:1). It is not tied to a chart colour. */
+	--color-text-passive: oklch(0.62 0.003 80);
 	--color-brand-logo: #338ad3;
 	--color-brand-logo-bright: #66a4de;
 	--color-brand-logo-foreground: #ffffff;
@@ -172,8 +174,8 @@
 	--account-badge-foreground: oklch(0.12 0.02 270);
 
 	/* Interactive overlays */
-	--color-interactive-hover: color-mix(in oklch, var(--foreground) 4%, transparent);
-	--color-interactive-active: color-mix(in oklch, var(--foreground) 7%, transparent);
+	--color-interactive-hover: color-mix(in oklch, var(--foreground) 7%, transparent);
+	--color-interactive-active: color-mix(in oklch, var(--foreground) 11%, transparent);
 	--color-overlay-subtle: color-mix(in oklch, var(--foreground) 1.8%, transparent);
 	--color-overlay-faint: color-mix(in oklch, var(--foreground) 2%, transparent);
 	--color-scrollbar: color-mix(in oklch, var(--foreground) 12%, transparent);
@@ -192,24 +194,23 @@
 		"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "MesloLGS NF", ui-monospace, SFMono-Regular, Menlo, Monaco,
 		Consolas, "Liberation Mono", "Courier New", monospace;
 
-	/* Scale — dense UI chrome uses half-steps between base sizes */
-	--font-size-2xs: 10.5px; /* uppercase meta, board footers */
-	--font-size-xs: 10px; /* micro labels, tight pills */
-	--font-size-nano: 8px; /* smallest chrome text — sidebar search label */
+	/* Scale. Chrome text is one of four sizes, 1px apart: 11, 12, 13, 14.
+	   Titles are 16, 18 and 22. There are no half-steps and nothing a person
+	   reads is below 11px. See DESIGN.md "Type scale". */
+	--font-size-caption: 11px; /* the smallest label: badges, counts, timestamps, shortcuts */
+	--font-size-sm: 12px; /* secondary chrome and metadata / Tailwind text-xs */
+	--font-size-base: 13px; /* controls: buttons, rows, tabs, menus */
+	--font-size-md: 14px; /* body and chat prose / Tailwind text-sm */
+	--font-size-subtitle: 16px; /* dialog and section titles */
+	--font-size-brand: 16px; /* titlebar / board project name */
+	--font-size-heading-sm: 18px; /* empty-state headings */
+	--font-size-dialog-title: 18px; /* import and first-run dialog titles */
+	--font-size-heading: 22px; /* route-level title */
+	--font-size-heading-lg: 22px; /* preview mock headings */
+	/* Marks inside an icon, avatar or count badge only. Never a label. */
+	--font-size-nano: 8px; /* initials in a 16px avatar */
 	--font-size-glyph-xs: 7px; /* count badges on 12px icons */
 	--font-size-glyph: 9px; /* initials in 20px avatars and tiles */
-	--font-size-caption: 11px; /* badges, kanban labels */
-	--font-size-sm-md: 11.5px; /* inspector tabs, status pills */
-	--font-size-sm: 12px; /* secondary chrome / Tailwind text-xs */
-	--font-size-md-sm: 12.5px; /* kv rows, PR summaries */
-	--font-size-base: 13px; /* dense controls (board buttons) */
-	--font-size-brand: 16px; /* titlebar / board project name */
-	--font-size-md: 14px; /* body / Tailwind text-sm */
-	--font-size-subtitle: 15px; /* dialog titles, stat values */
-	--font-size-heading-sm: 17px; /* empty-state headings */
-	--font-size-dialog-title: 18px; /* import and first-run dialog titles */
-	--font-size-heading: 21px; /* dashboard subhead */
-	--font-size-heading-lg: 22px; /* preview mock headings */
 
 	--font-weight-medium: 500;
 	--font-weight-semibold: 600;
@@ -312,13 +313,12 @@
 	--ring-width-focus: 3px; /* select trigger focus ring */
 
 	--size-hairline: 1px;
-	--size-icon-2xs: 12px;
-	--size-icon-xs: 9px;
-	--size-icon-sm: 13px;
-	--size-icon-md: 14px;
-	--size-icon-base: 16px;
-	--size-icon-lg: 15px;
-	--size-icon-xl: 18px;
+	/* Icon scale: four steps, 2px apart. Pick by the text the icon sits with,
+	   never an in-between pixel size. See DESIGN.md "Icon sizes". */
+	--size-icon-xs: 12px; /* dense metadata, chevrons and marks beside 11-12px text */
+	--size-icon-sm: 14px; /* the default: rows, menus, tabs, anything beside 12-13px text */
+	--size-icon-md: 16px; /* icon buttons, toolbars and the top bar */
+	--size-icon-lg: 18px; /* a source choice or an empty-state action */
 	--size-dot-sm: 7px;
 	--size-swatch: 8px; /* board lane + topbar status squares */
 	--size-control-form: 32px;
@@ -787,7 +787,7 @@
 
 	--color-text-primary: var(--foreground);
 	--color-text-muted: var(--muted-foreground);
-	--color-text-passive: oklch(0.62 0 0);
+	--color-text-passive: oklch(0.55 0.003 70); /* 4.6:1 on the light canvas */
 	--color-brand-logo: #338ad3;
 	--color-brand-logo-bright: #2f6da4;
 	--color-brand-logo-foreground: #ffffff;

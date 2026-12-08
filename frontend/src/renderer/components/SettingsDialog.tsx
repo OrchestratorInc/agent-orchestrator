@@ -694,7 +694,7 @@ export function SettingsSaveStatus({ layer: layerProp }: { layer?: SettingsLayer
 		<div className="mt-2 border-t border-(--color-border-settings-dialog-header) px-2 py-3 text-xs" role="status" aria-live="polite">
 			{projectSaveState.phase === "failed" || (remoteHostId && projectSaveState.replacementError) ? (
 				<div className="space-y-2 text-error">
-					<p className="flex items-start gap-2" role="alert"><TriangleAlert className="size-4 shrink-0" aria-hidden="true" />{projectSaveState.error ?? projectSaveState.replacementError ?? t("settings.project.saveFailed")}</p>
+					<p className="flex items-start gap-2" role="alert"><TriangleAlert className="size-icon-md shrink-0" aria-hidden="true" />{projectSaveState.error ?? projectSaveState.replacementError ?? t("settings.project.saveFailed")}</p>
 					<Button className="text-settings-label" variant="link" onClick={() => {
 						if (projectSaveState.retry) projectSaveState.retry();
 						else (document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
@@ -702,7 +702,7 @@ export function SettingsSaveStatus({ layer: layerProp }: { layer?: SettingsLayer
 				</div>
 			) : (
 				<p className="flex items-center gap-2 text-settings-muted">
-					<><Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />{t("settings.project.saving")}</>
+					<><Loader2 className="size-icon-md shrink-0 animate-spin" aria-hidden="true" />{t("settings.project.saving")}</>
 				</p>
 			)}
 		</div>
@@ -790,7 +790,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 					<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
 					<div className="flex h-full min-h-0">
 						<aside className="flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) bg-card">
-							<p className="px-3 pb-1 pt-1.5 text-2xs font-medium tracking-normal text-muted-foreground/60">{t("shell.projectSettings")}</p>
+							<p className="px-3 pb-1 pt-1.5 text-caption font-medium tracking-normal text-passive">{t("shell.projectSettings")}</p>
 							<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5 p-2 pt-0">
 								{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
 									<Pressable
@@ -805,7 +805,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 										onClick={onSelect}
 									>
 										<NavRowHighlight active={active} disabled={disabled} />
-										<Icon aria-hidden="true" className="relative z-[1] size-icon-md shrink-0" />
+										<Icon aria-hidden="true" className="relative z-[1] size-icon-sm shrink-0" />
 										<span className="relative z-[1] min-w-0 flex-1 truncate">{label}</span>
 									</Pressable>
 								))}

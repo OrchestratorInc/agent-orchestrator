@@ -345,7 +345,7 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 											onClick={() => setSection(id)}
 										>
 											<NavRowHighlight active={section === id} />
-											<Icon aria-hidden="true" className="relative z-[1] size-icon-md shrink-0" />
+											<Icon aria-hidden="true" className="relative z-[1] size-icon-sm shrink-0" />
 											<span className="relative z-[1] min-w-0 flex-1 truncate">{label}</span>
 										</Pressable>
 									))}

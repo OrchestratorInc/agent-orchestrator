@@ -66,7 +66,7 @@ export function PRTabChip({ active, hostId, onActivate, onClose, session, url }:
 				title: name,
 				type: "button",
 			}}
-			icon={<state.icon aria-hidden="true" className={cn("size-icon-base shrink-0", state.className)} />}
+			icon={<state.icon aria-hidden="true" className={cn("size-icon-md shrink-0", state.className)} />}
 			label={name}
 			onClose={onClose}
 		/>
@@ -406,7 +406,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							<TabsTrigger className={tabClass} value="comments">
 								<MessageSquare aria-hidden="true" className="size-icon-sm" />
 								{t("pr.tab.comments")}
-								{comments > 0 ? <span className="rounded-full bg-muted px-1.5 text-micro font-medium tabular-nums text-muted-foreground">{comments}</span> : null}
+								{comments > 0 ? <span className="rounded-full bg-muted px-1.5 text-caption font-medium tabular-nums text-muted-foreground">{comments}</span> : null}
 							</TabsTrigger>
 						</TabsList>
 					</div>
