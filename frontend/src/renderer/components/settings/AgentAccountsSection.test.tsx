@@ -799,3 +799,40 @@ it("sends the chosen color when adding an API key account", async () => {
 	await user.click(screen.getByRole("button", { name: "Save and verify" }));
 	await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/agents/accounts/api-keys", { body: { provider: "claude", name: "Work", apiKey: "sk-ant-api03-secret", color: "violet" } }));
 });
+
+it("opens an account's sign-in again right under its own row", async () => {
+	const user = userEvent.setup();
+	renderPanel();
+	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+
+	const row = document.querySelector<HTMLElement>('[data-agent-account="acct-b"]')!;
+	await waitFor(() => expect(row.nextElementSibling?.querySelector('[data-testid="agent-account-login-terminal"]')).not.toBeNull());
+});
+
+it("opens a key account's sign-in panel under its own row, and a new account's at the top", async () => {
+	getMock.mockImplementation((path: string) => Promise.resolve({
+		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts: [device, saved, keyAccount] },
+	}));
+	const user = userEvent.setup();
+	renderPanelWithMethods();
+	const row = await waitFor(() => {
+		const found = document.querySelector<HTMLElement>('[data-agent-account="acct-key"]');
+		if (!found) throw new Error("no key account row");
+		return found;
+	});
+	await user.click(within(row).getByRole("button", { name: "Replace key" }));
+	expect(row.nextElementSibling?.tagName).toBe("SECTION");
+	expect(row.nextElementSibling).toHaveTextContent("Anthropic API key");
+	await user.click(within(row.nextElementSibling as HTMLElement).getByRole("button", { name: "Cancel" }));
+
+	await user.click(screen.getByRole("button", { name: "Add account" }));
+	expect(row.nextElementSibling?.tagName).not.toBe("SECTION");
+	expect(document.querySelector('[data-agent-account="device-claude"]')?.previousElementSibling?.tagName).toBe("SECTION");
+});
+
+it("shows the computer's own sign-in under its row", async () => {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="claude" cliLoginPanel={<div data-testid="cli-login-panel" />} /></TooltipProvider></QueryClientProvider>);
+	const row = await findCliLoginRow();
+	expect(row.nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+});
