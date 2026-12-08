@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -798,6 +799,28 @@ describe("agent-browser structured output", () => {
 
 const nativeBinary = process.env.AO_AGENT_BROWSER_TEST_BINARY;
 describe.skipIf(!nativeBinary)("agent-browser native compatibility", () => {
+	it("blocks every global option of the pinned binary on lent commands except the safe set", () => {
+		const help = execFileSync(nativeBinary as string, ["--help"], { encoding: "utf8" }).split("\n");
+		const from = help.indexOf("Snapshot Options:");
+		const to = help.indexOf("Configuration:");
+		expect(from).toBeGreaterThan(0);
+		expect(to).toBeGreaterThan(from);
+		const globals = help.slice(from, to).flatMap((line) => line.match(/^  (-[a-zA-Z], )?--[a-z][a-z-]*/)?.[0].trim().split(", ") ?? []);
+		expect(globals.length).toBeGreaterThan(40);
+		const accepted = globals.filter((flag) => {
+			try {
+				lentRawArgs(["snapshot", flag], "/tmp/lent");
+				return true;
+			} catch {
+				return false;
+			}
+		});
+		expect(accepted.sort()).toEqual([
+			"--annotate", "--compact", "--content-boundaries", "--depth", "--interactive", "--json", "--max-output",
+			"--screenshot-format", "--screenshot-quality", "--selector", "-c", "-d", "-i", "-s",
+		].sort());
+	});
+
 	function setupNativeFixture() {
 		class DebuggerFixture extends EventEmitter {
 			attached = false;
