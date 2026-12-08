@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -63,7 +62,7 @@ func (s *Store) TaskTurnStart(ctx context.Context, conversationID, turnID string
 		return domain.TaskTurn{}, false, nil
 	}
 	if err != nil {
-		return domain.TaskTurn{}, false, fmt.Errorf("select task turn %s: %w", turnID, err)
+		return domain.TaskTurn{}, false, errors.Errorf("select task turn %s: %w", turnID, err)
 	}
 	return domain.TaskTurn{ID: turnID, RequestedAt: row.RequestedAt, PromotedTo: row.PromotedToTurnID}, true, nil
 }
@@ -73,7 +72,7 @@ func (s *Store) TaskTurnStart(ctx context.Context, conversationID, turnID string
 func (s *Store) RecentTaskTurns(ctx context.Context, conversationID string, limit int) ([]domain.TaskTurn, error) {
 	rows, err := s.qr.ListRecentTaskTurnStarts(ctx, gen.ListRecentTaskTurnStartsParams{ConversationID: conversationID, Limit: int64(limit)})
 	if err != nil {
-		return nil, fmt.Errorf("list recent turns of %s: %w", conversationID, err)
+		return nil, errors.Errorf("list recent turns of %s: %w", conversationID, err)
 	}
 	out := make([]domain.TaskTurn, len(rows))
 	for i, row := range rows {
@@ -86,7 +85,7 @@ func (s *Store) RecentTaskTurns(ctx context.Context, conversationID string, limi
 func (s *Store) TaskTurnsSince(ctx context.Context, conversationID string, since time.Time) ([]domain.TaskTurn, error) {
 	rows, err := s.qr.ListTaskTurnsSince(ctx, gen.ListTaskTurnsSinceParams{ConversationID: conversationID, RequestedAt: since})
 	if err != nil {
-		return nil, fmt.Errorf("list turns of %s: %w", conversationID, err)
+		return nil, errors.Errorf("list turns of %s: %w", conversationID, err)
 	}
 	out := make([]domain.TaskTurn, len(rows))
 	for i, row := range rows {
@@ -104,7 +103,7 @@ func (s *Store) TaskTurnsSince(ctx context.Context, conversationID string, since
 func (s *Store) TaskTurnsOpenSince(ctx context.Context, conversationID string, since time.Time) ([]domain.TaskTurn, error) {
 	rows, err := s.qr.ListTaskTurnsOpenSince(ctx, gen.ListTaskTurnsOpenSinceParams{ConversationID: conversationID, Since: since})
 	if err != nil {
-		return nil, fmt.Errorf("list open turns of %s: %w", conversationID, err)
+		return nil, errors.Errorf("list open turns of %s: %w", conversationID, err)
 	}
 	out := make([]domain.TaskTurn, len(rows))
 	for i, row := range rows {
@@ -127,7 +126,7 @@ func (s *Store) TaskTurnSenders(ctx context.Context, conversationID string, turn
 	}
 	rows, err := s.qr.ListTaskTurnSenders(ctx, gen.ListTaskTurnSendersParams{ConversationID: conversationID, Turns: ids})
 	if err != nil {
-		return nil, fmt.Errorf("list turn senders of %s: %w", conversationID, err)
+		return nil, errors.Errorf("list turn senders of %s: %w", conversationID, err)
 	}
 	out := make([]domain.TaskTurnSender, len(rows))
 	for i, row := range rows {
@@ -144,7 +143,7 @@ func (s *Store) TaskTurnSenders(ctx context.Context, conversationID string, turn
 func (s *Store) PendingRequestTurns(ctx context.Context, conversationID string) ([]string, error) {
 	rows, err := s.qr.ListPendingTurnRequests(ctx, conversationID)
 	if err != nil {
-		return nil, fmt.Errorf("list pending requests of %s: %w", conversationID, err)
+		return nil, errors.Errorf("list pending requests of %s: %w", conversationID, err)
 	}
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -160,7 +159,7 @@ func (s *Store) TurnReply(ctx context.Context, turnID string) (string, error) {
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read reply of turn %s: %w", turnID, err)
+		return "", errors.Errorf("read reply of turn %s: %w", turnID, err)
 	}
 	return text, nil
 }
@@ -169,7 +168,7 @@ func (s *Store) TurnReply(ctx context.Context, turnID string) (string, error) {
 func (s *Store) TaskAssignmentsByParent(ctx context.Context, parent domain.SessionID, since time.Time) ([]domain.TaskAssignment, error) {
 	rows, err := s.qr.ListTaskAssignmentsByParent(ctx, gen.ListTaskAssignmentsByParentParams{ParentSessionID: string(parent), AssignedAt: since.UTC()})
 	if err != nil {
-		return nil, fmt.Errorf("list assignments of %s: %w", parent, err)
+		return nil, errors.Errorf("list assignments of %s: %w", parent, err)
 	}
 	return taskAssignmentsFromGen(rows), nil
 }
@@ -181,7 +180,7 @@ func (s *Store) TaskAssignmentsByWorkers(ctx context.Context, workers []domain.S
 	}
 	rows, err := s.qr.ListTaskAssignmentsByWorkers(ctx, sessionIDStrings(workers))
 	if err != nil {
-		return nil, fmt.Errorf("list worker assignments: %w", err)
+		return nil, errors.Errorf("list worker assignments: %w", err)
 	}
 	return taskAssignmentsFromGen(rows), nil
 }
@@ -193,7 +192,7 @@ func (s *Store) ReportsBySessionsSince(ctx context.Context, sessions []domain.Se
 	}
 	rows, err := s.qr.ListReportsBySessionsSince(ctx, gen.ListReportsBySessionsSinceParams{Sessions: sessionIDStrings(sessions), Since: since.UTC()})
 	if err != nil {
-		return nil, fmt.Errorf("list reports of sessions: %w", err)
+		return nil, errors.Errorf("list reports of sessions: %w", err)
 	}
 	return reportsFromGen(rows), nil
 }
@@ -205,7 +204,7 @@ func (s *Store) ReportsDeliveredToTurns(ctx context.Context, project domain.Proj
 	}
 	rows, err := s.qr.ListReportsDeliveredToTurns(ctx, gen.ListReportsDeliveredToTurnsParams{ProjectID: string(project), Turns: turns})
 	if err != nil {
-		return nil, fmt.Errorf("list reports delivered to turns: %w", err)
+		return nil, errors.Errorf("list reports delivered to turns: %w", err)
 	}
 	return reportsFromGen(rows), nil
 }
