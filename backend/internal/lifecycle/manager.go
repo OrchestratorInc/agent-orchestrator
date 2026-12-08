@@ -296,6 +296,11 @@ type Manager struct {
 	// kimiChildren counts each Kimi session's open child agents (see
 	// kimiChildSignalLocked). Guarded by mu.
 	kimiChildren map[domain.SessionID]kimiChildState
+	// turnStarts is each session's newest applied prompt hook, by fire time, so
+	// a Stop from an earlier turn cannot idle the running one. Memory-only, as a
+	// prompt on an already active row writes no activity, so a daemon restart
+	// drops the fence. Guarded by mu.
+	turnStarts map[domain.SessionID]turnStart
 	// steerActive reports whether a harness can safely receive a write during an
 	// active turn (input steers the run) rather than only while idle. Supplied by
 	// the agent adapter via WithActiveSteering; the default answers false, so an
@@ -329,6 +334,7 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 		steps:                       map[domain.SessionID][]domain.SessionStep{},
 		pendingLaunches:             map[domain.SessionID]pendingLaunch{},
 		kimiChildren:                map[domain.SessionID]kimiChildState{},
+		turnStarts:                  map[domain.SessionID]turnStart{},
 		steerActive:                 func(domain.AgentHarness) bool { return false },
 		startupSignalGatesInput:     func(domain.AgentHarness) bool { return false },
 		urgentNudgeWaitingInputSafe: func(domain.AgentHarness) bool { return false },
@@ -555,6 +561,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		return err
 	}
 	if terminated {
+		m.forgetTurnStart(id, beforeEnd.Metadata.RuntimeLaunchID)
 		m.delivery.SessionEnded(ctx, beforeEnd, deliverytelemetry.EndRuntimeDied)
 		if m.agentEvents != nil && beforeEnd.Activity.State != domain.ActivityExited {
 			m.agentEvents.SessionDied(beforeEnd)
@@ -687,6 +694,7 @@ retryProjection:
 		delete(m.flights, id)
 		delete(m.steps, id)
 		delete(m.kimiChildren, id)
+		delete(m.turnStarts, id)
 		m.mu.Unlock()
 		return nil
 	}
@@ -963,6 +971,29 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	// The mirror case: AO delivers a message just as a turn stops, and that
+	// turn's Stop reaches AO after the next turn's prompt. Applied, it reads the
+	// running turn as idle until another hook fires. A turn end that fired
+	// before this launch's newest applied prompt keeps its metadata but cannot
+	// change the state. Only prompt hook times are compared: an observer's
+	// activity is stamped when it looked, not when the agent acted. It is fenced
+	// before the subagent reducer, which would otherwise hold it while a later
+	// turn's child runs and release it when that child stops. Its turn did end,
+	// so the turn end is still reported, at the Stop's own time.
+	staleTurnEnd := false
+	if s.Valid && s.State == domain.ActivityIdle && isTurnEndEvent(s.Event) && s.SubagentID == "" &&
+		!s.Timestamp.IsZero() && rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
+		if start, ok := m.turnStarts[id]; ok && start.launchID == rec.Metadata.RuntimeLaunchID && s.Timestamp.Before(start.at) {
+			s.Valid, staleTurnEnd = false, true
+		}
+	}
+	reportStaleTurnEnd := func(cur domain.SessionRecord) {
+		if staleTurnEnd {
+			ended := cur
+			ended.Activity.LastActivityAt = s.Timestamp
+			m.reportTurnEnd(ended, s.Event, kimiChild.endsFailedTurn)
+		}
+	}
 	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
@@ -1031,6 +1062,7 @@ retryProjection:
 		if isToolUseEvent(s.Event) && (!lateSignal || isPostToolUseEvent(s.Event)) {
 			m.recordStepLocked(id, s, now)
 		}
+		reportStaleTurnEnd(rec)
 		m.mu.Unlock()
 		return nil
 	}
@@ -1061,6 +1093,7 @@ retryProjection:
 				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
 				m.reportTurnEnd(ended, parentEnd.event, false)
 			}
+			reportStaleTurnEnd(next)
 			return applied, false, err
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)
@@ -1130,8 +1163,7 @@ retryProjection:
 	// A Claude Stop is the same proof: recording a later turn end on an already
 	// idle row is what lets the ordering fence above reject that turn's
 	// late-arriving prompt.
-	turnEnd := s.Event == "post-agent" || s.Event == "stop" || s.Event == "stop-failure"
-	completedIdleTurn := s.State == domain.ActivityIdle && turnEnd &&
+	completedIdleTurn := s.State == domain.ActivityIdle && isTurnEndEvent(s.Event) &&
 		s.LaunchID != "" && s.LaunchID == rec.Metadata.RuntimeLaunchID &&
 		s.AgentSessionID != "" && s.AgentSessionID == rec.Metadata.AgentSessionID &&
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
@@ -1152,6 +1184,7 @@ retryProjection:
 				m.mu.Unlock()
 				return nil
 			}
+			m.noteTurnStartLocked(id, rec.Metadata.RuntimeLaunchID, s)
 			m.mu.Unlock()
 			if nativeSessionChanged {
 				reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1188,6 +1221,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	m.noteTurnStartLocked(id, next.Metadata.RuntimeLaunchID, s)
 	// Transition into the needs-input family (waiting_input or blocked) pings
 	// the user; an in-family escalation (waiting_input -> blocked) does not
 	// re-notify — the user was already pinged once for this pause.
@@ -1363,6 +1397,40 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func isTurnEndEvent(event string) bool {
+	return event == "post-agent" || event == "stop" || event == "stop-failure"
+}
+
+// turnStart is the newest applied prompt hook of one runtime launch.
+type turnStart struct {
+	launchID string
+	at       time.Time
+}
+
+// forgetTurnStart drops a terminated launch's turn start. It runs after the
+// termination is stored, so a failed write keeps the fence, and it leaves a
+// newer launch's entry alone. Caller must not hold m.mu.
+func (m *Manager) forgetTurnStart(id domain.SessionID, launchID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if start, ok := m.turnStarts[id]; ok && start.launchID == launchID {
+		delete(m.turnStarts, id)
+	}
+}
+
+// noteTurnStartLocked records an applied prompt hook's fire time as the
+// session's turn start when it is the newest for the launch. Caller must hold
+// m.mu.
+func (m *Manager) noteTurnStartLocked(id domain.SessionID, launchID string, s ports.ActivitySignal) {
+	if !s.Valid || s.Event != "user-prompt-submit" || s.SubagentID != "" || s.Timestamp.IsZero() {
+		return
+	}
+	if start, ok := m.turnStarts[id]; ok && start.launchID == launchID && !s.Timestamp.After(start.at) {
+		return
+	}
+	m.turnStarts[id] = turnStart{launchID: launchID, at: s.Timestamp}
 }
 
 // isTurnBoundaryEvent reports events that reliably mean the pending dialog is
@@ -2028,6 +2096,7 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		}
 		switch outcome {
 		case terminationApplied, terminationAlreadyApplied:
+			m.forgetTurnStart(id, launchID)
 			if outcome == terminationApplied && m.agentEvents != nil && ports.StopReported(ctx) {
 				m.agentEvents.SessionStopped(rec)
 			}
