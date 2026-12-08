@@ -149,7 +149,17 @@ const OpenChatLink = createContext<{
 	workspacePaths: string[];
 	findFile: (reference: string) => string | undefined;
 	findDir: (reference: string) => boolean;
+	otherWorkspace?: boolean;
 }>({ workspacePaths: [], findFile: () => undefined, findDir: () => false });
+
+export function ChatLinkSessionScope({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(
+		() => (sessionId ? { ...parent, sessionId, openFile: undefined, openFileDefault: undefined, markdownFileSource: undefined, workspacePaths: EMPTY_WORKSPACE_PATHS, findFile: () => undefined, findDir: () => false, otherWorkspace: true } : parent),
+		[parent, sessionId],
+	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+}
 const EMPTY_WORKSPACE_PATHS: string[] = [];
 const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
 /**
@@ -616,7 +626,7 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
-	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile } = useContext(OpenChatLink);
+	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, otherWorkspace } = useContext(OpenChatLink);
 	const hrefTarget = href ? href.split(/[?#]/, 1)[0]! : undefined;
 	const filePath = hrefTarget && onFileOpen
 		? workspaceFilePath(hrefTarget, workspacePaths) ?? findFile(hrefTarget) ?? explicitWorkspaceFilePath(hrefTarget)
@@ -625,6 +635,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	// A place in the app (Settings, a project's board) has no hover card and is not an artifact.
 	const placeLink = Boolean(href && isAppLink(href));
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
+	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
 	// artifact directory: the file opener shows it in Artifacts, listed or not.
 	// That file is named by the link's own path, never by a workspace file that
