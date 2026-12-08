@@ -340,7 +340,7 @@ function Composer({
 	const disabled = disabledProp || locked;
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const fieldSize = useComposerFieldSize();
+	const fieldSize = useComposerFieldSize({ followWindow: true });
 	const fieldStyle = useMemo(() => FIELD_FRAMED
 		? { minHeight: fieldSize.field.minHeight - COMPOSER_FIELD_PADDING, maxHeight: fieldSize.field.maxHeight - COMPOSER_FIELD_PADDING }
 		: fieldSize.field, [fieldSize.field]);
@@ -372,12 +372,16 @@ function Composer({
 	const editorOpen = useRef(false);
 	editorOpen.current = editor != null;
 	const chatFocused = useIsFocused();
+	// A blocking request takes the pill's place (requestCard), and the editor
+	// would sit over it: it closes, its edits already the composer's.
+	const requestShown = Boolean(request && !requestDismissed);
+	const editorAllowed = chatFocused && !requestShown;
 	// Read after the pill is measured: the chat may have lost focus meanwhile.
-	const chatFocusedNow = useRef(chatFocused);
-	chatFocusedNow.current = chatFocused;
+	const editorAllowedNow = useRef(editorAllowed);
+	editorAllowedNow.current = editorAllowed;
 	useEffect(() => {
-		if (!chatFocused) setEditor(null);
-	}, [chatFocused]);
+		if (!editorAllowed) setEditor(null);
+	}, [editorAllowed]);
 	const consumedQuote = useRef<string | undefined>(undefined);
 	const [draftLoaded, setDraftLoaded] = useState(false);
 	// Undefined until the field reports a selection: text set from outside (a
@@ -893,7 +897,7 @@ function Composer({
 		// the editor only takes the keyboard when it is up.
 		const typing = (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
 		const origin = await measurePill();
-		if (!chatFocusedNow.current) return;
+		if (!editorAllowedNow.current) return;
 		setEditor({
 			origin,
 			typing,

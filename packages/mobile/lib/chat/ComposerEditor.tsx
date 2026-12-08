@@ -41,7 +41,7 @@ export type ComposerEditorOpening = {
 	/** The editor's caret moved, so the draft's caret stays current while it is open. */
 	onCursor(cursor: number): void;
 	onSend(): void;
-	/** The editor is gone; `cursor` is where its caret last was. */
+	/** The editor is gone without sending; `cursor` is where its caret last was. */
 	onClosed(cursor: number): void;
 };
 
@@ -249,7 +249,9 @@ export function ComposerEditor({
 		// Typing carries on in the composer: hand it the keyboard now, so the
 		// keyboard stays up while the card shrinks into the pill. Android's back
 		// key hides the keyboard but leaves the field focused: that is not typing.
-		const typing = (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
+		// A send ends the typing, as the composer's own Send does: the keyboard
+		// goes down, and the composer's field, clearing for the send, keeps no caret.
+		const typing = !send && (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
 		if (send) onSend();
 		if (typing) focusComposer(cursor.current);
 		drawn.value = withTiming(0, { duration: reduceMotion ? 0 : CONTENT_OUT_MS });
@@ -392,7 +394,10 @@ export function ComposerEditorHost({ editor, sendBlocked, text, canSendEmpty, on
 	onDismissed(): void;
 }) {
 	const cursor = useRef(editor.initialText.length);
-	useEffect(() => () => editor.onClosed(cursor.current), [editor]);
+	// Once sent, the editor's caret is no longer the draft's: the composer clears
+	// the sent draft and its caret with it.
+	const sent = useRef(false);
+	useEffect(() => () => { if (!sent.current) editor.onClosed(cursor.current); }, [editor]);
 	return <ComposerEditor
 		initialText={editor.initialText}
 		placeholder={editor.placeholder}
@@ -405,8 +410,8 @@ export function ComposerEditorHost({ editor, sendBlocked, text, canSendEmpty, on
 		focusComposer={editor.focusComposer}
 		typing={editor.typing}
 		onChange={editor.onChange}
-		onCursor={(value) => { cursor.current = value; editor.onCursor(value); }}
-		onSend={editor.onSend}
+		onCursor={(value) => { cursor.current = value; if (!sent.current) editor.onCursor(value); }}
+		onSend={() => { sent.current = true; editor.onSend(); }}
 		onDismissed={onDismissed}
 	/>;
 }

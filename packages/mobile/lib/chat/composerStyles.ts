@@ -36,21 +36,26 @@ export const COMPOSER_FONT_SCALE_CAP = fontScaleCap.body;
  * They grow with the text up to its cap. `fontScale` is the system's own, for
  * what has to be rebuilt when it changes.
  *
- * The cap also follows the window: a phone gives a long prompt about nine
- * lines before the field scrolls, a short window keeps the six-line floor. It
- * is a whole number of lines, so a scrolled draft shows no half line.
+ * With `followWindow` (the chat composer's) the cap also follows the window: a
+ * phone gives a long prompt about nine lines before the field scrolls, a short
+ * window keeps the six-line floor. It is a whole number of lines, so a scrolled
+ * draft shows no half line, given a field that keeps its padding off the
+ * scrolling text (ChatComposer's framed field on iOS). Without it the cap is
+ * the six-line floor.
  */
-export function useComposerFieldSize() {
+export function useComposerFieldSize({ followWindow = false }: { followWindow?: boolean } = {}) {
 	const { fontScale, height } = useWindowDimensions();
 	const scale = Math.min(Math.max(fontScale || 1, 1), COMPOSER_FONT_SCALE_CAP);
+	const windowHeight = followWindow ? height : 0;
 	return useMemo(() => {
-		const fieldMax = snapFieldToLines(Math.max(Math.round(COMPOSER_FIELD_MAX_HEIGHT * scale), composerFieldMaxHeight(height)), COMPOSER_FIELD_PADDING, COMPOSER_LINE_HEIGHT * scale);
+		const floor = Math.round(COMPOSER_FIELD_MAX_HEIGHT * scale);
+		const fieldMax = followWindow ? snapFieldToLines(Math.max(floor, composerFieldMaxHeight(windowHeight)), COMPOSER_FIELD_PADDING, COMPOSER_LINE_HEIGHT * scale) : floor;
 		return {
 			fontScale,
 			field: { minHeight: Math.round(COMPOSER_FIELD_HEIGHT * scale), maxHeight: fieldMax },
-			row: { maxHeight: fieldMax + Math.round((COMPOSER_MAX_HEIGHT - COMPOSER_FIELD_MAX_HEIGHT) * scale) },
+			row: { maxHeight: followWindow ? fieldMax + Math.round((COMPOSER_MAX_HEIGHT - COMPOSER_FIELD_MAX_HEIGHT) * scale) : Math.round(COMPOSER_MAX_HEIGHT * scale) },
 		};
-	}, [fontScale, height, scale]);
+	}, [followWindow, fontScale, windowHeight, scale]);
 }
 /**
  * The chat composer's filled controls, drawn this tall inside their touch
