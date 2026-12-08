@@ -1500,8 +1500,8 @@ function importableFromFolder(chat: ImportCandidate): boolean {
 
 /** Earlier chats on this computer, from the agents the person already uses,
  * offered for import beside the defaults: the agents' logos, how many chats
- * were found, and Import, which opens the folder picker. Shown only once an
- * importable agent is installed and the scan finds something. */
+ * were found, and Import, which opens the folder picker. Not shown at all
+ * unless the scan has found chats that can be imported. */
 function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	const { t, i18n } = useTranslation();
 	const importable = useImportableAgents(true);
@@ -1510,24 +1510,25 @@ function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	// The agents with the most chats first, so the marks shown are the ones
 	// the person uses most.
 	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
-	const shown = importable.length > 0 && !preview.isError && !(preview.isSuccess && chats.length === 0);
-	useImportOfferShown("onboarding", shown && chats.length > 0);
+	// Only once the scan has found chats to bring in: never while it reads,
+	// so the row doesn't appear and then vanish on a computer with none.
+	const shown = importable.length > 0 && preview.isSuccess && chats.length > 0;
+	useImportOfferShown("onboarding", shown);
 	if (!shown) return null;
 	// "72 chats · Claude Code and Codex"; past two agents they are counted.
 	const who = agents.length > MAX_NAMED_IMPORT_AGENTS
 		? t("firstRun.importAgentCount", { count: agents.length })
 		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel));
-	const summary = preview.isPending ? t("sessionImport.reading") : `${t("sessionImport.chats", { count: chats.length })} · ${who}`;
-	const marks = (agents.length ? agents : importable).slice(0, MAX_IMPORT_MARKS);
+	const summary = `${t("sessionImport.chats", { count: chats.length })} · ${who}`;
+	const marks = agents.slice(0, MAX_IMPORT_MARKS);
 	return (
 		<ul className={ROW_LIST} data-testid="onboarding-import-chats">
 			<li>
 				{/* The same shape as the Tools page's "N more harnesses" row: the
 				    agents' marks, one line, the whole row opens the picker. */}
 				<Pressable
-					className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60 disabled:pointer-events-none"
+					className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60"
 					aria-haspopup="dialog"
-					disabled={!chats.length}
 					onClick={onImport}
 				>
 					<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
