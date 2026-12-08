@@ -188,7 +188,7 @@ describe("SessionQuickDetailsPanel", () => {
 		const clean = makeQueryClient();
 		clean.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData([]));
 		const { unmount } = renderWithProviders(
-			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} />,
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />,
 			clean,
 		);
 		// What merged is not shown as pending work.
@@ -201,7 +201,7 @@ describe("SessionQuickDetailsPanel", () => {
 			{ path: "src/c.ts", status: "modified", additions: 4, deletions: 1, size: 100, binary: false },
 		]));
 		renderWithProviders(
-			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} />,
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />,
 			dirty,
 		);
 		const diffStats = screen.getByTestId("quick-details-diff-stats");
