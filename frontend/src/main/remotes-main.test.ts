@@ -896,6 +896,21 @@ describe("registerRemotesIpc", () => {
 			expect(onLendChange).toHaveBeenCalledTimes(2);
 		});
 
+		it("keeps an account host's rows when the account sync refreshes it, and tells the lent links", async () => {
+			const file = await tempFile();
+			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_box", label: "box", url: "http://192.0.2.9:1", password: "a".repeat(64), accountUserId: TEST_ACCOUNT, lend: { browser: true } }] }), "utf8");
+			const ipc = fakeIpc();
+			const onLendChange = vi.fn();
+			registerRemotes(ipc.ipcMain, {
+				file, requireAccount: signedIn, onLendChange,
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				cloudRequest: cloudListing({ hostId: "h_box", label: "box", url: "https://moved.example" }),
+			});
+			await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
+			expect((await saved(file))[0]).toMatchObject({ url: "https://moved.example", lend: { browser: true } });
+			expect(onLendChange).toHaveBeenCalled();
+		});
+
 		it("records a move to another Mac with both rows off, and clears it when a row is turned on again", async () => {
 			const { file, remotes } = await registered();
 			await remotes.setLend("h_workbox", "browser", true);

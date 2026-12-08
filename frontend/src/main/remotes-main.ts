@@ -403,7 +403,9 @@ export function registerRemotesIpc(
 			if (local.label !== host.label || local.url !== host.url) await updateRemote(file, local.url, { label: host.label, url: host.url });
 			return;
 		}
-		await addRemote(file, { hostId: host.hostId, label: host.label, url: host.url, password: host.token, accountUserId: account });
+		const lend = local?.accountUserId === account ? local.lend : undefined;
+		await addRemote(file, { hostId: host.hostId, label: host.label, url: host.url, password: host.token, accountUserId: account, ...(lend ? { lend } : {}) });
+		if (lend && (local?.url !== host.url || local?.password !== host.token)) onLendChange();
 	};
 	// Syncs read the directory at the same time. One that started before an
 	// already applied one holds an older listing and writes nothing.
