@@ -39,8 +39,9 @@ ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420
 Run `ao render --check <file>` first. It opens the page in the Orchestrator desktop
 app exactly as readers will get it and writes a PNG. It prints the page's content
 height and its console messages. Read the PNG. Fix every `console.error` line. Use
-`--width 390` to inspect a narrow layout. This desktop preview does not apply the mobile viewer’s `wrapContent` reflow, so it is not an exact reproduction of the phone rendering. The check loads only public addresses. A
-request to this computer or to your local network fails. The check needs the
+`--width 390` to inspect a narrow layout. This desktop preview does not apply the
+mobile viewer’s `wrapContent` reflow, so it is not an exact reproduction of the
+phone rendering. The check loads only public addresses. A request to this computer or to your local network fails. The check needs the
 desktop app. Without it, publish without a check.
 
 ## ao render or the Browser panel
