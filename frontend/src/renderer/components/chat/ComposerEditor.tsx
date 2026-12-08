@@ -265,12 +265,8 @@ const DICTATION_LETTER_STAGGER_MS = 14;
 
 /** The draft's text sits this far inside the composer's padding on both sides. */
 const COMPOSER_TEXT_INSET = "px-[7px]";
-/**
- * Reserved on both edges of whichever element scrolls the draft, and on the placeholder
- * standing in for it. A classic scrollbar then neither reflows the text when it appears
- * nor pushes the text off-centre; overlay scrollbars reserve nothing.
- */
-const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable_both-edges]";
+/** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
+const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
 
 /**
  * One letter of a dictation in progress. A letter fades in once, when it first
