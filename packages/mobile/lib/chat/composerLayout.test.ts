@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMPOSER_FIELD_MAX_FLOOR, composerDraftIsLong, composerFieldMaxHeight, fieldLinesHeight, snapFieldToLines } from "./composerLayout";
+import { COMPOSER_FIELD_MAX_FLOOR, composerDraftIsLong, composerFieldMaxHeight, hiddenEdges, snapFieldToLines } from "./composerLayout";
 
 describe("composer field cap", () => {
 	it("follows the window on a phone", () => {
@@ -46,13 +46,25 @@ describe("field snapped to lines", () => {
 	});
 });
 
-describe("editor field in whole lines", () => {
-	it("fits the most lines the room holds", () => {
-		expect(fieldLinesHeight(519, 20)).toBe(500);
-		expect(fieldLinesHeight(520, 20)).toBe(520);
+describe("hidden edges", () => {
+	it("hides nothing while the text fits", () => {
+		expect(hiddenEdges(0, 300, 400, 12)).toEqual({ above: false, below: false });
 	});
 
-	it("keeps one line in a cramped room", () => {
-		expect(fieldLinesHeight(12, 20)).toBe(20);
+	it("shows more below at the top of a long draft", () => {
+		expect(hiddenEdges(0, 900, 400, 12)).toEqual({ above: false, below: true });
+	});
+
+	it("shows more above at its end", () => {
+		expect(hiddenEdges(500, 900, 400, 12)).toEqual({ above: true, below: false });
+		expect(hiddenEdges(492, 900, 400, 12)).toEqual({ above: true, below: false });
+	});
+
+	it("shows both in the middle", () => {
+		expect(hiddenEdges(250, 900, 400, 12)).toEqual({ above: true, below: true });
+	});
+
+	it("ignores a scroll within the padding", () => {
+		expect(hiddenEdges(8, 900, 400, 12).above).toBe(false);
 	});
 });

@@ -41,11 +41,12 @@ export function snapFieldToLines(height: number, verticalPadding: number, lineHe
 }
 
 /**
- * The tallest whole number of lines that fits in `room`, at least one: a field
- * with no padding of its own, this tall, never shows a line cut through at its
- * top or bottom edge while it sits at either end of its scroll.
+ * Which edges of a scrolling field have text hidden past them, from its scroll
+ * offset, its content height (padding included, as both platforms report it)
+ * and its own height. Text hidden by less than `slack`, the field's own
+ * padding or a caret kept just short of the end, does not count.
  */
-export function fieldLinesHeight(room: number, lineHeight: number): number {
-	if (!(lineHeight > 0)) return room;
-	return Math.floor(Math.max(1, Math.floor(room / lineHeight)) * lineHeight);
+export function hiddenEdges(offset: number, contentHeight: number, viewHeight: number, slack: number): { above: boolean; below: boolean } {
+	if (!(viewHeight > 0) || !(contentHeight > viewHeight)) return { above: false, below: false };
+	return { above: offset > slack, below: contentHeight - viewHeight - offset > slack };
 }
