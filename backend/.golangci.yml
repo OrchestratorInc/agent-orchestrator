@@ -103,6 +103,10 @@ linters:
             - "**/internal/autoreview/*.go"
             - "**/internal/review/*.go"
             - "**/internal/reviewgateway/*.go"
+            - "**/internal/attachmentstore/*.go"
+            - "**/internal/mobilebridge/*.go"
+            - "**/internal/observe/*.go"
+            - "**/internal/observe/*/*.go"
             - "**/internal/domain/*.go"
             - "**/internal/ports/*.go"
             - "**/internal/pricing/*.go"
@@ -128,7 +132,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|domain|ports|pricing(/catalogsync)?)/[\w.-]+$)
+      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?)/[\w.-]+$)
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,

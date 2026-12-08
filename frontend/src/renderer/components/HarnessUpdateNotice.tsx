@@ -534,8 +534,15 @@ function UpdateProgress({ agentId, job }: { agentId: AgentId; job?: InstallJob }
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!running || !Number.isFinite(startedAt)) return;
-		const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-		return () => window.clearInterval(timer);
+		const update = () => {
+			if (!document.hidden) setNow(Date.now());
+		};
+		const timer = window.setInterval(update, 1_000);
+		document.addEventListener("visibilitychange", update);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", update);
+		};
 	}, [running, startedAt]);
 	if (!job || !running) return null;
 	const stage = installStage(job);
@@ -574,11 +581,16 @@ function NoticeFrame({ label, children }: { label: string; children: ReactNode }
 		// measuring then would re-render every reader of the rect each frame, so
 		// it measures once the motion has settled.
 		let settle: number | undefined;
+		let frame = 0;
 		const measure = () => {
+			frame = 0;
 			if (settle !== undefined) return;
 			const rect = element.getBoundingClientRect();
 			const next = rect.width > 0 ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null;
 			setBox((current) => (current && next && current.left === next.left && current.top === next.top && current.right === next.right && current.bottom === next.bottom ? current : next));
+		};
+		const scheduleMeasure = () => {
+			if (!frame) frame = window.requestAnimationFrame(measure);
 		};
 		const onTransition = (event: TransitionEvent) => {
 			if (event.propertyName !== "height" && event.propertyName !== "translate") return;
@@ -588,15 +600,16 @@ function NoticeFrame({ label, children }: { label: string; children: ReactNode }
 				measure();
 			}, MOTION_SETTLE_MS);
 		};
-		const observer = new ResizeObserver(measure);
+		const observer = new ResizeObserver(scheduleMeasure);
 		observer.observe(element);
-		window.addEventListener("resize", measure);
+		window.addEventListener("resize", scheduleMeasure);
 		element.addEventListener("transitionrun", onTransition);
 		measure();
 		return () => {
+			if (frame) window.cancelAnimationFrame(frame);
 			window.clearTimeout(settle);
 			observer.disconnect();
-			window.removeEventListener("resize", measure);
+			window.removeEventListener("resize", scheduleMeasure);
 			element.removeEventListener("transitionrun", onTransition);
 		};
 	}, [panel]);

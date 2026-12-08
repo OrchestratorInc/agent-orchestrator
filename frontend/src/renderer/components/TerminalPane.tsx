@@ -301,6 +301,9 @@ function CachedTerminalPortal({
 	onFatal: (cacheKey: string, message: string) => void;
 	onTerminalReady: (cacheKey: string, terminal: AttachableTerminal) => void;
 }) {
+	// CachedTerminalEntry fields (activationPhase, activationId, terminal) are mutated in
+	// place on a stable entry object; keep React Compiler from collapsing effect deps to `entry`.
+	"use no memo";
 	const handleFatal = useCallback(
 		(message: string) => onFatal(entry.cacheKey, message),
 		[entry.cacheKey, onFatal],

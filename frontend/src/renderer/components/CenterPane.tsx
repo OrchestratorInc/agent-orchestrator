@@ -550,6 +550,7 @@ export function CenterPane({
 					<div
 							aria-label={t("terminal.tabsAria")}
 							className="flex h-full min-w-0 items-stretch"
+							data-tab-dock-strip="center"
 							onKeyDown={handleTerminalTabListKeyDown}
 							ref={tabListRef}
 							role="tablist"
@@ -584,6 +585,7 @@ export function CenterPane({
 										as="div"
 										axis="x"
 										className="flex items-stretch self-stretch"
+										data-tab-dock-items=""
 										onReorder={reorderAuxiliaryTabs}
 										values={orderedAuxiliaryTabs.map((tab) => tab.key)}
 									>
