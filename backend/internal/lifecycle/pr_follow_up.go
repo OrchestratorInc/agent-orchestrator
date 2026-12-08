@@ -142,6 +142,7 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	if !ok || m.guard == nil {
 		return nil
 	}
+	started := m.clock()
 	recs, err := lister.ListAllSessions(ctx)
 	if err != nil {
 		return fmt.Errorf("sweep pr follow-ups: list sessions: %w", err)
@@ -180,6 +181,8 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	m.followUpPlans.Lock()
 	m.followUpPlans.byPR = plans
 	m.followUpPlans.Unlock()
+	slog.Default().Debug("lifecycle: PR follow-up pass", "sessions", len(listedBy), "prs", len(all),
+		"planned", len(plans), "errors", len(errs), "took", m.clock().Sub(started))
 	return errors.Join(errs...)
 }
 
@@ -332,6 +335,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			errs = append(errs, m.refundResumes(ctx, charged))
 		} else if len(charged) > 0 {
 			err := resume(ctx, rec.ID)
+			slog.Default().Info("lifecycle: PR follow-up starts a stopped agent", "session", rec.ID, "items", len(charged), "err", err)
 			if errors.Is(err, ErrResumeRefused) {
 				err = m.refundResumes(ctx, charged)
 			}
@@ -348,10 +352,15 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 	}
 	var errs []error
 	for _, c := range conflicts {
+		told := m.seenSig(c.key) == c.sig
 		outcome, err := m.sendOnce(ctx, rec.ID, c.prURL, c.key, c.sig, c.msg, 0, true)
 		if err != nil {
 			errs = append(errs, err)
 		} else if outcome == sendOnceAccounted {
+			if !told {
+				kind, _, _ := strings.Cut(c.key, ":")
+				slog.Default().Info("lifecycle: PR follow-up notice sent", "session", rec.ID, "pr", c.prURL, "kind", kind, "head", c.head)
+			}
 			movePlanOn(plans, later, c.prURL, now, 0)
 			// Told its base passes again: its CI work starts a fresh budget.
 			if c.key == baseFixedKey(c.prURL) {
@@ -364,6 +373,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		sent, err := m.sendFollowUps(ctx, rec.ID, due)
 		errs = append(errs, err)
 		if sent {
+			slog.Default().Info("lifecycle: PR follow-up reminders sent", "session", rec.ID, "items", len(due))
 			for _, item := range due {
 				reminders := 0
 				if item.raised {
