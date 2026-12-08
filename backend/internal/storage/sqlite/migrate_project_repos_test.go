@@ -9,7 +9,7 @@ import (
 )
 
 func TestProjectReposRollbackIsRefusedWhileAddedReposOrOwnedRootsExist(t *testing.T) {
-	const before, version = 20261206130229175, 20261208144840232
+	const before, version = 20261208165929682, 20261208214058723
 	db := openMigratedDatabaseCopy(t, before)
 	upTo(t, db, version)
 	mustExec(t, db, `INSERT INTO projects (id, path, registered_at, kind, root_managed) VALUES ('web', '/tmp/web', CURRENT_TIMESTAMP, 'workspace', 1)`)
