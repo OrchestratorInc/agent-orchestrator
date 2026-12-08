@@ -312,7 +312,7 @@ func workerHostsSection(project promptProject) string {
 This project's workers run on a pool of machines: ` + strings.Join(project.WorkerHosts, ", ") + `. ` + "`ao spawn`" + ` starts each worker on the least busy machine that answers and prints where it went (` + "`--json`" + ` adds ` + "`host`" + `). Pass ` + "`ao spawn --host <name>`" + ` to choose one yourself, or ` + "`--host local`" + ` for this machine.
 
 - ` + "`ao session ls --project " + project.ID + "`" + ` lists this machine's sessions, then each other machine's under its name.
-- A worker on another machine is managed there: add ` + "`--host <name>`" + ` to ` + "`ao session`" + `, ` + "`ao send`" + ` and ` + "`ao pr`" + ` commands for it, for example ` + "`ao send --host <name> --session <id> --message \"...\"`" + `. Session ids are only unique per machine.
+- A worker on another machine is managed there: add ` + "`--host <name>`" + ` to ` + "`ao session`" + `, ` + "`ao send`" + `, ` + "`ao pr`" + ` and ` + "`ao review`" + ` commands for it, for example ` + "`ao send --host <name> --session <id> --message \"...\"`" + ` or ` + "`ao review trigger <id> --host <name>`" + `. Session ids are only unique per machine.
 - A worker on another machine messages you with ` + "`ao send --host`" + ` naming this machine, so its messages arrive without the ` + "`[from <session-id>]`" + ` label; it signs them with its machine and session id instead.`
 }
 

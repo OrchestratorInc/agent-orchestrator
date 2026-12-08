@@ -844,11 +844,13 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 		return err
 	}
 	// --quiet prints ids for other commands, which reach only this machine,
-	// so it stays local; --mine is a bot's list, which has no pool.
+	// so it stays local; --mine is a bot's list, which has no pool. Another
+	// machine answers to the signed-in account, so an AO_TOKEN caller, held to
+	// its grant here, sees only this machine.
 	var poolLists []remoteSessionList
 	var poolSessions [][]sessionDTO
 	var poolSummaries []map[string][]sessionPRSummaryDTO
-	if !opts.mine {
+	if !opts.mine && os.Getenv(agentTokenEnv) == "" {
 		if pool := c.remoteWorkerHosts(ctx, opts.project); len(pool) > 0 {
 			poolLists, poolSessions, poolSummaries = c.listPoolSessions(ctx, pool, opts.project, opts, agent)
 		}

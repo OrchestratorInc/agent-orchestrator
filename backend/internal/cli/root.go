@@ -306,7 +306,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
 			ctx.fromSession = callerSession()
-			if cmd.Flags().Changed("host") && strings.TrimSpace(ctx.host) == "" {
+			// Read the flag itself: ao spawn has its own --host, which places a
+			// worker and is not ctx.host.
+			if host := cmd.Flags().Lookup("host"); host != nil && cmd.Flags().Changed("host") && strings.TrimSpace(host.Value.String()) == "" {
 				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`, or cloud")}
 			}
 			if ctx.host != "" && os.Getenv(agentTokenEnv) != "" {

@@ -1680,9 +1680,10 @@ func TestSpawnOnAnotherMachineKeepsThisProjectsWorkerPermission(t *testing.T) {
 		want    string
 		refused bool
 	}{
-		"no flag takes the project's": {want: "accept-edits"},
-		"a stricter one is kept":      {flag: []string{"--permission", "default"}, want: "default"},
-		"a looser one is refused":     {flag: []string{"--permission", "bypass-permissions"}, refused: true},
+		"no flag takes the project's":    {want: "accept-edits"},
+		"a stricter one is kept":         {flag: []string{"--permission", "default"}, want: "default"},
+		"a looser one is refused":        {flag: []string{"--permission", "bypass-permissions"}, refused: true},
+		"a padded looser one is refused": {flag: []string{"--permission", " bypass-permissions "}, refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			box := &poolDaemon{hostID: "h_b"}
@@ -1699,5 +1700,57 @@ func TestSpawnOnAnotherMachineKeepsThisProjectsWorkerPermission(t *testing.T) {
 				t.Fatalf("err = %v, spawns = %v; want one with approvalMode %s", err, box.spawned, tc.want)
 			}
 		})
+	}
+}
+
+func TestSpawnHostFlagPicksTheMachine(t *testing.T) {
+	for name, tc := range map[string]struct {
+		host         string
+		local, onBox int
+	}{
+		"another machine": {host: "box", onBox: 1},
+		"this machine":    {host: "local", local: 1},
+		"the pool":        {host: "auto", onBox: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			local := &poolDaemon{hostID: "h_a", config: twoMachinePool, liveWorkers: 1}
+			box := &poolDaemon{hostID: "h_b"}
+			startPool(t, local, box)
+			_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+				"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", tc.host)
+			if err != nil {
+				t.Fatalf("spawn --host %s: %v\nstderr=%s", tc.host, err, errOut)
+			}
+			if len(local.spawned) != tc.local || len(box.spawned) != tc.onBox {
+				t.Fatalf("spawns: local %d, box %d; want %d, %d", len(local.spawned), len(box.spawned), tc.local, tc.onBox)
+			}
+		})
+	}
+}
+
+func TestSessionListWithAnAgentTokenStaysOnThisMachine(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: twoMachinePool}
+	box := &poolDaemon{hostID: "h_b", liveWorkers: 1}
+	startPool(t, local, box)
+	t.Setenv(agentTokenEnv, "aoa_test")
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "ls", "--project", "demo", "--json")
+	if err != nil {
+		t.Fatalf("session ls: %v\nstderr=%s", err, errOut)
+	}
+	if strings.Contains(out, `"hosts"`) || len(box.requests) != 0 {
+		t.Fatalf("box was read with an agent token set: requests %v, output %s", box.requests, out)
+	}
+}
+
+func TestSpawnHostFlagByIDUsesThePoolEntryForThatMachine(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"box","project":"missing"}]}`}
+	box := &poolDaemon{hostID: "h_b"}
+	startPool(t, local, box)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "h_b")
+	if err == nil || !strings.Contains(err.Error(), "has no project missing") || len(box.spawned) != 0 {
+		t.Fatalf("err = %v, spawns on box = %d; want box's pool entry (project missing) applied", err, len(box.spawned))
 	}
 }

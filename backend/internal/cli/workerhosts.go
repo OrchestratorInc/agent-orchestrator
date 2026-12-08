@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
 
 // A project's worker host pool (domain.ProjectConfig.WorkerHosts) lets one
@@ -162,9 +165,46 @@ type workerPlacement struct {
 	host    string
 	on      *commandContext
 	project projectDetails
+	// unlock ends the placement lock; nil when none is held.
+	unlock func()
 }
 
 func (p workerPlacement) remote() bool { return p.host != "" && !isLocalWorkerHost(p.host) }
+
+// release ends the placement lock. It is safe to call more than once.
+func (p *workerPlacement) release() {
+	if p.unlock != nil {
+		p.unlock()
+		p.unlock = nil
+	}
+}
+
+// workerPlacementLockWait bounds the wait for another spawn on this machine
+// to finish placing its worker; a placement holds the lock only until the
+// daemon has created the session, not while it starts.
+const workerPlacementLockWait = 2 * time.Minute
+
+// lockWorkerPlacement serializes placements made from this machine, from the
+// load probe until the session exists, so concurrent spawns of one
+// orchestrator cannot both take a machine's last slot. Spawns started from
+// other machines are not covered: only the worker's daemon could enforce the
+// cap for every caller.
+func lockWorkerPlacement(ctx context.Context) (func(), error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	lock, err := datadirlock.AcquireNamed(ctx, cfg.DataDir, "worker-placement.lock", workerPlacementLockWait)
+	switch {
+	case errors.Is(err, datadirlock.ErrUnsupported):
+		return func() {}, nil
+	case errors.Is(err, datadirlock.ErrLocked):
+		return nil, errors.New("another ao spawn on this machine is still placing its worker; try again")
+	case err != nil:
+		return nil, err
+	}
+	return func() { _ = lock.Release() }, nil
+}
 
 // placeWorker picks the machine a new worker starts on. requested is --host:
 // empty or auto uses the project's pool, local keeps it here, and a name
@@ -203,6 +243,16 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 		}
 		pool = local
 	}
+	unlock, err := lockWorkerPlacement(ctx)
+	if err != nil {
+		return workerPlacement{}, err
+	}
+	placed := false
+	defer func() {
+		if !placed {
+			unlock()
+		}
+	}()
 	candidates := make([]workerHostCandidate, len(pool))
 	var wg sync.WaitGroup
 	for i, entry := range pool {
@@ -222,18 +272,39 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 		}
 	}
 	chosen := candidates[pick]
-	return workerPlacement{host: chosen.entry.Host, on: c.onWorkerHost(chosen.entry.Host), project: chosen.project}, nil
+	placed = true
+	return workerPlacement{host: chosen.entry.Host, on: c.onWorkerHost(chosen.entry.Host), project: chosen.project, unlock: unlock}, nil
 }
 
 // poolEntry is the pool's entry for name, so its project id and cap apply,
-// or a bare entry for a machine the pool does not list.
+// or a bare entry for a machine the pool does not list. The pool and --host
+// may each name a machine by its name or its id.
 func poolEntry(pool []workerHostConfig, name string) workerHostConfig {
+	var hosts []accountHost
+	if login, err := readCLILogin(); err == nil && login != nil {
+		hosts = login.Hosts
+	}
 	for _, entry := range pool {
-		if strings.EqualFold(entry.Host, name) {
+		if sameAccountHost(entry.Host, name, hosts) {
+			entry.Host = name
 			return entry
 		}
 	}
 	return workerHostConfig{Host: name}
+}
+
+// sameAccountHost reports whether a and b name the same machine: equal
+// ignoring case, or one is the id and the other the name of one machine.
+func sameAccountHost(a, b string, hosts []accountHost) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	for _, host := range hosts {
+		if (host.HostID == a && strings.EqualFold(host.Label, b)) || (host.HostID == b && strings.EqualFold(host.Label, a)) {
+			return true
+		}
+	}
+	return false
 }
 
 // remoteWorkerBrief tells a worker on another machine how to reach the

@@ -197,6 +197,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			} else if placement, err = ctx.placeWorker(cmd.Context(), cmd.ErrOrStderr(), opts.host, project); err != nil {
 				return err
 			}
+			defer placement.release()
 			on := placement.on
 			parentSessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 			if placement.remote() {
@@ -205,6 +206,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 				// The other machine sees no parent, so it applies neither this
 				// project's permission ceiling nor its default: send them along.
+				opts.permission = strings.TrimSpace(opts.permission)
 				if ceiling := projectWorkerPermission(project); ceiling != "" {
 					if opts.permission == "" {
 						opts.permission = ceiling
@@ -275,7 +277,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Async:               !opts.standalone && !botWorker,
 			}
 			var res spawnResult
-			if err := on.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
+			err = on.postSetupJSON(cmd.Context(), "sessions", req, &res)
+			// The new session now counts toward its machine's load, so the
+			// next placement may start.
+			placement.release()
+			if err != nil {
 				return err
 			}
 			res.Host = placement.host
