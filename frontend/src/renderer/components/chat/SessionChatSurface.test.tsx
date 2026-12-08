@@ -953,10 +953,12 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 	});
 
-	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", () => {
+	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
-		const client = new QueryClient();
+		// The chat stays open past the time the cache keeps what nothing observes.
+		const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 		expect(clearCatalogsMock).not.toHaveBeenCalled();
 		// Switched from another window: this one only sees the new agent.
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };

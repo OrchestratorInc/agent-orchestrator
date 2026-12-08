@@ -406,6 +406,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	useEffect(() => {
 		if (!currentHarness) return;
 		const key = ["conversation-catalog-harness", hostId ?? "", session.id];
+		// Nothing observes this note, so on the cache's own schedule it is dropped minutes after the
+		// chat opens, and a switch that lands later (a message queued for another agent) goes unseen.
+		queryClient.setQueryDefaults(["conversation-catalog-harness"], { gcTime: Infinity });
 		const seen = queryClient.getQueryData<string>(key);
 		queryClient.setQueryData(key, currentHarness);
 		if (seen && seen !== currentHarness) {
