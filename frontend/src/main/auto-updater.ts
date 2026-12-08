@@ -939,6 +939,32 @@ export function releaseFeedChannel(
 }
 
 /**
+ * The newest release `channel` may offer, with the manifest channel to read.
+ *
+ * On RC, any published Stable disqualifies every RC at or below it, whether or
+ * not that Stable carries this platform's manifest: vX.Y.Z-rc.N is stale once
+ * vX.Y.Z ships, so a user still on an older Stable is never offered it.
+ */
+export function selectFeedRelease(
+  releases: GitHubReleaseSummary[],
+  channel: string,
+  suffix = platformSuffix(),
+): { release: GitHubReleaseSummary; feedChannel: string } | undefined {
+  const newestStable = channel === "rc"
+    ? releases
+      .filter((release) => !release.draft && !release.prerelease && STABLE_TAG.test(release.tag_name))
+      .map((release) => release.tag_name)
+      .sort(semver.rcompare)[0]
+    : undefined;
+  return releases
+    .map((release) => ({ release, feedChannel: releaseFeedChannel(release, channel, suffix) }))
+    .filter((candidate): candidate is { release: GitHubReleaseSummary; feedChannel: string } =>
+      candidate.feedChannel !== undefined &&
+      !(candidate.feedChannel === "rc" && newestStable !== undefined && semver.lte(candidate.release.tag_name, newestStable)))
+    .sort((left, right) => semver.rcompare(left.release.tag_name, right.release.tag_name))[0];
+}
+
+/**
  * Resolve a completed Nightly, pinned feature or Release Candidate build
  * through GitHub's API. electron-updater's GitHub provider discovers
  * prereleases through releases.atom, which can lag
@@ -974,11 +1000,7 @@ async function fetchLatestCompletedPrereleaseTag(
       const etag = response.headers.get("etag");
       releaseDiscoveryCache = etag ? { url, etag, releases } : undefined;
     }
-    const newest = releases
-      .map((release) => ({ release, feedChannel: releaseFeedChannel(release, channel) }))
-      .filter((candidate): candidate is { release: GitHubReleaseSummary; feedChannel: string } =>
-        candidate.feedChannel !== undefined)
-      .sort((left, right) => semver.rcompare(left.release.tag_name, right.release.tag_name))[0];
+    const newest = selectFeedRelease(releases, channel);
     if (newest === undefined) return undefined;
     // The body comes back on the same response, so carrying it costs nothing.
     // Every channel resolved this way needs it: the direct feed below is

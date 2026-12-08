@@ -5745,6 +5745,77 @@ describe("release candidate channel", () => {
     expect(releaseFeedChannel(withManifest("v0.15.10-rc.1"), "pr4900", s)).toBeUndefined();
   });
 
+  describe.each(["darwin", "win32", "linux"] as const)("published Stable gate on %s", (platform) => {
+    const s = suffix(platform);
+    const other = s === "-mac" ? "-linux" : "-mac";
+    const r = (tag: string, prerelease: boolean, manifests: string[]) =>
+      ({ tag_name: tag, draft: false, prerelease, assets: manifests.map((name) => ({ name })) });
+
+    it("never selects an RC already promoted to Stable, even when that Stable lacks this platform's manifest", async () => {
+      const { selectFeedRelease } = (await importAutoUpdater()).module;
+      for (const stableManifests of [[`latest${s}.yml`], [`latest${other}.yml`], []]) {
+        const picked = selectFeedRelease([r("v0.15.10", false, stableManifests), r("v0.15.10-rc.1", true, [`rc${s}.yml`])], "rc", s);
+        expect(picked?.release.tag_name, JSON.stringify(stableManifests)).toBe(stableManifests[0] === `latest${s}.yml` ? "v0.15.10" : undefined);
+      }
+      // Any higher Stable also retires older-base RCs.
+      expect(selectFeedRelease([r("v0.16.0", false, []), r("v0.15.11-rc.2", true, [`rc${s}.yml`])], "rc", s)).toBeUndefined();
+      // Drafts and prerelease-shaped tags never count as published Stable.
+      expect(selectFeedRelease([{ ...r("v0.15.10", false, []), draft: true }, r("v0.15.10-rc.1", true, [`rc${s}.yml`])], "rc", s)?.release.tag_name).toBe("v0.15.10-rc.1");
+    });
+
+    it("selects an eligible next-base RC over the current Stable", async () => {
+      const { selectFeedRelease } = (await importAutoUpdater()).module;
+      const picked = selectFeedRelease([
+        r("v0.15.10", false, [`latest${s}.yml`]),
+        r("v0.15.10-rc.1", true, [`rc${s}.yml`]),
+        r("v0.15.11-rc.1", true, [`rc${s}.yml`]),
+      ], "rc", s);
+      expect(picked).toMatchObject({ release: { tag_name: "v0.15.11-rc.1" }, feedChannel: "rc" });
+    });
+
+    it("skips an RC missing this platform's manifest", async () => {
+      const { selectFeedRelease } = (await importAutoUpdater()).module;
+      const releases = [r("v0.15.10", false, [`latest${s}.yml`]), r("v0.15.11-rc.1", true, [`rc${other}.yml`])];
+      expect(selectFeedRelease(releases, "rc", s)?.release.tag_name).toBe("v0.15.10");
+      expect(selectFeedRelease(releases.slice(1), "rc", s)).toBeUndefined();
+    });
+
+    it("leaves Nightly selection untouched by the Stable gate", async () => {
+      const { selectFeedRelease } = (await importAutoUpdater()).module;
+      expect(selectFeedRelease([r("v0.15.10", false, []), r("v0.15.10-nightly.202612010000", true, [`nightly${s}.yml`])], "nightly", s)
+        ?.release.tag_name).toBe("v0.15.10-nightly.202612010000");
+    });
+
+    it("offers 0.15.9 nothing when the only RC was promoted to a Stable without this platform's manifest", async () => {
+      const restore = stubProcess(platform, "/usr/bin/node");
+      try {
+        serveReleases([r("v0.15.10", false, [`latest${other}.yml`]), r("v0.15.10-rc.1", true, [`rc${s}.yml`])]);
+        const h = await rcHarness("0.15.9");
+        await h.module.checkForUpdatesNow(stateDir);
+        expect(feedCalls(h).every((options) => options.provider !== "generic")).toBe(true);
+        expect(h.autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+        expect(h.module.getUpdateStatus().state).toBe("not-available");
+      } finally {
+        restore();
+      }
+    });
+
+    it("offers 0.15.9 the next-base RC end to end", async () => {
+      const restore = stubProcess(platform, "/usr/bin/node");
+      try {
+        serveReleases([r("v0.15.10", false, [`latest${s}.yml`]), r("v0.15.10-rc.1", true, [`rc${s}.yml`]), r("v0.15.11-rc.1", true, [`rc${s}.yml`])]);
+        const h = await rcHarness("0.15.9");
+        let feedAtCheck: Record<string, unknown> | undefined;
+        h.autoUpdater.checkForUpdates.mockImplementation(async () => { feedAtCheck = feedCalls(h).at(-1); return undefined; });
+        await h.module.checkForUpdatesNow(stateDir);
+        expect(feedAtCheck).toMatchObject({ provider: "generic", channel: "rc", url: expect.stringMatching(/\/download\/v0\.15\.11-rc\.1$/) });
+        expect(h.autoUpdater.allowDowngrade).toBe(false);
+      } finally {
+        restore();
+      }
+    });
+  });
+
   it.each(["darwin", "win32", "linux"] as const)("offers nothing on %s against today's live feed, which has no RC manifests", async (platform) => {
     const restore = stubProcess(platform, "/usr/bin/node");
     try {
