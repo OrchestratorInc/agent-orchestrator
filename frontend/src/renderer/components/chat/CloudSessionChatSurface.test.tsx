@@ -3839,19 +3839,38 @@ AssertionError: expected refusal telemetry to match
 		const event = (sequence: number, type: string, payload: unknown): CloudCpClientEvent => ({
 			sessionId: session.id, sequence, type, payload, createdAt: session.updatedAt,
 		});
+		const diff = [
+			"diff --git a/src/calc.js b/src/calc.js",
+			"--- a/src/calc.js",
+			"+++ b/src/calc.js",
+			"@@ -1 +1 @@",
+			"-oldValue;",
+			"+++ b/counter;",
+			"diff --git a/notes.txt b/notes.txt",
+			"--- a/notes.txt",
+			"+++ b/notes.txt",
+			"@@ -1 +1,2 @@",
+			"-Old release notes",
+			"+New release notes",
+			"+Updated calculator",
+			"",
+		].join("\n");
 		const snapshot = toSnapshot(session, [
 			event(1, "chat.turn_started", { turnId: "turn-1" }),
 			event(2, "chat.activity", { turnId: "turn-1", activity: { id: "cmd-1", kind: "command", status: "running", summary: "go test", detail: { command: "go test" } } }),
 			event(3, "chat.activity", { turnId: "turn-1", activity: { id: "cmd-1", kind: "command", status: "completed", summary: "go test", detail: { command: "go test", output: "ok" } } }),
-			event(4, "chat.activity", { turnId: "turn-1", activity: { id: "edit-1", kind: "file_change", status: "completed", summary: "Edited files", detail: { files: [{ path: "main.go", status: "modified", additions: 0, deletions: 0 }] } } }),
-			event(5, "chat.activity", { turnId: "turn-1", activity: { id: "turn-diff", kind: "turn_diff", status: "completed", summary: "Changed files", detail: { diff: "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new\n" } } }),
+			event(4, "chat.activity", { turnId: "turn-1", activity: { id: "edit-1", kind: "file_change", status: "completed", summary: "Edited files", detail: { files: [{ path: "src/calc.js", status: "modified", additions: 0, deletions: 0 }] } } }),
+			event(5, "chat.activity", { turnId: "turn-1", activity: { id: "turn-diff", kind: "turn_diff", status: "completed", summary: "Changed files", detail: { diff } } }),
 			event(6, "chat.assistant_delta", { turnId: "turn-1", text: "Done" }),
 			event(7, "chat.turn_completed", { turnId: "turn-1" }),
 		]);
 		expect(snapshot.items).toContainEqual(expect.objectContaining({ activityKind: "command", status: "completed", detail: expect.objectContaining({ output: "ok" }) }));
 		expect(snapshot.items).toContainEqual(expect.objectContaining({ role: "assistant", text: "Done" }));
-		expect(snapshot.items).toContainEqual(expect.objectContaining({ activityKind: "file_change", detail: expect.objectContaining({ files: [expect.objectContaining({ path: "main.go", patch: expect.stringContaining("+new") })] }) }));
-		expect(snapshot.turns[0].diff?.files).toContainEqual(expect.objectContaining({ path: "main.go", additions: 1, deletions: 1 }));
+		expect(snapshot.items).toContainEqual(expect.objectContaining({ activityKind: "file_change", detail: expect.objectContaining({ files: [expect.objectContaining({ path: "src/calc.js", patch: expect.stringContaining("+++ b/counter;") })] }) }));
+		expect(snapshot.turns[0].diff?.files).toEqual([
+			expect.objectContaining({ path: "src/calc.js", additions: 1, deletions: 1 }),
+			expect.objectContaining({ path: "notes.txt", additions: 2, deletions: 1 }),
+		]);
 	});
 
 	it("omits Codex's already-stored stdin status from the visible reply", () => {
