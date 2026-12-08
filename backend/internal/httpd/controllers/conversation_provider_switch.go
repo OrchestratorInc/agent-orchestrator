@@ -85,7 +85,7 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		return
 	}
 	response := sendConversationMessageResponse(result.Turn)
-	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response, State: result.State, Warnings: warnings})
+	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response, State: result.State, Warnings: warnings, SwitchPending: !result.Switched})
 }
 
 func (c *ConversationsController) checkSwitchPicks(ctx context.Context, request *domain.ProviderSwitchRequest) ([]string, error) {

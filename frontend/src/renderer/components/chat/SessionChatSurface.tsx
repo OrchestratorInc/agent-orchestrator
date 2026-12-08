@@ -416,10 +416,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			invalidateConversationProviderCatalogs(queryClient, session.id, hostId);
 		}
 	}, [currentHarness, hostId, queryClient, session.id]);
-	// A pick whose agent the chat now runs is done, however the switch's answer went.
-	useEffect(() => {
-		if (chosenSwitch && chosenSwitch.harness === currentHarness) setChosenSwitch(undefined);
-	}, [chosenSwitch, currentHarness]);
 	const pendingHarness = pendingSwitch?.harness;
 	// The daemon's first-start chat check can take a second; run it now so the send does not wait.
 	useEffect(() => {
@@ -432,6 +428,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A task started with it on, from the new chat page, keeps it on.
 	const [ultracodeOn, setUltracodeOn] = useState(() => Boolean(launchSettings?.ultracode));
 	const ultracode = useMemo(() => ({ on: ultracodeOn, onChange: setUltracodeOn }), [ultracodeOn]);
+	// A pick whose agent the chat now runs is done, however the switch's answer went. A switch
+	// that waited in the queue lands here, so the pick's Ultracode goes on to the next messages.
+	useEffect(() => {
+		if (!chosenSwitch || chosenSwitch.harness !== currentHarness) return;
+		setUltracodeOn(Boolean(chosenSwitch.ultracode));
+		setChosenSwitch(undefined);
+	}, [chosenSwitch, currentHarness]);
 	const restoreDuplicateUltracode = useLatestCallback((owner: string, target: PendingAgentSwitch, state?: components["schemas"]["ProviderSwitchState"]) => {
 		if (owner === uiSessionId && state?.harness === target.harness && state.conversationId === snapshot?.conversationId) {
 			setUltracodeOn(Boolean(target.ultracode));
@@ -826,7 +829,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			const state = sent?.providerSwitchState;
 			// The agent was still working, so the message queued and the chat has not moved yet.
 			// The pick stands for the messages sent after it, until the chat runs the picked agent.
-			if (!sent?.duplicate && state && state.harness !== targetHarness) return sent;
+			if (sent?.providerSwitchPending) return sent;
 			setChosenSwitch(undefined);
 			const readback = sent?.providerSwitchReadback;
 			// A duplicate confirms delivery of an earlier message. The agent may have changed since then.

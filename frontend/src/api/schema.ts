@@ -11442,6 +11442,7 @@ export interface components {
             state?: components["schemas"]["ProviderSwitchState"];
             status: string;
             stoppedTurn?: boolean;
+            switchPending?: boolean;
             warnings?: string[];
         };
         ProviderSwitchState: {

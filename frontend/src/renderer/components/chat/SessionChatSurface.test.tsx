@@ -897,6 +897,26 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
 	});
 
+	it("carries the pick's Ultracode over once a switch that waited in the queue has run", async () => {
+		const codex = snapshotFor(session.id);
+		conversationState.snapshot = codex;
+		conversationCommandState.send.mockResolvedValueOnce({
+			turnId: "turn-for-claude", state: "queued", providerSwitchPending: true,
+			providerSwitchState: { harness: "codex", conversationId: codex.conversationId, latestSequence: 0 },
+		});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange({ harness: "claude-code", ultracode: true }); });
+		await act(async () => { await sideMocks.workspaceSend?.("Over to Claude.", undefined, "for-claude"); });
+		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "claude-code" });
+		// The daemon switches when the message's turn comes; no answer to a send says so.
+		conversationState.snapshot = { ...codex, harness: "claude-code", latestSequence: 4 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ultracode:\nFollow up." }));
+	});
+
 	it("sends nothing with a switch until the agent's permission modes are known", async () => {
 		permissionModesState.known = false;
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
@@ -1100,10 +1120,10 @@ describe("SessionChatSurface usage-limited chat", () => {
 		["the queue follows a completed turn", [{ id: "turn-done", state: "completed", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
 	])("queues a message for another agent picked while %s", async (_name, turns) => {
 		withTurns(turns);
-		conversationCommandState.send.mockResolvedValueOnce({
-			turnId: "turn-for-codex", state: "queued",
-			providerSwitchState: { harness: "claude-code", conversationId: conversationState.snapshot!.conversationId, latestSequence: 0 },
-		});
+		const stillOnClaude = { harness: "claude-code", conversationId: conversationState.snapshot!.conversationId, latestSequence: 0 };
+		conversationCommandState.send
+			.mockResolvedValueOnce({ turnId: "turn-for-codex", state: "queued", providerSwitchPending: true, providerSwitchState: stillOnClaude })
+			.mockResolvedValueOnce({ duplicate: true, providerSwitchPending: true, providerSwitchState: stillOnClaude });
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		expect(sideMocks.agentSwitch?.disabled).toBe(false);
 		await act(async () => {
@@ -1119,6 +1139,11 @@ describe("SessionChatSurface usage-limited chat", () => {
 			switchDisplay: undefined,
 		}));
 		// The chat has not moved yet, so the pick stands for the next message.
+		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
+		// A retry of that message, as after a lost answer, is told the switch is still to come.
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Over to Codex", undefined, "for-codex");
+		});
 		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
 	});
 

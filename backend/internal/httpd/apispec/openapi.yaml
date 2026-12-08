@@ -32763,6 +32763,8 @@ components:
           type: string
         stoppedTurn:
           type: boolean
+        switchPending:
+          type: boolean
         warnings:
           items:
             type: string
