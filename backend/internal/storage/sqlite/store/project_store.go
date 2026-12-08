@@ -624,3 +624,32 @@ func (s *Store) SetProjectBot(ctx context.Context, id string, bot domain.Project
 	})
 	return updated, err
 }
+
+// SetProjectOrchestratorAgent saves only a project's orchestrator agent,
+// clearing its agent-specific settings, against the config stored at the time
+// of the write.
+func (s *Store) SetProjectOrchestratorAgent(ctx context.Context, id string, harness domain.AgentHarness) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "set project orchestrator agent", func(q *gen.Queries) error {
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		config := unmarshalProjectConfig(row.Config)
+		config.Orchestrator.Harness = harness
+		config.Orchestrator.AgentConfig = domain.AgentConfig{}
+		encoded, err := marshalProjectConfig(config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		return err
+	})
+	return updated, err
+}

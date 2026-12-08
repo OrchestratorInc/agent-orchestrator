@@ -3042,4 +3042,11 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	if got.Path != "/data/projects/ao" || got.Kind != domain.ProjectKindWorkspace || !got.RootManaged {
 		t.Fatalf("project = %+v, want its owned root untouched", got)
 	}
+	if _, err := s.SetProjectOrchestratorAgent(ctx, "ao", domain.HarnessCodex); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = s.GetProject(ctx, "ao")
+	if got.Config.Orchestrator.Harness != domain.HarnessCodex || got.Config.AgentRules != "be brief" || got.Config.Bot == nil {
+		t.Fatalf("config = %+v, want only the orchestrator agent changed", got.Config)
+	}
 }

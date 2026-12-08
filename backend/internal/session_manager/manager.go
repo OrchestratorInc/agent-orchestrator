@@ -3622,7 +3622,11 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 			if err != nil {
 				return KillResult{}, err
 			}
-			if project.Kind.WithDefault() != domain.ProjectKindScratch && (len(project.Config.PreRemove) > 0 || len(m.reposWithCleanup(ctx, project)) > 0) {
+			repoCleanup, err := m.reposWithCleanup(ctx, project)
+			if err != nil {
+				return KillResult{}, err
+			}
+			if project.Kind.WithDefault() != domain.ProjectKindScratch && (len(project.Config.PreRemove) > 0 || len(repoCleanup) > 0) {
 				if err := m.recordWorkspaceCleanup(ctx, rec, domain.DispositionPending, "", false); err != nil {
 					return KillResult{}, err
 				}

@@ -65,11 +65,12 @@ type settingsSavingStore struct {
 	saved domain.ProjectConfig
 }
 
-func (s *settingsSavingStore) UpdateProjectSettings(_ context.Context, id string, _ string, cfg domain.ProjectConfig) (bool, error) {
-	s.saved = cfg
+func (s *settingsSavingStore) SetProjectOrchestratorAgent(_ context.Context, id string, harness domain.AgentHarness) (bool, error) {
 	p := s.projects[id]
-	p.Config = cfg
+	p.Config.Orchestrator.Harness = harness
+	p.Config.Orchestrator.AgentConfig = domain.AgentConfig{}
 	s.projects[id] = p
+	s.saved = p.Config
 	return true, nil
 }
 

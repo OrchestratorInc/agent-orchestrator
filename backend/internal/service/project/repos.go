@@ -475,7 +475,7 @@ func convertedRepos(row domain.ProjectRecord, existing []domain.WorkspaceRepoRec
 	if branch == domain.DefaultBranchAuto {
 		branch = ""
 	}
-	rootName := convertedRepoName(row.Path)
+	rootName := convertedRepoName(row.Path, existing)
 	original := domain.WorkspaceRepoRecord{
 		ProjectID:     domain.ProjectID(row.ID),
 		Name:          rootName,
@@ -510,16 +510,27 @@ func ownsRootInPlace(row domain.ProjectRecord) bool {
 
 // convertedRepoName is the folder a project's own repo takes once it becomes
 // a child of an owned root: its folder's name, made valid when that name is
-// reserved (such as __root__) or has characters a repo name cannot.
-func convertedRepoName(path string) string {
+// reserved (such as __root__) or has characters a repo name cannot, and
+// suffixed when one of the project's repos already has it.
+func convertedRepoName(path string, existing []domain.WorkspaceRepoRecord) string {
 	name := folderName(path)
-	if domain.ValidateWorkspaceRepoName(name) == nil {
+	if domain.ValidateWorkspaceRepoName(name) != nil {
+		name = string(defaultProjectID(name))
+		if domain.ValidateWorkspaceRepoName(name) != nil {
+			name = "repo"
+		}
+	}
+	taken := func(candidate string) bool {
+		return slices.ContainsFunc(existing, func(repo domain.WorkspaceRepoRecord) bool { return strings.EqualFold(repo.Name, candidate) })
+	}
+	if !taken(name) {
 		return name
 	}
-	if slug := string(defaultProjectID(name)); domain.ValidateWorkspaceRepoName(slug) == nil {
-		return slug
+	for i := 2; ; i++ {
+		if candidate := fmt.Sprintf("%s-%d", name, i); !taken(candidate) {
+			return candidate
+		}
 	}
-	return "repo"
 }
 
 // buildOwnedRoot creates and git-inits a project's owned root in a temporary

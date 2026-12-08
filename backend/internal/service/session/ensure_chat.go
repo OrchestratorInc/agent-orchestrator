@@ -48,9 +48,9 @@ type idleRetirer interface {
 	RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error
 }
 
-// projectOrchestratorAgentSetter saves a project's orchestrator agent.
+// projectOrchestratorAgentSetter saves only a project's orchestrator agent.
 type projectOrchestratorAgentSetter interface {
-	UpdateProjectSettings(ctx context.Context, id string, displayName string, config domain.ProjectConfig) (bool, error)
+	SetProjectOrchestratorAgent(ctx context.Context, id string, harness domain.AgentHarness) (bool, error)
 }
 
 // busyReasonCodes are switches that wait for the orchestrator to go idle.
@@ -173,10 +173,7 @@ func (s *Service) startChatOrchestrator(ctx context.Context, project domain.Proj
 		if !ok {
 			return EnsureChatResult{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Cannot save the project's orchestrator agent")
 		}
-		cfg := project.Config
-		cfg.Orchestrator.Harness = harness
-		cfg.Orchestrator.AgentConfig = domain.AgentConfig{}
-		if _, err := setter.UpdateProjectSettings(ctx, project.ID, project.DisplayName, cfg); err != nil {
+		if _, err := setter.SetProjectOrchestratorAgent(ctx, project.ID, harness); err != nil {
 			return EnsureChatResult{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to save the project's orchestrator agent")
 		}
 		fresh, err := s.requireProject(ctx, domain.ProjectID(project.ID))
