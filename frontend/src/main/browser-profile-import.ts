@@ -1,3 +1,4 @@
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createDecipheriv, createHash, pbkdf2Sync, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -686,16 +687,16 @@ export class BrowserProfileImportService {
 	}
 
 	async readCookies(sourceId: unknown, profileIds: unknown, callerSignal: AbortSignal): Promise<{ cookies: CookiesSetDetails[]; warnings: BrowserImportWarning[] }> {
-		if (this.disposed) throw new Error("Browser profile import is unavailable.");
+		if (this.disposed) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser profile import is unavailable.");
 		const signal = AbortSignal.any([callerSignal, this.lifetime.signal]);
-		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new Error("Browser import source is invalid.");
+		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new AoError("BROWSER_IMPORT_SOURCE_INVALID", "Browser import source is invalid.");
 		const staging = path.join(this.stagingRoot(), randomUUID());
 		let sourceRoots: string[] = [];
 		try {
 			const sources = await this.discoverInternal(undefined, { sourceId, includeProtectedSource: true });
 			sourceRoots = sources.map((source) => source.root);
 			const source = sources.find((candidate) => candidate.public.id === sourceId);
-			if (!source) throw new Error("The selected browser source is no longer available.");
+			if (!source) throw new AoError("BROWSER_IMPORT_SOURCE_GONE", "The selected browser source is no longer available.");
 			const selected = selectedProfiles(source, profileIds);
 			await mkdir(staging, { recursive: true, mode: 0o700 });
 			const budget = new SourceBudget();

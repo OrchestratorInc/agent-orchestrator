@@ -5098,7 +5098,7 @@ registerCloudFolderPushIpc(ipcMain, {
 });
 registerCloudSigninsIpc(ipcMain, {
 	readCookies: (sourceId, profileIds, signal) => {
-		if (!browserProfileImporter) throw new Error("Browser import is unavailable.");
+		if (!browserProfileImporter) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser import is unavailable.");
 		return browserProfileImporter.readCookies(sourceId, profileIds, signal);
 	},
 	controlPlaneUrl: cloudControlPlaneUrl,

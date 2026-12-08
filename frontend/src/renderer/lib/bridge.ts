@@ -573,10 +573,10 @@ export const aoBridge: AoBridge =
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
 			previewFolderUpload: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
-			prepareBrowserSignins: async () => { throw new Error("Browser sign-ins require the desktop app."); },
-			sendBrowserSignins: async () => { throw new Error("Browser sign-ins require the desktop app."); },
+			prepareBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
+			sendBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
 			discardBrowserSignins: async () => undefined,
-			clearBrowserSignins: async () => { throw new Error("Browser sign-ins require the desktop app."); },
+			clearBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {
