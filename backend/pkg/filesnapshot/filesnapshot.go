@@ -24,8 +24,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/gitbundle"
 )
 
 var (
@@ -59,20 +59,23 @@ const snapshotsPrefix = "refs/ao/snapshots/"
 // it was taken in, so DeleteOrphans can tell when that worktree is gone.
 const snapshotSubject = "ao file snapshot of "
 
+// Session identifies the owner of a snapshot, separately from a turn ID.
+type Session string
+
 // SessionPrefix is the ref namespace holding one session's snapshots.
-func SessionPrefix(session domain.SessionID) string {
+func SessionPrefix(session Session) string {
 	return snapshotsPrefix + string(session) + "/"
 }
 
 // Ref names the snapshot taken before a session's turn.
-func Ref(session domain.SessionID, turnID string) string {
+func Ref(session Session, turnID string) string {
 	return SessionPrefix(session) + turnID
 }
 
 // BeforeRollbackRef names the record of the worktree just before a rollback
 // restored the snapshot of turnID, so what the restore overwrote stays
 // reachable instead of being left to garbage collection.
-func BeforeRollbackRef(session domain.SessionID, turnID string) string {
+func BeforeRollbackRef(session Session, turnID string) string {
 	return SessionPrefix(session) + "before-rollback/" + turnID
 }
 
@@ -360,7 +363,7 @@ func DeleteOrphans(ctx context.Context, repo string, worktrees []string) error {
 		if keep[session] {
 			continue
 		}
-		if err := DeleteAll(ctx, repo, SessionPrefix(domain.SessionID(session))); err != nil {
+		if err := DeleteAll(ctx, repo, SessionPrefix(Session(session))); err != nil {
 			return err
 		}
 	}
@@ -717,7 +720,7 @@ func git(ctx context.Context, dir string, env []string, stdin io.Reader, args ..
 	cmd := aoprocess.CommandContext(ctx, "git", full...)
 	// A plain folder's commands run against its detached store; the caller's
 	// env comes last, so an override such as GIT_INDEX_FILE wins.
-	cmd.Env = append(append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never"), detachedEnv(ctx, dir)...), env...)
+	cmd.Env = append(append(append(gitbundle.ProcessEnv(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never"), detachedEnv(ctx, dir)...), env...)
 	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

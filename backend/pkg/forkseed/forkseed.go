@@ -19,6 +19,7 @@ import (
 	"time"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/gitbundle"
 )
 
 // RefPrefix holds every seed ref. Leftovers here with no fork are reaped.
@@ -271,7 +272,7 @@ var identityEnv = []string{
 
 func run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(gitbundle.ProcessEnv(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
