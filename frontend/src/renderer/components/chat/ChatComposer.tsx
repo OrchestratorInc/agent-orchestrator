@@ -3385,7 +3385,7 @@ export const ChatComposer = memo(function ChatComposer({
 															icon={AtSign}
 															title="Mention"
 															description={references ? "Reference a file, session or pull request" : mentionSource ? "Reference a file, person or team" : "Reference a file"}
-															disabled={typingLocked}
+															disabled={typingLocked || queuedEditRecovery}
 															onSelect={() => {
 																mentionFromAddMenu.current = true;
 															}}
