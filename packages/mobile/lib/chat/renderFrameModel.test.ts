@@ -124,6 +124,12 @@ describe("render theme", () => {
 });
 
 describe("mobileReflowScript", () => {
+	it("preserves author-defined max-width caps while constraining oversized content", () => {
+		expect(MOBILE_REFLOW_CSS).toContain("max-width:100%;");
+		expect(MOBILE_REFLOW_CSS).not.toContain("max-width:100%!important");
+		expect(MOBILE_REFLOW_CSS).toContain("img,video{max-width:100%;height:auto!important}");
+	});
+
 	it("adds a viewport and the mobile reflow stylesheet before an artifact page lays out", () => {
 		const appended: Array<{ name?: string; content?: string; id?: string; textContent?: string }> = [];
 		const document = {
