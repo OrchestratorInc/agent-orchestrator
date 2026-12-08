@@ -36,6 +36,7 @@ export function ChatSelectionActions({
 	onRemove,
 	commentRef,
 	canAskAgent = true,
+	onHeldChange,
 }: {
 	selection: { excerpt: ChatDraftExcerptReference; range: Range; frame?: ChatSelectionFrame };
 	viewportRef: RefObject<HTMLDivElement | null>;
@@ -50,6 +51,12 @@ export function ChatSelectionActions({
 	 * guest without prompt rights) is offered no way to ask it: only Comment.
 	 */
 	canAskAgent?: boolean;
+	/**
+	 * Told whether the box holds a note the person would lose: unsaved text on a
+	 * new quote, or a change to an existing one. The workspace keeps the source
+	 * row mounted while it does, so scrolling away cannot discard the note.
+	 */
+	onHeldChange?: (held: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const overrides = useKeybindingsStore((state) => state.overrides);
@@ -116,9 +123,25 @@ export function ChatSelectionActions({
 			if (registry.get(DRAFT_HIGHLIGHT) === highlight) registry.delete(DRAFT_HIGHLIGHT);
 		};
 	}, [pinned, selection.range, selection.frame]);
+	const savedComment = (selection.excerpt.comment ?? "").trim();
+	const held = agentBox && (editing ? comment.trim() !== savedComment : comment.trim() !== "");
+	const reportHeld = useLatestCallback((value: boolean) => onHeldChange?.(value));
+	useEffect(() => { reportHeld(held); }, [held, reportHeld]);
+	useEffect(() => () => reportHeld(false), [reportHeld]);
+	const heldRef = useRef(held);
+	heldRef.current = held;
 	useEffect(() => {
-		if (!(editing || askingAgent) || !position?.visible) return;
-		textareaRef.current?.focus({ preventScroll: true });
+		if (!position?.visible) return;
+		const textarea = textareaRef.current;
+		if (editing || askingAgent) {
+			textarea?.focus({ preventScroll: true });
+			return;
+		}
+		// A held note lost focus while its source was off screen (a hidden box
+		// cannot keep it). Take it back on return, never from another field.
+		const active = document.activeElement;
+		if (heldRef.current && textarea && (!active || active === document.body || buttonRef.current?.contains(active)))
+			textarea.focus({ preventScroll: true });
 	}, [askingAgent, editing, position?.visible]);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();

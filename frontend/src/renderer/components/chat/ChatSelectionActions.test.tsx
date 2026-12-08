@@ -6,10 +6,12 @@ import { appI18n } from "../../i18n/instance";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { isMacPlatform } from "../../lib/platform";
 
-vi.mock("../../hooks/useChatSelectionPosition", () => ({ useChatSelectionPosition: () => ({ left: 8, top: 8, visible: true }) }));
+const mockPosition = vi.hoisted(() => ({ current: { left: 8, top: 8, visible: true } }));
+vi.mock("../../hooks/useChatSelectionPosition", () => ({ useChatSelectionPosition: () => mockPosition.current }));
 vi.mock("../../lib/platform", () => ({ isMacPlatform: vi.fn(() => false) }));
 
 beforeEach(() => {
+	mockPosition.current = { left: 8, top: 8, visible: true };
 	useKeybindingsStore.setState({ overrides: {} });
 	vi.mocked(isMacPlatform).mockReturnValue(false);
 });
@@ -118,6 +120,69 @@ describe("chat selection actions", () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+	it("reports a held note only while it has unsaved text, and releases it on unmount", async () => {
+		const props = setup(); const onHeldChange = vi.fn();
+		const view = render(<ChatSelectionActions {...props} onHeldChange={onHeldChange} />);
+		expect(onHeldChange).toHaveBeenLastCalledWith(false);
+		const user = userEvent.setup();
+		const box = screen.getByRole("textbox", { name: "Comment on the selected text" });
+		await user.type(box, "   ");
+		expect(onHeldChange).toHaveBeenLastCalledWith(false);
+		await user.type(box, "ask about it");
+		expect(onHeldChange).toHaveBeenLastCalledWith(true);
+		await user.clear(box);
+		expect(onHeldChange).toHaveBeenLastCalledWith(false);
+		await user.type(box, "again");
+		expect(onHeldChange).toHaveBeenLastCalledWith(true);
+		view.unmount();
+		expect(onHeldChange).toHaveBeenLastCalledWith(false);
+	});
+	it("holds an existing annotation only while its note differs from the saved one", async () => {
+		const props = setup(); const onHeldChange = vi.fn();
+		props.selection.excerpt = { ...props.selection.excerpt, comment: "old" } as typeof props.selection.excerpt;
+		render(<ChatSelectionActions {...props} onRemove={vi.fn()} onHeldChange={onHeldChange} />);
+		expect(onHeldChange).toHaveBeenLastCalledWith(false);
+		const user = userEvent.setup();
+		const box = screen.getByRole("textbox", { name: "Comment on the selected text" });
+		await user.type(box, "er");
+		expect(onHeldChange).toHaveBeenLastCalledWith(true);
+		await user.type(box, "{Backspace}{Backspace}");
+		expect(onHeldChange).toHaveBeenLastCalledWith(false);
+		await user.clear(box);
+		expect(onHeldChange).toHaveBeenLastCalledWith(true);
+	});
+	it("takes focus back for a held note when its source returns, but never from another field", async () => {
+		const props = setup();
+		const view = render(<ChatSelectionActions {...props} />);
+		const user = userEvent.setup();
+		const box = screen.getByRole("textbox", { name: "Comment on the selected text" });
+		await user.type(box, "keep me");
+		mockPosition.current = { left: 8, top: 8, visible: false };
+		view.rerender(<ChatSelectionActions {...props} />);
+		act(() => box.blur());
+		mockPosition.current = { left: 8, top: 8, visible: true };
+		view.rerender(<ChatSelectionActions {...props} />);
+		expect(box).toHaveFocus();
+		expect(box).toHaveValue("keep me");
+		const composer = document.createElement("textarea");
+		composer.dataset.testChatSelection = "";
+		document.body.append(composer);
+		mockPosition.current = { left: 8, top: 8, visible: false };
+		view.rerender(<ChatSelectionActions {...props} />);
+		act(() => composer.focus());
+		mockPosition.current = { left: 8, top: 8, visible: true };
+		view.rerender(<ChatSelectionActions {...props} />);
+		expect(composer).toHaveFocus();
+	});
+	it("does not take focus on return for a selection without a note", () => {
+		const props = setup();
+		const view = render(<ChatSelectionActions {...props} />);
+		mockPosition.current = { left: 8, top: 8, visible: false };
+		view.rerender(<ChatSelectionActions {...props} />);
+		mockPosition.current = { left: 8, top: 8, visible: true };
+		view.rerender(<ChatSelectionActions {...props} />);
+		expect(screen.getByRole("textbox", { name: "Comment on the selected text" })).not.toHaveFocus();
 	});
 	it("shows the side action disabled while checking, then enables it", () => {
 		const props = setup(); const onSide = vi.fn();

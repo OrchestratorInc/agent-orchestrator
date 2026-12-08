@@ -5670,6 +5670,88 @@ describe("ChatWorkspace timeline", () => {
 	});
 });
 
+describe("a quote note whose source scrolls away (#10230)", () => {
+	async function longChat() {
+		stubVirtualTimelineGeometry();
+		const view = render(<ChatWorkspace snapshot={chatFixtureLongHistory(60)} excerptsEnabled />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(40, 150, 100, 20)] as unknown as DOMRectList);
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 768, 800));
+		const row = (index: number) => log.querySelector<HTMLElement>(`[data-index="${index}"]`);
+		const jumpTo = async (index: number) => {
+			log.scrollTop = index * 636;
+			fireEvent.scroll(log);
+			await waitFor(() => expect(row(index)).toBeInTheDocument());
+		};
+		const select = () => {
+			const body = row(20)!.querySelector('[data-chat-message-role="assistant"] [data-chat-message-body]')!;
+			const range = document.createRange(); range.selectNodeContents(body);
+			const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+			fireEvent.pointerUp(log);
+		};
+		const box = () => screen.queryByRole("textbox", { name: "Comment on the selected text" });
+		await jumpTo(20);
+		return { view, log, row, jumpTo, select, box };
+	}
+	afterEach(() => window.getSelection()?.removeAllRanges());
+
+	it("keeps the source mounted and the note intact while it has text, then releases it", async () => {
+		const user = userEvent.setup();
+		const { view, row, jumpTo, select, box } = await longChat();
+		select();
+		await user.type(box()!, "Ask about the lantern");
+		await jumpTo(50);
+		await jumpTo(5);
+		expect(row(20)).toBeInTheDocument();
+		expect(box()).toHaveValue("Ask about the lantern");
+		await jumpTo(20);
+		expect(box()).toHaveValue("Ask about the lantern");
+		// Escape closes it: the row is no longer held and unmounts once off screen.
+		await user.type(box()!, "{Escape}");
+		expect(box()).not.toBeInTheDocument();
+		await jumpTo(50);
+		await waitFor(() => expect(row(20)).not.toBeInTheDocument());
+		view.unmount();
+	});
+
+	it("lets an untouched or emptied selection go when its source scrolls away", async () => {
+		const user = userEvent.setup();
+		const { view, row, jumpTo, select, box } = await longChat();
+		select();
+		await user.type(box()!, "draft");
+		await user.clear(box()!);
+		await jumpTo(50);
+		await waitFor(() => expect(row(20)).not.toBeInTheDocument());
+		expect(box()).not.toBeInTheDocument();
+		view.unmount();
+	});
+
+	it("keeps an edited marker note through a plain click and a scroll away", async () => {
+		const user = userEvent.setup();
+		const { view, log, row, jumpTo, select, box } = await longChat();
+		select();
+		fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+		window.getSelection()!.removeAllRanges();
+		const marker = await screen.findByRole("button", { name: "Annotation 1" });
+		fireEvent.click(marker);
+		expect(box()).toHaveValue("");
+		// An untouched marker editor still closes on a plain click.
+		fireEvent.pointerUp(log);
+		expect(box()).not.toBeInTheDocument();
+		fireEvent.click(await screen.findByRole("button", { name: "Annotation 1" }));
+		await user.type(box()!, "keep this edit");
+		// A scrollbar drag or a click elsewhere ends in a pointerup on the log.
+		fireEvent.pointerUp(log);
+		expect(box()).toHaveValue("keep this edit");
+		await jumpTo(50);
+		expect(row(20)).toBeInTheDocument();
+		await jumpTo(20);
+		expect(box()).toHaveValue("keep this edit");
+		view.unmount();
+	});
+});
+
 describe("automation reports", () => {
 	it("keeps queued browser feedback visible while the agent is busy", () => {
 		const snapshot: ConversationSnapshot = {

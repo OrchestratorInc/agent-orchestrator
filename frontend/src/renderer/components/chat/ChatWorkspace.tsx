@@ -4028,6 +4028,20 @@ export function Timeline({
 	const closeEditingAnnotation = useCallback(() => setEditingAnnotation(null), []);
 	const selectionActionRef = useRef(selectionAction);
 	selectionActionRef.current = selectionAction;
+	// The excerpt whose toolbar holds a note the person would lose (keyed by
+	// excerpt id, so a toolbar that went away cannot speak for its successor).
+	const [heldExcerptId, setHeldExcerptId] = useState<string>();
+	const heldChange = useCallback((id: string, held: boolean) => {
+		setHeldExcerptId((current) => (held ? id : current === id ? undefined : current));
+	}, []);
+	// Only while that toolbar is still open: closing it by any path releases its row.
+	const heldSourceId = selectionAction && selectionAction.excerpt.id === heldExcerptId
+		? selectionAction.excerpt.messageId
+		: editingAnnotation && editingAnnotation.excerpt.id === heldExcerptId
+			? editingAnnotation.excerpt.messageId
+			: undefined;
+	const editingHeld = useRef(false);
+	editingHeld.current = Boolean(editingAnnotation && editingAnnotation.excerpt.id === heldExcerptId);
 	const dismissedSelection = useRef<typeof selectionAction>(null);
 	const dismissedEscapePress = useRef(false);
 	useEffect(() => { dismissedSelection.current = null; clearSelectionAction(); closeEditingAnnotation(); }, [snapshot.conversationId, clearSelectionAction, closeEditingAnnotation]);
@@ -4122,7 +4136,10 @@ export function Timeline({
 		if (event instanceof KeyboardEvent && !/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|Shift)$/i.test(event.key) &&
 			!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")) return;
 		const selection = window.getSelection();
-		if (event?.type === "pointerup") setEditingAnnotation(null);
+		// A plain click or a scrollbar drag closes an untouched marker editor; one
+		// holding an edit closes only for a new selection (or its own buttons).
+		if (event?.type === "pointerup" && (!editingHeld.current || (selection && !selection.isCollapsed && selection.rangeCount > 0)))
+			setEditingAnnotation(null);
 		if (!excerptsEnabled || !selection || selection.isCollapsed || selection.rangeCount === 0) {
 			if (!selectionComment.current.trim()) setSelectionAction(null);
 			return;
@@ -5140,6 +5157,11 @@ export function Timeline({
 			const editing = groups.findIndex((group) => turnEditing(group, messageEdit));
 			if (editing >= 0 && !indexes.includes(editing)) indexes.push(editing);
 			if (pinned && !indexes.includes(groups.length - 1)) indexes.push(groups.length - 1);
+			// Keep the source of a quote toolbar holding an unsaved note mounted, so
+			// scrolling away cannot unmount the toolbar and lose the note (#10230).
+			// A source no longer in the list is gone, and its toolbar dismisses.
+			const held = heldSourceId ? groups.findIndex((group) => group.items.some((item) => item.id === heldSourceId)) : -1;
+			if (held >= 0 && !indexes.includes(held)) indexes.push(held);
 			return indexes.sort((a, b) => a - b);
 		},
 	});
@@ -6302,9 +6324,11 @@ export function Timeline({
 			{find.bar}
 			{selectionAction ? <ChatSelectionActions key={selectionAction.excerpt.id} selection={selectionAction}
 				viewportRef={scroller} onInvalid={clearSelectionAction} onAdd={addSelectionToChat} commentRef={selectionComment} canAskAgent={canAskAgent}
+				onHeldChange={(held) => heldChange(selectionAction.excerpt.id, held)}
 				onSide={onAddToSideChat ? excerpt => onAddToSideChat(captureExcerptTurn(excerpt, snapshot)) : undefined} checkingSide={checkingSideChatAvailability} /> :
 				editingAnnotation ? <ChatSelectionActions key={`edit-${editingAnnotation.excerpt.id}`} selection={editingAnnotation}
 					viewportRef={scroller} onInvalid={closeEditingAnnotation}
+					onHeldChange={(held) => heldChange(editingAnnotation.excerpt.id, held)}
 					onAdd={(comment) => rewriteAnnotation(editingAnnotation.excerpt.id, (item) => ({ ...item, comment: comment || undefined }))}
 					onRemove={() => rewriteAnnotation(editingAnnotation.excerpt.id, () => undefined)} /> : null}
 			{!excerptsEnabled ? null : onAddToChat ? (
