@@ -400,30 +400,3 @@ func TestABotEventReleasedBeforeTheFirstPostIsNotSent(t *testing.T) {
 		t.Fatalf("owner checked %d times, want a check before the first POST", calls.Load())
 	}
 }
-
-func TestABotWebhookUndoKeepsALaterSave(t *testing.T) {
-	d, _ := start(t, nil)
-	if _, err := d.SaveBot("key-1", Config{URL: "https://old.example/hook"}); err != nil {
-		t.Fatal(err)
-	}
-	undo, err := d.SaveBot("key-1", Config{URL: "https://new.example/hook"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.SaveBot("key-1", Config{URL: "https://new.example/hook"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := undo(); err != nil {
-		t.Fatal(err)
-	}
-	if bots, _ := loadBots(d.dataDir); bots["key-1"].URL != "https://new.example/hook" {
-		t.Fatalf("undo replaced a later save: %+v", bots)
-	}
-	undo, _ = d.SaveBot("key-1", Config{URL: "https://y.example/hook"})
-	if err := undo(); err != nil {
-		t.Fatal(err)
-	}
-	if bots, _ := loadBots(d.dataDir); bots["key-1"].URL != "https://new.example/hook" {
-		t.Fatalf("undo did not restore: %+v", bots)
-	}
-}

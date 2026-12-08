@@ -82,7 +82,6 @@ type Dispatcher struct {
 	gen     context.Context
 	endGen  context.CancelFunc
 	owners  func(context.Context, string) string
-	botSeq  map[string]uint64
 }
 
 // NewDispatcher builds a dispatcher that reads the webhook from dataDir.
@@ -156,25 +155,16 @@ func (d *Dispatcher) SaveBot(id string, c Config) (func() error, error) {
 		return nil, err
 	}
 	var prev *Config
-	var seq uint64
 	if err := d.editBots(func(bots map[string]Config) {
 		if old, ok := bots[id]; ok {
 			prev = &old
 		}
 		bots[id] = c
-		if d.botSeq == nil {
-			d.botSeq = map[string]uint64{}
-		}
-		d.botSeq[id]++
-		seq = d.botSeq[id]
 	}); err != nil {
 		return nil, err
 	}
 	return func() error {
 		return d.editBots(func(bots map[string]Config) {
-			if d.botSeq[id] != seq {
-				return
-			}
 			if prev != nil {
 				bots[id] = *prev
 			} else {

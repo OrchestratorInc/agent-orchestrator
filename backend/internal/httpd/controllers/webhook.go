@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -38,6 +39,7 @@ type SessionOwners interface {
 type WebhookController struct {
 	Svc    WebhookService
 	Owners SessionOwners
+	claims sync.Mutex
 }
 
 // Register mounts the webhook routes.
@@ -148,6 +150,8 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	c.claims.Lock()
+	defer c.claims.Unlock()
 	undo := func() error { return nil }
 	if req.WebhookURL != "" {
 		var err error
