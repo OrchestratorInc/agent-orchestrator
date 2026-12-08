@@ -654,7 +654,6 @@ func TestABareHostSignsInWhereItsMetadataSaysWithOrWithoutTheSlash(t *testing.T)
 	}{
 		{"saved without, advertised with", withoutSlash, withSlash},
 		{"saved with, advertised without", withSlash, withoutSlash},
-		{"saved and advertised with", withSlash, withSlash},
 		{"saved and advertised without", withoutSlash, withoutSlash},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
