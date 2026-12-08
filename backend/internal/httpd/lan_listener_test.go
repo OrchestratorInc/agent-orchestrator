@@ -352,6 +352,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/settings/computer-use",
 		"/api/v1/sessions/ao-1/preview/server",
 		"/api/v1/sessions/ao-1/move",
+		"/api/v1/projects/web/move",
 		"/api/v1/agents/codex/accounts",
 		"/api/v1/agents/codex/accounts/login-terminal",
 		"/api/v1/agents/codex/accounts/login-operations/op-1/verify",

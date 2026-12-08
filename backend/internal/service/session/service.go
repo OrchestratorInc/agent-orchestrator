@@ -238,7 +238,10 @@ type Service struct {
 	terminalTitles    terminalTitleSource
 	remoteHandoffNote func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
 	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
-	hostMoves           sync.Map
+	hostMoves sync.Map
+	// projectMoves holds each project's last move: domain.ProjectID -> *projectMoveRun.
+	projectMoves        sync.Map
+	projectIntake       ProjectIntake
 	store               Store
 	prClaimer           ports.PRClaimer
 	scm                 scmProvider

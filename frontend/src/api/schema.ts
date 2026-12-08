@@ -3215,6 +3215,24 @@ export interface paths {
         patch: operations["setProjectInstructions"];
         trace?: never;
     };
+    "/api/v1/projects/{id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the project's last move stands */
+        get: operations["getProjectMove"];
+        put?: never;
+        /** Move a project's live sessions to another computer, the orchestrator first, and hand issue intake over; loopback only */
+        post: operations["startProjectMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/permissions": {
         parameters: {
             query?: never;
@@ -11335,6 +11353,20 @@ export interface components {
             /** @enum {string} */
             status: "ok" | "degraded";
         };
+        ProjectMoveResponse: {
+            move: components["schemas"]["ProjectMoveStatus"];
+        };
+        ProjectMoveStatus: {
+            code?: string;
+            current?: string;
+            error?: string;
+            /** @enum {string} */
+            intake?: "moved" | "failed";
+            moved: number;
+            /** @enum {string} */
+            state: "moving" | "done" | "failed";
+            total: number;
+        };
         ProjectOrDegraded: components["schemas"]["Project"] | components["schemas"]["DegradedProject"];
         ProjectResponse: {
             project: components["schemas"]["Project"];
@@ -12910,6 +12942,14 @@ export interface components {
         StartPreviewServerRequest: {
             /** @description Named preview configuration. Optional when exactly one configuration exists. */
             configuration?: string;
+        };
+        StartProjectMoveRequest: {
+            /** @description The session that asked, which moves when its turn ends instead of being stopped. */
+            callerSessionId?: string;
+            /** @description The computer to move to: its host ID, name, address, and a token it accepts. The token is kept for this move only and never returned. */
+            destination: components["schemas"]["HostTarget"];
+            /** @description The destination's project for this repository. */
+            projectId: string;
         };
         StartSessionInterfaceTransitionRequest: {
             /** @enum {string} */
@@ -25320,6 +25360,101 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMoveResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startProjectMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartProjectMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMoveResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

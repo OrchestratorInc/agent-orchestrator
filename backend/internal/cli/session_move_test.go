@@ -50,6 +50,17 @@ func (d *moveDaemons) start(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&d.started)
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = io.WriteString(w, `{"move":{"state":"moving","step":"prepare","destination":{"hostId":"h_b","label":"Build Box"}}}`)
+		case "POST /api/v1/projects/web/move":
+			_ = json.NewDecoder(r.Body).Decode(&d.started)
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"move":{"state":"moving","total":3}}`)
+		case "GET /api/v1/projects/web/move":
+			d.polls++
+			if d.polls <= d.moving {
+				_, _ = io.WriteString(w, `{"move":{"state":"moving","moved":1,"total":3,"current":"web-1"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"move":{"state":"done","moved":3,"total":3,"intake":"moved"}}`)
 		case "GET /api/v1/sessions/web-1/move":
 			d.polls++
 			switch {
@@ -136,4 +147,34 @@ func TestSessionMoveOfTheCallersOwnSessionWaitsForItsTurnAndReturns(t *testing.T
 		t.Fatalf("started = %v after %d reads, want afterTurn and no waiting", d.started, d.polls)
 	}
 	wantOutput(t, out, "moving web-1 to Build Box")
+}
+
+func TestProjectMoveWaitsForEverySessionAndTheIntake(t *testing.T) {
+	d := &moveDaemons{moving: 2, there: `{"projects":[{"id":"web-b","repoKey":"github.com/acme/web"}]}`}
+	d.start(t)
+
+	out, err := d.exec(t, "project", "move", "web", "--to", "build box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "web: done, 3 of 3 sessions moved; issue intake now runs there")
+	if d.started["projectId"] != "web-b" || d.started["callerSessionId"] != nil || d.polls != 3 {
+		t.Fatalf("started = %v after %d reads", d.started, d.polls)
+	}
+}
+
+func TestProjectMoveFromOneOfItsSessionsReturnsAtOnce(t *testing.T) {
+	d := &moveDaemons{there: `{"projects":[{"id":"web-b","repoKey":"github.com/acme/web"}]}`}
+	d.start(t)
+	deps := (&fakeClock{}).deps()
+	deps.ProcessAlive = func(int) bool { return true }
+	t.Setenv("AO_SESSION_ID", "web-1")
+	out, _, err := executeCLI(t, deps, "project", "move", "web", "--to", "build box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.started["callerSessionId"] != "web-1" || d.polls != 0 {
+		t.Fatalf("started = %v after %d reads, want the caller named and no waiting", d.started, d.polls)
+	}
+	wantOutput(t, out, "moving web to Build Box")
 }

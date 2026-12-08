@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,17 @@ type moveFixture struct {
 	received []byte
 	auth     []string
 	server   *httptest.Server
+
+	// A project: its live sessions, issue intake here and there, and a log of intake writes.
+	live      []domain.Session
+	failOn    domain.SessionID
+	intake    domain.TrackerIntakeConfig
+	there     string // the destination project's trackerIntake JSON
+	putThere  string // "", "refused", or "lost"
+	intakeLog []string
+	intakeErr error
+	// joins starts once the orchestrator has moved, as an intake poll that read the setting before the pause would.
+	joins *domain.Session
 }
 
 func newMoveFixture(t *testing.T) *moveFixture {
@@ -71,14 +83,42 @@ func (f *moveFixture) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/archive") && r.Method == http.MethodPut:
 		f.received, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusNoContent)
+	case r.URL.Path == "/api/v1/projects/web-b" && r.Method == http.MethodGet:
+		_, _ = fmt.Fprintf(w, `{"status":"ok","project":{"name":"Web","config":{"trackerIntake":%s}}}`, cmpOr(f.there, `{"enabled":false}`))
+	case r.URL.Path == "/api/v1/projects/web-b" && r.Method == http.MethodPut:
+		var in struct {
+			Config struct {
+				TrackerIntake json.RawMessage `json:"trackerIntake"`
+			} `json:"config"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.intakeLog = append(f.intakeLog, "there "+string(in.Config.TrackerIntake))
+		if f.putThere != "refused" {
+			f.there = string(in.Config.TrackerIntake)
+		}
+		if f.putThere != "" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
 	case r.URL.Path == "/api/v1/sessions/transfer/receive":
 		var in struct {
 			ProjectID string `json:"projectId"`
+			Transfer  struct {
+				Source struct {
+					SessionID string `json:"sessionId"`
+				} `json:"source"`
+			} `json:"transfer"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		if in.ProjectID == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"error":"bad_request","code":"TRANSFER_INCOMPLETE","message":"projectId is required"}`)
+			return
+		}
+		if domain.SessionID(in.Transfer.Source.SessionID) == f.failOn {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"AGENT_AUTH_REQUIRED","message":"Claude isn't signed in on MacBook B."}`)
 			return
 		}
 		f.receives++
@@ -102,9 +142,13 @@ func (f *moveFixture) Get(context.Context, domain.SessionID) (domain.Session, er
 	return domain.Session{Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: f.activity}}, nil
 }
 
-func (f *moveFixture) PrepareTransfer(_ context.Context, _ domain.SessionID, transferID, _ string, dest domain.SessionTransferDestination, _ bool) (domain.SessionTransfer, error) {
-	f.note("prepare " + dest.HostID + " " + string(dest.ProjectID))
-	return domain.SessionTransfer{TransferID: transferID, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}}, nil
+func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, transferID, _ string, dest domain.SessionTransferDestination, _ bool) (domain.SessionTransfer, error) {
+	if f.live != nil {
+		f.note("move " + string(id))
+	} else {
+		f.note("prepare " + dest.HostID + " " + string(dest.ProjectID))
+	}
+	return domain.SessionTransfer{TransferID: transferID, Source: domain.SessionTransferSource{SessionID: id}, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}}, nil
 }
 
 func (f *moveFixture) TransferArchivePath(domain.SessionID, string) (string, error) {
@@ -121,9 +165,45 @@ func (f *moveFixture) ResumeAgent(context.Context, domain.SessionID) (ResumeAgen
 	return ResumeAgentOutcome{}, nil
 }
 
-func (f *moveFixture) CommitTransfer(_ context.Context, _ domain.SessionID, _ string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error) {
-	f.note(fmt.Sprintf("commit %s %s resumed=%v", dest.HostID, dest.SessionID, dest.Resumed))
+func (f *moveFixture) CommitTransfer(_ context.Context, id domain.SessionID, _ string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error) {
+	if f.live == nil {
+		f.note(fmt.Sprintf("commit %s %s resumed=%v", dest.HostID, dest.SessionID, dest.Resumed))
+		return domain.SessionMovedTo{}, nil
+	}
+	// Committing ends the session here.
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.live = slices.DeleteFunc(f.live, func(sess domain.Session) bool { return sess.ID == id })
+	if f.joins != nil && id == "web-orchestrator" {
+		f.live, f.joins = append(f.live, *f.joins), nil
+	}
 	return domain.SessionMovedTo{}, nil
+}
+
+func (f *moveFixture) List(context.Context, ListFilter) ([]domain.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.live), nil
+}
+
+func (f *moveFixture) TrackerIntake(context.Context, domain.ProjectID) (domain.TrackerIntakeConfig, error) {
+	return f.intake, nil
+}
+
+func (f *moveFixture) SetTrackerIntake(_ context.Context, _ domain.ProjectID, intake domain.TrackerIntakeConfig) error {
+	f.note(fmt.Sprintf("here enabled=%v", intake.Enabled))
+	if f.intakeErr != nil {
+		return f.intakeErr
+	}
+	f.intake = intake
+	return nil
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func (f *moveFixture) run(in HostMoveRequest) HostMoveStatus {

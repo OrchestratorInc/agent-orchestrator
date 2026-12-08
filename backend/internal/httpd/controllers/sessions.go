@@ -294,6 +294,8 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/move", c.startHostMove)
 	r.Get("/sessions/{sessionId}/move", c.getHostMove)
 	r.Delete("/sessions/{sessionId}/move", c.cancelHostMove)
+	r.Post("/projects/{id}/move", c.startProjectMove)
+	r.Get("/projects/{id}/move", c.getProjectMove)
 	r.Patch("/sessions/{sessionId}", c.rename)
 	r.Delete("/sessions/{sessionId}", c.deleteSession)
 	r.Patch("/sessions/{sessionId}/merge-policy", c.setMergePolicy)

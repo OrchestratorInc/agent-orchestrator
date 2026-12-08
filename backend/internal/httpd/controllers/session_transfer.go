@@ -45,6 +45,24 @@ type StartHostMoveRequest struct {
 	AfterTurn   bool             `json:"afterTurn,omitempty" description:"Wait for a turn in progress to end, then move."`
 }
 
+// projectMoveService moves a project's sessions to another computer from this daemon.
+type projectMoveService interface {
+	StartProjectMove(ctx context.Context, projectID domain.ProjectID, in sessionsvc.ProjectMoveRequest) (sessionsvc.ProjectMoveStatus, error)
+	ProjectMove(projectID domain.ProjectID) (sessionsvc.ProjectMoveStatus, bool)
+}
+
+// StartProjectMoveRequest is the body of POST /projects/{id}/move.
+type StartProjectMoveRequest struct {
+	Destination     hostcall.Host    `json:"destination" description:"The computer to move to: its host ID, name, address, and a token it accepts. The token is kept for this move only and never returned."`
+	ProjectID       domain.ProjectID `json:"projectId" description:"The destination's project for this repository."`
+	CallerSessionID domain.SessionID `json:"callerSessionId,omitempty" description:"The session that asked, which moves when its turn ends instead of being stopped."`
+}
+
+// ProjectMoveResponse reports a project move.
+type ProjectMoveResponse struct {
+	Move sessionsvc.ProjectMoveStatus `json:"move"`
+}
+
 // HostMoveResponse reports a move this daemon runs.
 type HostMoveResponse struct {
 	Move sessionsvc.HostMoveStatus `json:"move"`
@@ -308,4 +326,46 @@ func (c *SessionsController) cancelHostMove(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, CancelTransferResponse{OK: true})
+}
+
+func (c *SessionsController) projectMoves(w http.ResponseWriter, r *http.Request, method string) (projectMoveService, bool) {
+	svc, ok := c.Svc.(projectMoveService)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, method, "/api/v1/projects/{id}/move")
+		return nil, false
+	}
+	return svc, true
+}
+
+func (c *SessionsController) startProjectMove(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.projectMoves(w, r, "POST")
+	if !ok {
+		return
+	}
+	var in StartProjectMoveRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	move, err := svc.StartProjectMove(r.Context(), projectID(r), sessionsvc.ProjectMoveRequest{
+		Destination: in.Destination, ProjectID: in.ProjectID, CallerSessionID: in.CallerSessionID,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, ProjectMoveResponse{Move: move})
+}
+
+func (c *SessionsController) getProjectMove(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.projectMoves(w, r, "GET")
+	if !ok {
+		return
+	}
+	move, found := svc.ProjectMove(projectID(r))
+	if !found {
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_MOVE", "This project has no move run by this computer.", nil)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ProjectMoveResponse{Move: move})
 }

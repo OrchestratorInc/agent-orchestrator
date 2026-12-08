@@ -8868,6 +8868,84 @@ paths:
       summary: Atomically update a project's standing worker and/or orchestrator instructions
       tags:
       - projects
+  /api/v1/projects/{id}/move:
+    get:
+      operationId: getProjectMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMoveResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Where the project's last move stands
+      tags:
+      - projects
+    post:
+      operationId: startProjectMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartProjectMoveRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMoveResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move a project's live sessions to another computer, the orchestrator
+        first, and hand issue intake over; loopback only
+      tags:
+      - projects
   /api/v1/projects/{id}/permissions:
     delete:
       operationId: forgetProjectPermissions
@@ -32397,6 +32475,41 @@ components:
       - status
       - project
       type: object
+    ProjectMoveResponse:
+      properties:
+        move:
+          $ref: '#/components/schemas/ProjectMoveStatus'
+      required:
+      - move
+      type: object
+    ProjectMoveStatus:
+      properties:
+        code:
+          type: string
+        current:
+          type: string
+        error:
+          type: string
+        intake:
+          enum:
+          - moved
+          - failed
+          type: string
+        moved:
+          type: integer
+        state:
+          enum:
+          - moving
+          - done
+          - failed
+          type: string
+        total:
+          type: integer
+      required:
+      - state
+      - moved
+      - total
+      type: object
     ProjectOrDegraded:
       oneOf:
       - $ref: '#/components/schemas/Project'
@@ -36361,6 +36474,23 @@ components:
           description: Named preview configuration. Optional when exactly one configuration
             exists.
           type: string
+      type: object
+    StartProjectMoveRequest:
+      properties:
+        callerSessionId:
+          description: The session that asked, which moves when its turn ends instead
+            of being stopped.
+          type: string
+        destination:
+          $ref: '#/components/schemas/HostTarget'
+          description: 'The computer to move to: its host ID, name, address, and a
+            token it accepts. The token is kept for this move only and never returned.'
+        projectId:
+          description: The destination's project for this repository.
+          type: string
+      required:
+      - destination
+      - projectId
       type: object
     StartSessionInterfaceTransitionRequest:
       properties:

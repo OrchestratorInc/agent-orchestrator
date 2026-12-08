@@ -428,11 +428,16 @@ func (m *hostMover) receiveUnlessNotCopied(ctx context.Context, t domain.Session
 
 // call sends a JSON body and decodes the answer into out.
 func (m *hostMover) call(ctx context.Context, method, path string, body, out any, timeout time.Duration) error {
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return err
+	var payload io.Reader
+	header := http.Header{}
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		payload, header = bytes.NewReader(data), http.Header{"Content-Type": {"application/json"}}
 	}
-	resp, err := m.do(ctx, method, path, bytes.NewReader(payload), http.Header{"Content-Type": {"application/json"}}, timeout)
+	resp, err := m.do(ctx, method, path, payload, header, timeout)
 	if err != nil {
 		return err
 	}
