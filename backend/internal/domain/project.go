@@ -178,6 +178,9 @@ type SessionWorktreeRecord struct {
 	BaseRef      string
 	CreationSHA  string
 	WorktreePath string
+	// RepoPath is the source repo the worktree was made from. Empty on rows
+	// written before it was recorded.
+	RepoPath     string
 	PreservedRef string
 	// ponytail: State mirrors session_worktrees.state, an enum that is unused
 	// multi-repo scaffolding. The save/restore lifecycle reads and writes only

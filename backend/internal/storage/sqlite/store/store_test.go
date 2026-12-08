@@ -3050,3 +3050,27 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatalf("config = %+v, want only the orchestrator agent changed", got.Config)
 	}
 }
+
+// A worktree row keeps the source repo it recorded when a later write (a
+// shutdown save, say) does not name one.
+func TestSessionWorktreeKeepsItsRecordedSource(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := domain.SessionWorktreeRecord{SessionID: rec.ID, RepoName: "api", WorktreePath: "/ws/api", RepoPath: "/src/api"}
+	if err := s.UpsertSessionWorktree(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	row.RepoPath, row.PreservedRef = "", "refs/ao/saved"
+	if err := s.UpsertSessionWorktree(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListSessionWorktrees(ctx, rec.ID)
+	if err != nil || len(rows) != 1 || rows[0].RepoPath != "/src/api" || rows[0].PreservedRef != "refs/ao/saved" {
+		t.Fatalf("rows = %+v, %v; want the recorded source kept", rows, err)
+	}
+}

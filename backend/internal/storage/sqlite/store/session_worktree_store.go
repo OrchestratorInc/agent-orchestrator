@@ -33,6 +33,7 @@ func (s *Store) UpsertSessionWorktree(ctx context.Context, row domain.SessionWor
 		WorktreePath: row.WorktreePath,
 		PreservedRef: row.PreservedRef,
 		State:        state,
+		RepoPath:     row.RepoPath,
 	})
 }
 
@@ -77,6 +78,7 @@ func sessionWorktreeFromGen(row gen.SessionWorktree) domain.SessionWorktreeRecor
 		BaseRef:      row.BaseRef,
 		CreationSHA:  row.CreationSha,
 		WorktreePath: row.WorktreePath,
+		RepoPath:     row.RepoPath,
 		PreservedRef: row.PreservedRef,
 		// ponytail: state is read back from the DB but no caller uses it;
 		// it is unused multi-repo scaffolding (see UpsertSessionWorktree above).
