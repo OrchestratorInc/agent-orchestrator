@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -486,5 +487,38 @@ func TestPromptSuggestionFallsBackWhenSamplingFails(t *testing.T) {
 	})
 	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "From the transcript" {
 		t.Fatalf("suggestion = %q, %v", prompt, err)
+	}
+}
+
+func TestClaudeCodeSuggestionFallsBackOnlyAfterTheFirstTurn(t *testing.T) {
+	h := newHarnessInWorkspace(t, nil, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessClaudeCode, t.TempDir(),
+		func(cfg *chatsvc.StartConfig) { cfg.Kind, cfg.CreatedBy = domain.KindWorker, domain.SessionCreatedByUser })
+	var calls int
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		calls++
+		return `{"prompt":"From the transcript"}`, nil
+	})
+	settle := func(n int) string {
+		turnID := completeTurn(t, h, fmt.Sprintf("Message %d", n), fmt.Sprintf("provider-turn-%d", n))
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == n && s.Turns[n-1].State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+		})
+		return turnID
+	}
+
+	first := settle(1)
+	h.advance(time.Minute)
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, first); err != nil || prompt != "" || calls != 0 {
+		t.Fatalf("first turn: suggestion %q, %v, transcript calls %d", prompt, err, calls)
+	}
+	second := settle(2)
+	h.advance(time.Minute)
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, second); err != nil || prompt != "From the transcript" || calls != 1 {
+		t.Fatalf("silent Claude Code: suggestion %q, %v, transcript calls %d", prompt, err, calls)
+	}
+	third := settle(3)
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: "From Claude Code"})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, third); err != nil || prompt != "From Claude Code" || calls != 1 {
+		t.Fatalf("Claude Code suggestion: %q, %v, transcript calls %d", prompt, err, calls)
 	}
 }

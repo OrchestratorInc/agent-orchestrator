@@ -83,12 +83,16 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 	}
 	latest := snapshot.Turns[0]
 	if controller.writesSuggestions() {
-		// Claude Code writes none for a session's first turn; no answer by the deadline means none.
 		prompt := s.awaitNativeSuggestion(ctx, controller, latest)
 		if prompt != "" {
 			s.promptSuggestions.Store(id, promptSuggestionMemo{turnID, prompt})
 		}
-		return prompt, ctx.Err()
+		// Claude Code writes none for a conversation's first turn, and on some accounts
+		// rarely writes one at all; later turns fall back to the transcript.
+		firstTurn := len(snapshot.Turns) == 1 && !snapshot.HasMoreBefore
+		if prompt != "" || firstTurn || ctx.Err() != nil {
+			return prompt, ctx.Err()
+		}
 	}
 	select {
 	case s.promptSuggestionSlots <- struct{}{}:
@@ -159,7 +163,7 @@ func cleanPromptSuggestion(text string) string {
 }
 
 // promptSuggestionWait is how long after a turn settles its native suggestion may still arrive.
-const promptSuggestionWait = 20 * time.Second
+const promptSuggestionWait = 5 * time.Second
 
 func (s *Service) awaitNativeSuggestion(ctx context.Context, c *Controller, turn domain.ConversationTurn) string {
 	remaining := promptSuggestionWait
@@ -264,7 +268,11 @@ func (s *Service) promptSuggestionSnapshot(ctx context.Context, id domain.Sessio
 			if turn.State == domain.TurnStateQueued || turn.State == domain.TurnStateRunning {
 				return Snapshot{}, ErrPromptSuggestionStale
 			}
+			if turn.ID != latest.ID && !slices.ContainsFunc(snapshot.Turns, func(t domain.ConversationTurn) bool { return t.ID == turn.ID }) {
+				snapshot.Turns = append(snapshot.Turns, turn)
+			}
 		}
+		snapshot.HasMoreBefore = rows.HasMoreBefore
 		for i := len(rows.Messages) - 1; i >= 0; i-- {
 			message := rows.Messages[i]
 			if message.Streaming {
