@@ -2505,23 +2505,32 @@ func (o *Observer) skipRenamedRepos(repos []sessionRepo, now time.Time) []sessio
 	for i, sr := range repos {
 		scanned[string(sr.session.ID)+"\x00"+strings.ToLower(sr.repo.Host+"/"+repoFullName(sr.repo))] = i
 	}
-	drop := make([]bool, len(repos))
+	next := make([]int, len(repos))
 	for i, sr := range repos {
+		next[i] = -1
 		host := strings.ToLower(sr.repo.Host)
 		rename, renamed := o.renames[host+"/"+strings.ToLower(repoFullName(sr.repo))]
 		renamed = renamed && now.Sub(rename.confirmedAt) < renameRecheckInterval
-		kept, ok := scanned[string(sr.session.ID)+"\x00"+host+"/"+rename.name]
-		if !renamed || !ok || kept == i {
+		if kept, ok := scanned[string(sr.session.ID)+"\x00"+host+"/"+rename.name]; renamed && ok && kept != i {
+			next[i] = kept
+		}
+	}
+	for i, sr := range repos {
+		kept := i
+		for hops := 0; next[kept] >= 0 && hops < len(repos); hops++ {
+			kept = next[kept]
+		}
+		if kept == i || next[kept] >= 0 {
+			next[i] = -1
 			continue
 		}
 		for head := range sr.headNames {
 			repos[kept].headNames[head] = struct{}{}
 		}
-		drop[i] = true
 	}
 	out := repos[:0]
 	for i, sr := range repos {
-		if !drop[i] {
+		if next[i] < 0 {
 			out = append(out, sr)
 		}
 	}

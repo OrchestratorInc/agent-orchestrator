@@ -1311,6 +1311,34 @@ func TestSkipRenamedReposKeepsTheDroppedCheckoutsHeadNames(t *testing.T) {
 	}
 }
 
+func TestSkipRenamedReposFollowsAChainToTheKeptName(t *testing.T) {
+	repo := func(full string) ports.SCMRepo {
+		owner, name, _ := strings.Cut(full, "/")
+		return ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: name, Repo: full}
+	}
+	now := time.Unix(1, 0).UTC()
+	repos := checkoutSessionRepos(domain.SessionRecord{ID: "p-1"}, "feat", true,
+		[]ports.SCMRepo{repo("b/r")},
+		[]ports.SCMRepo{repo("a/r"), repo("fork/r")},
+		[]ports.SCMRepo{repo("c/r")},
+	)
+	obs := &Observer{renames: map[string]repoRename{
+		"github.com/a/r": {name: "b/r", confirmedAt: now},
+		"github.com/b/r": {name: "c/r", confirmedAt: now},
+	}}
+	got := obs.skipRenamedRepos(repos, now)
+	var names []string
+	for _, sr := range got {
+		names = append(names, repoFullName(sr.repo))
+	}
+	if !reflect.DeepEqual(names, []string{"fork/r", "c/r"}) {
+		t.Fatalf("scan repos = %v, want [fork/r c/r]", names)
+	}
+	if len(candidatesForHeadRepo(got[1:], "fork/r")) != 1 {
+		t.Fatalf("c/r head names = %v, want fork/r carried over through b/r", got[1].headNames)
+	}
+}
+
 func TestRenamesStayCurrentAfterARenameBackAndExpire(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1, 0).UTC()
