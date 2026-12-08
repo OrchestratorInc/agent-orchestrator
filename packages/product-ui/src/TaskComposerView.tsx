@@ -336,10 +336,9 @@ export function TaskComposerView({
 										</div>
 									) : (
 										<div className="relative flex h-14 min-w-36 max-w-48 items-center gap-2 rounded-lg border border-border bg-surface pl-2.5 pr-8 py-1.5 text-xs text-foreground group">
-											<FileText
-												className="size-icon-display shrink-0 rounded bg-input/60 p-1.5 text-muted-foreground"
-												aria-hidden="true"
-											/>
+											<span className="grid size-7.5 shrink-0 place-items-center rounded bg-input/60 text-muted-foreground">
+												<FileText className="size-icon-lg" aria-hidden="true" />
+											</span>
 											<div className="min-w-0 flex-1 flex flex-col justify-center">
 												<span className="truncate font-semibold leading-tight" title={attachment.name}>
 													{attachment.name}

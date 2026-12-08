@@ -60,9 +60,9 @@ const RULES: Rule[] = [
 
 /** Modules whose named exports are icons. */
 const ICON_MODULE = /^(?:@\/components\/app-icons|lucide-react|@mynaui\/icons-react)$|(?:^|\/)icons$/;
-const NAMED_IMPORT = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+"([^"]+)"/g;
-/** A numeric or bracketed size on an icon: size-4, w-3, h-[13px]. */
-const ICON_BOX = /(?<![\w:.[-])!?(?:size|w|h)-(?:\d[\d.]*|\[[^\]]+\])!?(?![\w-])/g;
+const NAMED_IMPORT = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/g;
+/** A numeric or bracketed size on an icon, with or without a variant prefix: size-4, w-3, h-[13px], md:size-4. */
+const ICON_BOX = /(?<![\w.[-])!?(?:size|w|h)-(?:\d[\d.]*|\[[^\]]+\])!?(?![\w-])/g;
 const ICON_SIZE_PROP = /\bsize=\{\d+\}/g;
 const EM_SIZE = /^!?(?:size|w|h)-\[[\d.]+em\]!?$/;
 const ICON_FIX =
@@ -187,6 +187,8 @@ describe("design system guard", () => {
 		expect(flagged(`<Check className="size-icon-sm" />`)).toEqual([]);
 		expect(flagged(`<Check className="size-${"[0.85em]"}" />`)).toEqual([]);
 		expect(flagged(`<Check className="hover:size-icon-md" />`)).toEqual([]);
+		expect(flagged(`<Check className="md:size-${"4"} hover:h-${"3"}" />`)).toEqual([`<Check> size-${"4"}`, `<Check> h-${"3"}`]);
+		expect(iconViolations(`import { Check } from '@/components/app-icons';\n<Check className="size-${"4"}" />`).map(({ match }) => match)).toEqual([`<Check> size-${"4"}`]);
 		// A `>` or `}` inside a quoted class is not the end of the tag or of an expression.
 		expect(flagged(`<Check className="[&>path]:fill-none size-${"4"}" />`)).toEqual([`<Check> size-${"4"}`]);
 		expect(flagged(`<Check title="}" className="size-icon-sm" />\n<span className="size-${"6"}" />`)).toEqual([]);
