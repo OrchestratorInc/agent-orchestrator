@@ -1405,18 +1405,6 @@ func isACPResourceNotFound(err error) bool {
 	return errors.As(err, &requestErr) && requestErr.Code == acpResourceNotFound
 }
 
-// isACPDeleteNotFound matches Claude's session/delete reply for an id that has
-// no transcript, which a retry cannot change.
-func isACPDeleteNotFound(err error, id string) bool {
-	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
-		return false
-	}
-	data, _ := requestErr.Data.(map[string]any)
-	details, _ := data["details"].(string)
-	return strings.HasPrefix(details, "Session "+id+" not found in ")
-}
-
 // isACPMethodNotFound reports whether err is a JSON-RPC -32601 "Method not
 // found" from the ACP agent. Agents that implement a subset of the protocol
 // (e.g. no session/set_mode or session/set_config_option) return this code;

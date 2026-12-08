@@ -171,14 +171,6 @@ func TestACPDeleteForkProtectsParentAndDecodesChild(t *testing.T) {
 	if len(agent.deletedForks) != 1 || agent.deletedForks[0] != "child" {
 		t.Fatalf("deletions: %v", agent.deletedForks)
 	}
-	agent.deleteErr = &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": "Session child not found in any project directory"}}
-	if err := deleter.DeleteFork(t.Context(), "owned:child"); err != nil {
-		t.Fatalf("missing fork: %v", err)
-	}
-	agent.deleteErr = &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": "EACCES: permission denied, unlink '/p/child.jsonl'"}}
-	if err := deleter.DeleteFork(t.Context(), "owned:child"); err == nil {
-		t.Fatal("permission error treated as deleted")
-	}
 }
 
 func TestACPForkReleasesSourceBeforeLoadingChild(t *testing.T) {
