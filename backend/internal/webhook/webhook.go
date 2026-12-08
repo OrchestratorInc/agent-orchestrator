@@ -144,22 +144,44 @@ func (d *Dispatcher) Save(c Config) error {
 }
 
 // SaveBot stores the webhook of the bot with this owner id, with mode 0600.
-// Events of the sessions that bot owns go there too.
-func (d *Dispatcher) SaveBot(id string, c Config) error {
+// Events of the sessions that bot owns go there too. The returned func puts
+// back the webhook that bot had before.
+func (d *Dispatcher) SaveBot(id string, c Config) (func() error, error) {
 	if strings.TrimSpace(id) == "" {
-		return errors.New("webhook owner id is empty")
+		return nil, errors.New("webhook owner id is empty")
 	}
 	c, err := Validate(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var prev *Config
+	if err := d.editBots(func(bots map[string]Config) {
+		if old, ok := bots[id]; ok {
+			prev = &old
+		}
+		bots[id] = c
+	}); err != nil {
+		return nil, err
+	}
+	return func() error {
+		return d.editBots(func(bots map[string]Config) {
+			if prev != nil {
+				bots[id] = *prev
+			} else {
+				delete(bots, id)
+			}
+		})
+	}, nil
+}
+
+func (d *Dispatcher) editBots(edit func(map[string]Config)) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	bots, err := loadBots(d.dataDir)
 	if err != nil {
 		return err
 	}
-	bots[id] = c
+	edit(bots)
 	raw, err := json.Marshal(bots)
 	if err != nil {
 		return err
@@ -358,7 +380,7 @@ func (d *Dispatcher) deliver(ctx, gen context.Context, cfg Config, p Payload, cu
 	stop := context.AfterFunc(gen, cancel)
 	defer stop()
 	for attempt := 0; ; attempt++ {
-		if gen.Err() != nil || (attempt > 0 && current != nil && !current()) {
+		if gen.Err() != nil || (current != nil && !current()) {
 			return
 		}
 		code, err := d.post(ctx, cfg, body)

@@ -91,8 +91,8 @@ func TestOwnerRouteRecordsTheBotAndKeepsItsWebhook(t *testing.T) {
 	if code := send(http.MethodPut, `{"id":"key-1","name":"Grok","webhookUrl":"https://x.example/hook","webhookKey":"k"}`, true, false); code != http.StatusNotFound {
 		t.Fatalf("unknown session: %d, want 404", code)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "bot-webhooks.json")); !os.IsNotExist(err) {
-		t.Fatalf("a failed claim saved the webhook: %v", err)
+	if raw, _ := os.ReadFile(filepath.Join(dir, "bot-webhooks.json")); strings.Contains(string(raw), "key-1") {
+		t.Fatalf("a failed claim saved the webhook: %s", raw)
 	}
 	target = "/sessions/s-1/owner"
 	if len(owners.calls) != 0 {
@@ -105,6 +105,14 @@ func TestOwnerRouteRecordsTheBotAndKeepsItsWebhook(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "https://x.example/hook") || !strings.Contains(string(raw), "key-1") {
 		t.Fatalf("bot webhook file = %s, %v", raw, err)
 	}
+	target = "/sessions/gone/owner"
+	if code := send(http.MethodPut, `{"id":"key-1","name":"Grok","webhookUrl":"https://y.example/hook","webhookKey":"k2"}`, true, false); code != http.StatusNotFound {
+		t.Fatalf("unknown session: %d, want 404", code)
+	}
+	if raw, err = os.ReadFile(filepath.Join(dir, "bot-webhooks.json")); err != nil || !strings.Contains(string(raw), "x.example") || strings.Contains(string(raw), "y.example") {
+		t.Fatalf("a failed claim replaced the webhook: %s, %v", raw, err)
+	}
+	target = "/sessions/s-1/owner"
 	if code := send(http.MethodDelete, ``, true, false); code != http.StatusOK {
 		t.Fatalf("release: %d, want 200", code)
 	}

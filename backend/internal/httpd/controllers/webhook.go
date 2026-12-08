@@ -24,7 +24,7 @@ type WebhookService interface {
 	Save(webhook.Config) error
 	Remove() error
 	Test(context.Context) (int, error)
-	SaveBot(id string, c webhook.Config) error
+	SaveBot(id string, c webhook.Config) (func() error, error)
 }
 
 // SessionOwners sets the outside bot that owns a session.
@@ -138,15 +138,25 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sess, ok := c.setOwner(w, r, id, string(name[:min(len(name), 60)]))
-	if !ok {
+	if c.Owners == nil {
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/owner")
 		return
 	}
+	undo := func() error { return nil }
 	if req.WebhookURL != "" {
-		if err := c.Svc.SaveBot(id, webhook.Config{URL: req.WebhookURL, Key: req.WebhookKey}); err != nil {
+		var err error
+		if undo, err = c.Svc.SaveBot(id, webhook.Config{URL: req.WebhookURL, Key: req.WebhookKey}); err != nil {
 			envelope.WriteError(w, r, err)
 			return
 		}
+	}
+	sess, err := c.Owners.SetOwner(r.Context(), sessionID(r), id, string(name[:min(len(name), 60)]))
+	if err != nil {
+		if undoErr := undo(); undoErr != nil {
+			err = errors.Join(err, undoErr)
+		}
+		envelope.WriteError(w, r, err)
+		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sess.ID, OwnerName: sess.OwnerName})
 }
@@ -155,22 +165,16 @@ func (c *WebhookController) removeOwner(w http.ResponseWriter, r *http.Request) 
 	if !c.allowed(w, r, "DELETE", "/api/v1/sessions/{sessionId}/owner") {
 		return
 	}
-	if sess, ok := c.setOwner(w, r, "", ""); ok {
-		envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sess.ID})
-	}
-}
-
-func (c *WebhookController) setOwner(w http.ResponseWriter, r *http.Request, id, name string) (domain.Session, bool) {
 	if c.Owners == nil {
 		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/owner")
-		return domain.Session{}, false
+		return
 	}
-	sess, err := c.Owners.SetOwner(r.Context(), sessionID(r), id, name)
+	sess, err := c.Owners.SetOwner(r.Context(), sessionID(r), "", "")
 	if err != nil {
 		envelope.WriteError(w, r, err)
-		return domain.Session{}, false
+		return
 	}
-	return sess, true
+	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sess.ID})
 }
 
 func (c *WebhookController) allowed(w http.ResponseWriter, r *http.Request, method, path string) bool {
