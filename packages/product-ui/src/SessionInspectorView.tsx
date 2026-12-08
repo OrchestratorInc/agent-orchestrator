@@ -510,7 +510,7 @@ export function SessionInspectorShellView({
 										) : null}
 									</button>
 									);
-									return renderAddTab(addTab);
+									return renderAddTab?.(addTab);
 								})()}
 							</div>
 						) : null}
