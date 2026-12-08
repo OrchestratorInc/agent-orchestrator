@@ -1408,14 +1408,20 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// recalc mid-switch, so it is skipped there.
 	useEffect(() => {
 		if (activeWindowTranslucent) return;
-		const frame = requestAnimationFrame(() => {
+		const syncColors = () => {
 			const color = resolveCssColorToHex(nativeBackgroundToken);
 			if (color) {
 				const symbolColor = isWindows ? resolveCssColorToHex("--fg-muted") : null;
 				void aoBridge.theme?.setWindowBackground(color, symbolColor ?? undefined);
 			}
-		});
-		return () => cancelAnimationFrame(frame);
+		};
+		const frame = requestAnimationFrame(syncColors);
+		const observer = isWindows ? new MutationObserver(syncColors) : null;
+		observer?.observe(document.documentElement, { attributeFilter: ["data-style-theme"] });
+		return () => {
+			cancelAnimationFrame(frame);
+			observer?.disconnect();
+		};
 	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
