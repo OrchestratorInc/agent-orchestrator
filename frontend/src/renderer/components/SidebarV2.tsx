@@ -1243,31 +1243,27 @@ export const SidebarV2 = memo(function SidebarV2({
 				{/* The brand row: the mark and name on the left, Search on the right.
 				    On macOS/Linux the titlebar above it holds only the sidebar toggle,
 				    right-aligned over Search. */}
-				<div className="flex w-full shrink-0 items-center gap-1 pb-2 pl-1.25 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:pl-0">
-					<Pressable
-						data-telemetry-id="sidebar.home"
-						aria-label={t("shell.goHome")}
-						className={cn(
-							"group/brand flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left",
-							"group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:pb-2",
-							isIconRail && "hidden",
-						)}
-						data-sidebar-brand=""
-						onClick={() => selection.goHome()}
-						type="button"
-					>
-						<span className="sidebar-expanded-chrome inline-flex min-w-0 items-center gap-1.5 text-base font-semibold leading-tight tracking-tight-lg text-foreground">
-							<BuildInfoTooltip>
-								<span className="inline-flex min-w-0 items-center gap-1.5">
-									{/* Optical alignment: the baton pushes the body below the SVG box centre,
-									    and "Orchestrator" has no descenders so its line box sits slightly low. */}
-									<AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
-									<span className="min-w-0 truncate -translate-y-px" data-brand-label="">Orchestrator</span>
-								</span>
-							</BuildInfoTooltip>
-						</span>
-					</Pressable>
-					{!isIconRail ? (
+				{!isIconRail && !isCollapsedRail ? (
+					<div className="flex w-full shrink-0 items-center gap-1 pb-2 pl-1.25 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:pl-0">
+						<Pressable
+							data-telemetry-id="sidebar.home"
+							aria-label={t("shell.goHome")}
+							className="group/brand flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:pb-2"
+							data-sidebar-brand=""
+							onClick={() => selection.goHome()}
+							type="button"
+						>
+							<span className="sidebar-expanded-chrome inline-flex min-w-0 items-center gap-1.5 text-base font-semibold leading-tight tracking-tight-lg text-foreground">
+								<BuildInfoTooltip>
+									<span className="inline-flex min-w-0 items-center gap-1.5">
+										{/* Optical alignment: the baton pushes the body below the SVG box centre,
+										    and "Orchestrator" has no descenders so its line box sits slightly low. */}
+										<AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
+										<span className="min-w-0 truncate -translate-y-px" data-brand-label="">Orchestrator</span>
+									</span>
+								</BuildInfoTooltip>
+							</span>
+						</Pressable>
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -1286,8 +1282,8 @@ export const SidebarV2 = memo(function SidebarV2({
 							</TooltipTrigger>
 							<TooltipContent shortcut="command-palette" side="bottom">{t("shell.search")}</TooltipContent>
 						</Tooltip>
-					) : null}
-				</div>
+					</div>
+				) : null}
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
