@@ -502,7 +502,7 @@ back.
 An agent may reload itself. Reloading another session needs operate access to it.`,
 		Example: `  ao session reload
   ao session reload mer-3`,
-		Args: cobra.MaximumNArgs(1),
+		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := callerSession()
 			if len(args) == 1 {
