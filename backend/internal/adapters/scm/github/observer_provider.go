@@ -213,9 +213,124 @@ type restCheckRunsPage struct {
 // restCommitCheckRun is the subset of a GitHub check-run we condition the
 // aggregate CI-state guard on.
 type restCommitCheckRun struct {
+	ID         int64  `json:"id"`
+	HeadSHA    string `json:"head_sha"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
+}
+
+// FetchBranchChecks reads the latest run of each check on branch's head.
+func (p *Provider) FetchBranchChecks(ctx context.Context, repo ports.SCMRepo, branch string) (ports.SCMBranchCheckSet, error) {
+	if strings.TrimSpace(branch) == "" {
+		return ports.SCMBranchCheckSet{}, fmt.Errorf("%w: empty branch", ErrNotFound)
+	}
+	head, err := p.branchHead(ctx, repo, branch)
+	if err != nil {
+		return ports.SCMBranchCheckSet{}, err
+	}
+	q := url.Values{}
+	q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
+	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits", head, "check-runs"), q, nil)
+	if err != nil {
+		return ports.SCMBranchCheckSet{}, err
+	}
+	page, err := decodeRestCheckRunsPage(resp.Body)
+	if err != nil {
+		return ports.SCMBranchCheckSet{}, err
+	}
+	runs := page.CheckRuns
+	if page.TotalCount > len(runs) {
+		if runs, err = p.fetchRemainingCommitCheckRuns(ctx, repo, head, page); err != nil {
+			return ports.SCMBranchCheckSet{}, err
+		}
+	}
+	set := branchCheckSet(runs)
+	set.HeadSHA = head
+	return set, nil
+}
+
+// branchHead resolves branch to its head commit. Each segment of a branch
+// named with slashes stays its own path segment: escaped whole, the slashes
+// would reach GitHub double-encoded and name no ref.
+func (p *Provider) branchHead(ctx context.Context, repo ports.SCMRepo, branch string) (string, error) {
+	segments := append([]string{"git", "ref", "heads"}, strings.Split(branch, "/")...)
+	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, segments...), nil, nil)
+	if err != nil {
+		return "", err
+	}
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := json.Unmarshal(resp.Body, &ref); err != nil || ref.Object.SHA == "" {
+		return "", fmt.Errorf("github scm: read head of %s: %w", branch, errors.Join(err, ErrNotFound))
+	}
+	return ref.Object.SHA, nil
+}
+
+// branchCheckSet keeps each check's latest run: a rerun replaces the run it
+// repeats.
+func branchCheckSet(runs []restCommitCheckRun) ports.SCMBranchCheckSet {
+	latest := map[string]restCommitCheckRun{}
+	var set ports.SCMBranchCheckSet
+	for _, run := range runs {
+		if set.HeadSHA == "" {
+			set.HeadSHA = run.HeadSHA
+		}
+		if cur, ok := latest[run.Name]; !ok || run.ID > cur.ID {
+			latest[run.Name] = run
+		}
+	}
+	for _, run := range latest {
+		completed := run.Status == "completed"
+		set.Checks = append(set.Checks, ports.SCMBranchCheck{
+			Name:   run.Name,
+			RunID:  strconv.FormatInt(run.ID, 10),
+			Failed: completed && (run.Conclusion == "failure" || run.Conclusion == "timed_out"),
+			Passed: completed && run.Conclusion == "success",
+		})
+	}
+	sort.Slice(set.Checks, func(i, j int) bool { return set.Checks[i].Name < set.Checks[j].Name })
+	return set
+}
+
+// githubAnnotationsPageSize bounds one check run's annotations read; a test
+// reporter names each failing test in one.
+const githubAnnotationsPageSize = 50
+
+// FetchCheckRunFailures reads the failing tests a check run names in its
+// failure annotations; a test reporter titles each with the test's name.
+func (p *Provider) FetchCheckRunFailures(ctx context.Context, repo ports.SCMRepo, runID string) ([]string, error) {
+	if strings.TrimSpace(runID) == "" {
+		return nil, nil
+	}
+	q := url.Values{}
+	q.Set("per_page", strconv.Itoa(githubAnnotationsPageSize))
+	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "check-runs", runID, "annotations"), q, nil)
+	if err != nil {
+		return nil, err
+	}
+	return failingTestTitles(resp.Body)
+}
+
+// failingTestTitles lists the titles of a check run's failure annotations.
+func failingTestTitles(body []byte) ([]string, error) {
+	var annotations []struct {
+		Level string `json:"annotation_level"`
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(body, &annotations); err != nil {
+		return nil, fmt.Errorf("github scm: decode check run annotations: %w", err)
+	}
+	var titles []string
+	for _, a := range annotations {
+		if a.Level == "failure" && strings.TrimSpace(a.Title) != "" {
+			titles = append(titles, strings.TrimSpace(a.Title))
+		}
+	}
+	return titles, nil
 }
 
 // CommitChecksGuard checks GitHub's per-commit check-runs guard. It conditions

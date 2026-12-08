@@ -184,6 +184,9 @@ type KanbanPRFacts struct {
 	FollowUpReminders int
 	// FollowUpStartsAgent reports that the sweep starts the stopped agent.
 	FollowUpStartsAgent bool
+	// BaseFailure is set when the PR's failing CI fails on its base branch's
+	// current head too: not the PR's to fix, so nothing AO runs follows it up.
+	BaseFailure KanbanBaseFailure
 	// FollowUpsExhausted reports work on the PR's current head (a conflict,
 	// failing CI, a review thread) that AO reminded the agent about as often as
 	// it will and the agent still left.
@@ -200,6 +203,16 @@ type KanbanPRFacts struct {
 	// stacked PR's mergeability against that parent branch, so a clean
 	// stacked PR still cannot reach the default branch until the parent lands.
 	StackParent int
+}
+
+// KanbanBaseFailure is a PR's CI failure its base branch's current head has
+// too: the branch, the check, its first failing test when the check names one,
+// and the open PR that fixes it when one is known.
+type KanbanBaseFailure struct {
+	Branch string
+	Check  string
+	Test   string
+	FixPR  int
 }
 
 // waitsOnStackParent reports a live PR whose base branch belongs to another
@@ -297,7 +310,7 @@ func externallyApproved(pr KanbanPRFacts) bool {
 // mergeBlockedByPR reports facts on the PR itself that stop it merging and
 // that someone has to fix: merge conflicts or failing CI.
 func mergeBlockedByPR(pr KanbanPRFacts) bool {
-	return pr.Mergeability == MergeConflicting || pr.CI == CIFailing
+	return pr.Mergeability == MergeConflicting || ciFailsOnPR(pr)
 }
 
 // aoOwnsNextStep reports whether an AO loop is turning the PR: its review pass
@@ -317,7 +330,7 @@ func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts) bool {
 	if !session.AutoInjectCI {
 		return false
 	}
-	return pr.CI == CIFailing || pr.Mergeability == MergeConflicting
+	return ciFailsOnPR(pr) || pr.Mergeability == MergeConflicting
 }
 
 func liveKanbanPRs(prs []KanbanPRFacts) []KanbanPRFacts {
@@ -543,6 +556,8 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 		return "Waiting on your answer to the agent"
 	case pr.ReviewRun.Running:
 		return "Orchestrator is reviewing it"
+	case inheritsCIFailure(pr):
+		return inheritedStep(pr)
 	case followUpsRanOut(pr):
 		return fmt.Sprintf("Reminded %d times, needs you", FollowUpLimit)
 	case !pr.FollowUpDueAt.IsZero():
@@ -780,7 +795,7 @@ func workingNow(session SessionFacts, now time.Time, noSignalGrace time.Duration
 func workingDisplayStatus(session KanbanSessionFacts, prs []KanbanPRFacts) DisplayStatus {
 	live := liveKanbanPRs(prs)
 	for _, pr := range live {
-		if pr.CI == CIFailing && session.AutoInjectCI {
+		if ciFailsOnPR(pr) && session.AutoInjectCI {
 			return DisplayFixingCI
 		}
 	}
@@ -903,9 +918,43 @@ func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, n
 	}
 }
 
+// ciFailsOnPR reports failing CI the PR itself has to fix: not a failure its
+// base branch's head has too.
+func ciFailsOnPR(pr KanbanPRFacts) bool {
+	return pr.CI == CIFailing && !inheritsCIFailure(pr)
+}
+
+// inheritsCIFailure reports failing CI that fails on the PR's base branch too.
+func inheritsCIFailure(pr KanbanPRFacts) bool {
+	return pr.CI == CIFailing && pr.BaseFailure.Branch != ""
+}
+
+// inheritedStep says the PR's failing CI is its base branch's, and what
+// unblocks it: the fixing PR merging, when one is known.
+func inheritedStep(pr KanbanPRFacts) string {
+	what := pr.BaseFailure.Check
+	if pr.BaseFailure.Test != "" {
+		what = testClass(pr.BaseFailure.Test)
+	}
+	step := "Fails on " + pr.BaseFailure.Branch + " too (" + what + ")"
+	if pr.BaseFailure.FixPR > 0 {
+		return step + fmt.Sprintf(", waiting on #%d to merge", pr.BaseFailure.FixPR)
+	}
+	return step + ": not this PR"
+}
+
+// testClass shortens a fully qualified test name to its class, which is what
+// the failing tests of one regression share: "LabsServiceTests".
+func testClass(test string) string {
+	if parts := strings.Split(test, "."); len(parts) >= 2 {
+		return parts[len(parts)-2]
+	}
+	return shortNote(test)
+}
+
 // followUpsRanOut reports open work on the PR that AO stopped following up.
 func followUpsRanOut(pr KanbanPRFacts) bool {
-	return pr.FollowUpsExhausted && (pr.CI == CIFailing || pr.Mergeability == MergeConflicting || pr.UnresolvedThreads)
+	return pr.FollowUpsExhausted && (ciFailsOnPR(pr) || pr.Mergeability == MergeConflicting || pr.UnresolvedThreads)
 }
 
 // changesRequestedOn reports whether anyone asked the worker for changes on the

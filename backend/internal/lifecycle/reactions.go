@@ -40,6 +40,9 @@ type reactionState struct {
 	// resumes counts the sweep's starts of a stopped agent per key and head,
 	// persisted so a restart does not hand the work a fresh budget.
 	resumes map[string]domain.FollowUp
+	// inherited names, per CI key, the check a PR failed only because its
+	// base branch does (see inheritedFailure).
+	inherited map[string]string
 	// unpersisted marks PR URLs whose last nudge-record write failed; the PR
 	// follow-up sweep writes them again (see retryUnpersistedNudges).
 	unpersisted map[string]bool
@@ -66,7 +69,7 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, sentHead: map[string]string{}, followUps: map[string]domain.FollowUp{}, resumes: map[string]domain.FollowUp{}, unpersisted: map[string]bool{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, sentHead: map[string]string{}, followUps: map[string]domain.FollowUp{}, resumes: map[string]domain.FollowUp{}, inherited: map[string]string{}, unpersisted: map[string]bool{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -249,6 +252,13 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				ciPolicyErr = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
 			case pr.AutoInjectCI:
 				checks := failedPRChecks(o.Checks)
+				// Checks its base branch fails too are not the PR's to fix:
+				// each rerun or rebase onto that broken base would otherwise
+				// nudge the agent again.
+				if failure, _, inherited := m.inheritedFailure(ctx, pr); inherited && len(checks) > 0 {
+					ciPolicyErr = m.recordInherited(ctx, o.URL, failure.Check)
+					checks = nil
+				}
 				if len(checks) > 0 {
 					msg := formatCIFailureMessage(checks)
 					if ident != "your PR" {
@@ -1302,6 +1312,11 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 			m.react.resumes[k] = v
 		}
 	}
+	for k, v := range p.Inherited {
+		if _, ok := m.react.inherited[k]; !ok {
+			m.react.inherited[k] = v
+		}
+	}
 	return nil
 }
 
@@ -1331,7 +1346,7 @@ func (m *Manager) prHead(ctx context.Context, prURL string) string {
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, SentAt: map[string]time.Time{}, SentHead: map[string]string{}, FollowUps: map[string]domain.FollowUp{}, Resumes: map[string]domain.FollowUp{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, SentAt: map[string]time.Time{}, SentHead: map[string]string{}, FollowUps: map[string]domain.FollowUp{}, Resumes: map[string]domain.FollowUp{}, Inherited: map[string]string{}}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v
@@ -1360,6 +1375,11 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 	for k, v := range m.react.resumes {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Resumes[k] = v
+		}
+	}
+	for k, v := range m.react.inherited {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.Inherited[k] = v
 		}
 	}
 	raw, err := json.Marshal(payload)

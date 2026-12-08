@@ -488,6 +488,34 @@ func (o *Observer) ReviewThreadsByID(ctx context.Context, obs ports.SCMObservati
 	return threads, err
 }
 
+// BranchChecks reads the checks on obs's repository's branch head, for
+// telling a failure a PR inherits from its base branch from its own. A
+// provider that cannot returns ports.ErrSCMUnsupported.
+func (o *Observer) BranchChecks(ctx context.Context, obs ports.SCMObservation, branch string) (ports.SCMBranchCheckSet, error) {
+	reader, ok := o.provider.(ports.SCMBranchChecks)
+	if !ok {
+		return ports.SCMBranchCheckSet{}, ports.ErrSCMUnsupported
+	}
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	set, err := reader.FetchBranchChecks(ctx, repo, branch)
+	o.logProviderRequest("fetch_branch_checks", repoFullName(repo), started, err)
+	return set, err
+}
+
+// CheckRunFailures reads the tests a failed check run names.
+func (o *Observer) CheckRunFailures(ctx context.Context, obs ports.SCMObservation, runID string) ([]string, error) {
+	reader, ok := o.provider.(ports.SCMBranchChecks)
+	if !ok {
+		return nil, ports.ErrSCMUnsupported
+	}
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	tests, err := reader.FetchCheckRunFailures(ctx, repo, runID)
+	o.logProviderRequest("fetch_check_run_failures", repoFullName(repo), started, err)
+	return tests, err
+}
+
 // RequestSessionRefresh immediately re-fetches sessionID's non-merged PRs in
 // the background without waiting on the global poll loop or its guards, for a
 // local signal that a command probably changed them (for example `gh pr merge`).

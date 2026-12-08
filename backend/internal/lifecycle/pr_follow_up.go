@@ -152,15 +152,28 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		errs = append(errs, err)
 	}
 	plans := map[string]domain.FollowUpPlan{}
+	// Every live session's PRs, read first: telling which PR fixes a base
+	// branch's failure looks across them.
+	listedBy := map[domain.SessionID][]domain.PullRequest{}
+	var all []domain.PullRequest
 	for _, rec := range recs {
 		if rec.IsTerminated || rec.IsTaskPreparation {
 			continue
 		}
 		listed, err := m.store.ListPRsBySession(ctx, rec.ID)
-		if err == nil {
-			err = m.followUpSession(ctx, rec, listed, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume)
-		}
 		if err != nil {
+			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
+			continue
+		}
+		listedBy[rec.ID] = listed
+		all = append(all, listed...)
+	}
+	for _, rec := range recs {
+		listed, ok := listedBy[rec.ID]
+		if !ok {
+			continue
+		}
+		if err := m.followUpSession(ctx, rec, listed, all, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume); err != nil {
 			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
 	}
@@ -179,7 +192,7 @@ func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
 	return plan, ok
 }
 
-func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed []domain.PullRequest, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
 	// A working agent, and one waiting on its person (asking on screen, or
 	// in a question or stuck report it has not moved past), is left alone,
 	// and so is a session whose move to AO Cloud is still pending (a person's
@@ -214,17 +227,42 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if !found || pr.Merged || pr.Closed || pr.SessionID != "" && pr.SessionID != rec.ID {
 			continue
 		}
-		conflict, open, err := m.prOpenWork(ctx, rec, pr)
+		if err := m.loadPRNudges(ctx, pr.URL); err != nil {
+			return err
+		}
+		// Failing CI its base branch fails too is not the PR's to fix: no
+		// follow-ups. One recorded earlier that the base passes again is told
+		// once, to rebase onto it.
+		var inherited domain.BaseFailure
+		var baseFixed *conflictToRaise
+		if pr.CI == domain.CIFailing {
+			failure, base, ok := m.inheritedFailure(ctx, pr)
+			if ok {
+				inherited = failure
+				if err := m.recordInherited(ctx, pr.URL, failure.Check); err != nil {
+					return err
+				}
+			} else if pr.AutoInjectCI {
+				baseFixed = baseFixedRaise(pr, m.inheritedCheck(pr.URL), base)
+			}
+		}
+		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil)
 		if err != nil {
 			return err
 		}
 		if leftAlone {
 			continue
 		}
-		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited}
-		dueNow := conflict != nil
+		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited, BaseFailure: inherited}
+		if inherited.Check != "" {
+			plan.BaseFailure.FixPR = m.fixingPR(ctx, all, pr, inherited)
+		}
+		dueNow := conflict != nil || baseFixed != nil
 		if conflict != nil {
 			conflicts = append(conflicts, *conflict)
+		}
+		if baseFixed != nil {
+			conflicts = append(conflicts, *baseFixed)
 		}
 		for _, item := range open {
 			if !item.actionable() {
@@ -244,7 +282,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if dueNow {
 			plan.DueAt = now
 		}
-		if !plan.DueAt.IsZero() {
+		if !plan.DueAt.IsZero() || plan.BaseFailure.Check != "" {
 			plans[pr.URL] = plan
 		}
 	}
@@ -303,6 +341,10 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			errs = append(errs, err)
 		} else if outcome == sendOnceAccounted {
 			movePlanOn(plans, later, c.prURL, now, 0)
+			// Told its base passes again: its CI work starts a fresh budget.
+			if c.key == baseFixedKey(c.prURL) {
+				errs = append(errs, m.freshCIBudget(ctx, c.prURL, c.head))
+			}
 		}
 	}
 	due = m.withoutResolvedThreads(ctx, due)
@@ -400,7 +442,7 @@ func movePlanOn(plans map[string]domain.FollowUpPlan, later map[string]time.Time
 
 // prOpenWork lists a PR's open work: a merge conflict never raised on its
 // head, and the items AO may remind the agent about.
-func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest) (*conflictToRaise, []followUpItem, error) {
+func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, skipCI bool) (*conflictToRaise, []followUpItem, error) {
 	if err := m.loadPRNudges(ctx, pr.URL); err != nil {
 		return nil, nil, err
 	}
@@ -439,7 +481,7 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 			items = append(items, item)
 		}
 	}
-	if pr.AutoInjectCI && pr.CI == domain.CIFailing {
+	if pr.AutoInjectCI && pr.CI == domain.CIFailing && !skipCI {
 		key := "ci:" + pr.URL
 		sig := m.seenSig(key)
 		// The CI signature names the head its checks ran on, when they say.
@@ -487,6 +529,12 @@ func (m *Manager) forgetFinishedFollowUps(ctx context.Context, prURL string, ope
 				delete(counts, key)
 				dropped = true
 			}
+		}
+	}
+	for key := range m.react.inherited {
+		if !open[key] && reactionKeyTargetsPR(key, prURL) {
+			delete(m.react.inherited, key)
+			dropped = true
 		}
 	}
 	if !dropped {
