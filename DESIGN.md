@@ -31,7 +31,7 @@ Four rules are mechanical, apply to every file under `frontend/src/renderer` and
 - Existing code is not precedent. Do not copy a class from a neighbouring component because it is there; take the size from the tables in sections 6 to 9.
 - If the guard fails, change the class. Do not add an exception to the guard, a new token, or a different spelling of the same literal (`h-[13px] w-[13px]`, an inline `style`) to get past it.
 - If a design really needs a size the scales lack, that is a change to this guide and to the guard, made on purpose in its own pull request.
-- The guard cannot see everything. It does not check an inline `style`, a size set in a `.css` file, or `opacity-*` used to dim a label or icon; those are still wrong, and a reviewer still has to catch them.
+- The guard cannot see everything. It does not check an inline `style`, a size set in a `.css` file, an icon size that reaches the icon through a prop or a computed value, or `opacity-*` used to dim a label or icon; those are still wrong, and a reviewer still has to catch them.
 - The first-run illustrations (`components/onboarding/Onboarding{Schematic,Previews,Phone}.tsx`) are miniature drawings of the app, not interface, and are the only files the guard skips.
 
 ### Reference implementation map

@@ -63,7 +63,9 @@ const ICON_MODULE = /^(?:@\/components\/app-icons|lucide-react|@mynaui\/icons-re
 const NAMED_IMPORT = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/g;
 /** A numeric or bracketed size on an icon, with or without a variant prefix: size-4, w-3, h-[13px], md:size-4. */
 const ICON_BOX = /(?<![\w.[-])!?(?:size|w|h)-(?:\d[\d.]*|\[[^\]]+\])!?(?![\w-])/g;
-const ICON_SIZE_PROP = /\bsize=\{\d+\}/g;
+const ICON_SIZE_PROP = /\bsize=\{\s*\d+\s*\}/g;
+/** An icon handed its classes by name: className={iconClass}. */
+const CLASS_BINDING = /\bclassName=\{\s*([A-Za-z_$][\w$]*)\s*\}/g;
 const EM_SIZE = /^!?(?:size|w|h)-\[[\d.]+em\]!?$/;
 const ICON_FIX =
 	"An icon takes size-icon-xs (12), -sm (14), -md (16) or -lg (18), chosen by the text beside it. size-icon-glyph (10) is for a mark inside a control or badge and size-icon-display (24) for the one icon heading an empty state or choice tile. An em size inside prose is fine.";
@@ -119,13 +121,22 @@ function tagEnd(source: string, start: number): number {
 	return source.length;
 }
 
+/** The string constants called `name` in this file. A prop or a computed value resolves to nothing. */
+function boundClasses(source: string, name: string): string[] {
+	const declaration = new RegExp(`\\bconst\\s+${name.replace(/\$/g, "\\$")}\\s*=\\s*(["'\`])([^"'\`]*)\\1`, "g");
+	return [...source.matchAll(declaration)].map((match) => match[2]!);
+}
+
 function iconViolations(source: string): { match: string; index: number }[] {
 	const found: { match: string; index: number }[] = [];
 	for (const name of iconNames(source)) {
 		const opening = new RegExp(`<${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[\\s/>])`, "g");
 		for (const tag of source.matchAll(opening)) {
 			const start = tag.index ?? 0;
-			const text = source.slice(start, tagEnd(source, start + tag[0].length));
+			const tagText = source.slice(start, tagEnd(source, start + tag[0].length));
+			// Classes kept in a constant count as written on the tag.
+			const bound = [...tagText.matchAll(CLASS_BINDING)].flatMap((match) => boundClasses(source, match[1]!));
+			const text = [tagText, ...bound].join(" ");
 			const sizes = [...text.matchAll(ICON_BOX)].map((match) => match[0]).filter((size) => !EM_SIZE.test(size));
 			const props = [...text.matchAll(ICON_SIZE_PROP)].map((match) => match[0]);
 			for (const match of [...sizes, ...props]) found.push({ match: `<${name}> ${match}`, index: start });
@@ -196,6 +207,11 @@ describe("design system guard", () => {
 		expect(flagged(`<Check title="}" className="size-icon-sm" />\n<span className="size-${"6"}" />`)).toEqual([]);
 		expect(flagged(`<Check title="C:\\" className="size-icon-sm" />\n<span className="size-${"6"}" />`)).toEqual([]);
 		expect(flagged(`<Check className={cn("a\\"b", "size-${"4"}")} />`)).toEqual([`<Check> size-${"4"}`]);
+		expect(flagged(`<Check size={ ${"16"} } />`)).toEqual([`<Check> size={ ${"16"} }`]);
+		// Classes held in a constant are read through the name; a prop resolves to nothing.
+		expect(flagged(`const iconClass = "size-${"4"} shrink-0";\n<Check className={iconClass} />`)).toEqual([`<Check> size-${"4"}`]);
+		expect(flagged(`const iconClass = "size-icon-sm";\n<Check className={iconClass} />`)).toEqual([]);
+		expect(flagged(`function Row({ className }) { return <Check className={className} />; }`)).toEqual([]);
 		// Not an icon: a box may be any size.
 		expect(flagged(`<Box className="size-${"6"}" />`)).toEqual([]);
 		expect(flagged(`<Checkbox className="size-${"4"}" />`)).toEqual([]);
