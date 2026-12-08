@@ -279,7 +279,7 @@ export function renderThemeRule(theme: RenderTheme): string {
 }
 
 const THEME_STYLE = /(<style id="ao-theme">)[\s\S]*?(<\/style>)/;
-export const MOBILE_REFLOW_CSS = "html,body,body *{min-width:0!important;max-width:100%!important;box-sizing:border-box!important;overflow-wrap:anywhere!important;text-wrap-mode:wrap!important}table{width:100%!important;table-layout:fixed!important}colgroup,col,th,td{width:auto!important}img,video{height:auto!important}";
+export const MOBILE_REFLOW_CSS = "html,body,body *{min-width:0!important;max-width:100%;box-sizing:border-box!important;overflow-wrap:anywhere!important;text-wrap-mode:wrap!important}table{width:100%!important;table-layout:fixed!important}colgroup,col,th,td{width:auto!important}img,video{max-width:100%;height:auto!important}";
 
 /** Injects the mobile reflow rules before an HTML artifact's first layout. */
 export function mobileReflowScript(): string {
