@@ -8,10 +8,76 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+type blockedManifestStore struct {
+	*fakeStore
+	blocked context.Context
+	started chan struct{}
+}
+
+func (s *blockedManifestStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if ctx == s.blocked {
+		close(s.started)
+		<-ctx.Done()
+	}
+	return s.fakeStore.GetSession(ctx, id)
+}
+
+func TestManifestRefreshIsolatesCallerCancellation(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceFile(t, root, "note.txt", "readable")
+	synctest.Test(t, func(t *testing.T) {
+		leader, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		st := &blockedManifestStore{fakeStore: newFakeStore(), blocked: leader, started: make(chan struct{})}
+		const id = "standalone-1"
+		st.sessions[id] = domain.SessionRecord{ID: id, Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: root}}
+		svc := NewWithDeps(Deps{Store: st})
+		leaderErr := make(chan error, 1)
+		go func() {
+			_, err := svc.GetWorkspaceManifest(leader, id)
+			leaderErr <- err
+		}()
+		<-st.started
+		joined, stop := context.WithCancel(t.Context())
+		defer stop()
+		joinedErr := make(chan error, 1)
+		go func() {
+			_, err := svc.RefreshWorkspaceManifest(joined, id)
+			joinedErr <- err
+		}()
+		ready := make(chan WorkspaceManifest, 1)
+		go func() {
+			manifest, err := svc.ReconcileWorkspaceManifest(t.Context(), id)
+			if err != nil {
+				t.Errorf("live stream reconciliation: %v", err)
+			}
+			ready <- manifest
+		}()
+		synctest.Wait()
+		stop()
+		synctest.Wait()
+		select {
+		case err := <-joinedErr:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("canceled waiter returned %v", err)
+			}
+		default:
+			t.Error("canceled waiter is still blocked on the leader")
+		}
+		if err := <-leaderErr; !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("leader returned %v", err)
+		}
+		if m := <-ready; m.Stale || len(m.Files) != 1 || m.Files[0].Path != "note.txt" {
+			t.Errorf("live waiter received %+v, want fresh note.txt", m)
+		}
+	})
+}
 
 func TestReconcileScratchManifestKeepsReadableSiblings(t *testing.T) {
 	root := t.TempDir()
