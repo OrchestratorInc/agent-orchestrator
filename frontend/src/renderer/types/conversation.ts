@@ -460,6 +460,7 @@ export interface CommandDetail {
 	 * child's, never its report or a sign it is working again.
 	 */
 	nestedChild?: boolean;
+	sentToChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;

@@ -978,6 +978,12 @@ describe("withSpawnedSessions", () => {
 		expect(read(withSpawnedSessions([spawned("c2")], new Set(), stuck))).toMatchObject({ state: "failed", error: "No python3." });
 	});
 
+	it("keeps a working child working when the parent's controller stops", () => {
+		const items = withSpawnedSessions([spawned("c2")], new Set(["c2"]), new Map());
+		const launchItem = items.find(isSubagentLaunch)!;
+		expect(readSubagent(launchItem, partitionSubagentSteps(items).steps.get(launchItem.id) ?? [], false, true).state).toBe("working");
+	});
+
 	it("reads a child working again after its report as working", () => {
 		const reports = new Map([["c2", { state: "done", body: "ANSWER=396", createdAt: at(30) }]]);
 		expect(read(withSpawnedSessions([spawned("c2")], new Set(["c2"]), reports)).state).toBe("working");

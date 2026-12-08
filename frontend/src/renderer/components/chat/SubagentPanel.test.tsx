@@ -19,12 +19,13 @@ const child = vi.hoisted(() => ({
 	items: undefined as unknown,
 	hasOlder: false,
 	loadOlder: (() => {}) as () => void,
+	unavailable: undefined as { code: string; message: string } | undefined,
 }));
 vi.mock("../../hooks/useConversation", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useConversation")>()),
 	useConversation: (...args: unknown[]) => {
 		child.calls.push(args);
-		return { snapshot: child.items ? { items: child.items } : undefined, hasOlder: child.hasOlder, isLoadingOlder: false, loadOlder: child.loadOlder };
+		return { snapshot: child.items ? { items: child.items } : undefined, hasOlder: child.hasOlder, isLoadingOlder: false, loadOlder: child.loadOlder, unavailable: child.unavailable };
 	},
 }));
 
@@ -287,11 +288,18 @@ describe("SubagentPanel", () => {
 		expect(child.calls).toContainEqual(["kid", "h_b"]);
 		expect(screen.getByText("Adding them now.")).toBeInTheDocument();
 		expect(screen.queryByTestId("subagent-prompt")).not.toBeInTheDocument();
+		expect(screen.getByTestId("subagent-follow-up")).toHaveTextContent("A later note");
 		await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
 		expect(loadOlder).toHaveBeenCalledOnce();
 
 		Object.assign(child, { items: [said("first", "Add the two numbers", 1), said("late", "A later note", 90)], hasOlder: false });
 		rerender(view());
 		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Add the two numbers");
+		expect(screen.getAllByTestId("subagent-follow-up").map((bubble) => bubble.textContent)).toEqual(["A later note"]);
+
+		Object.assign(child, { items: undefined, unavailable: { code: "SESSION_MODE_MISMATCH", message: "This session runs in a terminal." } });
+		rerender(view());
+		expect(screen.getByText("This session runs in a terminal.")).toBeInTheDocument();
+		Object.assign(child, { unavailable: undefined });
 	});
 });

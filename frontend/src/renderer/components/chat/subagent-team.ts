@@ -162,8 +162,9 @@ export function readSubagent(
 	launch: ConversationActivity,
 	allSteps: readonly ConversationActivity[],
 	live: boolean,
-	stopped = false,
+	parentStopped = false,
 ): Subagent {
+	const stopped = parentStopped && !launchedSession(launch);
 	const input = launchInput(launch);
 	// The steps carry the whole chain under this launch, so an inner child's hand-back
 	// is among them. Only one addressed to this launch is its report, and a child that
@@ -294,10 +295,10 @@ export function launchedSession(launch: ConversationActivity): string | undefine
 const CHILD_STEP_KINDS = new Set(["command", "file_change", "mcp_tool", "ao_action"]);
 
 export function sessionChildTranscript(agent: Subagent, items: readonly ConversationItem[], fromStart: boolean): Subagent {
-	const prompt = items.find((item) => item.kind === "message" && item.role === "user");
+	const prompt = fromStart ? items.find((item) => item.kind === "message" && item.role === "user") : undefined;
 	const steps = items.flatMap((item): ConversationActivity[] => {
 		if (item.kind === "activity") return CHILD_STEP_KINDS.has(item.activityKind) ? [item] : [];
-		if (item.role !== "assistant" || !item.text.trim()) return [];
+		if (item === prompt || !item.text.trim() || (item.role !== "assistant" && item.role !== "user")) return [];
 		return [{
 			kind: "activity",
 			id: item.id,
@@ -307,11 +308,11 @@ export function sessionChildTranscript(agent: Subagent, items: readonly Conversa
 			activityKind: "mcp_tool",
 			status: "completed",
 			summary: "",
-			detail: { nestedAgent: true, text: item.text },
+			detail: item.role === "user" ? { sentToChild: true, text: item.text } : { nestedAgent: true, text: item.text },
 			createdAt: item.createdAt,
 		}];
 	});
-	return { ...agent, prompt: fromStart && prompt?.kind === "message" ? prompt.text : agent.prompt, steps };
+	return { ...agent, prompt: prompt?.kind === "message" ? prompt.text : agent.prompt, steps };
 }
 
 function spawnedChild(item: ConversationItem): string | undefined {
@@ -383,12 +384,17 @@ export function childMessageText(step: ConversationActivity): string {
 
 export type StepSection =
 	| { kind: "said"; key: string; text: string }
+	| { kind: "sent"; key: string; text: string }
 	| { kind: "run"; key: string; steps: ConversationActivity[] };
 
 /** What the child wrote breaks its tool calls into runs, as the parent's prose does. */
 export function stepSections(steps: readonly ConversationActivity[]): StepSection[] {
 	const sections: StepSection[] = [];
 	for (const step of steps) {
+		if (step.detail?.sentToChild === true) {
+			sections.push({ kind: "sent", key: step.id, text: childMessageText(step) });
+			continue;
+		}
 		if (isChildMessage(step)) {
 			const text = childMessageText(step);
 			if (text) sections.push({ kind: "said", key: step.id, text });

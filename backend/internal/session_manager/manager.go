@@ -1446,7 +1446,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
 		if cfg.ParentSessionID != "" {
-			if _, found, err := m.store.GetSession(ctx, cfg.ParentSessionID); err == nil && found {
+			_, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: read parent %s: %w", cfg.ParentSessionID, err)
+			}
+			if found {
 				seed.ParentSessionID = cfg.ParentSessionID
 			}
 		}
