@@ -15,6 +15,8 @@ type Summary struct {
 	// AutoSpawnPauses lists the harnesses whose automatic starts (tracker
 	// intake, schedules) stopped after three identical failures in a row.
 	AutoSpawnPauses []domain.AutoSpawnPause `json:"autoSpawnPauses,omitempty"`
+	// Bot is how Orchestrator V2 shows the project. V1 ignores it.
+	Bot *BotIdentity `json:"bot,omitempty"`
 }
 
 // Project is the full read-model returned by GET /api/v1/projects/{id}.
@@ -32,6 +34,8 @@ type Project struct {
 	// RootManaged is set when Path is a git root Orchestrator owns; it only
 	// holds Orchestrator's own files.
 	RootManaged bool `json:"rootManaged,omitempty"`
+	// Bot is how Orchestrator V2 shows the project. V1 ignores it.
+	Bot *BotIdentity `json:"bot,omitempty"`
 
 	// CanonicalRepo is GitHub's current owner/name for a github.com Repo,
 	// which differs from Repo's path after a rename or transfer. Omitted for

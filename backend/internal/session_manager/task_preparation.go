@@ -321,7 +321,7 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 	if err != nil {
 		return err
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}

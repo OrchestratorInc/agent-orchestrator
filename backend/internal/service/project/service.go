@@ -77,6 +77,9 @@ type Manager interface {
 	AddRepo(ctx context.Context, id domain.ProjectID, in AddRepoInput) (Project, error)
 	UpdateRepo(ctx context.Context, id domain.ProjectID, name string, in UpdateRepoInput) (Project, error)
 	RemoveRepo(ctx context.Context, id domain.ProjectID, name string) (Project, error)
+	// SetBot edits a project's V2 identity: name, color, objective and
+	// whether the user has seen the "Name your bot" card.
+	SetBot(ctx context.Context, id domain.ProjectID, in SetBotInput) (Project, error)
 }
 
 // SessionTeardowner is the narrow session-service surface project removal
@@ -188,6 +191,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		return nil, apierr.Internal("PROJECTS_LIST_FAILED", "Failed to load projects")
 	}
 	out := make([]Summary, 0, len(projects))
+	bots := botIdentities(projects)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -205,6 +209,9 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
 		})
+		if bot, ok := bots[row.ID]; ok {
+			out[len(out)-1].Bot = &bot
+		}
 		if pauser, ok := m.sessions.(autoSpawnPauser); ok {
 			out[len(out)-1].AutoSpawnPauses = pauser.AutoSpawnPauses(ctx, row)
 		}
@@ -231,6 +238,11 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 			return GetResult{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load workspace repositories")
 		}
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
+	}
+	if projects, err := m.store.ListProjects(ctx); err == nil {
+		if bot, ok := botIdentities(projects)[row.ID]; ok {
+			p.Bot = &bot
+		}
 	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
 	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
@@ -920,6 +932,7 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	in.Config.Bot = row.Config.Bot
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
@@ -963,7 +976,9 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	bot := row.Config.Bot
 	row.Config = in.Config
+	row.Config.Bot = bot
 	if err := m.store.UpsertProject(ctx, row); err != nil {
 		return Project{}, apierr.Internal("PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
 	}

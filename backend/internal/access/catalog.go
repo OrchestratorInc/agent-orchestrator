@@ -106,6 +106,7 @@ var catalog = []Action{
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
 	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
+	onProject("project.bot", LevelManage, http.MethodPatch, "/bot"),
 	onProject("project.repo.list", LevelRead, http.MethodGet, "/repos"),
 	onProject("project.repo.add", LevelManage, http.MethodPost, "/repos"),
 	onProject("project.repo.update", LevelManage, http.MethodPatch, "/repos/{name}"),

@@ -194,3 +194,40 @@ func TestCreateOwnedProjectWithAndWithoutRepos(t *testing.T) {
 		t.Fatalf("owned root git status = %q, want clean", status)
 	}
 }
+
+func TestBotIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	for _, id := range []string{"web", "web2"} {
+		if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, id), ProjectID: ptr(id), Name: ptr("Web")}); err != nil {
+			t.Fatalf("add %s: %v", id, err)
+		}
+	}
+	list, err := f.mgr.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list[0].Bot == nil || list[0].Bot.Name != "Web" || list[1].Bot == nil || list[1].Bot.Name != "Web-2" || list[1].Bot.NameSet {
+		t.Fatalf("default bot names = %+v / %+v, want Web and Web-2", list[0].Bot, list[1].Bot)
+	}
+
+	p, err := f.mgr.SetBot(ctx, "web", project.SetBotInput{Name: ptr("Ops"), Color: ptr("green"), Objective: ptr("Keep CI green."), SetUp: boolPtr(true)})
+	if err != nil {
+		t.Fatalf("set bot: %v", err)
+	}
+	if p.Bot == nil || p.Bot.Name != "Ops" || p.Bot.Color != "green" || p.Bot.Objective != "Keep CI green." || !p.Bot.SetUp {
+		t.Fatalf("bot = %+v", p.Bot)
+	}
+	_, err = f.mgr.SetBot(ctx, "web2", project.SetBotInput{Name: ptr("OPS")})
+	wantCode(t, err, "BOT_NAME_TAKEN")
+
+	if _, err := f.mgr.SetConfig(ctx, "web", project.SetConfigInput{Config: domain.ProjectConfig{AgentRules: "be brief"}}); err != nil {
+		t.Fatalf("set config: %v", err)
+	}
+	got, err := f.mgr.Get(ctx, "web")
+	if err != nil || got.Project.Bot == nil || got.Project.Bot.Name != "Ops" || got.Project.Bot.Objective != "Keep CI green." {
+		t.Fatalf("bot after a V1 config save = %+v, %v; want it kept", got.Project, err)
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }

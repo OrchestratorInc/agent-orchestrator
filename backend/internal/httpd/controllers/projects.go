@@ -40,6 +40,7 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/projects/{id}/permissions", c.setPermissions)
 	r.Delete("/projects/{id}/permissions", c.forgetPermissions)
 	r.Patch("/projects/{id}/instructions", c.setInstructions)
+	r.Patch("/projects/{id}/bot", c.setBot)
 	r.Get("/projects/{id}/repos", c.listRepos)
 	r.Post("/projects/{id}/repos", c.addRepo)
 	r.Patch("/projects/{id}/repos/{name}", c.updateRepo)
@@ -412,6 +413,24 @@ func (c *ProjectsController) removeRepo(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p, err := c.Mgr.RemoveRepo(r.Context(), projectID(r), chi.URLParam(r, "name"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ProjectResponse{Project: p})
+}
+
+func (c *ProjectsController) setBot(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/projects/{id}/bot")
+		return
+	}
+	var in projectsvc.SetBotInput
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	p, err := c.Mgr.SetBot(r.Context(), projectID(r), in)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

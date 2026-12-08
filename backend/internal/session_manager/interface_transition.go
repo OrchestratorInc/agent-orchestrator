@@ -1077,7 +1077,7 @@ func (m *Manager) preflightInterfaceTarget(
 		if m.chat == nil {
 			return ports.ErrChatUnsupported
 		}
-		project, err := m.loadProject(ctx, rec.ProjectID)
+		project, err := m.loadSessionProject(ctx, rec)
 		if err != nil {
 			return err
 		}
@@ -1095,7 +1095,7 @@ func (m *Manager) preflightInterfaceTarget(
 	if !ok {
 		return ErrUnknownHarness
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -1501,7 +1501,7 @@ func (m *Manager) startTransitionTarget(
 		ctx, cancelStep = context.WithTimeout(ctx, interfaceTransitionStepLimit)
 		defer cancelStep()
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
