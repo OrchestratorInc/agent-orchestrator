@@ -252,7 +252,7 @@ func boolPtr(v bool) *bool { return &v }
 var htmlPreviewTool = &mcp.Tool{
 	Name:  "html_preview",
 	Title: "Preview HTML",
-	Description: "Opens the page in the Orchestrator desktop app exactly as readers will get it and returns a PNG screenshot, " +
+	Description: "Opens the page in the Orchestrator desktop app at the requested width and returns a PNG screenshot, " +
 		"the page's contentHeight at that width in CSS pixels, and everything it wrote to the console. " +
 		"Use it before html_render: look at the screenshot and clear every console error. " +
 		"It only works while the desktop app is running; if it is not, skip the check and publish. " +
@@ -263,7 +263,7 @@ var htmlPreviewTool = &mcp.Tool{
 			"html": mcpHTMLSchema,
 			"width": map[string]any{
 				"type": "integer", "minimum": 240, "maximum": 1600,
-				"description": "Width of the viewport in CSS pixels, from 240 to 1600. The default, 720, is the reply column; 390 shows a phone.",
+				"description": "Width of the viewport in CSS pixels, from 240 to 1600. The default, 720, is the reply column; 390 inspects a narrow layout. This desktop preview does not apply the mobile viewer reflow.",
 			},
 		},
 		"required": []string{"html"},
