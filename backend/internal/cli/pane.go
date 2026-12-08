@@ -138,6 +138,9 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 			if args[0] == "session" || strings.HasPrefix(args[0], "file:") || strings.HasPrefix(args[0], "reviewer") {
 				return usageError{fmt.Errorf("--run needs a terminal: split terminal, or an existing terminal tab")}
 			}
+			if err := runWait.validate(); err != nil {
+				return err
+			}
 			layout, err := ctx.paneCommandLayout(cmd.Context(), req)
 			if err != nil {
 				return err
@@ -331,6 +334,13 @@ type runWaitFlags struct {
 	noWait  bool
 }
 
+func (f runWaitFlags) validate() error {
+	if !f.noWait && f.timeout <= 0 {
+		return usageError{errors.New("--timeout must be above zero (use --no-wait to skip waiting)")}
+	}
+	return nil
+}
+
 func (f *runWaitFlags) register(cmd *cobra.Command) {
 	cmd.Flags().DurationVar(&f.timeout, "timeout", 15*time.Second, "longest to wait for the screen to settle")
 	cmd.Flags().IntVar(&f.lines, "lines", 60, "how many of the last lines to print")
@@ -344,6 +354,9 @@ var paneSettleInterval = 700 * time.Millisecond
 // runInPane types a command into a terminal tab, waits for its screen to
 // settle and prints its last lines.
 func (c *commandContext) runInPane(ctx context.Context, w io.Writer, tab, command string, wait runWaitFlags) error {
+	if err := wait.validate(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(command) == "" {
 		return usageError{errors.New("nothing to run")}
 	}

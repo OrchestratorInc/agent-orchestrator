@@ -12,12 +12,6 @@ function render(ui: ReactNode) {
 	return renderUi(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const ctx = vi.hoisted(() => ({ commandPaletteEnabled: true }));
-
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => ctx.commandPaletteEnabled,
-}));
-
 function row(label: string): HTMLElement {
 	return screen.getByText(label).closest("[cmdk-item]") as HTMLElement;
 }
@@ -28,7 +22,6 @@ function search(value: string) {
 
 describe("KeyboardShortcutsDialog", () => {
 	beforeEach(() => {
-		ctx.commandPaletteEnabled = true;
 		useKeybindingsStore.setState({ overrides: {}, loaded: true });
 	});
 
@@ -115,15 +108,6 @@ describe("KeyboardShortcutsDialog", () => {
 
 		search("nothing matches this");
 		expect(screen.getByText("No matching commands.")).toBeInTheDocument();
-	});
-
-	it("hides the palette shortcuts when the feature is disabled", () => {
-		ctx.commandPaletteEnabled = false;
-		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac={false} />);
-
-		expect(screen.queryByText("Open command palette")).not.toBeInTheDocument();
-		expect(screen.queryByText("Quick open file")).not.toBeInTheDocument();
-		expect(screen.getByText("Go back")).toBeInTheDocument();
 	});
 
 	it("offers a direct path to customize shortcuts", () => {

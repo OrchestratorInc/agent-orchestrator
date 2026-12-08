@@ -90,6 +90,7 @@ import { Pressable } from "./ui/pressable";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Switch } from "./ui/switch";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { gitPreparationErrorText } from "@/lib/git-preparation-error";
 
 export type CreateProjectInput = {
 	path: string;
@@ -152,6 +153,7 @@ export function CreateProjectFlow({
 	children,
 	connected = true,
 	droppedPath,
+	onDroppedPathHandled,
 	embedded = false,
 	existingProjectNames = [],
 	existingProjectPaths = [],
@@ -167,6 +169,7 @@ export function CreateProjectFlow({
 	firstRunClone = false,
 	onFirstRunDismiss,
 	onFirstRunProgress,
+	onActiveChange,
 	onDismiss,
 	onOpenExistingProject,
 	onSelectHost,
@@ -181,6 +184,8 @@ export function CreateProjectFlow({
 	// listener). Mirrors openSignal but carries a path: skips straight to the
 	// mode picker with the native OS dialog step skipped.
 	droppedPath?: { path: string; nonce: number } | null;
+	/** Called once per drop this flow takes, so its owner can clear the request. */
+	onDroppedPathHandled?: (nonce: number) => void;
 	// When true, render the Workspace/Project chooser inline (start page) instead
 	// of behind a trigger + dialog. Folder validation + agent sheet stay modal.
 	embedded?: boolean;
@@ -197,6 +202,7 @@ export function CreateProjectFlow({
 	firstRunClone?: boolean;
 	onFirstRunDismiss?: (action: Exclude<FirstRunPromptAction, "clone">) => void;
 	onFirstRunProgress?: () => void;
+	onActiveChange?: (active: boolean) => void;
 	onDismiss?: () => void;
 	onOpenExistingProject?: (path: string) => void | Promise<void>;
 	onSelectHost?: (hostId?: string) => void;
@@ -259,6 +265,10 @@ export function CreateProjectFlow({
 	const projectImportOpen = projectImportStep !== null && projectValidation !== null;
 	const folderDialogOpen = folderPickerOpen && validationScan !== null;
 	const isBusy = isChoosingPath || isCreating || isInitializing || isPreparingGit || preparedClone.isCleaning;
+	const flowActive = activeView !== null || selectedPath !== null || childTransitioning || isBusy || cloudCreating || remoteBrowse !== null || repositorySetup !== null;
+	useEffect(() => {
+		onActiveChange?.(flowActive);
+	}, [flowActive, onActiveChange]);
 	// Refresh agent checks while the flow is open so the project starts on the
 	// best agent this machine (or host) has right now, not a stale snapshot.
 	const loadAgentDefaults = useProjectAgentDefaults(
@@ -512,10 +522,14 @@ export function CreateProjectFlow({
 
 	// A folder was dropped on the app window. Ignored while the flow already has
 	// UI on screen so an in-progress manual selection is never silently discarded.
-	const lastDropNonce = useRef(droppedPath?.nonce);
+	// A drop still pending at mount arrived while no flow was mounted (Settings
+	// replaces the sidebar body), so it opens now. The owner clears each request
+	// as it is taken, which keeps a later mount from replaying it.
+	const lastDropNonce = useRef<number | undefined>(undefined);
 	useEffect(() => {
 		if (!droppedPath || droppedPath.nonce === lastDropNonce.current) return;
 		lastDropNonce.current = droppedPath.nonce;
+		onDroppedPathHandled?.(droppedPath.nonce);
 		if (isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null) return;
 		startFlow(droppedPath.path);
 	}, [droppedPath]);
@@ -785,7 +799,7 @@ export function CreateProjectFlow({
 				setProjectApprovedActions(data.validation.root.requiredActions);
 				const failed = data.events.find((event) => event.state === "error");
 				if (failed) {
-					reportProjectError(projectPreparationFailureMessage(failed));
+					reportProjectError(gitPreparationErrorText(failed).message);
 					return;
 				}
 				if (!data.validation.isValid || data.validation.nextStep === "error") {
@@ -1141,6 +1155,8 @@ function importBlockingErrorLabel(code: string): string {
 	switch (code) {
 		case "INVALID_PATH":
 			return "Choose a folder Orchestrator can read.";
+		case "PATH_NOT_FOUND":
+			return "This folder no longer exists. It may have been moved, renamed or deleted. Choose it again.";
 		case "PATH_NOT_DIRECTORY":
 			return "Choose a folder, not a file.";
 		case "BARE_REPOSITORY":
@@ -1179,7 +1195,9 @@ function importNeedsRemoteSetup(actions: string[]): boolean {
 function defaultProjectGitHubRepository(repoPath: string): ProjectGitHubRepository {
 	return {
 		owner: "",
-		name: projectNameFromPath(repoPath) || "repository",
+		// A folder name with no character GitHub keeps (日本語, 🚀) would leave
+		// nothing to create, so start from a generic name the user can edit.
+		name: normalizeGitHubRepositoryName(projectNameFromPath(repoPath)) ? projectNameFromPath(repoPath) : "repository",
 		private: true,
 	};
 }
@@ -1195,8 +1213,20 @@ function githubRepositoryRemoteUrl(repository: ProjectGitHubRepository): string 
 	return `https://github.com/${owner}/${name}.git`;
 }
 
+/**
+ * The name GitHub would give a repository asked for as value: each run of
+ * characters it does not allow (spaces, commas, ...) becomes one "-", with no
+ * "-" or "." at either end. Sending the name already normalized keeps the
+ * origin URL the same as the repository gh creates.
+ */
 function normalizeGitHubRepositoryName(value: string): string {
-	return value.trim().replace(/\s+/g, "-").replace(/\.git$/i, "");
+	let name = value.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+/, "").slice(0, 100);
+	// GitHub refuses a name ending in ".git"; strip it and any "-"/"." left before it.
+	for (let previous = ""; previous !== name; ) {
+		previous = name;
+		name = name.replace(/\.git$/i, "").replace(/[-.]+$/, "");
+	}
+	return name;
 }
 
 function projectRequestedActionEvents(repoPath: string, actions: string[]): GitPreparationEvent[] {
@@ -1229,10 +1259,6 @@ function isValidProjectRemote(value: string): boolean {
 function persistSuggestedProjectRemoteUrl(remoteUrl: string) {
 	if (typeof window === "undefined") return;
 	window.localStorage.setItem(LAST_IMPORT_REMOTE_URL_KEY, remoteUrl.trim());
-}
-
-function projectPreparationFailureMessage(event: GitPreparationEvent): string {
-	return `${displayImportPath(event.repoPath)} failed while running ${gitActionLabel(event.action)}. Review the step below, then retry or go back.`;
 }
 
 function shouldScanCreateFailure(message: string): boolean {
@@ -2060,6 +2086,8 @@ function ProjectImportDialog({
 	const githubNameInput = githubRepository?.name ?? "";
 	const githubName = normalizeGitHubRepositoryName(githubNameInput);
 	const githubNameWasNormalized = githubName !== "" && githubName !== githubNameInput.trim();
+	// Typed, but nothing GitHub accepts is left of it (only symbols, emoji or non-Latin letters).
+	const githubNameHasNoValidCharacters = githubName === "" && githubNameInput.trim() !== "";
 	const isPrivate = githubRepository?.private ?? true;
 	const visibilityLabel = isPrivate
 		? t("createProject.privateRepository", { defaultValue: "Private repository" })
@@ -2080,6 +2108,7 @@ function ProjectImportDialog({
 	const githubNameDescription = [
 		availability.state === "unavailable" ? "githubRepoNameError" : null,
 		githubNameWasNormalized ? "githubRepoNameNormalization" : null,
+		githubNameHasNoValidCharacters ? "githubRepoNameNoValidCharacters" : null,
 	].filter(Boolean).join(" ") || undefined;
 	useEffect(() => {
 		if (!open || !needsRemote || remote) return;
@@ -2316,6 +2345,11 @@ function ProjectImportDialog({
 														</motion.p>
 													) : null}
 												</AnimatePresence>
+												{githubNameHasNoValidCharacters ? (
+													<p id="githubRepoNameNoValidCharacters" className="text-label leading-5 text-destructive" role="alert">
+														{t("createProject.githubRepoNameNoValidCharacters")}
+													</p>
+												) : null}
 												{githubNameWasNormalized ? (
 													<p id="githubRepoNameNormalization" className="text-caption leading-4 text-muted-foreground">
 														{t("createProject.githubRepoWillCreate", { repo: githubName })}
@@ -2371,13 +2405,26 @@ function ProjectImportDialog({
 									)}
 									{latestEvents.length > 0 ? (
 										<div className="space-y-1.5 rounded-md border border-border/70 bg-background/30 p-3" aria-live="polite">
-											{latestEvents.map((event) => (
-												<div key={`${event.repoPath}:${event.action}`} className="flex items-center gap-2 text-label">
+											{latestEvents.map((event) => {
+												const failure = event.state === "error" ? gitPreparationErrorText(event) : null;
+												return (
+												<div key={`${event.repoPath}:${event.action}`} className="space-y-1">
+												<div className="flex items-center gap-2 text-label">
 													{event.state === "success" ? <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-3.5 text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-3.5", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
 													<span className="min-w-0 flex-1 truncate">{displayImportPath(event.repoPath)} · {gitActionLabel(event.action)}</span>
 													<span className="text-muted-foreground">{event.state === "success" ? t("createProject.projectSetupComplete", { defaultValue: "Done" }) : event.state === "error" ? t("createProject.projectSetupError", { defaultValue: "Needs attention" }) : event.state === "running" ? t("createProject.projectSetupInProgress", { defaultValue: "In progress" }) : t("createProject.projectSetupQueued", { defaultValue: "Queued" })}</span>
 												</div>
-											))}
+												{failure ? (
+													<div className="space-y-1 pl-5.5" role="alert">
+														<p className="text-pretty text-label leading-5 text-destructive">{failure.message}</p>
+														{failure.detail && failure.detail !== failure.message ? (
+															<p className="whitespace-pre-wrap break-words font-mono text-caption leading-4 text-muted-foreground [overflow-wrap:anywhere]">{failure.detail}</p>
+														) : null}
+													</div>
+												) : null}
+												</div>
+												);
+											})}
 										</div>
 									) : null}
 									{missingApprovals.length > 0 ? (
