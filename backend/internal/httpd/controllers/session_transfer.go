@@ -63,6 +63,24 @@ type ProjectMoveResponse struct {
 	Move sessionsvc.ProjectMoveStatus `json:"move"`
 }
 
+// moveRequestService keeps an agent's ask to move its session.
+type moveRequestService interface {
+	RequestMove(ctx context.Context, id domain.SessionID, req sessionsvc.MoveRequest) (sessionsvc.MoveRequest, error)
+	PendingMoveRequest(id domain.SessionID) (sessionsvc.MoveRequest, bool)
+	ClearMoveRequest(id domain.SessionID)
+}
+
+// RequestMoveBody is the body of POST /sessions/{sessionId}/move-request.
+type RequestMoveBody struct {
+	Host   string `json:"host,omitempty" maxLength:"200" description:"The computer the agent suggests, by the name the user gave."`
+	Reason string `json:"reason,omitempty" maxLength:"2000" description:"Why, in a line the user reads on the card."`
+}
+
+// MoveRequestResponse reports an agent's open ask to move its session.
+type MoveRequestResponse struct {
+	Request sessionsvc.MoveRequest `json:"request"`
+}
+
 // HostMoveResponse reports a move this daemon runs.
 type HostMoveResponse struct {
 	Move sessionsvc.HostMoveStatus `json:"move"`
@@ -368,4 +386,53 @@ func (c *SessionsController) getProjectMove(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, ProjectMoveResponse{Move: move})
+}
+
+func (c *SessionsController) moveRequests(w http.ResponseWriter, r *http.Request, method string) (moveRequestService, bool) {
+	svc, ok := c.Svc.(moveRequestService)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, method, "/api/v1/sessions/{sessionId}/move-request")
+		return nil, false
+	}
+	return svc, true
+}
+
+func (c *SessionsController) requestMove(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.moveRequests(w, r, "POST")
+	if !ok {
+		return
+	}
+	var in RequestMoveBody
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	req, err := svc.RequestMove(r.Context(), sessionID(r), sessionsvc.MoveRequest{Host: in.Host, Reason: in.Reason})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, MoveRequestResponse{Request: req})
+}
+
+func (c *SessionsController) getMoveRequest(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.moveRequests(w, r, "GET")
+	if !ok {
+		return
+	}
+	req, found := svc.PendingMoveRequest(sessionID(r))
+	if !found {
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_MOVE_REQUEST", "The agent has not asked to move this session.", nil)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, MoveRequestResponse{Request: req})
+}
+
+func (c *SessionsController) clearMoveRequest(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.moveRequests(w, r, "DELETE")
+	if !ok {
+		return
+	}
+	svc.ClearMoveRequest(sessionID(r))
+	envelope.WriteJSON(w, http.StatusOK, CancelTransferResponse{OK: true})
 }

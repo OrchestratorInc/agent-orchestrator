@@ -16553,6 +16553,116 @@ paths:
         since the body carries a token for that computer
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/move-request:
+    delete:
+      operationId: clearSessionMoveRequest
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelTransferResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Close the agent's ask to move its session, answered either way
+      tags:
+      - sessions
+    get:
+      operationId: getSessionMoveRequest
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveRequestResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: The agent's open ask to move its session
+      tags:
+      - sessions
+    post:
+      operationId: requestSessionMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestMoveBody'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveRequestResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record the agent's ask to move its session to another computer; the
+        user picks the computer and accepts
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/move/abandon:
     post:
       operationId: abandonSessionMove
@@ -31864,6 +31974,27 @@ components:
       - changes
       - transcript
       type: object
+    MoveRequest:
+      properties:
+        at:
+          format: date-time
+          type: string
+        host:
+          maxLength: 200
+          type: string
+        reason:
+          maxLength: 2000
+          type: string
+      required:
+      - at
+      type: object
+    MoveRequestResponse:
+      properties:
+        request:
+          $ref: '#/components/schemas/MoveRequest'
+      required:
+      - request
+      type: object
     NotificationEnvelope:
       properties:
         notification:
@@ -33261,6 +33392,17 @@ components:
       - projectId
       - createdAt
       - repeatCount
+      type: object
+    RequestMoveBody:
+      properties:
+        host:
+          description: The computer the agent suggests, by the name the user gave.
+          maxLength: 200
+          type: string
+        reason:
+          description: Why, in a line the user reads on the card.
+          maxLength: 2000
+          type: string
       type: object
     ResolveCanvasCommentsRequest:
       properties:

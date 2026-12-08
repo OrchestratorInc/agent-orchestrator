@@ -1212,3 +1212,17 @@ func TestProjectInstructionsGetRefusesDegradedProject(t *testing.T) {
 		t.Fatalf("degraded get: isError=%v text=%s", isError, text)
 	}
 }
+
+// The agent asks to move only its own session, and hears that the user decides.
+func TestSessionMoveAsksForTheCallersOwnSession(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/sessions/ao-1/move-request": fixed(200, `{"request":{"host":"MacBook B","at":"2026-12-08T00:00:00Z"}}`),
+	})
+	text, isError := callTool(t, "session_move", map[string]any{"host": "MacBook B", "reason": "Leaving for the day", "sessionId": "ao-7"})
+	if isError || !strings.Contains(text, `"proposed"`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/move-request").body; !strings.Contains(body, `"host":"MacBook B"`) || strings.Contains(body, "ao-7") {
+		t.Errorf("request body = %s", body)
+	}
+}

@@ -240,8 +240,10 @@ type Service struct {
 	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
 	hostMoves sync.Map
 	// projectMoves holds each project's last move: domain.ProjectID -> *projectMoveRun.
-	projectMoves        sync.Map
-	projectIntake       ProjectIntake
+	projectMoves  sync.Map
+	projectIntake ProjectIntake
+	// moveRequests holds each session's open ask from its agent to move: domain.SessionID -> MoveRequest.
+	moveRequests        sync.Map
 	store               Store
 	prClaimer           ports.PRClaimer
 	scm                 scmProvider
