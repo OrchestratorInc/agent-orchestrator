@@ -4,8 +4,9 @@ Expo (expo-router) mobile supervisor for Agent Orchestrator. Two native tabs, Wo
 Projects, with Pull Requests, Settings, and Notifications in their headers and a **New task**
 button in the tab bar, plus a Chat-first spawn flow, a native conversation surface, the existing live terminal, and a
 preview browser. Chat sessions expose durable history,
-streaming activity, approvals, provider controls, attachments, voice input, and a plain
-worktree-shell escape hatch. It is a **thin client**: it talks to the Orchestrator daemon running on your
+streaming activity, approvals, provider controls, attachments, voice input, the background
+tasks the agent left running (with their live output and Stop), and a plain worktree-shell
+escape hatch. It is a **thin client**: it talks to the Orchestrator daemon running on your
 computer through the endpoints advertised by the desktop pairing offer. It never runs agents itself.
 
 > **Development builds only — Expo Go is not supported.** The app depends on native modules,

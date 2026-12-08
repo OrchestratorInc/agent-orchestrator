@@ -1538,9 +1538,10 @@ screenshot. There is no session replay.
   screen while it loads), `session_chat`, `session_tui`, `session_cloud`,
   `conversation_actions`, `review`, `review_actions`, `reviewer`, `files`,
   `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
-  `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
-  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_new_project`, `cloud_plan`,
-  `conversation_usage`, `model_picker`, `agent_picker`, `account`,
+  `artifact`, `artifact_history`, `background_tasks`, `render`, `preview`,
+  `browser`, `device`, `shell`, `cloud_terminal`, `cloud_browser`,
+  `cloud_new_project`, `cloud_plan`, `conversation_usage`, `model_picker`,
+  `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
   to a route the app does not have), or `other` for a screen added later.

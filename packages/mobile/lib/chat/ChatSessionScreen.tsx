@@ -100,6 +100,8 @@ import { useChangeSummary } from "../files/useChangeSummary";
 import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
+import { useSessionTaskCounts, useWatchSessionTasks } from "../backgroundTasks/hooks";
+import { supportsBackgroundTasks } from "../backgroundTasks/model";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { failedSendBanner } from "./pendingSend";
 
@@ -815,6 +817,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuPinned = "projectName" in session ? false : Boolean(session.isPinned);
 	const menuCompacting = conversation.pendingActions.includes("compact");
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
+	// A machine's own live chat reports the shells its agent left running.
+	const backgroundTasksShown = supportsBackgroundTasks(session, false);
+	// Read for the composer's chip and the ⋯ menu's count while this chat is on
+	// screen: a chat left under another one stops reading, and a task page reads its own.
+	useWatchSessionTasks(config, machine, session.id, { enabled: backgroundTasksShown && chatFocused });
+	const menuBackgroundTasks = useSessionTaskCounts(machine, backgroundTasksShown ? session.id : "");
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
 	const previewReady = useSessionPreview(config, session.id);
 	// Only a local worker can hold a simulator or emulator.
@@ -923,6 +931,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		previewReady,
 		deviceName: menuDeviceName,
 		artifactCount: menuArtifactCount,
+		backgroundTasks: menuBackgroundTasks,
 		hasPullRequest: menuHasPullRequest,
 		// Orchestrators are not pinned or archived from here; the board owns their lifecycle.
 		canPin: !isOrchestrator,
@@ -936,7 +945,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		turnInFlight: turnActive,
 		contextPercent: menuContextPercent,
 		account: menuAccountName ? { name: menuAccountName, moving: accountMoving, canMove: menuAccountCanMove } : undefined,
-	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
+	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuBackgroundTasks, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
 	// The actions sheet follows what it shows while it is up (see `ConversationActionsEntry`).
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
@@ -958,6 +967,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		device: () => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }),
 		shell: () => void openShell(),
 		artifacts: () => router.push({ pathname: "/artifacts/[sessionId]", params: { sessionId: session.id, title: sessionName, hostId: currentHostId } }),
+		background_tasks: () => router.push({ pathname: "/background-tasks/[sessionId]", params: { sessionId: session.id, hostId: currentHostId } }),
 		pull_requests: () => {
 			const action = pullRequestMenuAction(pullRequests?.rows.length ?? 0);
 			if (action === "review" && pullRequests) openPage(reviewRouteForPR(session.id, pullRequests.lead, currentHostId));
@@ -1041,6 +1051,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The device the session holds opens from its chip over the composer and from
 	// the actions sheet, like the PR and the changed files.
 	const openDevice = useCallback(() => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }), [currentHostId, router, session.id]);
+	// The composer's chip opens its one task's output, or the list when there are several.
+	const openBackgroundTask = useCallback((taskId?: string) => router.push({
+		pathname: "/background-tasks/[sessionId]",
+		params: { sessionId: session.id, hostId: currentHostId, ...(taskId ? { taskId } : {}) },
+	}), [currentHostId, router, session.id]);
 	const headerItems = useMemo(() => menuReady && !PILL_HEADER ? (
 		<Stack.Toolbar placement="right">
 			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Conversation actions" onPress={openActions} />
@@ -1360,6 +1375,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					sessionId={session.id}
 					config={config}
 					machine={machine}
+					backgroundTasks={backgroundTasksShown}
+					onOpenBackgroundTask={openBackgroundTask}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
 					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}

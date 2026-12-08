@@ -93,6 +93,7 @@ vi.mock("./store", () => ({ useApp: () => ({
 	phoneNetwork: { connected: true, internet: true },
 }) }));
 vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
+vi.mock("./backgroundTasks/board", () => ({ useBoardBackgroundTasks: () => {} }));
 vi.mock("./orchestrator-strip", () => ({ OrchestratorStrip: "OrchestratorStrip" }));
 vi.mock("./useOrchestratorLauncher", () => ({ useOrchestratorLauncher: () => ({ busyProjects: new Set(), openOrchestrator: vi.fn(), openSession: vi.fn() }) }));
 vi.mock("./useMachineFreshness", () => ({ useMachineFreshness: () => new Map() }));

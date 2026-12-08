@@ -103,6 +103,11 @@ describe("shellTaskLabel", () => {
 		expect(shellTaskLabel(description)).toEqual({ kind: "command", text: description });
 	});
 
+	it("treats a program named like an object built-in as a plain command", () => {
+		expect(shellTaskLabel("constructor --help")).toEqual({ kind: "command", text: "constructor --help" });
+		expect(shellTaskLabel("toString")).toEqual({ kind: "command", text: "toString" });
+	});
+
 	it("reads a description padded with spaces", () => {
 		expect(shellTaskLabel("  npm run build  ")).toEqual({ kind: "build" });
 	});

@@ -222,10 +222,11 @@ describe("collapsed and expanded composer", () => {
 });
 
 describe("composer chips", () => {
-	// The session's PR, what it changed, its device, the context meter and the account's
-	// quota sit over the composer, open or not.
+	// The session's PR, what it changed, its device, its background tasks, the
+	// context meter and the account's quota sit over the composer, open or not.
 	it("shows the session's state as chips that say where they lead", () => {
-		expect(composer).toContain("const chips = presence || prChip || changes || device || contextMeter || quotaChip ?");
+		expect(composer).toContain("const chips = presence || prChip || changes || device || contextMeter || quotaChip || taskChip ?");
+		expect(composer).toContain('accessibilityHint={taskChip.only ? "Opens its output" : "Opens the background tasks"} onPress={() => onOpenBackgroundTask?.(taskChip.only)}');
 		expect(composer).toContain('accessibilityHint="Lists who has this session open" onPress={presence.onPress}');
 		expect(composer).toContain(`accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}`);
 		expect(composer).toContain('accessibilityHint="Opens the changed files" onPress={changes.onOpen}');
@@ -244,6 +245,7 @@ describe("composer chips", () => {
 		const quota = at("{quotaChip ? <ComposerChip");
 		// Only the people chip, a pair of circles, comes before it.
 		expect(at("{presence ? <ComposerChip")).toBeLessThan(quota);
+		expect(quota).toBeLessThan(at("{taskChip ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{prChip ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{changes ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));

@@ -8,6 +8,7 @@ import { boardTitle } from "../../../lib/board-tabs";
 import { FreshnessLine } from "../../../lib/FreshnessLine";
 import { useMachineFreshness } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
+import { useBoardBackgroundTasks } from "../../../lib/backgroundTasks/board";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../../../lib/cloud/mapping";
 import { createSharedBoardRows } from "../../../lib/cloud/sharedRows";
@@ -64,7 +65,7 @@ export default function FleetScreen() {
 	const router = useRouter();
 	const tabBar = useTabBarFrost();
 	const headerOverlap = useHeaderOverlap();
-	const { config, configured, configResolved, connection, loading, error, refreshAll, refreshHost, allSessions, allProjects, hostStates, cloud, notificationsUnread, phoneNetwork } = useApp();
+	const { config, configured, configResolved, connection, loading, error, refreshAll, refreshHost, allSessions, allProjects, hostStates, cloud, notificationsUnread, phoneNetwork, configForHost } = useApp();
 	const { status: cloudStatus, notificationsUnread: cloudUnread, watch: watchCloud, sessionsLoaded: cloudSessionsLoaded, sessionsError: cloudSessionsError, refreshSessions: refreshCloudSessions } = useCloud();
 	// Cloud's own list answering is enough to draw the board: offline machines
 	// re-racing in the background must not hold it on a spinner.
@@ -75,6 +76,9 @@ export default function FleetScreen() {
 	// idle. A first read that failed says so; the poll also tries again.
 	const cloudLoading = Boolean(cloud) && !cloudSessionsLoaded && !cloudSessionsError;
 	const cloudFailed = Boolean(cloud) && !cloudSessionsLoaded && Boolean(cloudSessionsError);
+	// Each connected machine's background tasks, one read per machine, for the rows' "2 shells still running".
+	const taskHostIds = useMemo(() => hostStates.filter((host) => host.connection === "open").map((host) => host.hostId), [hostStates]);
+	useBoardBackgroundTasks(taskHostIds, configForHost);
 	// Cloud workers on this board refresh at the live rate while it is in front.
 	useFocusEffect(useCallback(() => watchCloud(), [watchCloud]));
 	const fleetLoading = hostStates.length ? hostStates.some((host) => reachIsLoading(host.reach)) : loading;

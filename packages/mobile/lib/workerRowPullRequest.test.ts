@@ -48,6 +48,10 @@ describe("workerRowAccessibilityLabel", () => {
 		expect(workerRowAccessibilityLabel({ ...base, indicator: null })).toContain(". PR open.");
 	});
 
+	it("says what the agent left running, after the project", () => {
+		expect(workerRowAccessibilityLabel({ ...base, indicator: null, tasks: "2 shells still running" })).toBe("Fix login. PR open. web. 2 shells still running. Updated 5 minutes ago.");
+	});
+
 	it("names the pull request, the machine and an unreachable machine", () => {
 		const label = workerRowAccessibilityLabel({
 			...base,

@@ -50,6 +50,16 @@ describe("conversationMenuGroups", () => {
 		expect(layout({ ...base, artifactCount: 0 })[0][1]).not.toContain("Artifacts");
 	});
 
+	// Once the chat ran one, after Artifacts: running ones count, else finished ones.
+	it("offers Background tasks once the chat ran one, and says how many still run", () => {
+		expect(layout({ ...base, artifactCount: 1, backgroundTasks: { total: 3, running: 2 } })[0]).toEqual(["Open", ["Shell", "Preview", "Artifacts", "Background tasks"]]);
+		const item = (backgroundTasks: ConversationMenuState["backgroundTasks"]) => conversationMenuGroups({ ...base, backgroundTasks })[0].items.find((entry) => entry.action === "background_tasks");
+		expect(item({ total: 3, running: 2 })).toMatchObject({ label: "Background tasks", subtitle: "2 running" });
+		expect(item({ total: 3, running: 0 })).toMatchObject({ subtitle: "3 finished" });
+		expect(item({ total: 0, running: 0 })).toBeUndefined();
+		expect(item(undefined)).toBeUndefined();
+	});
+
 	// Only where the agent can carry the conversation on in Terminal UI, and
 	// just before Archive.
 	it("offers Switch to Terminal UI before Archive when the agent supports it", () => {
