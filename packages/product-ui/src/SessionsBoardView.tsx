@@ -586,7 +586,7 @@ export function SessionCardView({
 						{metrics}
 					</div>
 					{nextStepLine ? (
-						<div className="col-span-2 min-w-0 text-2xs text-muted-foreground" data-testid="session-next-step">
+						<div className="col-span-2 min-w-0 text-caption text-muted-foreground" data-testid="session-next-step">
 							{nextStepLine}
 						</div>
 					) : null}
