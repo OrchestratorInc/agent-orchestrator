@@ -1,7 +1,8 @@
 # ao report
 
-Persist a meaningful worker report for durable delivery to the active project
-orchestrator.
+Persist a meaningful worker report for durable delivery. A project worker's
+reports go to its project's active orchestrator; a bot's worker's reports go to
+the bot's home session.
 
 ## Syntax
 
@@ -57,10 +58,12 @@ user-authorized scope.
 requests immediate delivery plus a rate-limited interrupt. Informational work
 batches for up to one hour. The first done report opens a five minute
 settlement window: the batch, including pending informational reports, is
-scheduled for delivery about 15 seconds after no other project worker is still
-working, and at the latest when the window closes. Provisioning counts as work.
+scheduled for delivery about 15 seconds after no other worker of the same
+project or bot is still working, and at the latest when the window closes. Provisioning counts as work.
 After provisioning, idle, waiting, or exited workers do not hold the batch.
-Killed workers do not hold it. Reports stay pending without an active orchestrator.
+Killed workers do not hold it. A project's reports stay pending without an
+active orchestrator. A bot's stopped home session is started again to take
+them.
 
 **Examples:**
 

@@ -715,7 +715,7 @@ type Project struct {
 type Report struct {
 	ID                     string
 	SessionID              string
-	ProjectID              string
+	Recipient              string
 	State                  string
 	Note                   string
 	Message                string

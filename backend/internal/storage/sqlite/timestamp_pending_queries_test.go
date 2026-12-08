@@ -20,7 +20,7 @@ VALUES('pending','pending',1,'aider','idle',?,0,?,?);`, utc, utc, utc)
 		t.Fatal(err)
 	}
 	for _, row := range []struct{ id, at string }{{"earlier-local", local}, {"later-utc", utc}} {
-		if _, err := db.Exec(`INSERT INTO reports(id,session_id,project_id,created_at,available_at) VALUES(?,'pending','pending',?,?)`, row.id, row.at, row.at); err != nil {
+		if _, err := db.Exec(`INSERT INTO reports(id,session_id,recipient,created_at,available_at) VALUES(?,'pending','project:pending',?,?)`, row.id, row.at, row.at); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := db.Exec(`INSERT INTO notifications(id,session_id,project_id,type,title,pr_url,created_at) VALUES(?,'pending','pending','needs_input',?,?,?)`, row.id, row.id, "https://example.test/"+row.id, row.at); err != nil {

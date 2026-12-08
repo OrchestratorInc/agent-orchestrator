@@ -50,7 +50,7 @@ const (
 	// ReportBatchFallback is the fixed informational-report fallback deadline.
 	ReportBatchFallback = time.Hour
 	// ReportSettlementWindow is the upper bound a done report waits for other
-	// workers of its project before its batch is delivered.
+	// workers of its recipient before its batch is delivered.
 	ReportSettlementWindow = 5 * time.Minute
 	// ReportEarlyFlushDebounce delays an early done-batch flush after the
 	// newest done report or worker stop, so completions within seconds of each
@@ -118,12 +118,106 @@ const (
 	ReportAbandoned    ReportDeliveryState = "abandoned"
 )
 
+// ReportRecipient names who receives a worker's reports: a project's
+// orchestrator or a bot's home session. Report scheduling, batching and
+// delivery key everything by it and never look inside; only the inbox that
+// owns a recipient kind resolves where its batches go.
+type ReportRecipient string
+
+// Report recipient kinds.
+const (
+	ReportRecipientProject = "project"
+	ReportRecipientBot     = "bot"
+)
+
+// ProjectReportRecipient is the recipient for a project's workers.
+func ProjectReportRecipient(id ProjectID) ReportRecipient {
+	return reportRecipient(ReportRecipientProject, string(id))
+}
+
+// BotReportRecipient is the recipient for a bot's workers.
+func BotReportRecipient(id BotID) ReportRecipient {
+	return reportRecipient(ReportRecipientBot, string(id))
+}
+
+func reportRecipient(kind, id string) ReportRecipient {
+	if id == "" {
+		return ""
+	}
+	return ReportRecipient(kind + ":" + id)
+}
+
+// Kind returns the recipient kind, or "" for a malformed recipient.
+func (r ReportRecipient) Kind() string {
+	kind, _, ok := r.split()
+	if !ok {
+		return ""
+	}
+	return kind
+}
+
+// ID returns the id within the recipient's kind, or "" when malformed.
+func (r ReportRecipient) ID() string {
+	_, id, ok := r.split()
+	if !ok {
+		return ""
+	}
+	return id
+}
+
+// Project returns the project a project recipient names.
+func (r ReportRecipient) Project() (ProjectID, bool) {
+	kind, id, ok := r.split()
+	if !ok || kind != ReportRecipientProject {
+		return "", false
+	}
+	return ProjectID(id), true
+}
+
+// Bot returns the bot a bot recipient names.
+func (r ReportRecipient) Bot() (BotID, bool) {
+	kind, id, ok := r.split()
+	if !ok || kind != ReportRecipientBot {
+		return "", false
+	}
+	return BotID(id), true
+}
+
+// Valid reports whether r names a known recipient kind and a non-empty id.
+func (r ReportRecipient) Valid() bool {
+	_, _, ok := r.split()
+	return ok
+}
+
+func (r ReportRecipient) split() (string, string, bool) {
+	kind, id, found := strings.Cut(string(r), ":")
+	if !found || id == "" || (kind != ReportRecipientProject && kind != ReportRecipientBot) {
+		return "", "", false
+	}
+	return kind, id, true
+}
+
+// ReportRecipientOf returns who receives a worker session's reports. A bot's
+// worker reports to its bot, whatever else the session carries; any other
+// worker reports to its project. A session with neither has no recipient.
+func ReportRecipientOf(s SessionRecord) (ReportRecipient, bool) {
+	if s.BotID != "" {
+		return BotReportRecipient(s.BotID), true
+	}
+	if s.ProjectID != "" {
+		return ProjectReportRecipient(s.ProjectID), true
+	}
+	return "", false
+}
+
 // ReportRecord is the durable report and outbox persistence shape. State and
 // outputs are independent, and neither changes authoritative session state.
 type ReportRecord struct {
 	ID        string
 	SessionID SessionID
-	ProjectID ProjectID
+	// Recipient is who the report is delivered to. It is fixed when the
+	// report is created, from the worker session.
+	Recipient ReportRecipient
 	// SessionDisplayName is resolved at delivery time for presentation. It is
 	// intentionally not persisted with the durable report row.
 	SessionDisplayName string
@@ -149,7 +243,7 @@ var ErrInvalidReport = errors.New("invalid report")
 
 // Validate checks content, ownership, output, and delivery-state invariants.
 func (r ReportRecord) Validate() error {
-	if r.ID == "" || r.SessionID == "" || r.ProjectID == "" || r.CreatedAt.IsZero() || r.AvailableAt.IsZero() || r.RepeatCount < 1 {
+	if r.ID == "" || r.SessionID == "" || !r.Recipient.Valid() || r.CreatedAt.IsZero() || r.AvailableAt.IsZero() || r.RepeatCount < 1 {
 		return ErrInvalidReport
 	}
 	if err := ValidateReportContent(r.State, r.Note, r.Message, r.Outputs); err != nil {

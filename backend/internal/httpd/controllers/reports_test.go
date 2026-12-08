@@ -23,7 +23,7 @@ type fakeReportService struct {
 	reports []domain.ReportRecord
 }
 
-func (f *fakeReportService) ListProject(_ context.Context, projectID domain.ProjectID) ([]domain.ReportRecord, error) {
+func (f *fakeReportService) List(_ context.Context, _ domain.ReportRecipient) ([]domain.ReportRecord, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -35,7 +35,7 @@ func (f *fakeReportService) Create(_ context.Context, input reportsvc.CreateInpu
 	if f.err != nil {
 		return domain.ReportRecord{}, f.err
 	}
-	return domain.ReportRecord{ID: "rpt_1", SessionID: input.SessionID, ProjectID: "ao", State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs, CreatedAt: time.Unix(1, 0).UTC(), DeliveryState: domain.ReportPending}, nil
+	return domain.ReportRecord{ID: "rpt_1", SessionID: input.SessionID, Recipient: "project:ao", State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs, CreatedAt: time.Unix(1, 0).UTC(), DeliveryState: domain.ReportPending}, nil
 }
 
 func TestReportsAPI_CreateAndEnvelope(t *testing.T) {
@@ -70,7 +70,7 @@ func TestReportsAPI_InvalidJSON(t *testing.T) {
 func TestReportsAPI_ListIsReadOnlyProjection(t *testing.T) {
 	created := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	svc := &fakeReportService{reports: []domain.ReportRecord{{
-		ID: "rpt_1", SessionID: "worker", ProjectID: "ao", State: domain.ReportDone,
+		ID: "rpt_1", SessionID: "worker", Recipient: "project:ao", State: domain.ReportDone,
 		Note: "finished", CreatedAt: created, RepeatCount: 2,
 		Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputArtifact, Reference: "opaque"}},
 	}}}

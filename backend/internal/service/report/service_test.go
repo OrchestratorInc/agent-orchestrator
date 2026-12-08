@@ -22,11 +22,11 @@ func (f *fakeStore) CreateReport(_ context.Context, r domain.ReportRecord) (doma
 	f.created = r
 	return r, nil
 }
-func (f *fakeStore) ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error) {
+func (f *fakeStore) ListReportsByRecipient(context.Context, domain.ReportRecipient) ([]domain.ReportRecord, error) {
 	return append([]domain.ReportRecord(nil), f.reports...), nil
 }
 
-func TestListProjectIsReadOnlyAndOrdered(t *testing.T) {
+func TestListIsReadOnlyAndOrdered(t *testing.T) {
 	at := time.Date(2026, 9, 15, 1, 2, 3, 0, time.UTC)
 	outputs := []domain.ReportOutput{
 		{Kind: domain.ReportOutputArtifact, Reference: "first"},
@@ -37,7 +37,7 @@ func TestListProjectIsReadOnlyAndOrdered(t *testing.T) {
 		{ID: "b", CreatedAt: at, Outputs: outputs},
 		{ID: "a", CreatedAt: at},
 	}}
-	got, err := New(Deps{Store: st}).ListProject(context.Background(), "ao")
+	got, err := New(Deps{Store: st}).List(context.Background(), domain.ProjectReportRecipient("ao"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestCreateDerivesOwnershipAndFixedDeliveryDeadlines(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.ID != "rpt_1" || r.ProjectID != "ao" || r.DeliveryState != domain.ReportPending || r.RepeatCount != 1 || !r.AvailableAt.Equal(tc.available) || !r.SettlementDeadline.Equal(tc.settles) {
+			if r.ID != "rpt_1" || r.Recipient != "project:ao" || r.DeliveryState != domain.ReportPending || r.RepeatCount != 1 || !r.AvailableAt.Equal(tc.available) || !r.SettlementDeadline.Equal(tc.settles) {
 				t.Fatalf("report=%+v", r)
 			}
 		})
@@ -90,7 +90,7 @@ func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 		{"missing session", worker, CreateInput{Message: "message"}},
 		{"unknown session", &fakeStore{}, CreateInput{SessionID: "ao-2", State: domain.ReportDone, Note: "done"}},
 		{"orchestrator", &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-1", ProjectID: "ao", Kind: domain.KindOrchestrator}}, CreateInput{SessionID: "ao-1", State: domain.ReportDone, Note: "done"}},
-		{"bot worker", &fakeStore{ok: true, session: domain.SessionRecord{ID: "bw-1", BotID: "bot-1", Kind: domain.KindWorker}}, CreateInput{SessionID: "bw-1", State: domain.ReportDone, Note: "done"}},
+		{"worker with no project or bot", &fakeStore{ok: true, session: domain.SessionRecord{ID: "w-1", Kind: domain.KindWorker}}, CreateInput{SessionID: "w-1", State: domain.ReportDone, Note: "done"}},
 		{"bad state", worker, CreateInput{SessionID: "ao-2", State: "bad", Note: "note"}},
 		{"bad PR", worker, CreateInput{SessionID: "ao-2", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputPRCreated, Reference: "https://example.com/x"}}}},
 	} {
@@ -100,6 +100,18 @@ func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
+	}
+}
+
+// A bot's worker has no project; its reports go to its bot.
+func TestCreateSendsABotWorkersReportToItsBot(t *testing.T) {
+	st := &fakeStore{ok: true, session: domain.SessionRecord{ID: "bw-1", BotID: "bot-1", Kind: domain.KindWorker}}
+	r, err := New(Deps{Store: st}).Create(context.Background(), CreateInput{SessionID: "bw-1", State: domain.ReportDone, Note: "done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Recipient != domain.BotReportRecipient("bot-1") || st.created.Recipient != r.Recipient {
+		t.Fatalf("recipient = %q, stored %q; want the bot", r.Recipient, st.created.Recipient)
 	}
 }
 

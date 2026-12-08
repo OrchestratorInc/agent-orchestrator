@@ -58,7 +58,7 @@ func TestValidateReportContent(t *testing.T) {
 
 func TestReportRecordValidatesSettlementDeadline(t *testing.T) {
 	now := time.Date(2026, 9, 7, 1, 2, 3, 0, time.UTC)
-	rec := ReportRecord{ID: "rpt_1", SessionID: "worker", ProjectID: "ao", State: ReportDone, Note: "done", CreatedAt: now, DeliveryState: ReportPending, AvailableAt: now.Add(ReportSettlementWindow), SettlementDeadline: now.Add(ReportSettlementWindow), RepeatCount: 1}
+	rec := ReportRecord{ID: "rpt_1", SessionID: "worker", Recipient: "project:ao", State: ReportDone, Note: "done", CreatedAt: now, DeliveryState: ReportPending, AvailableAt: now.Add(ReportSettlementWindow), SettlementDeadline: now.Add(ReportSettlementWindow), RepeatCount: 1}
 	if err := rec.Validate(); err != nil {
 		t.Fatal(err)
 	}

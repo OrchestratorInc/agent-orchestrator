@@ -73,7 +73,7 @@ func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.reportState != "" {
-				if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "blocked-report", SessionID: session.ID, ProjectID: session.ProjectID, State: tc.reportState, Note: "Need help", CreatedAt: testNow, AvailableAt: testNow, DeliveryState: domain.ReportPending, RepeatCount: 1}); err != nil {
+				if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "blocked-report", SessionID: session.ID, Recipient: domain.ProjectReportRecipient(session.ProjectID), State: tc.reportState, Note: "Need help", CreatedAt: testNow, AvailableAt: testNow, DeliveryState: domain.ReportPending, RepeatCount: 1}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -144,7 +144,7 @@ func TestAutomationTerminalCompletionRequiresCurrentSettledDoneReport(t *testing
 		}
 	}
 	check(now, false)
-	report := domain.ReportRecord{ID: "done", DeliveryState: domain.ReportPending, SessionID: session.ID, ProjectID: session.ProjectID, State: domain.ReportDone, Note: "finished", CreatedAt: now, AvailableAt: now.Add(domain.ReportSettlementWindow), SettlementDeadline: now.Add(domain.ReportSettlementWindow), RepeatCount: 1}
+	report := domain.ReportRecord{ID: "done", DeliveryState: domain.ReportPending, SessionID: session.ID, Recipient: domain.ProjectReportRecipient(session.ProjectID), State: domain.ReportDone, Note: "finished", CreatedAt: now, AvailableAt: now.Add(domain.ReportSettlementWindow), SettlementDeadline: now.Add(domain.ReportSettlementWindow), RepeatCount: 1}
 	if _, err := s.CreateReport(ctx, report); err != nil {
 		t.Fatal(err)
 	}

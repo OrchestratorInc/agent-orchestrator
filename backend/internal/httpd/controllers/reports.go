@@ -18,8 +18,8 @@ type ReportService interface {
 	Create(context.Context, reportsvc.CreateInput) (domain.ReportRecord, error)
 }
 
-type reportProjectReader interface {
-	ListProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error)
+type reportRecipientReader interface {
+	List(context.Context, domain.ReportRecipient) ([]domain.ReportRecord, error)
 }
 
 // ReportsController owns the /reports routes.
@@ -36,7 +36,7 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/reports")
 		return
 	}
-	reader, ok := c.Svc.(reportProjectReader)
+	reader, ok := c.Svc.(reportRecipientReader)
 	if !ok {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/reports")
 		return
@@ -46,7 +46,7 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "REPORT_PROJECT_REQUIRED", "Project id is required", nil)
 		return
 	}
-	records, err := reader.ListProject(r.Context(), projectID)
+	records, err := reader.List(r.Context(), domain.ProjectReportRecipient(projectID))
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_LIST_FAILED", "Unable to list reports")
 		return
@@ -57,8 +57,9 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 		for j, output := range record.Outputs {
 			outputs[j] = ReportOutputResponse{Kind: string(output.Kind), Reference: output.Reference, Label: output.Label}
 		}
+		reportProject, _ := record.Recipient.Project()
 		response.Reports[i] = ReportResponse{
-			ID: record.ID, SessionID: string(record.SessionID), ProjectID: string(record.ProjectID),
+			ID: record.ID, SessionID: string(record.SessionID), ProjectID: string(reportProject),
 			State: string(record.State), Note: record.Note, Message: record.Message,
 			Outputs: outputs, CreatedAt: record.CreatedAt, RepeatCount: record.RepeatCount,
 		}

@@ -39,7 +39,7 @@ func newEarlyFlushHarness(now time.Time) *earlyFlushHarness {
 
 // restart replaces the coordinator, dropping its in-memory early-flush holds.
 func (h *earlyFlushHarness) restart() {
-	h.c = NewCoordinator(CoordinatorDeps{Store: h.store, Delivery: h.delivery, Now: func() time.Time { return h.now }, RetryDelay: time.Second})
+	h.c = NewCoordinator(CoordinatorDeps{Store: h.store, Inbox: ProjectInbox{Sessions: h.store}, Delivery: h.delivery, Now: func() time.Time { return h.now }, RetryDelay: time.Second})
 }
 
 func (h *earlyFlushHarness) run(t *testing.T) time.Duration {
@@ -227,8 +227,11 @@ func TestCoordinatorEarlyFlushWithoutOrchestratorKeepsDeadline(t *testing.T) {
 		t.Fatalf("state = %s, want pending", h.store.reports[0].DeliveryState)
 	}
 	h.now = start.Add(domain.ReportSettlementWindow)
-	if delay, err := h.c.RunDue(context.Background()); err == nil || delay != time.Second {
-		t.Fatalf("due without orchestrator delay = %v, err = %v; want today's retry", delay, err)
+	if delay, err := h.c.RunDue(context.Background()); err != nil || delay != OrchestratorBusyRetry {
+		t.Fatalf("due without orchestrator delay = %v, err = %v; want a back-off", delay, err)
+	}
+	if h.store.reports[0].DeliveryState != domain.ReportPending {
+		t.Fatalf("state = %s, want pending", h.store.reports[0].DeliveryState)
 	}
 }
 
@@ -264,7 +267,7 @@ func TestCoordinatorActivityWakeFlushesBeforeDeadline(t *testing.T) {
 	store.setSessions(earlyOrchestrator(), earlyWorker("a", domain.ActivityIdle, start.Add(-time.Hour)), earlyWorker("b", domain.ActivityActive, start.Add(-time.Hour)))
 	store.add(doneAt("done-a", "a", start.Add(-time.Minute), "a finished"))
 	delivery := &coordinatorDelivery{}
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := c.Start(ctx)
 	defer func() { cancel(); <-done }()
@@ -390,7 +393,7 @@ func TestCoordinatorEarlyFlushKeepsExponentialRetryDeadline(t *testing.T) {
 	for _, cause := range []error{errors.New("temporary delivery failure"), ErrUnacknowledgedDelivery} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			h := newEarlyFlushHarness(start)
-			h.c = NewCoordinator(CoordinatorDeps{Store: h.store, Delivery: h.delivery, Now: func() time.Time { return h.now }})
+			h.c = NewCoordinator(CoordinatorDeps{Store: h.store, Inbox: ProjectInbox{Sessions: h.store}, Delivery: h.delivery, Now: func() time.Time { return h.now }})
 			h.store.setSessions(earlyOrchestrator(), earlyWorker("a", domain.ActivityIdle, start))
 			h.store.add(doneAt("done-a", "a", start, "a finished"))
 			h.delivery.submitErr = cause
