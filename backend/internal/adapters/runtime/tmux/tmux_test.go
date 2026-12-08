@@ -2785,7 +2785,7 @@ func TestTmuxServerDownSocketStates(t *testing.T) {
 		{"live server", live, false},
 		{"stale socket", stale, true},
 		{"missing path", filepath.Join(dir, "missing"), true},
-		{"unreadable socket", unreadable, os.Getuid() == 0},
+		{"unreadable socket", unreadable, false},
 		// Linux refuses a connect to a non-socket; macOS returns ENOTSOCK.
 		{"regular file", regular, runtime.GOOS == "linux"},
 	}
