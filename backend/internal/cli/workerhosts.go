@@ -165,6 +165,9 @@ type workerPlacement struct {
 	host    string
 	on      *commandContext
 	project projectDetails
+	// maxWorkers is the machine's cap from the pool, which its daemon enforces
+	// at creation; zero for none.
+	maxWorkers int
 	// unlock ends the placement lock; nil when none is held.
 	unlock func()
 }
@@ -186,9 +189,9 @@ const workerPlacementLockWait = 2 * time.Minute
 
 // lockWorkerPlacement serializes placements made from this machine, from the
 // load probe until the session exists, so concurrent spawns of one
-// orchestrator cannot both take a machine's last slot. Spawns started from
-// other machines are not covered: only the worker's daemon could enforce the
-// cap for every caller.
+// orchestrator spread over the pool instead of all picking the same machine.
+// The cap itself is enforced by the worker's daemon (maxLiveWorkers), which
+// also covers spawns placed from other machines.
 func lockWorkerPlacement(ctx context.Context) (func(), error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -273,7 +276,7 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 	}
 	chosen := candidates[pick]
 	placed = true
-	return workerPlacement{host: chosen.entry.Host, on: c.onWorkerHost(chosen.entry.Host), project: chosen.project, unlock: unlock}, nil
+	return workerPlacement{host: chosen.entry.Host, on: c.onWorkerHost(chosen.entry.Host), project: chosen.project, maxWorkers: chosen.entry.MaxWorkers, unlock: unlock}, nil
 }
 
 // poolEntry is the pool's entry for name, so its project id and cap apply,

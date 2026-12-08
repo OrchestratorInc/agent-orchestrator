@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -76,6 +77,9 @@ type spawnRequest struct {
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
 	Async bool `json:"async,omitempty"`
+	// MaxLiveWorkers is the placed machine's cap, which its daemon checks
+	// atomically with creating the session.
+	MaxLiveWorkers int `json:"maxLiveWorkers,omitempty"`
 }
 
 type spawnedSession struct {
@@ -275,12 +279,17 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				DisplayName:         name,
 				DisplayNameExplicit: true,
 				Async:               !opts.standalone && !botWorker,
+				MaxLiveWorkers:      placement.maxWorkers,
 			}
 			var res spawnResult
 			err = on.postSetupJSON(cmd.Context(), "sessions", req, &res)
 			// The new session now counts toward its machine's load, so the
 			// next placement may start.
 			placement.release()
+			var full apiResponseError
+			if errors.As(err, &full) && full.ErrorBody.Code == "WORKER_HOST_FULL" {
+				return fmt.Errorf("%s took its last worker slot while this spawn was placed (%s); run ao spawn again to place it elsewhere", cmp.Or(placement.host, "this machine"), full.ErrorBody.Message)
+			}
 			if err != nil {
 				return err
 			}

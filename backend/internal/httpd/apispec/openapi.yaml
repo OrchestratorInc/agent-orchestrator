@@ -35661,6 +35661,10 @@ components:
           - worker
           - orchestrator
           type: string
+        maxLiveWorkers:
+          maximum: 256
+          minimum: 0
+          type: integer
         mode:
           enum:
           - chat

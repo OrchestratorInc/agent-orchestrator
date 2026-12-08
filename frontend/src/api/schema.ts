@@ -12652,6 +12652,7 @@ export interface components {
             issueId?: string;
             /** @enum {string} */
             kind?: "worker" | "orchestrator";
+            maxLiveWorkers?: number;
             /** @enum {string} */
             mode?: "chat" | "tui";
             model?: string;

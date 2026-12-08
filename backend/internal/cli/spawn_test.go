@@ -1501,8 +1501,10 @@ type poolDaemon struct {
 	hostID      string
 	config      string
 	liveWorkers int
-	spawned     []map[string]any
-	requests    []string
+	// full answers spawns as a daemon whose last slot another spawn took.
+	full     bool
+	spawned  []map[string]any
+	requests []string
 }
 
 func (d *poolDaemon) serve(t *testing.T) *httptest.Server {
@@ -1530,6 +1532,11 @@ func (d *poolDaemon) serve(t *testing.T) *httptest.Server {
 		case "POST /api/v1/sessions":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if d.full {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"code":"WORKER_HOST_FULL","message":"this machine already runs 2 of its 2 workers"}`)
+				return
+			}
 			d.spawned = append(d.spawned, body)
 			_, _ = io.WriteString(w, `{"session":{"id":"demo-7","status":"working","displayName":"fix it"}}`)
 		default:
@@ -1601,8 +1608,8 @@ func TestSpawnKeepsTheWorkerHereWhenThisMachineIsLeastBusy(t *testing.T) {
 	if len(local.spawned) != 1 || len(box.spawned) != 0 {
 		t.Fatalf("spawns: local %d, box %d; want only local", len(local.spawned), len(box.spawned))
 	}
-	if got := local.spawned[0]; got["parentSessionId"] != "demo-orch" || got["prompt"] != "Fix the bug." {
-		t.Fatalf("local spawn body = %v, want the parent and the prompt unchanged", got)
+	if got := local.spawned[0]; got["parentSessionId"] != "demo-orch" || got["prompt"] != "Fix the bug." || got["maxLiveWorkers"] != float64(2) {
+		t.Fatalf("local spawn body = %v, want the parent, the prompt unchanged and local's cap of 2", got)
 	}
 }
 
@@ -1752,5 +1759,17 @@ func TestSpawnHostFlagByIDUsesThePoolEntryForThatMachine(t *testing.T) {
 		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "h_b")
 	if err == nil || !strings.Contains(err.Error(), "has no project missing") || len(box.spawned) != 0 {
 		t.Fatalf("err = %v, spawns on box = %d; want box's pool entry (project missing) applied", err, len(box.spawned))
+	}
+}
+
+func TestSpawnSaysWhenTheMachineFilledUpMeanwhile(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"box","maxWorkers":2}]}`}
+	box := &poolDaemon{hostID: "h_b", full: true}
+	startPool(t, local, box)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check")
+	if err == nil || !strings.Contains(err.Error(), "box took its last worker slot") || !strings.Contains(err.Error(), "run ao spawn again") {
+		t.Fatalf("err = %v, want the full machine named and what to do", err)
 	}
 }

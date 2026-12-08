@@ -1,8 +1,13 @@
 package controllers
 
 import (
+	"context"
 	"encoding/base64"
+	"net/http"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
@@ -201,5 +206,56 @@ func TestDecodeSpawnAttachmentsTrimsWhitespace(t *testing.T) {
 	}
 	if len(out) != 1 || string(out[0].Data) != "hi" {
 		t.Fatalf("whitespace not trimmed: %+v", out)
+	}
+}
+
+// liveWorkersService lists a fixed set of sessions; the rest of the service is
+// unused by worker admission.
+type liveWorkersService struct {
+	SessionService
+	sessions []domain.Session
+}
+
+func (s liveWorkersService) List(_ context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
+	var out []domain.Session
+	for _, sess := range s.sessions {
+		if filter.Active != nil && sess.IsTerminated == *filter.Active {
+			continue
+		}
+		if filter.Kind == domain.KindWorker && sess.Kind == domain.KindOrchestrator {
+			continue
+		}
+		out = append(out, sess)
+	}
+	return out, nil
+}
+
+func TestAdmitWorkerCountsLiveAndInFlightWorkersAgainstTheCap(t *testing.T) {
+	session := func(kind domain.SessionKind, terminated bool) domain.Session {
+		return domain.Session{SessionRecord: domain.SessionRecord{Kind: kind, IsTerminated: terminated}}
+	}
+	c := &SessionsController{Svc: liveWorkersService{sessions: []domain.Session{
+		session(domain.KindWorker, false),
+		session(domain.KindOrchestrator, false),
+		session(domain.KindWorker, true),
+	}}}
+	ctx := context.Background()
+
+	release, refused := c.admitWorker(ctx, domain.KindWorker, 2)
+	if refused != nil {
+		t.Fatalf("first spawn under a cap of 2 with 1 live worker was refused: %+v", refused)
+	}
+	if _, refused := c.admitWorker(ctx, domain.KindWorker, 2); refused == nil || refused.status != http.StatusConflict || refused.code != "WORKER_HOST_FULL" {
+		t.Fatalf("a spawn while one is being admitted took the last slot: %+v", refused)
+	}
+	if _, refused := c.admitWorker(ctx, domain.KindOrchestrator, 2); refused != nil {
+		t.Fatalf("an orchestrator spawn was held to the worker cap: %+v", refused)
+	}
+	if _, refused := c.admitWorker(ctx, domain.KindWorker, 0); refused != nil {
+		t.Fatalf("a spawn with no cap was refused: %+v", refused)
+	}
+	release()
+	if _, refused := c.admitWorker(ctx, domain.KindWorker, 2); refused != nil {
+		t.Fatalf("the slot did not come back after release: %+v", refused)
 	}
 }

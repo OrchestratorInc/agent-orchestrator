@@ -379,7 +379,9 @@ set `project` on that entry with `--config-json` when it differs.
 
 With a pool, `ao spawn` reads every machine in it at once and starts the worker
 on the one with the fewest live workers that is under its cap, the earlier one
-in the pool on a tie. It skips a machine that does not answer or lacks the
+in the pool on a tie. The chosen machine's daemon checks the cap again as it
+creates the session, so spawns placed from several machines at once cannot
+overfill it; a spawn that loses that race fails and can simply be run again. It skips a machine that does not answer or lacks the
 project, and says so on stderr; it fails, starting nothing, when no machine can
 take the worker. `ao spawn --host NAME` picks the machine yourself.
 The worker's machine is in the output (`on build-box`) and in `--json` as

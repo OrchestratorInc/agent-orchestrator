@@ -226,6 +226,67 @@ type SessionsController struct {
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
 	Canvas *canvas.Store
 	HostID string
+
+	// workerAdmission makes a capped spawn's count of live workers and its
+	// creation one step (SpawnSessionRequest.MaxLiveWorkers).
+	workerAdmission workerAdmission
+}
+
+// workerAdmission counts the capped worker spawns being created now. They are
+// not yet in the session list, so without this two spawns could both see the
+// last free slot.
+type workerAdmission struct {
+	mu       sync.Mutex
+	inFlight int
+}
+
+// admitWorker reserves one of this machine's maxLive worker slots until the
+// returned release runs. A spawn that is not a worker, or sets no cap, is
+// admitted without a reservation.
+func (c *SessionsController) admitWorker(ctx context.Context, kind domain.SessionKind, maxLive int) (func(), *apiErrorReply) {
+	if maxLive <= 0 || kind == domain.KindOrchestrator {
+		return func() {}, nil
+	}
+	a := &c.workerAdmission
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	active := true
+	live, err := c.Svc.List(ctx, sessionsvc.ListFilter{Active: &active, Kind: domain.KindWorker})
+	if err != nil {
+		return nil, &apiErrorReply{err: err}
+	}
+	running := 0
+	for _, sess := range live {
+		if !sess.IsTerminated {
+			running++
+		}
+	}
+	if running+a.inFlight >= maxLive {
+		return nil, &apiErrorReply{status: http.StatusConflict, category: "conflict", code: "WORKER_HOST_FULL",
+			message: fmt.Sprintf("this machine already runs %d of its %d workers", running+a.inFlight, maxLive)}
+	}
+	a.inFlight++
+	return func() {
+		a.mu.Lock()
+		a.inFlight--
+		a.mu.Unlock()
+	}, nil
+}
+
+// apiErrorReply is an admission refusal: an API error envelope, or err for an
+// internal failure written as such.
+type apiErrorReply struct {
+	err                     error
+	status                  int
+	category, code, message string
+}
+
+func (e *apiErrorReply) write(w http.ResponseWriter, r *http.Request) {
+	if e.err != nil {
+		envelope.WriteError(w, r, e.err)
+		return
+	}
+	envelope.WriteAPIError(w, r, e.status, e.category, e.code, e.message, nil)
 }
 
 // Register mounts the session routes on the supplied router.
@@ -426,6 +487,16 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		keyless.Attachments = nil
 		requestHash = clientRequestFingerprint("session", keyless, attachments)
 	}
+	if in.MaxLiveWorkers < 0 || in.MaxLiveWorkers > domain.MaxWorkerHostWorkers {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_MAX_LIVE_WORKERS", fmt.Sprintf("maxLiveWorkers must be from 0 to %d", domain.MaxWorkerHostWorkers), nil)
+		return
+	}
+	release, refused := c.admitWorker(r.Context(), in.Kind, in.MaxLiveWorkers)
+	if refused != nil {
+		refused.write(w, r)
+		return
+	}
+	defer release()
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
