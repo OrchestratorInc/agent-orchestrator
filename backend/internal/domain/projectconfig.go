@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -293,14 +292,14 @@ func (c ProjectConfig) Validate() error {
 	seenEnvRemove := make(map[string]bool, len(c.EnvRemove))
 	for _, key := range c.EnvRemove {
 		if !validEnvName(key) {
-			return fmt.Errorf("envRemove %q: invalid variable name", key)
+			return errors.Errorf("envRemove %q: invalid variable name", key)
 		}
 		folded := strings.ToUpper(key)
 		if strings.HasPrefix(folded, "AO_") {
-			return fmt.Errorf("envRemove %q: AO_ prefix is reserved", key)
+			return errors.Errorf("envRemove %q: AO_ prefix is reserved", key)
 		}
 		if seenEnvRemove[folded] {
-			return fmt.Errorf("envRemove %q: duplicate variable name", key)
+			return errors.Errorf("envRemove %q: duplicate variable name", key)
 		}
 		seenEnvRemove[folded] = true
 	}
