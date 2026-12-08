@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixtures = vi.hoisted(() => ({
 	backHandlers: [] as Array<() => boolean>,
 	dismissKeyboard: vi.fn(),
+	tap: vi.fn(),
 }));
 vi.mock("react-native", () => ({
 	BackHandler: {
@@ -43,6 +44,7 @@ vi.mock("@expo/ui/jetpack-compose", async () => {
 });
 vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({ fillMaxSize: () => "fillMaxSize" }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("../haptics", () => ({ haptics: { tap: fixtures.tap } }));
 vi.mock("../harnessLogoAssets", () => ({ logoFor: () => undefined }));
 vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 vi.mock("../ThemeProvider", () => ({
@@ -50,7 +52,7 @@ vi.mock("../ThemeProvider", () => ({
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 
-import { KEEP_KEYBOARD } from "../composeMenu.android";
+import { KEEP_KEYBOARD, TAP_MS } from "../composeMenu.android";
 import { ChatAttachmentMenu, COMPOSER_MENU_GAP, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ChatAttachmentMenu as IOSChatAttachmentMenu } from "./ChatAttachmentMenu.ios";
 
@@ -182,6 +184,64 @@ describe("ChatAttachmentMenu on Android", () => {
 		expect(handled).toBe(true);
 		expect(dropdown().props.expanded).toBe(false);
 		expect(fixtures.backHandlers).toHaveLength(0);
+	});
+
+	describe("as a toggle", () => {
+		const now = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(ms);
+		// The popup does not take focus, so it hears a tap on the plus too: it
+		// asks to close as the finger lands, before the plus's press as it lifts.
+		const tapPlusWhileOpen = () => act(() => {
+			dropdown().props.onDismissRequest();
+			renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.onPress();
+		});
+		beforeEach(() => fixtures.tap.mockClear());
+
+		// The plus tapped again flickered the menu, closed then opened at once,
+		// and left it up.
+		it("closes on a second tap of the plus and stays closed", () => {
+			render(ChatAttachmentMenu);
+			now(1_000);
+			open();
+			now(2_000);
+			tapPlusWhileOpen();
+			expect(dropdown().props.expanded).toBe(false);
+			// The next tap opens it again, however soon it comes.
+			now(2_100);
+			open();
+			expect(dropdown().props.expanded).toBe(true);
+		});
+
+		// A long press on the plus while the menu is up is no longer that tap.
+		it("opens again on a press that lifts a while after the popup closed", () => {
+			render(ChatAttachmentMenu);
+			now(1_000);
+			open();
+			now(2_000);
+			act(() => dropdown().props.onDismissRequest());
+			now(2_000 + TAP_MS);
+			open();
+			expect(dropdown().props.expanded).toBe(true);
+		});
+
+		// TalkBack and a keyboard press the plus without a touch the popup hears.
+		it("closes on a press of the plus while open", () => {
+			render(ChatAttachmentMenu);
+			open();
+			open();
+			expect(dropdown().props.expanded).toBe(false);
+		});
+
+		it("ticks a light haptic as the menu opens, and none as it closes", () => {
+			render(ChatAttachmentMenu);
+			now(1_000);
+			open();
+			expect(fixtures.tap).toHaveBeenCalledOnce();
+			now(2_000);
+			tapPlusWhileOpen();
+			open();
+			open();
+			expect(fixtures.tap).toHaveBeenCalledTimes(2);
+		});
 	});
 
 	it("shows a disabled button that opens nothing while attachments are off", () => {

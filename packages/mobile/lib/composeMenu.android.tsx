@@ -1,8 +1,9 @@
 import { Box, Button, DropdownMenu, DropdownMenuItem, Host, Icon, RNHostView, Row, Text } from "@expo/ui/jetpack-compose";
 import { align, fillMaxWidth, height, onSizeChanged, padding, semantics, testID, weight, width as widthModifier, type ModifierConfig } from "@expo/ui/jetpack-compose/modifiers";
-import { createContext, useContext, useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { BackHandler, PixelRatio, StyleSheet } from "react-native";
 import { COMPOSER_DISC } from "./chat/composerStyles";
+import { haptics } from "./haptics";
 import { logoFor } from "./harnessLogoAssets";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { materialDrawable } from "./toolbarIcon.android";
@@ -23,6 +24,48 @@ export const KEEP_KEYBOARD = { focusable: false } as const;
  * way back to the parent, so it keeps KEEP_KEYBOARD.
  */
 export const SUBMENU = { ...KEEP_KEYBOARD, dismissOnClickOutside: false } as const;
+
+/**
+ * The longest a tap lasts, in ms: from the finger landing, when a menu's popup
+ * hears it, to the trigger's click as it lifts.
+ */
+export const TAP_MS = 500;
+
+/**
+ * Triggers that open their menu and close it again, as a toggle.
+ *
+ * A popup that leaves the keyboard up does not take focus, so a tap on the
+ * trigger of an open menu reaches both: the popup hears a tap outside itself
+ * and closes the menu as the finger lands, and the trigger's click, as it
+ * lifts, opened it again. The menu flickered and stayed open. A trigger click
+ * within a tap of its own menu closing that way is that same tap, and leaves
+ * the menu shut. Another menu's trigger still opens its menu at once.
+ *
+ * Opening ticks a light haptic.
+ */
+export function useMenuTriggers() {
+	const closed = useRef<{ menu: string; at: number } | null>(null);
+	return useMemo(() => ({
+		/** The popup's onDismissRequest: an outside tap, or a tap on the trigger, closing `menu`. */
+		onDismiss: (menu: string, close: () => void) => () => {
+			closed.current = { menu, at: Date.now() };
+			close();
+		},
+		/** The trigger's click: opens `menu`, or closes it while `open`. */
+		onTrigger: (menu: string, open: boolean, show: () => void, close: () => void) => () => {
+			// Only the click that follows the closing tap is that tap: the next opens.
+			const last = closed.current;
+			closed.current = null;
+			if (open) {
+				close();
+				return;
+			}
+			if (last?.menu === menu && Date.now() - last.at < TAP_MS) return;
+			haptics.tap();
+			show();
+		},
+	}), []);
+}
 
 /** A menu that does not take focus never hears back, so the screen closes it. */
 export function useCloseMenuOnBack(open: boolean, close: () => void) {

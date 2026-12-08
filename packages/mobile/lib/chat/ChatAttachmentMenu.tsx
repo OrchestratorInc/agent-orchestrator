@@ -3,7 +3,7 @@ import { fillMaxSize } from "@expo/ui/jetpack-compose/modifiers";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
-import { KEEP_KEYBOARD, MenuRow, useCloseMenuOnBack } from "../composeMenu.android";
+import { KEEP_KEYBOARD, MenuRow, useCloseMenuOnBack, useMenuTriggers } from "../composeMenu.android";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import { materialDrawable } from "../toolbarIcon.android";
 import { iconSize, radius, space, stateOpacity, touchTarget } from "../tokens";
@@ -15,7 +15,15 @@ import { COMPOSER_DISC } from "./composerStyles";
 /** The space between the composer and a menu opened from it, in dp. */
 export const COMPOSER_MENU_GAP = space.sm;
 
-type MenuAnchor = { open(items: ReactNode): void; close(): void; choose(pick: () => void): void };
+// The anchor's one menu, by its trigger.
+const ANCHOR_MENU = "attach";
+
+type MenuAnchor = {
+	/** Opens the menu with these rows, or closes it while it is open (see useMenuTriggers). */
+	toggle(items: ReactNode): void;
+	close(): void;
+	choose(pick: () => void): void;
+};
 const AnchorContext = createContext<MenuAnchor | null>(null);
 
 /**
@@ -45,11 +53,13 @@ export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
 		isOpen.current = false;
 		setItems(null);
 	}, []);
+	const triggers = useMenuTriggers();
+	const dismiss = useMemo(() => triggers.onDismiss(ANCHOR_MENU, close), [triggers, close]);
 	const anchor = useMemo<MenuAnchor>(() => ({
-		open: (next) => {
+		toggle: (next) => triggers.onTrigger(ANCHOR_MENU, isOpen.current, () => {
 			isOpen.current = true;
 			setItems(next);
-		},
+		}, close)(),
 		close,
 		// A row picked once the menu has closed, while it fades out, opens nothing.
 		choose: (pick) => {
@@ -57,13 +67,13 @@ export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
 			close();
 			pick();
 		},
-	}), [close]);
+	}), [close, triggers]);
 	useCloseMenuOnBack(items !== null, close);
 	return (
 		<AnchorContext.Provider value={anchor}>
 			<View pointerEvents="none" style={styles.anchor} testID="composer-menu-anchor">
 				<Host colorScheme={scheme} style={styles.anchorHost}>
-					<DropdownMenu expanded={items !== null} properties={KEEP_KEYBOARD} onDismissRequest={close} color={t.bgElevated} modifiers={[fillMaxSize()]}>
+					<DropdownMenu expanded={items !== null} properties={KEEP_KEYBOARD} onDismissRequest={dismiss} color={t.bgElevated} modifiers={[fillMaxSize()]}>
 						<DropdownMenu.Trigger>
 							<Box modifiers={[fillMaxSize()]} />
 						</DropdownMenu.Trigger>
@@ -122,9 +132,10 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	);
 
 	// No ripple: the menu opening is the answer to the tap, and a ripple
-	// spreading out of the disc under it read as a stray click effect.
+	// spreading out of the disc under it read as a stray click effect. A second
+	// tap closes the menu again.
 	return (
-		<Pressable {...button} onPress={() => anchor.open(rows)} style={styles.trigger} testID="chat-attachment-menu">
+		<Pressable {...button} onPress={() => anchor.toggle(rows)} style={styles.trigger} testID="chat-attachment-menu">
 			{glyph}
 		</Pressable>
 	);
