@@ -31,6 +31,11 @@ vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 	return { ...actual, useProviderConnections: () => ({ data: providerConnections.value, isSuccess: true }) };
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
+// The agents Cloud lists for the org; its own hook is covered in useCloudAgents.test.tsx.
+vi.mock("../../hooks/useCloudAgents", async () => {
+	const { CLOUD_AGENT_PROVIDERS } = await import("../../lib/cloud-agents");
+	return { useCloudAgents: () => ({ agents: CLOUD_AGENT_PROVIDERS, error: null }) };
+});
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
 const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
 // Whether the control-plane client counts as signed in, for hooks that wait for it.

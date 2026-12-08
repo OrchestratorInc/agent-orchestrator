@@ -2371,10 +2371,17 @@ export interface CloudCpTerminalTicketResponse {
 
 /** One coding agent Cloud offers, from GET /orgs/{orgId}/agents. */
 export interface CloudCpAgentProfileEntry {
+	/** Any id the control plane serves; the app keeps those it knows (isCloudAgent). */
 	id: string;
 	label: string;
 	capabilities: string[];
-	availability: { available: boolean; installation: string; authentication: string; organizationPolicy: string; reason?: string };
+	availability: {
+		available: boolean;
+		installation: "installed" | "not_installed" | "unknown" | "not_applicable";
+		authentication: "authorized" | "unauthorized" | "unknown" | "not_applicable";
+		organizationPolicy: "not_applicable" | "allowed" | "denied";
+		reason?: string;
+	};
 }
 
 /** Coding-agent providers the control plane accepts (`validAgentProvider`). */

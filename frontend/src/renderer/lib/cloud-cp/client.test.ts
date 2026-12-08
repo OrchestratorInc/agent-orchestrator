@@ -1109,3 +1109,12 @@ describe("the org's default cloud sandbox", () => {
 		expect(calls[0]![1].body).toBe(JSON.stringify({ defaultProvider: "byo", computeConnectionId: "c-1" }));
 	});
 });
+
+describe("listCloudAgents", () => {
+	it("reads the organization's agents", async () => {
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ agents: [{ id: "codex" }] }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.listCloudAgents("org 1")).resolves.toEqual({ agents: [{ id: "codex" }] });
+		expect((fetchImpl.mock.calls as unknown as Array<[string]>)[0]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org%201/agents");
+	});
+});
