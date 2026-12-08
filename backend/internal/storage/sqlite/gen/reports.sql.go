@@ -743,7 +743,19 @@ SELECT r.session_id, r.state, r.note, r.created_at,
           AND newer.state != ''
           AND (newer.created_at > r.created_at
                OR (newer.created_at = r.created_at AND newer.id > r.id))
-    ) AS INTEGER) AS is_latest
+    ) AS INTEGER) AS is_latest,
+    CAST(CASE WHEN r.state IN ('needs_input', 'stuck') THEN COALESCE((
+        SELECT COALESCE(t.started_at, t.completed_at, m.created_at)
+        FROM conversations c
+        JOIN conversation_messages m ON m.conversation_id = c.id
+        LEFT JOIN conversation_turns t ON t.id = m.turn_id
+        WHERE c.session_id = r.session_id
+          AND m.role = 'user'
+          AND (m.origin = 'human' OR m.authored_by_user = 1
+               OR (COALESCE(m.sender_session_id, '') <> '' AND m.sender_session_id <> r.session_id))
+        ORDER BY m.sequence DESC
+        LIMIT 1
+    ), '') > r.created_at ELSE 0 END AS INTEGER) AS answered
 FROM reports r
 JOIN wanted_session ON wanted_session.session_id = r.session_id
 WHERE r.state != ''
@@ -776,12 +788,20 @@ type ListReportClaimsBySessionsRow struct {
 	Note      string
 	CreatedAt time.Time
 	IsLatest  int64
+	Answered  int64
 }
 
 // Each listed session's newest report that makes a claim (done, needs input,
 // stuck, a checkpoint), marked is_latest, and its newest question or stuck
 // report, which a later checkpoint may only restate; one row when they are the
-// same report. A message-only report makes no claim.
+// same report. A message-only report makes no claim. A question or stuck
+// report is marked answered once a person or another session has messaged the
+// session since; AO's own nudges and follow-ups (automation with no sender
+// session) do not answer it. A message counts from when it reached the
+// session: its turn's start, or for one drained into a running turn, when its
+// own turn was settled; one queued while the agent was busy may predate the
+// report and still answer it. The newest such message is read from the end of
+// the conversation, so the scan stops at the first.
 func (q *Queries) ListReportClaimsBySessions(ctx context.Context, jsonEach interface{}) ([]ListReportClaimsBySessionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listReportClaimsBySessions, jsonEach)
 	if err != nil {
@@ -797,6 +817,7 @@ func (q *Queries) ListReportClaimsBySessions(ctx context.Context, jsonEach inter
 			&i.Note,
 			&i.CreatedAt,
 			&i.IsLatest,
+			&i.Answered,
 		); err != nil {
 			return nil, err
 		}

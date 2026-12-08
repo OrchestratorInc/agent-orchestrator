@@ -60,10 +60,13 @@ const (
 
 // ReportClaims are what a session's reports say about its task now: the
 // newest claim, and the newest question or stuck report (Hold), which a later
-// checkpoint may only restate. Either is zero when there is none.
+// checkpoint may only restate. Either is zero when there is none. Answered
+// says a person or another session has messaged the session since Hold; AO's
+// own nudges and follow-ups do not count.
 type ReportClaims struct {
-	Latest ReportRecord
-	Hold   ReportRecord
+	Latest   ReportRecord
+	Hold     ReportRecord
+	Answered bool
 }
 
 // ReportState is an optional worker-originated coordination claim.
