@@ -495,6 +495,8 @@ describe("activityCommandStep", () => {
 		expect(row(`bash -lc "ao session get 'app-\\$s'"`)).toBe("Checked session app-$s");
 		// A single-quoted script still has its own variable found inside it.
 		expect(row("/bin/zsh -lc 'for s in 1 2; do ao session get app-$s; done'")).toBe("Checked session");
+		expect(row("bash -c -- 'ao session get app-$s'")).toBe("Checked session");
+		expect(row("bash -c -- 'ao session get app-$s'", "Check the app sessions")).toBe("Check the app sessions");
 	});
 
 	it("keeps the command's own name when its target is literal", () => {

@@ -644,12 +644,14 @@ describe("ActivityRow command labels", () => {
 		{ detail: { command: "/bin/zsh -lc 'go test ./...'" }, label: "Ran tests", script: "go test ./..." },
 		{ detail: { command: '-- "printf ok"', rawCommand: 'bash -c -- "printf ok"' }, label: "Ran printf", script: "printf ok" },
 		{ detail: { command: "pwd", rawCommand: "/bin/zsh -lc pwd" }, label: "Ran pwd", script: "pwd" },
-	])("reveals and copies the script from a shell wrapper ($script)", async ({ detail, label, script }) => {
+		{ detail: {}, summary: 'bash -c -- "printf ok"', label: "Ran printf", script: "printf ok" },
+	])("reveals and copies the script from a shell wrapper ($script)", async ({ detail, summary, label, script }) => {
 		const user = userEvent.setup();
 		const clipboard = vi.spyOn(aoBridge.clipboard, "writeText");
+		const activity = commandActivity({ ...detail, output: "ok" }, "completed");
 		const { container } = render(
 			<ActivityRow
-				activity={commandActivity({ ...detail, output: "ok" }, "completed")}
+				activity={summary ? { ...activity, summary } : activity}
 			/>,
 		);
 		const row = screen.getByRole("button", { name: new RegExp(`^${label}`), expanded: false });
