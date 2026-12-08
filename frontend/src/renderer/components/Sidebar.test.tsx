@@ -3672,7 +3672,9 @@ describe("Sidebar", () => {
 
 	// A session waiting on its person sits in its lane like any other; the
 	// tooltip says it waits on them.
-	it("shows a session waiting on the user its lane glyph, with the next step in the tooltip", () => {
+	// A decision for the user outranks the lane: the row shows the question
+	// mark (and sorts first), with the next step in its label and tooltip.
+	it("shows a session waiting on the user the question mark, with the next step in the tooltip", () => {
 		renderSidebar({
 			workspaces: [{
 				...workspace,
@@ -3682,9 +3684,11 @@ describe("Sidebar", () => {
 				}],
 			}],
 		});
-		const glyph = screen.getByLabelText("Open input task").querySelector<HTMLElement>("[data-kanban-glyph]");
-		expect(glyph).toHaveAttribute("data-kanban-glyph", "needs_attention");
-		expect(glyph).toHaveAttribute("title", "Needs attention · Waiting on your answer to the agent");
+		const row = screen.getByLabelText("Open input task");
+		expect(row.querySelector("[data-kanban-glyph]")).toBeNull();
+		expect(row.querySelector('[data-session-marker="input"]')).not.toBeNull();
+		const mark = within(row.closest("li")!).getByRole("img", { name: "Needs input · Waiting on your answer to the agent" });
+		expect(mark).toHaveAttribute("title", "Needs input · Waiting on your answer to the agent");
 	});
 
 	it("gives Scratchpad rows the same lane glyphs and age as project rows", () => {
@@ -5795,6 +5799,33 @@ describe("Sidebar pins in their home group", () => {
 		});
 		const rows = within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
 		expect(rows).toEqual(["Open pinned task", "Open ready task", "Open newer task"]);
+	});
+
+	// A session waiting on the user's decision shows the question mark and
+	// leads its group, under the pins and ahead of Ready to merge; keyboard
+	// navigation and the numbered shortcuts walk the order the group publishes.
+	it("lists sessions that ask for a decision first, with the question mark, ahead of Ready to merge", () => {
+		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-new", title: "newer task", kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-05T00:00:00Z" },
+					{ ...session, id: "proj-1-ready", title: "ready task", kanbanColumn: "ready", activity: idle, updatedAt: "2026-06-04T00:00:00Z" },
+					{ ...session, id: "proj-1-ask", title: "asking task", status: "needs_input", displayStatus: "Needs input", nextStep: "Waiting on your answer: A or B?", kanbanColumn: "needs_attention", activity: { state: "waiting_input", lastActivityAt: "2026-06-30T00:00:00Z" }, updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-p", title: "pinned task", isPinned: true, pinnedAt: "2026-06-06T00:00:00Z", kanbanColumn: "needs_attention", activity: idle, updatedAt: "2026-05-01T00:00:00Z" },
+				],
+			}],
+		});
+		const rows = within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		expect(rows).toEqual(["Open pinned task", "Open asking task", "Open ready task", "Open newer task"]);
+		const askingRow = screen.getByRole("button", { name: "Open asking task" }).closest("li")!;
+		expect(askingRow.querySelector('[data-session-marker="input"]')).not.toBeNull();
+		expect(within(askingRow).getByRole("img", { name: "Needs input · Waiting on your answer: A or B?" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open ready task" }).closest("li")!.querySelector('[data-session-marker="input"]')).toBeNull();
+		const titles = new Map([["proj-1-new", "newer task"], ["proj-1-ready", "ready task"], ["proj-1-ask", "asking task"], ["proj-1-p", "pinned task"]]);
+		const published = Object.values(useSidebarOrderStore.getState().sessionOrders).find((order) => order.includes("proj-1-ask"));
+		expect(published?.map((id) => `Open ${titles.get(id)}`)).toEqual(rows);
 	});
 
 	it("shows a tree under the project row, which stands for its live orchestrator, with archived parents dimmed", async () => {

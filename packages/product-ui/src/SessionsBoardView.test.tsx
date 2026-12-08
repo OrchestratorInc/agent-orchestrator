@@ -180,6 +180,27 @@ describe("SessionsBoardView", () => {
 		}
 	});
 
+	// A card waiting on a person's decision leads its lane, ahead of a red card
+	// that is only failing, as its sidebar row leads the sidebar.
+	it("puts cards waiting on a decision first in their lane, ahead of other attention cards", () => {
+		const columns = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column));
+		const sessions: BoardSessionPresentation[] = [
+			{ ...baseSession, id: "failing", kanbanColumn: "needs_attention", status: "ci_failed", displayStatus: "CI failing", title: "failing", updatedAt: "2026-08-09T12:00:00Z" },
+			{ ...baseSession, id: "plain", kanbanColumn: "needs_attention", status: "idle", displayStatus: "Idle", title: "plain", updatedAt: "2026-08-09T13:00:00Z" },
+			{ ...baseSession, id: "asking", kanbanColumn: "needs_attention", status: "idle", displayStatus: "Needs input", title: "asking", updatedAt: "2026-08-08T09:00:00Z" },
+		];
+		render(
+			<SessionsBoardGridView
+				columns={columns}
+				labels={columnLabels}
+				renderSessionCard={(session) => <div data-testid={`card-${session.id}`}>{session.title}</div>}
+				sessions={sessions}
+			/>,
+		);
+		const lane = screen.getByRole("region", { name: "Needs attention sessions" });
+		expect(within(lane).getAllByTestId(/^card-/).map((card) => card.textContent)).toEqual(["asking", "failing", "plain"]);
+	});
+
 	it("pins display-status attention cards first inside the lane", () => {
 		render(
 			<SessionsBoardGridView

@@ -86,6 +86,7 @@ import {
 } from "../types/workspace";
 import { KanbanColumnGlyph, kanbanColumnGlyphLabel } from "@aoagents/product-ui";
 import {
+	asksForDecision,
 	getSessionRowIndicator,
 	isSessionRowWorkingIndicator,
 	productUITranslator,
@@ -173,7 +174,7 @@ import { nestInOrder } from "../lib/session-graph";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { applyOrder, EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, readyFirst, readyFirstTree, splitGroupOrder } from "../lib/sidebar-order";
+import { applyOrder, decisionsFirst, EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, readyFirst, readyFirstTree, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -705,6 +706,16 @@ export function SessionStatusDot({ session }: { session: WorkspaceSession }) {
 		if (previous.current !== column && column) setPopped(true);
 		previous.current = column;
 	}, [column]);
+	// A session waiting on the user's decision shows the question mark instead
+	// of its lane, and sorts first (asksForDecision decides both).
+	if (asksForDecision(session)) {
+		const label = [t("displayStatus.needsInput"), session.nextStep].filter(Boolean).join(" · ");
+		return (
+			<span aria-label={label} className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5" role="img" title={label}>
+				<SessionMarkerIcon data-session-status={session.status} data-session-unread={unread ? "" : undefined} marker="input" />
+			</span>
+		);
+	}
 	const translate = productUITranslator(t);
 	const workingLabel = working ? kanbanColumnGlyphLabel("building", session.nextStep, translate) : undefined;
 	return (
@@ -1873,7 +1884,7 @@ const ProjectItem = memo(function ProjectItem({
 	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
 	const { sessions, sessionDepths } = useMemo(() => {
 		const manualOrder = sessionOrder.pinned.length + sessionOrder.rest.length > 0;
-		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => (manualOrder ? rest : readyFirst(floatAttention(rest, false))));
+		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => (manualOrder ? rest : decisionsFirst(readyFirst(floatAttention(rest, false)))));
 		return sessionTree
 			? treeRows(ordered, workspace.sessions, newestActiveOrchestrator(workspace.sessions)?.id)
 			: { sessions: ordered, sessionDepths: undefined };
@@ -2779,7 +2790,7 @@ function ScratchpadSection({
 	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
 	const { sessions, sessionDepths } = useMemo(() => {
 		const manualOrder = sessionOrder.pinned.length + sessionOrder.rest.length > 0;
-		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => (manualOrder ? rest : readyFirst(rest)));
+		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => (manualOrder ? rest : decisionsFirst(readyFirst(rest))));
 		return sessionTree ? treeRows(ordered, workspace.sessions) : { sessions: ordered, sessionDepths: undefined };
 	}, [sessionOrder, sessionTree, visibleSessions, workspace.sessions]);
 	const pinnedCount = rowsThroughLastPin(sessions);

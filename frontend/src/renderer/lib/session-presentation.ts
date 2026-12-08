@@ -20,6 +20,7 @@ import {
 	type SessionStatusView,
 	type SessionTimelinePillStatus,
 	type SessionTimelinePillView,
+	sessionAwaitsDecision,
 } from "@aoagents/product-ui";
 import type { TFunction } from "i18next";
 import { appI18n, type MessageKey } from "../i18n";
@@ -220,19 +221,23 @@ export function getSessionRowIndicator(
 	return getSessionRowMarker(session);
 }
 
-// The agent has stopped and is waiting on the user (a question or a decision).
+// The agent has stopped and is waiting on the user (a question or a decision):
+// product-ui's sessionAwaitsDecision, which the board orders its lanes by too.
 export function sessionNeedsInput(session: {
 	activity?: SessionActivity | null;
 	displayStatus?: string;
 	status: SessionStatus;
 }): boolean {
-	return (
-		session.status === "needs_input" ||
-		session.activity?.state === "waiting_input" ||
-		session.activity?.state === "blocked" ||
-		session.displayStatus === "Blocked" ||
-		session.displayStatus === "Needs input"
-	);
+	return sessionAwaitsDecision(session);
+}
+
+/**
+ * A sidebar row that shows the question mark: its agent is waiting on a
+ * decision and is not working. The row's glyph and the sidebar's order both
+ * read this, so a row that shows the mark is always among the first.
+ */
+export function asksForDecision(session: Parameters<typeof getSessionRowIndicator>[0]): boolean {
+	return getSessionRowIndicator(session) === "input";
 }
 
 // Mirrors the board card's needs-attention check; waiting on input is handled
