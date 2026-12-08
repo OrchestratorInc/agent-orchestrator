@@ -52,6 +52,7 @@ type Lender struct {
 	conn    net.Conn
 	curMac  Record
 	pending map[net.Conn]peer
+	damaged bool
 }
 
 type peer struct {
@@ -68,7 +69,8 @@ func New(dataDir string, log *slog.Logger) *Lender {
 	l := &Lender{log: log, path: filepath.Join(dataDir, fileName), broker: browserruntime.New(log, ""), pending: map[net.Conn]peer{}}
 	if data, err := os.ReadFile(l.path); err == nil {
 		if err := json.Unmarshal(data, &l.record); err != nil {
-			log.Warn("lend: damaged record", "path", l.path, "err", err)
+			log.Error("lend: damaged record; browser and screen steps fail until a lending Mac connects", "path", l.path, "err", err)
+			l.record, l.damaged = Record{}, true
 		}
 	}
 	l.broker.OnRows(l.setRows)
@@ -153,6 +155,7 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 	if conn != l.conn {
 		return
 	}
+	l.damaged = false
 	if len(rows) == 0 {
 		l.record = Record{}
 		if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -183,9 +186,9 @@ func (l *Lender) Serving(kind string) (string, bool) {
 	defer l.mu.Unlock()
 	switch kind {
 	case KindBrowser:
-		return l.record.MacName, l.record.Browser
+		return l.record.MacName, l.record.Browser || l.damaged
 	case KindScreen:
-		return l.record.MacName, l.record.Screen
+		return l.record.MacName, l.record.Screen || l.damaged
 	}
 	return "", false
 }
@@ -210,8 +213,14 @@ func (l *Lender) Status() browserruntime.Status {
 func (l *Lender) Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error) {
 	if !l.broker.Status().Connected {
 		l.mu.Lock()
-		record := l.record
+		record, damaged := l.record, l.damaged
 		l.mu.Unlock()
+		if damaged {
+			return browserruntime.Result{}, browserruntime.CommandError{
+				Code:    "LEND_RECORD_DAMAGED",
+				Message: "This computer's record of the Mac lending to it is damaged. On that Mac, turn its row off and on again in Settings.",
+			}
+		}
 		if record.Browser || record.Screen {
 			return browserruntime.Result{}, NotConnected(record.MacName)
 		}

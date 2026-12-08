@@ -140,7 +140,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			},
 		});
 		readRemoteIdentity(link.host).then((actual) => {
-			if (actual !== link.hostId) throw new Error("remote host identity changed");
+			if (actual !== link.hostId) throw new AoError("REMOTE_IDENTITY_CHANGED", "remote host identity changed");
 			if (stream.destroyed) return;
 			const socket = new WebSocket(target, { headers, perMessageDeflate: false, handshakeTimeout: 10_000 });
 			socket.once("close", (code: number, reason: Buffer) => {

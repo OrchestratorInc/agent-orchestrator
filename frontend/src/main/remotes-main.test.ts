@@ -985,12 +985,15 @@ describe("registerRemotesIpc", () => {
 		const deletes = (calls: Array<{ url: string; init: RequestInit }>) => calls.filter((call) => call.init.method === "DELETE").map((call) => call.url);
 		const TARGET = "http://127.0.0.1:3001/api/v1/computer-use/remote/target";
 
-		it("is cleared when its host is removed, and another host's is left", async () => {
+		it("is cleared when its host is removed, and another saved host's is left", async () => {
 			for (const [target, cleared] of [["h_workbox", true], ["h_other", false]] as const) {
 				const calls: Array<{ url: string; init: RequestInit }> = [];
 				const ipc = fakeIpc();
+				const file = await tempFile();
+				const other = { hostId: "h_other", label: "other", url: "http://192.0.2.2:1", password: "other", accountUserId: TEST_ACCOUNT };
+				await writeFile(file, JSON.stringify({ remotes: [...(JSON.parse(await readFile(file, "utf8")) as { remotes: unknown[] }).remotes, other] }), "utf8");
 				registerRemotes(ipc.ipcMain, {
-					file: await tempFile(),
+					file,
 					requireAccount: signedIn,
 					registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
 					localDaemonBase: () => "http://127.0.0.1:3001",

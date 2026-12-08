@@ -1,4 +1,4 @@
-import { sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
+import { AoError, sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
 import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -194,7 +194,7 @@ export function registerRemotesIpc(
 	};
 
 	let missedWhileDown = false;
-	const clearComputerUseTarget = async (when: (hostId: string) => boolean | Promise<boolean>, update?: RemoteEntry) => {
+	const reconcileComputerUseTarget = async (clearWhenAccountUnknown = true) => {
 		const base = localDaemonBase();
 		if (!base) {
 			missedWhileDown = true;
@@ -204,29 +204,34 @@ export function registerRemotesIpc(
 			const response = await daemonFetch(`${base}/api/v1/computer-use/remote`, { redirect: "error", signal: AbortSignal.timeout(8_000) });
 			const body = response.ok ? await response.json().catch(() => ({})) as { target?: { hostId?: string } } : {};
 			const hostId = body.target?.hostId;
-			if (!hostId || !(await when(hostId))) return;
-			const changed = await daemonFetch(`${base}/api/v1/computer-use/remote/target`, update
+			if (!hostId) return;
+			let entries: RemoteEntry[] = [];
+			try {
+				entries = await owned();
+			} catch {
+				if (!clearWhenAccountUnknown) return;
+			}
+			const entry = entries.find((saved) => saved.hostId === hostId);
+			if (entry && !entry.password) return;
+			const changed = await daemonFetch(`${base}/api/v1/computer-use/remote/target`, entry
 				? {
 					method: "PATCH", redirect: "error", signal: AbortSignal.timeout(8_000), headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ hostId: update.hostId, url: update.url, credential: update.password }),
+					body: JSON.stringify({ hostId, url: entry.url, credential: entry.password }),
 				}
 				: { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(8_000) });
-			if (!changed.ok) throw new Error(`changing the computer-use target failed (${changed.status})`);
+			if (!changed.ok) throw new AoError("COMPUTER_USE_TARGET_SYNC_FAILED", `changing the computer-use target failed (${changed.status})`);
 		} catch (error) {
 			console.warn("[remotes] could not change the computer-use target", error);
 		}
 	};
-	const unowned = async (hostId: string) => !(await owned().catch(() => [] as RemoteEntry[])).some((entry) => entry.hostId === hostId);
 	const syncComputerUseTarget = async () => {
 		const missed = missedWhileDown;
 		missedWhileDown = false;
-		await clearComputerUseTarget(async (hostId) => {
-			try {
-				return !(await owned()).some((entry) => entry.hostId === hostId);
-			} catch {
-				return missed;
-			}
-		});
+		await reconcileComputerUseTarget(missed);
+	};
+	const hostsChanged = async () => {
+		onLendChange();
+		await reconcileComputerUseTarget();
 	};
 
 	const ownedHost = async (hostId: string) => {
@@ -303,10 +308,10 @@ export function registerRemotesIpc(
 		remember(account, typed, paired, health);
 		if (health === "online") {
 			const previous = (await owned()).find((saved) => saved.hostId === hostId);
-			await addRemote(file, previous?.lend ? { ...entry, lend: previous.lend } : entry);
+			await addRemote(file, entry);
 			if (previous && previous.url !== entry.url) await disconnect(previous.url);
 			await disconnect(entry.url);
-			if (previous?.lend) onLendChange();
+			await hostsChanged();
 		}
 		return health;
 	}));
@@ -316,10 +321,7 @@ export function registerRemotesIpc(
 		const editable: RemoteChanges = { label: changes.label, url: changes.url, password: changes.password };
 		const current = (await readRemotes(file)).find((entry) => entry.url === url);
 		const saved = async (health: RemoteHealth) => {
-			if (health !== "online") return health;
-			if (current?.lend) onLendChange();
-			const edited = (await readRemotes(file)).find((entry) => entry.hostId && entry.hostId === current?.hostId);
-			if (edited) await clearComputerUseTarget((hostId) => hostId === edited.hostId, edited);
+			if (health === "online") await hostsChanged();
 			return health;
 		};
 		if (editable.password !== undefined && current) {
@@ -349,8 +351,7 @@ export function registerRemotesIpc(
 		const removed = (await owned()).find((entry) => entry.url === url);
 		if (!removed) throw new ExpectedIpcError("Host does not belong to this account.");
 		await removeSavedRemote(file, url, disconnect);
-		if (removed.lend) onLendChange();
-		await clearComputerUseTarget((hostId) => hostId === removed.hostId);
+		await hostsChanged();
 	}));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
 		const account = await accountID();
@@ -391,6 +392,7 @@ export function registerRemotesIpc(
 				current = await updateRemote(file, url, { password: paired.entry.password, fallbackPassword: paired.entry.fallbackPassword });
 			}
 		}
+		if (current !== entry) await hostsChanged();
 		return registry.connect(current);
 	}));
 	// AO Cloud calls run outside the ordered queue: a slow answer must not hold
@@ -422,12 +424,9 @@ export function registerRemotesIpc(
 		// password this launch cannot decrypt is kept the same way.
 		if (local && (local.sealedPassword || (local.password && !holdsAccountToken(local)))) {
 			if (local.label !== host.label || local.url !== host.url) await updateRemote(file, local.url, { label: host.label, url: host.url });
-			if (local.lend && local.url !== host.url) onLendChange();
 			return;
 		}
-		const lend = local?.accountUserId === account ? local.lend : undefined;
-		await addRemote(file, { hostId: host.hostId, label: host.label, url: host.url, password: host.token, accountUserId: account, ...(lend ? { lend } : {}) });
-		if (lend && (local?.url !== host.url || local?.password !== host.token)) onLendChange();
+		await addRemote(file, { hostId: host.hostId, label: host.label, url: host.url, password: host.token, accountUserId: account });
 	};
 	// Syncs read the directory at the same time. One that started before an
 	// already applied one holds an older listing and writes nothing.
@@ -449,10 +448,9 @@ export function registerRemotesIpc(
 				// paired here with its original password remains a local pairing.
 				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
 					await removeSavedRemote(file, entry.url, disconnect);
-					if (entry.lend) onLendChange();
-					await clearComputerUseTarget((hostId) => hostId === entry.hostId);
 				}
 			}
+			await hostsChanged();
 		});
 	});
 	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
@@ -556,7 +554,7 @@ export function registerRemotesIpc(
 		lendHosts,
 		lendRevoked: (hostId) => ordered(() => lendRevoked(hostId)),
 		lendTurnedOn: (hostId) => turnedOn.has(hostId),
-		reconcileComputerUseTarget: () => ordered(() => clearComputerUseTarget(unowned)),
+		reconcileComputerUseTarget: () => ordered(() => reconcileComputerUseTarget()),
 		syncComputerUseTarget: () => ordered(syncComputerUseTarget),
 	};
 }

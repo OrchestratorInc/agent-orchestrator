@@ -166,9 +166,11 @@ function serializeMutation<T>(operation: () => Promise<T>): Promise<T> {
 export async function addRemote(path: string, entry: RemoteEntry): Promise<void> {
 	return serializeMutation(async () => {
 		const existing = await readRemotes(path);
+		const replaced = existing.find((candidate) => entry.hostId && candidate.hostId === entry.hostId
+			&& (candidate.accountUserId ?? entry.accountUserId) === entry.accountUserId);
 		await writeRemotes(path, [
 			...existing.filter((candidate) => candidate.url !== entry.url && (!entry.hostId || candidate.hostId !== entry.hostId)),
-			entry,
+			entry.lend || !replaced?.lend ? entry : { ...entry, lend: replaced.lend },
 		]);
 	});
 }

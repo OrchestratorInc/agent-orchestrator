@@ -298,3 +298,30 @@ func TestRowsFromSupersededConnectionIgnored(t *testing.T) {
 		t.Fatalf("lend.json: %v, want kept", err)
 	}
 }
+
+func TestDamagedRecordFailsUntilAMacConnects(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lend.json"), []byte(`{"macHostId":"h-pro","mac`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := New(dir, nil)
+	for _, kind := range []string{KindBrowser, KindScreen} {
+		if _, on := l.Serving(kind); !on {
+			t.Fatalf("Serving(%q) is off; a damaged record must not run steps here", kind)
+		}
+	}
+	_, err := l.Execute(context.Background(), "s1", "snapshot", nil)
+	var ce browserruntime.CommandError
+	if !errors.As(err, &ce) || ce.Code != "LEND_RECORD_DAMAGED" {
+		t.Fatalf("err = %v, want LEND_RECORD_DAMAGED", err)
+	}
+
+	server := httptest.NewServer(l)
+	defer server.Close()
+	air := dialMac(t, server, "h-air", "MacBook Air", "1")
+	air.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Air")
+	if _, on := l.Serving(KindScreen); on {
+		t.Fatal("screen still routed to the lender after the Mac rewrote the record")
+	}
+}
