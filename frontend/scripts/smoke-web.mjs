@@ -1,7 +1,7 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, loadConfigFromFile, mergeConfig, preview } from "vite";
 
@@ -34,11 +34,16 @@ for (const file of walkFiles(join(root, "e2e"), (name) => name.endsWith(".html")
 	inputs[key] = file;
 }
 
+const rendererRoot = resolve(root, "src", "renderer");
 const dynamicSpecModules = new Set();
 for (const spec of walkFiles(join(root, "e2e"), (name) => name.endsWith(".spec.ts"))) {
 	const src = readFileSync(spec, "utf8");
 	for (const match of src.matchAll(/["'](\/src\/renderer\/[^"']+\.tsx?)["']/g)) {
-		dynamicSpecModules.add(match[1].slice(1));
+		const relPath = match[1].slice(1);
+		const full = resolve(root, relPath);
+		if (full.startsWith(`${rendererRoot}${sep}`) && existsSync(full) && statSync(full).isFile()) {
+			dynamicSpecModules.add(relative(root, full).replaceAll("\\", "/"));
+		}
 	}
 }
 for (const relPath of dynamicSpecModules) {
@@ -89,7 +94,11 @@ const manifest = JSON.parse(readFileSync(join(outDir, ".vite/manifest.json"), "u
 const rewriteMap = new Map();
 for (const relPath of dynamicSpecModules) {
 	const entry = manifest[relPath];
-	if (entry?.file) rewriteMap.set(`/${relPath}`, `/${entry.file}`);
+	if (entry?.file) {
+		const builtSrc = readFileSync(join(outDir, entry.file), "utf8");
+		const hasDefault = /\bexport\s+(?:default\b|\{[^}]*\bas\s+default\b)/.test(builtSrc);
+		rewriteMap.set(`/${relPath}`, { url: `/${entry.file}`, hasDefault });
+	}
 }
 
 const server = await preview({
@@ -102,12 +111,19 @@ const server = await preview({
 				srv.middlewares.use((req, res, next) => {
 					const rawUrl = req.url ?? "";
 					const qIdx = rawUrl.indexOf("?");
-					const pathname = decodeURIComponent(qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx));
-					const builtUrl = rewriteMap.get(pathname);
-					if (builtUrl) {
+					let pathname;
+					try {
+						pathname = decodeURIComponent(qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx));
+					} catch {
+						next();
+						return;
+					}
+					const target = rewriteMap.get(pathname);
+					if (target) {
 						res.statusCode = 200;
 						res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-						res.end(`export * from ${JSON.stringify(builtUrl)};\n`);
+						const defaultLine = target.hasDefault ? `export { default } from ${JSON.stringify(target.url)};\n` : "";
+						res.end(`export * from ${JSON.stringify(target.url)};\n${defaultLine}`);
 						return;
 					}
 					next();
