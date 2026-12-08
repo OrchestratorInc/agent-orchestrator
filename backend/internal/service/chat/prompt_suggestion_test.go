@@ -492,7 +492,9 @@ func TestPromptSuggestionFallsBackWhenSamplingFails(t *testing.T) {
 
 func TestClaudeCodeSuggestionFallsBackOnlyAfterTheFirstTurn(t *testing.T) {
 	h := newHarnessInWorkspace(t, nil, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessClaudeCode, t.TempDir(),
-		func(cfg *chatsvc.StartConfig) { cfg.Kind, cfg.CreatedBy = domain.KindWorker, domain.SessionCreatedByUser })
+		func(cfg *chatsvc.StartConfig) {
+			cfg.Kind, cfg.CreatedBy = domain.KindWorker, domain.SessionCreatedByUser
+		})
 	var calls int
 	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
 		calls++
@@ -520,5 +522,34 @@ func TestClaudeCodeSuggestionFallsBackOnlyAfterTheFirstTurn(t *testing.T) {
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: "From Claude Code"})
 	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, third); err != nil || prompt != "From Claude Code" || calls != 1 {
 		t.Fatalf("Claude Code suggestion: %q, %v, transcript calls %d", prompt, err, calls)
+	}
+}
+
+func TestClaudeCodeSuggestionForANewerTurnIsNotReturnedForAnOlderOne(t *testing.T) {
+	h := newHarnessInWorkspace(t, nil, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessClaudeCode, t.TempDir(),
+		func(cfg *chatsvc.StartConfig) {
+			cfg.Kind, cfg.CreatedBy = domain.KindWorker, domain.SessionCreatedByUser
+		})
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		return `{"prompt":"From the transcript"}`, nil
+	})
+	completeTurn(t, h, "Message 1", "provider-turn-1")
+	second := completeTurn(t, h, "Message 2", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+	})
+	type answer struct {
+		prompt string
+		err    error
+	}
+	result := make(chan answer, 1)
+	go func() {
+		prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, second)
+		result <- answer{prompt, err}
+	}()
+	completeTurn(t, h, "Message 3", "provider-turn-3")
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: "For turn 3"})
+	if got := <-result; !errors.Is(got.err, chatsvc.ErrPromptSuggestionStale) {
+		t.Fatalf("turn 2 got %q, %v; want stale", got.prompt, got.err)
 	}
 }

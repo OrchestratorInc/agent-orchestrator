@@ -85,6 +85,10 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 	if controller.writesSuggestions() {
 		prompt := s.awaitNativeSuggestion(ctx, controller, latest)
 		if prompt != "" {
+			// A newer turn's suggestion can arrive during the wait.
+			if _, err := s.promptSuggestionSnapshot(ctx, id, turnID); err != nil {
+				return "", err
+			}
 			s.promptSuggestions.Store(id, promptSuggestionMemo{turnID, prompt})
 		}
 		// Claude Code writes none for a conversation's first turn, and on some accounts
@@ -105,7 +109,9 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 	raw, err := "", ports.ErrChatCapabilityUnavailable
 	if sampler, ok := controller.conv.(ports.ChatPromptSampler); ok && latest.ProviderTurnID != "" {
 		// The provider answers from the whole thread on its own prompt cache; failures fall back.
-		raw, err = sampler.SamplePrompt(runCtx, latest.ProviderTurnID, promptSuggestionSystemPrompt)
+		sampleCtx, cancelSample := context.WithTimeout(runCtx, 15*time.Second)
+		raw, err = sampler.SamplePrompt(sampleCtx, latest.ProviderTurnID, promptSuggestionSystemPrompt)
+		cancelSample()
 	}
 	if err != nil {
 		// ACP providers vary in system-prompt support, so the task also carries its instructions.
