@@ -45,6 +45,15 @@ import type {
 	CloudSessionChatSettings,
 	CloudSharedProject,
 	CloudSharedSessionParticipants,
+	CloudCreateShareGrantsRequest,
+	CloudTeamDetail,
+	CloudCreateShareLinkRequest,
+	CloudShareAccess,
+	CloudShareCandidate,
+	CloudShareEntry,
+	CloudShareLink,
+	CloudShareModeCap,
+	CloudShareRole,
 } from "./types";
 
 /** A list value repeats its key once per item (`sessionId=a&sessionId=b`). */
@@ -317,6 +326,38 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Redeems a share link by its short code, or by the organization and token of a link from before codes. */
 		redeemShareLink: (target: { code: string } | { orgId: string; token: string }) =>
 			json<{ shared: CloudSharedProject }>("POST", "/share-links/redeem", { body: target }),
+
+		// ---- Sharing a session of one's own (the desktop's Share session)
+		/** Everyone with access to a session (sessionId) or a whole project: its owner and each grant. */
+		getShareAccess: (orgId: string, projectId: string, sessionId: string | undefined, signal?: AbortSignal) =>
+			json<CloudShareAccess>("GET", `${org(orgId)}/projects/${seg(projectId)}/shares/access`, { query: { sessionId: sessionId || undefined }, signal }),
+		/** The workspace's teams and the people it knows that match what was typed. */
+		listShareCandidates: (orgId: string, query: string, signal?: AbortSignal) =>
+			json<{ candidates: CloudShareCandidate[] }>("GET", `${org(orgId)}/share-candidates`, { query: { q: query }, signal }),
+		/** Shares a session or a whole project directly with teams and people by email. */
+		createShareGrants: (orgId: string, projectId: string, body: CloudCreateShareGrantsRequest) =>
+			json<{ entries: CloudShareEntry[] }>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/direct`, { body }),
+		/** Makes a team the caller owns, with people by email; those Cloud doesn't know join when they sign in. */
+		createTeam: (orgId: string, body: { name: string; members: Array<{ email: string }> }) =>
+			json<CloudTeamDetail>("POST", `${org(orgId)}/teams`, { body }),
+		updateShareEntry: (orgId: string, projectId: string, grantId: string, body: { role: CloudShareRole; modeCap?: CloudShareModeCap }) =>
+			json<{ entry: CloudShareEntry }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/shares/access/${seg(grantId)}`, { body }),
+		/** Stops a grant of any kind: a link redemption, a person, an email or a team. */
+		revokeShareGrant: (orgId: string, projectId: string, grantId: string) =>
+			send("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/grants/${seg(grantId)}/revoke`).then(() => undefined),
+		/** Makes a link; its URL is in this answer only (the control plane keeps a hash of its code). */
+		createShareLink: (orgId: string, projectId: string, body: CloudCreateShareLinkRequest) =>
+			json<{ link: CloudShareLink }>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares`, { body }),
+		listShareLinks: (orgId: string, projectId: string, signal?: AbortSignal) =>
+			json<{ links: CloudShareLink[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/shares`, { signal }),
+		/**
+		 * Turns a link off. With removeJoined, the people who joined by it lose
+		 * that access too, and the answer says how many grants that changed. A
+		 * plain revoke, or an older control plane, answers 204: removedGrants is absent.
+		 */
+		revokeShareLink: (orgId: string, projectId: string, linkId: string, removeJoined = false) =>
+			json<{ removedGrants?: unknown } | null>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/${seg(linkId)}/revoke`, removeJoined ? { body: { removeJoined: true } } : {})
+				.then((body): { removedGrants?: number } => (typeof body?.removedGrants === "number" ? { removedGrants: body.removedGrants } : {})),
 
 		// ---- A shared session's composer lease (only its holder may send or steer)
 		acquireComposer: (orgId: string, sessionId: string) =>

@@ -237,6 +237,9 @@ function Shell() {
 				{/* An Orchestrator Cloud session's sandbox shell, the cloud's worktree shell. */}
 				<Stack.Screen name="cloud/terminal" options={{ title: "Shell", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="cloud/browser" options={{ title: "Browser", ...GLASS_HEADER_OPTIONS }} />
+				{/* Sharing a Cloud session of one's own: people, teams and link access. */}
+				<Stack.Screen name="cloud/share-session" options={{ title: "Share", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="cloud/new-team" options={{ title: "New team", ...GLASS_HEADER_OPTIONS }} />
 				{/* A share link opened from outside the app redeems over whatever is on
 				    screen, with nothing of its own to show, so the session it opens is
 				    the first thing that moves. The paste page is an ordinary page. */}
