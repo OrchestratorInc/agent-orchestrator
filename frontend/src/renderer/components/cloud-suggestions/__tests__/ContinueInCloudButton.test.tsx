@@ -7,6 +7,11 @@ vi.mock("../../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnab
 vi.mock("../../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: cloud.status }) }));
 const get = vi.hoisted(() => vi.fn());
 vi.mock("../../../lib/api-client", async (importOriginal) => ({ ...(await importOriginal<object>()), apiClient: { GET: get } }));
+const remoteGet = vi.hoisted(() => vi.fn());
+vi.mock("../../../lib/host-clients", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../../lib/host-clients")>();
+	return { ...actual, clientForSessionHost: (hostId?: string) => (hostId ? { GET: remoteGet } : actual.clientForSessionHost(hostId)) };
+});
 const signIn = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../../lib/bridge", async (importOriginal) => {
 	const actual = await importOriginal<{ aoBridge: Record<string, unknown> }>();
@@ -25,6 +30,8 @@ beforeEach(() => {
 	cloud.repo = "https://github.com/acme/api";
 	signIn.mockClear();
 	get.mockImplementation(async () => ({ data: { status: "ok", project: { repo: cloud.repo } } }));
+	remoteGet.mockReset();
+	remoteGet.mockImplementation(async () => ({ data: { status: "ok", project: { repo: cloud.repo } } }));
 	useUiStore.setState({ moveSessionTarget: null });
 });
 
@@ -34,6 +41,23 @@ describe("Continue in cloud", () => {
 		renderWithApp(<ContinueInCloudButton session={session} />, [session]);
 		await userEvent.click(await screen.findByRole("button", { name: "Continue in cloud" }));
 		expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1");
+	});
+
+	it("opens the move for a running worker on a remote host, reading its project from that host", async () => {
+		const session = workerSession("w1", { hostId: "host-2" });
+		renderWithApp(<ContinueInCloudButton session={session} />, [session]);
+		await userEvent.click(await screen.findByRole("button", { name: "Continue in cloud" }));
+		expect(remoteGet).toHaveBeenCalledWith("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } });
+		expect(useUiStore.getState().moveSessionTarget).toMatchObject({ id: "w1", hostId: "host-2" });
+	});
+
+	it("opens the move for a remote host's session when signed out, which offers the sign-in itself", async () => {
+		cloud.status = "unauthenticated";
+		const session = workerSession("w1", { hostId: "host-2" });
+		renderWithApp(<ContinueInCloudButton session={session} />, [session]);
+		await userEvent.click(await screen.findByRole("button", { name: "Continue in cloud" }));
+		expect(signIn).not.toHaveBeenCalled();
+		expect(useUiStore.getState().moveSessionTarget).toMatchObject({ id: "w1", hostId: "host-2" });
 	});
 
 	it("signs in first when signed out, then the host continues into the move", async () => {
@@ -52,7 +76,6 @@ describe("Continue in cloud", () => {
 		["the project has no remote", () => { cloud.repo = undefined; }, workerSession("w1")],
 		["Cloud is off", () => { cloud.enabled = false; }, workerSession("w1")],
 		["the session is an orchestrator", () => undefined, workerSession("o1", { kind: "orchestrator" })],
-		["the session is on a remote host", () => undefined, workerSession("w1", { hostId: "host-2" })],
 		["the session already moved", () => undefined, workerSession("w1", { movedTo: { orgId: "o", sessionId: "c" } })],
 		["the session ended", () => undefined, workerSession("w1", { isTerminated: true })],
 	])("is hidden when %s", async (_case, arrange, session) => {
