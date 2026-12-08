@@ -154,3 +154,13 @@ it("starts the first read once when the race gives the route", async () => {
 	expect(app.configResolved).toBe(true);
 	expect(state.sessions).toHaveBeenCalledTimes(1);
 });
+
+it("uses a stored route that had already answered when the store asked", async () => {
+	// Answered before the selection it belongs to has been committed.
+	state.stored = storedAs(tunnel);
+	state.resolve.mockReturnValueOnce(deferred<ServerConfig | null>().promise);
+	state.stillAnswers.mockResolvedValue(true);
+	await launch();
+	expect(app.config).toMatchObject({ host: tunnel.host, hostId: "a", endpointKind: "tunnel" });
+	expect(state.sessions).toHaveBeenCalledTimes(1);
+});

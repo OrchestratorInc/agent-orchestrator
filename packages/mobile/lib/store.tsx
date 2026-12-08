@@ -731,7 +731,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 					if (!route || !mountedRef.current || !pollActiveRef.current) return null;
 					// Superseded (another machine, leaving the app again), or the race
 					// already verified a route: that one stands.
-					if (resolution !== configResolution.current || cfgRef.current || selectedHostIdRef.current !== route.hostId) return null;
+					if (resolution !== configResolution.current || cfgRef.current || selected.id !== route.hostId) return null;
 					cfgRef.current = route;
 					setConfig(route);
 					// Set with the config so the poll starts once, not again when the
