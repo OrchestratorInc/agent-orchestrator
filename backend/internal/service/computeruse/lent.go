@@ -3,6 +3,7 @@ package computeruse
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
@@ -37,6 +38,17 @@ func (s *Service) ownHostID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.hostID
+}
+
+func (s *Service) lentTarget() (hostID, mac string, on bool) {
+	mac, on = s.lentScreen()
+	if !on {
+		return "", "", false
+	}
+	s.mu.Lock()
+	l := s.lender
+	s.mu.Unlock()
+	return l.MacHostID(), mac, true
 }
 
 func (s *Service) lentScreen() (string, bool) {
@@ -77,12 +89,20 @@ func (s *Service) ClearRemoteTarget(context.Context) (RemoteSettings, error) {
 
 // UpdateRemoteTarget gives the stored target a new address and credential
 // when it names hostID, after the user changed them for that host.
-func (s *Service) UpdateRemoteTarget(_ context.Context, hostID, url, credential string) (RemoteSettings, error) {
+func (s *Service) UpdateRemoteTarget(_ context.Context, hostID, address, credential string) (RemoteSettings, error) {
+	address = strings.TrimSpace(address)
+	if !strings.Contains(address, "://") {
+		address = "http://" + address
+	}
+	parsed, err := url.Parse(address)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
+		return RemoteSettings{}, apierr.Invalid("COMPUTER_USE_REMOTE_INVALID", "The address must be an http or https URL without a user name or password.", nil)
+	}
 	return s.updateRemote(func(state *remoteState) error {
 		if state.Target == nil || state.Target.HostID != hostID {
 			return nil
 		}
-		state.Target.URL = url
+		state.Target.URL = parsed.String()
 		state.Credential = credential
 		return nil
 	})

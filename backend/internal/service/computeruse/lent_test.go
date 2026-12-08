@@ -246,3 +246,29 @@ func TestUpdateRemoteTargetChangesOnlyTheNamedHost(t *testing.T) {
 		t.Fatalf("target = %+v credential=%q; want the new address and credential", state.Target, state.Credential)
 	}
 }
+
+func TestLentScreenIsARestoredChatsTarget(t *testing.T) {
+	local := newTestService(t, &fakeDriver{missing: true}, "linux")
+	local.BindSession("ao-1", LocalTarget)
+	local.UseLender(&fakeScreenLender{mac: "MacBook Pro", macID: "h_mac", on: true})
+	if hostID, label, ok := local.SessionBinding(context.Background(), "ao-1"); !ok || hostID != "h_mac" || label != "MacBook Pro" {
+		t.Fatalf("SessionBinding() = %q, %q, %v; want the lending Mac", hostID, label, ok)
+	}
+}
+
+func TestUpdateRemoteTargetStoresAnAbsoluteHTTPURL(t *testing.T) {
+	s := New(&fakeDriver{daemonUp: true}, t.TempDir())
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	setTarget(t, s, "http://old:3011")
+	if _, err := s.UpdateRemoteTarget(context.Background(), "host-mac", "192.168.1.10:8080", "aod_new"); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := s.remoteState(); state.Target.URL != "http://192.168.1.10:8080" {
+		t.Fatalf("target URL = %q; want http://192.168.1.10:8080", state.Target.URL)
+	}
+	for _, bad := range []string{"ftp://box:21", "http://user:pw@box", "http://"} {
+		if _, err := s.UpdateRemoteTarget(context.Background(), "host-mac", bad, "aod_new"); err == nil {
+			t.Fatalf("UpdateRemoteTarget(%q) succeeded", bad)
+		}
+	}
+}

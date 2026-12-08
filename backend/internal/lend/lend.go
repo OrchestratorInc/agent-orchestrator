@@ -157,16 +157,17 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 	if conn != l.conn {
 		return
 	}
-	l.damaged = false
 	if len(rows) == 0 {
 		l.record = Record{}
 		if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			l.log.Warn("lend: remove record", "err", err)
 			return
 		}
+		l.damaged = false
 		go func(ws *websocket.Conn) { _ = ws.Close(CloseStopped, "stopped") }(l.current)
 		return
 	}
+	previous := l.record
 	l.record = Record{
 		MacHostID: l.curMac.MacHostID,
 		MacName:   l.curMac.MacName,
@@ -180,8 +181,14 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 		err = os.Rename(tmp, l.path)
 	}
 	if err != nil {
-		l.log.Warn("lend: save record", "err", err)
+		l.log.Error("lend: save record; refusing the rows", "err", err)
+		l.record = previous
+		go func(ws *websocket.Conn) {
+			_ = ws.Close(websocket.StatusInternalError, "could not save the lending record")
+		}(l.current)
+		return
 	}
+	l.damaged = false
 }
 
 // Serving reports the Mac that serves kind and whether its row is on.

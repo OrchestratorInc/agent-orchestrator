@@ -515,6 +515,9 @@ func (s *Service) BindSession(sessionID, target string) {
 // one it was set up on. ok is false for a session never bound, which starts on
 // the current target like a new one.
 func (s *Service) SessionBinding(_ context.Context, sessionID string) (hostID, label string, ok bool) {
+	if hostID, mac, on := s.lentTarget(); on {
+		return hostID, mac, true
+	}
 	state, err := s.remoteState()
 	if err != nil {
 		return "", "", false
@@ -573,11 +576,8 @@ func (s *Service) SessionTarget(_ context.Context, sessionID string) (string, er
 // CurrentTarget names the other computer this computer's agents run computer
 // use on, by host ID and name, or "" for both when they run it here.
 func (s *Service) CurrentTarget(context.Context) (hostID, label string) {
-	if mac, on := s.lentScreen(); on {
-		s.mu.Lock()
-		l := s.lender
-		s.mu.Unlock()
-		return l.MacHostID(), mac
+	if hostID, mac, on := s.lentTarget(); on {
+		return hostID, mac
 	}
 	state, err := s.remoteState()
 	if err != nil || state.Target == nil {

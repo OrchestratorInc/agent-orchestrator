@@ -89,7 +89,8 @@ describe("lent links", () => {
 	it("takeover=1 only on first connect after turn-on", async () => {
 		const { url, peers } = await daemon();
 		let hosts: RemoteEntry[] = [host(url, { browser: true })];
-		const { handle } = links(() => hosts);
+		let turnedOn = false;
+		const { handle } = links(() => hosts, { turnedOn: () => { const was = turnedOn; turnedOn = false; return was; } });
 		await vi.waitFor(() => expect(peers).toHaveLength(1));
 		expect(peers[0].query.get("takeover")).toBe("0");
 		expect(peers[0].query.get("macHostId")).toBe("mac-1");
@@ -98,6 +99,7 @@ describe("lent links", () => {
 		hosts = [];
 		handle.update();
 		hosts = [host(url, { screen: true })];
+		turnedOn = true;
 		handle.update();
 		await vi.waitFor(() => expect(peers).toHaveLength(2));
 		expect(peers[1].query.get("takeover")).toBe("1");
@@ -106,6 +108,19 @@ describe("lent links", () => {
 		peers[1].ws.close(1000);
 		await vi.waitFor(() => expect(peers).toHaveLength(3));
 		expect(peers[2].query.get("takeover")).toBe("0");
+	});
+
+	it("restores rows after a sign-out and sign-in without taking over", async () => {
+		const { url, peers } = await daemon();
+		let hosts: RemoteEntry[] = [host(url, { browser: true })];
+		const { handle } = links(() => hosts, { turnedOn: () => false });
+		await vi.waitFor(() => expect(peers).toHaveLength(1));
+		hosts = [];
+		handle.update();
+		hosts = [host(url, { browser: true })];
+		handle.update();
+		await vi.waitFor(() => expect(peers).toHaveLength(2));
+		expect(peers[1].query.get("takeover")).toBe("0");
 	});
 
 	it("routes browser commands to remote:<host>:<session>", async () => {
@@ -165,8 +180,11 @@ describe("lent links", () => {
 		let up = false;
 		const { url, peers } = await daemon("h1", () => up);
 		let hosts: RemoteEntry[] = [];
-		const { handle, deps } = links(() => hosts);
+		let turnedOn = false;
+		const { handle, deps } = links(() => hosts, { turnedOn: () => { const was = turnedOn; turnedOn = false; return was; } });
 		hosts = [host(url, { browser: true })];
+		turnedOn = true;
+		handle.update();
 		handle.update();
 		await vi.waitFor(() => expect(deps.state).toHaveBeenCalledWith("h1", "unreachable"));
 		up = true;

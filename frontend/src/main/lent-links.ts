@@ -179,13 +179,13 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		});
 	};
 
-	let initialized = false;
 	const update = () => {
 		const seen = new Set<string>();
 		for (const host of deps.hosts()) {
 			const rows = rowsOf(host);
 			if (!host.hostId || (rows.length === 0 && !host.lend?.pendingOff)) continue;
 			seen.add(host.hostId);
+			const claimed = rows.length > 0 && !!deps.turnedOn?.(host.hostId);
 			const link = links.get(host.hostId);
 			const moved = !link || link.host.url !== host.url || link.host.password !== host.password;
 			if (rows.length === 0) {
@@ -197,7 +197,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 			}
 			if (moved || link.revoking) {
 				if (link) drop(link);
-				start({ ...host, hostId: host.hostId }, rows, !link || link.revoking ? initialized || !!deps.turnedOn?.(host.hostId) : link.takeover);
+				start({ ...host, hostId: host.hostId }, rows, !link || link.revoking ? claimed : link.takeover);
 				continue;
 			}
 			if (link.moved) continue;
@@ -210,7 +210,6 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		for (const [hostId, link] of links) {
 			if (!seen.has(hostId) && !link.revoking) revoke(link);
 		}
-		initialized = true;
 	};
 
 	update();

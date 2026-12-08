@@ -78,7 +78,7 @@ export type RemotesIpc = {
 	lendHosts: () => Promise<RemoteEntry[]>;
 	/** Forgets a host's undelivered turn-off once the host has it. */
 	lendRevoked: (hostId: string) => Promise<void>;
-	/** Whether the user turned a row on for the host since this app started. */
+	/** Whether the user turned a row on for the host since the last call, which forgets it. */
 	lendTurnedOn: (hostId: string) => boolean;
 	/** Clears the daemon's carried-over computer-use target when no one signed in has its host; call when the account changes. */
 	reconcileComputerUseTarget: () => Promise<void>;
@@ -553,7 +553,7 @@ export function registerRemotesIpc(
 		lendMoved: (hostId, to) => ordered(() => lendMoved(hostId, to)),
 		lendHosts,
 		lendRevoked: (hostId) => ordered(() => lendRevoked(hostId)),
-		lendTurnedOn: (hostId) => turnedOn.has(hostId),
+		lendTurnedOn: (hostId) => turnedOn.delete(hostId),
 		reconcileComputerUseTarget: () => ordered(() => reconcileComputerUseTarget()),
 		syncComputerUseTarget: () => ordered(syncComputerUseTarget),
 	};

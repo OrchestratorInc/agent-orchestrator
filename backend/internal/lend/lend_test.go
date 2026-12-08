@@ -348,3 +348,25 @@ func TestReconnectWithNoRowsIsAcknowledged(t *testing.T) {
 		t.Fatal("record still lends the browser")
 	}
 }
+
+func TestRowsThatCannotBeSavedAreRefused(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "lend.json.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lend.json.tmp", "keep"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := New(dir, nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	closed := pro.closeStatusAsync(t)
+	_ = pro.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{KindBrowser}})
+	if code, _ := closed(); code != websocket.StatusInternalError {
+		t.Fatalf("closed with %d; want an internal error for the unsaved row", code)
+	}
+	if _, on := l.Serving(KindBrowser); on {
+		t.Fatal("an unsaved row is reported as lending")
+	}
+}
