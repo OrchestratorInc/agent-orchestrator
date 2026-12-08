@@ -59,6 +59,9 @@ describe("shellTaskLabel", () => {
 		["bash -eo pipefail -c 'npm run build'", { kind: "build" }],
 		["bash -c -- 'npm run build'", { kind: "build" }],
 		["bash -c 'npm run build' extra", { kind: "build" }],
+		// zsh takes an "o" value attached to the bundle.
+		["zsh -coerrexit 'npm run build'", { kind: "build" }],
+		["zsh -co errexit 'npm run build'", { kind: "build" }],
 		// cmd users may capitalise builtins.
 		["Set PORT=3000&& npm run dev", { kind: "devServer", port: "3000" }],
 		["Cd web && npm run dev", { kind: "devServer", dir: "web" }],

@@ -144,7 +144,7 @@ const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
  * The script a POSIX shell runs with "-c": the first word after its options, which may follow
  * the "-c" (`bash -c -e '…'`, `bash -co pipefail '…'`). Words after the script are its arguments.
  */
-function posixScript(words: Word[]): string | null {
+function posixScript(words: Word[], attachedValues: boolean): string | null {
 	let command = false;
 	for (let i = 0; i < words.length; i++) {
 		const word = words[i].text;
@@ -152,9 +152,11 @@ function posixScript(words: Word[]): string | null {
 		if (!/^[-+]/.test(word)) return command ? word : null;
 		if (word === "--rcfile" || word === "--init-file") i++;
 		else if (!word.startsWith("--")) {
-			if (word.startsWith("-") && word.includes("c")) command = true;
-			// Each "o" in a bundle takes the next word: "-o pipefail", "-eo pipefail".
-			i += word.split("o").length - 1;
+			// zsh reads the rest of a bundle after "o" as its value: "-coerrexit".
+			const flags = attachedValues ? word.replace(/o.+$/, "") : word;
+			if (flags.startsWith("-") && flags.includes("c")) command = true;
+			// Each "o" left in a bundle takes the next word: "-o pipefail", "-eo pipefail".
+			i += flags.split("o").length - 1;
 		}
 	}
 	return null;
@@ -166,7 +168,7 @@ function posixScript(words: Word[]): string | null {
  */
 function unwrapInterpreter(words: Word[]): string | null {
 	const program = programName(words[0]?.text ?? "");
-	if (POSIX_SHELLS.has(program)) return posixScript(words.slice(1));
+	if (POSIX_SHELLS.has(program)) return posixScript(words.slice(1), program === "zsh");
 	const interpreter = INTERPRETER_OF[program];
 	if (!interpreter) return null;
 	const rest = words.slice(1);
