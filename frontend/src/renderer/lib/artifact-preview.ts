@@ -71,6 +71,8 @@ const statusSignal = keyedSignal();
 const breaks = new Map<string, number>();
 const loadedSnapshots = new Map<string, HTMLImageElement>();
 const warmingSnapshots = new Map<string, HTMLImageElement>();
+let speculativeDownscaleController: AbortController | undefined;
+let activeDownscaleController: AbortController | undefined;
 
 const themeListeners = new Set<() => void>();
 let themeObserver: MutationObserver | undefined;
@@ -210,11 +212,25 @@ export function warmSessionArtifactPreviews(
 	session: WorkspaceSession | undefined,
 	queryClient: QueryClient,
 	hostId = session?.hostId,
+	options?: { speculative?: boolean },
 ): void {
 	if (!session || session.cloud || (hostId && hostId !== LOCAL_HOST)) return;
+	speculativeDownscaleController?.abort();
+	speculativeDownscaleController = undefined;
+	if (!options?.speculative) {
+		activeDownscaleController?.abort();
+		activeDownscaleController = undefined;
+	}
 	const deliverables = sessionDeliverables(session);
 	const items = (deliverables.length > 0 ? deliverables : (session.artifactFiles ?? [])).slice(0, PREWARM_ARTIFACT_LIMIT);
 	if (items.length === 0) return;
+	let downscaleSignal: AbortSignal | undefined;
+	if (items.some((artifact) => artifact.kind !== "html" && isRasterImagePath(artifact.path))) {
+		const controller = new AbortController();
+		if (options?.speculative) speculativeDownscaleController = controller;
+		else activeDownscaleController = controller;
+		downscaleSignal = controller.signal;
+	}
 	for (const artifact of items) {
 		const row: ArtifactRow = {
 			...artifact,
@@ -232,7 +248,9 @@ export function warmSessionArtifactPreviews(
 		const contentUrl = artifactContentUrl(session.id, artifact.path, artifact.rawUrl);
 		if (!contentUrl) continue;
 		if (isRasterImagePath(artifact.path)) {
-			if (!downscaledImage(contentUrl, artifact.updatedAt)) void requestDownscaledImage(contentUrl, artifact.updatedAt);
+			if (!downscaledImage(contentUrl, artifact.updatedAt)) {
+				void requestDownscaledImage(contentUrl, artifact.updatedAt, downscaleSignal, { priority: "low" });
+			}
 			continue;
 		}
 		if (isArtifactTextPreview(artifact.path, artifact.kind)) {

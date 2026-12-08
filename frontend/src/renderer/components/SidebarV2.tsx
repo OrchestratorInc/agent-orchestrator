@@ -4376,7 +4376,7 @@ const SessionRow = memo(function SessionRow({
 	const prefetchMenu = () => {
 		clearTimeout(menuPrefetchTimerRef.current);
 		prefetchEditorHandoffState(queryClient, session);
-		if (!active) warmSessionArtifactPreviews(session, queryClient);
+		if (!active) warmSessionArtifactPreviews(session, queryClient, session.hostId, { speculative: true });
 	};
 	const prefetchConversation = () => {
 		if (!canPrefetchChat || (!session.hostId && !hasTrustedApiBaseUrl())) return;

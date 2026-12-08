@@ -22,8 +22,10 @@ type Entry = { url: string } | { failed: true };
  */
 export const MAX_CONVERTING = 2;
 
+export type DownscaledImagePriority = "normal" | "low";
+
 /** One image being made, shared by every card that asks for it. */
-type Job = { consumers: number; started: boolean; promise: Promise<Entry>; start: () => void };
+type Job = { consumers: number; normalConsumers: number; started: boolean; promise: Promise<Entry>; start: () => void };
 
 const kept = new Map<string, Entry>();
 const pinned = new Map<string, HTMLImageElement>();
@@ -31,9 +33,16 @@ const jobs = new Map<string, Job>();
 const queue: Job[] = [];
 let converting = 0;
 
+function takeNextJob(): Job | undefined {
+	const normalIndex = queue.findIndex((job) => job.normalConsumers > 0);
+	const index = normalIndex >= 0 ? normalIndex : 0;
+	return queue.splice(index, 1)[0];
+}
+
 function pump(): void {
 	while (converting < MAX_CONVERTING && queue.length > 0) {
-		const job = queue.shift() as Job;
+		const job = takeNextJob();
+		if (!job) return;
 		job.started = true;
 		converting += 1;
 		job.start();
@@ -99,17 +108,24 @@ export function downscaledImage(src: string, version: string): Entry | undefined
  * card that stops waiting aborts `signal`; an image still queued when no card waits for it any
  * more is dropped, and made afresh if asked for again.
  */
-export function requestDownscaledImage(src: string, version: string, signal?: AbortSignal): Promise<Entry> {
+export function requestDownscaledImage(
+	src: string,
+	version: string,
+	signal?: AbortSignal,
+	options?: { priority?: DownscaledImagePriority },
+): Promise<Entry> {
 	const key = versionedSrc(src, version);
 	const entry = kept.get(key);
 	if (entry) return Promise.resolve(entry);
 	if (signal?.aborted) return Promise.resolve({ failed: true });
+	const normal = options?.priority !== "low";
 	let job = jobs.get(key);
 	if (!job) {
 		let finish!: (entry: Entry) => void;
 		const promise = new Promise<Entry>((resolve) => { finish = resolve; });
 		job = {
 			consumers: 0,
+			normalConsumers: 0,
 			started: false,
 			promise,
 			start: () => void downscale(key).then((made) => {
@@ -124,10 +140,13 @@ export function requestDownscaledImage(src: string, version: string, signal?: Ab
 	}
 	const waiting = job;
 	waiting.consumers += 1;
+	if (normal) waiting.normalConsumers += 1;
 	signal?.addEventListener("abort", () => {
 		waiting.consumers -= 1;
+		if (normal) waiting.normalConsumers -= 1;
 		if (waiting.consumers > 0 || waiting.started) return;
-		queue.splice(queue.indexOf(waiting), 1);
+		const index = queue.indexOf(waiting);
+		if (index >= 0) queue.splice(index, 1);
 		jobs.delete(key);
 	}, { once: true });
 	pump();
