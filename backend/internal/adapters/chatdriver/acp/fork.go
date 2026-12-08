@@ -174,7 +174,7 @@ func (c *conversation) DeleteFork(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: ACP agent does not advertise session/delete", ports.ErrChatCapabilityUnavailable)
 	}
 	_, err := c.conn.UnstableDeleteSession(ctx, acpsdk.UnstableDeleteSessionRequest{SessionId: acpsdk.SessionId(id)})
-	if isACPResourceNotFound(err) {
+	if isACPResourceNotFound(err) || isACPDeleteNotFound(err, id) {
 		return nil
 	}
 	if err != nil {
