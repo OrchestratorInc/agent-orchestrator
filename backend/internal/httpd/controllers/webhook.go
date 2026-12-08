@@ -27,8 +27,9 @@ type WebhookService interface {
 	SaveBot(id string, c webhook.Config) (func() error, error)
 }
 
-// SessionOwners sets the outside bot that owns a session.
+// SessionOwners reads a session and sets the outside bot that owns it.
 type SessionOwners interface {
+	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) error
 }
 
@@ -142,6 +143,11 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/owner")
 		return
 	}
+	sid, ownerName := sessionID(r), string(name[:min(len(name), 60)])
+	if _, err := c.Owners.Get(r.Context(), sid); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	undo := func() error { return nil }
 	if req.WebhookURL != "" {
 		var err error
@@ -150,7 +156,6 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sid, ownerName := sessionID(r), string(name[:min(len(name), 60)])
 	if err := c.Owners.SetOwner(r.Context(), sid, id, ownerName); err != nil {
 		if undoErr := undo(); undoErr != nil {
 			err = errors.Join(err, undoErr)

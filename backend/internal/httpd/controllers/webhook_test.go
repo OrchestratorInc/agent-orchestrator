@@ -52,6 +52,13 @@ type ownerCall struct{ session, id, name string }
 
 type fakeOwners struct{ calls []ownerCall }
 
+func (f *fakeOwners) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
+	if id == "gone" {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return domain.Session{SessionRecord: domain.SessionRecord{ID: id}}, nil
+}
+
 func (f *fakeOwners) SetOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string) error {
 	if id == "gone" {
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
