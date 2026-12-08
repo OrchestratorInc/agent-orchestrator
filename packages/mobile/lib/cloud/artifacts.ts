@@ -255,9 +255,10 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 				canChange ? loadShareRecords() : Promise.resolve({}),
 			]);
 			// Links matched in the person's own Cloud list.
-			const linked = withCloudShareLinks(artifacts, shares, (artifact) => recordedShareId(records, key, sessionId, artifact));
+			const currentPaths = new Set(artifacts.map((artifact) => artifact.path));
+			const linked = withCloudShareLinks(artifacts, shares, (artifact) => recordedShareId(records, key, sessionId, artifact, currentPaths));
 			// One found by its version is remembered, so it stays the file's once the file changes.
-			const found = linked.flatMap((artifact) => artifact.shareId && recordedShareId(records, key, sessionId, artifact) !== artifact.shareId ? [{ path: artifact.path, shareId: artifact.shareId }] : []);
+			const found = linked.flatMap((artifact) => artifact.shareId && recordedShareId(records, key, sessionId, artifact, currentPaths) !== artifact.shareId ? [{ path: artifact.path, shareId: artifact.shareId }] : []);
 			if (found.length) void rememberShareLinks(key, sessionId, found, since);
 			return sortArtifacts(parseArtifacts(linked, { verifiedLinks: true }));
 		}),

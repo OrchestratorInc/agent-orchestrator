@@ -133,10 +133,10 @@ it("waits on a snapshot only while its machine answers", async () => {
 		prepareArtifactSnapshot(config, "s1", "big.md").then(() => "done", (error: unknown) => error),
 		artifactSnapshotPartHashes(config, "s1", "snap", "", 8 << 20).then(() => "done", (error: unknown) => error),
 	];
-	let ended = false;
-	void Promise.all(calls).then(() => { ended = true; });
+	const settled = [false, false];
+	calls.forEach((call, index) => void call.then(() => { settled[index] = true; }));
 	await vi.advanceTimersByTimeAsync(60_000);
-	expect(ended).toBe(false);
+	expect(settled).toEqual([false, false]);
 	expect(started).toContain("GET /api/v1/identity");
 
 	machineAsleep = true;

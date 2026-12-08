@@ -54,6 +54,20 @@ describe("verifyShareLinks", () => {
 		]);
 	});
 
+	it("follows a rename to its link, unless a new file took the old path", () => {
+		const records = { [JSON.stringify(["host-1", "sess-1", "draft.md"])]: "s2" };
+		const renamed = parseArtifacts([{ path: "final.md", previousPaths: ["draft.md"], kind: "markdown", size: 1, updatedAt: "" }]);
+		expect(verifyShareLinks(renamed, shares, records, "host-1", "sess-1")[0]?.shareUrl).toBe("https://view.example/s2");
+		const fresh = parseArtifacts([
+			{ path: "final.md", previousPaths: ["draft.md"], kind: "markdown", size: 1, updatedAt: "" },
+			{ path: "draft.md", kind: "markdown", size: 1, updatedAt: "" },
+		]);
+		expect(verifyShareLinks(fresh, shares, records, "host-1", "sess-1").map((file) => [file.path, file.shareUrl])).toEqual([
+			["final.md", undefined],
+			["draft.md", "https://view.example/s2"],
+		]);
+	});
+
 	it("drops a link already on a file unless it verifies", () => {
 		const stale = [{ ...files[0]!, shareUrl: "https://evil.example/phish" }];
 		expect(verifyShareLinks(stale, shares, {}, "host-1", "sess-1")[0]?.shareUrl).toBeUndefined();
@@ -73,6 +87,17 @@ describe("page file records", () => {
 		await recordShare("host-1", "sess-1", "site/index.html", "s3", { since: shareRecordsGeneration(), files: {} });
 		await forgetShareRecords();
 		expect(await loadSharePageFiles()).toEqual({});
+	});
+
+	it("keeps every record when writes overlap", async () => {
+		const since = shareRecordsGeneration();
+		await Promise.all([
+			rememberShareLinks("host-1", "sess-a", [{ path: "a.md", shareId: "sa" }], since),
+			rememberShareLinks("host-1", "sess-b", [{ path: "b.md", shareId: "sb" }], since),
+			recordShare("host-1", "sess-c", "c.md", "sc", { since }),
+		]);
+		expect(Object.values(await loadShareRecords()).sort()).toEqual(["sa", "sb", "sc"]);
+		await forgetShareRecords();
 	});
 
 	it("drops a write begun before the account's records were forgotten", async () => {

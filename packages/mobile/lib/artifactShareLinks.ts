@@ -29,6 +29,14 @@ export function shareRecordsGeneration(): number {
 	return generation;
 }
 
+let writes: Promise<unknown> = Promise.resolve();
+/** Runs each read, merge and save of the records after the last, so none overwrites another's change. */
+function serially(write: () => Promise<void>): Promise<void> {
+	const run = writes.then(write);
+	writes = run.catch(() => undefined);
+	return run;
+}
+
 function recordKey(host: string, sessionId: string, path: string): string {
 	return JSON.stringify([host, sessionId, path]);
 }
@@ -49,9 +57,15 @@ async function saveRecords(next: Records): Promise<void> {
 	await AsyncStorage.setItem(RECORDS_KEY, JSON.stringify(next)).catch(() => undefined);
 }
 
-/** The link the phone last published this file to, by its path or a path it had before a rename. */
-export function recordedShareId(all: Records, host: string, sessionId: string, artifact: Pick<SessionArtifact, "path" | "previousPaths">): string | undefined {
-	for (const path of [artifact.path, ...[...(artifact.previousPaths ?? [])].reverse()]) {
+/**
+ * The link the phone last published this file to, by its path or a path it
+ * had before a rename. A former path another of the session's files now has
+ * (currentPaths) is that file's: a new file at a renamed file's old path keeps
+ * the link, as publishing it would update that same document.
+ */
+export function recordedShareId(all: Records, host: string, sessionId: string, artifact: Pick<SessionArtifact, "path" | "previousPaths">, currentPaths: ReadonlySet<string>): string | undefined {
+	const former = [...(artifact.previousPaths ?? [])].reverse().filter((path) => !currentPaths.has(path));
+	for (const path of [artifact.path, ...former]) {
 		const id = all[recordKey(host, sessionId, path)];
 		if (id) return id;
 	}
@@ -59,10 +73,12 @@ export function recordedShareId(all: Records, host: string, sessionId: string, a
 }
 
 /** Remembers which link each file is (found in the person's list), in one write. */
-export async function rememberShareLinks(host: string, sessionId: string, links: ReadonlyArray<{ path: string; shareId: string }>, since: number): Promise<void> {
-	const all = await loadShareRecords();
-	if (since !== generation) return;
-	await saveRecords({ ...all, ...Object.fromEntries(links.map(({ path, shareId }) => [recordKey(host, sessionId, path), shareId])) });
+export function rememberShareLinks(host: string, sessionId: string, links: ReadonlyArray<{ path: string; shareId: string }>, since: number): Promise<void> {
+	return serially(async () => {
+		const all = await loadShareRecords();
+		if (since !== generation) return;
+		await saveRecords({ ...all, ...Object.fromEntries(links.map(({ path, shareId }) => [recordKey(host, sessionId, path), shareId])) });
+	});
 }
 
 /** The files each page link was published with, by link id; an unreadable store reads as none. */
@@ -82,32 +98,39 @@ async function savePageFiles(next: PageFileRecords): Promise<void> {
 }
 
 /** Records the link a file was published to and, for a page, the files it went with. */
-export async function recordShare(host: string, sessionId: string, path: string, shareId: string, { since, files }: { since: number; files?: Record<string, string> }): Promise<void> {
-	const all = await loadShareRecords();
-	if (since !== generation) return;
-	await saveRecords({ ...all, [recordKey(host, sessionId, path)]: shareId });
-	const { [shareId]: _previous, ...others } = await loadSharePageFiles();
-	if (since !== generation) return;
-	await savePageFiles(files ? { ...others, [shareId]: files } : others);
+export function recordShare(host: string, sessionId: string, path: string, shareId: string, { since, files }: { since: number; files?: Record<string, string> }): Promise<void> {
+	return serially(async () => {
+		const all = await loadShareRecords();
+		if (since !== generation) return;
+		await saveRecords({ ...all, [recordKey(host, sessionId, path)]: shareId });
+		const { [shareId]: _previous, ...others } = await loadSharePageFiles();
+		if (since !== generation) return;
+		await savePageFiles(files ? { ...others, [shareId]: files } : others);
+	});
 }
 
 /** Drops every record of a link, once it is unpublished. */
-export async function forgetShare(shareId: string): Promise<void> {
+export function forgetShare(shareId: string): Promise<void> {
 	const since = generation;
-	const all = await loadShareRecords();
-	if (since !== generation) return;
-	await saveRecords(Object.fromEntries(Object.entries(all).filter(([, id]) => id !== shareId)));
-	const { [shareId]: _published, ...others } = await loadSharePageFiles();
-	if (since !== generation) return;
-	await savePageFiles(others);
+	return serially(async () => {
+		const all = await loadShareRecords();
+		if (since !== generation) return;
+		await saveRecords(Object.fromEntries(Object.entries(all).filter(([, id]) => id !== shareId)));
+		const { [shareId]: _published, ...others } = await loadSharePageFiles();
+		if (since !== generation) return;
+		await savePageFiles(others);
+	});
 }
 
 /** Forgets every record, when the account that published them signs out or gives way to another. */
-export async function forgetShareRecords(): Promise<void> {
+export function forgetShareRecords(): Promise<void> {
 	generation++;
 	records = Promise.resolve({});
 	pageFiles = Promise.resolve({});
-	await Promise.all([AsyncStorage.removeItem(RECORDS_KEY), AsyncStorage.removeItem(PAGE_FILES_KEY)]);
+	// After any write already under way, so its save can't land after the removal.
+	return serially(async () => {
+		await Promise.all([AsyncStorage.removeItem(RECORDS_KEY), AsyncStorage.removeItem(PAGE_FILES_KEY)]);
+	});
 }
 
 let list: { baseUrl: string; at: number; value: Promise<CloudArtifactShareList | null> } | null = null;
@@ -146,9 +169,10 @@ export function verifyShareLinks(
 	host: string,
 	sessionId: string,
 ): SessionArtifact[] {
+	const currentPaths = new Set(files.map((file) => file.path));
 	return files.map((file) => {
 		const { shareUrl: _unverified, shareAccess: _access, ...rest } = file;
-		const link = shares ? verifiedShareLink(shares.shares, { recordedShareId: recordedShareId(all, host, sessionId, file), machineUrl: file.reportedShareUrl }) : undefined;
+		const link = shares ? verifiedShareLink(shares.shares, { recordedShareId: recordedShareId(all, host, sessionId, file, currentPaths), machineUrl: file.reportedShareUrl }) : undefined;
 		// A link with no access stated is from a control plane without private links: anyone.
 		return link ? { ...rest, shareUrl: shareLinkUrl(link), shareAccess: link.access ?? "anyone" } : rest;
 	});
