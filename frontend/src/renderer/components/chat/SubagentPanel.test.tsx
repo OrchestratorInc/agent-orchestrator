@@ -9,9 +9,24 @@ import {
 	subagentLaunch as launch,
 	subagentMessage as message,
 } from "../../test/subagent-fixtures";
-import { liveTaskLabel } from "./ChatTimelineItems";
+import type { ConversationItem } from "../../types/conversation";
+import { ChatHostId, liveTaskLabel } from "./ChatTimelineItems";
 import { SubagentPanel } from "./SubagentPanel";
-import type { SubagentRef } from "./subagent-team";
+import { partitionSubagentSteps, withSpawnedSessions, type SubagentRef } from "./subagent-team";
+
+const child = vi.hoisted(() => ({
+	calls: [] as unknown[][],
+	items: undefined as unknown,
+	hasOlder: false,
+	loadOlder: (() => {}) as () => void,
+}));
+vi.mock("../../hooks/useConversation", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useConversation")>()),
+	useConversation: (...args: unknown[]) => {
+		child.calls.push(args);
+		return { snapshot: child.items ? { items: child.items } : undefined, hasOlder: child.hasOlder, isLoadingOlder: false, loadOlder: child.loadOlder };
+	},
+}));
 
 // Launched in this order: a finished, b still working, c refused by the provider.
 const finished: SubagentRef = {
@@ -230,5 +245,51 @@ describe("SubagentPanel", () => {
 	it("says so when the chat has no subagents", () => {
 		panel({ subagents: [] });
 		expect(screen.getByText("This chat has no subagents yet.")).toBeInTheDocument();
+	});
+
+	it("reads a spawned child's own chat from this chat's host, and names its assignment once the start is read", () => {
+		const spawn: ConversationItem = {
+			kind: "activity",
+			id: "act-kid",
+			turnId: "t1",
+			providerItemId: "ao-action:session.spawned:kid",
+			sequence: 5,
+			revision: 0,
+			activityKind: "ao_action",
+			status: "completed",
+			summary: "Spawned an agent",
+			detail: { action: "session.spawned", targetSessionId: "kid", displayName: "kid-helper", harness: "codex" },
+			createdAt: "2026-12-08T10:00:00.000Z",
+		};
+		const items = withSpawnedSessions([spawn], new Set(["kid"]), new Map());
+		const launchItem = items.find((item) => item.id === "act-kid")!;
+		const ref: SubagentRef = { launch: launchItem, steps: partitionSubagentSteps(items).steps.get("act-kid") ?? [], live: true } as SubagentRef;
+		const said = (id: string, text: string, sequence: number): ConversationItem => ({
+			kind: "message",
+			id,
+			sequence,
+			revision: 0,
+			role: "user",
+			origin: "human",
+			text,
+			streaming: false,
+			createdAt: "2026-12-08T10:00:00.000Z",
+		});
+		const loadOlder = vi.fn();
+		Object.assign(child, { calls: [], items: [said("late", "A later note", 90)], hasOlder: true, loadOlder });
+		const view = () => (
+			<ChatHostId.Provider value="h_b">
+				<SubagentPanel subagents={[ref]} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
+			</ChatHostId.Provider>
+		);
+		const { rerender } = render(view());
+
+		expect(child.calls).toContainEqual(["kid", "h_b"]);
+		expect(loadOlder).toHaveBeenCalled();
+		expect(screen.queryByText("A later note")).not.toBeInTheDocument();
+
+		Object.assign(child, { items: [said("first", "Add the two numbers", 1), said("late", "A later note", 90)], hasOlder: false });
+		rerender(view());
+		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Add the two numbers");
 	});
 });

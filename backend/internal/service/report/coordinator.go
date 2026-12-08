@@ -395,7 +395,13 @@ func (c *Coordinator) deliverLane(ctx context.Context, lane domain.ReportLane) e
 			return deferErr
 		}
 	}
-	if err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey()); err != nil {
+	err = c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey())
+	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
+		if orchestrator, found, lookupErr := c.activeOrchestrator(ctx, lane.ProjectID); lookupErr == nil && found {
+			err = c.delivery.Submit(ctx, orchestrator.ID, batch.Render(), batch.IdempotencyKey())
+		}
+	}
+	if err != nil {
 		if errors.Is(err, ErrOrchestratorBusy) {
 			return c.backOff(ctx, batch, OrchestratorBusyRetry, err)
 		}

@@ -7,7 +7,7 @@
  * subagent takes its instructions from the parent agent, not from the reader.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { InspectorSection } from "@aoagents/product-ui";
 import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Plus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
@@ -26,6 +26,7 @@ import { SubagentTranscript } from "./SubagentTranscript";
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { launchedSession, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef } from "./subagent-team";
 import { useConversation } from "../../hooks/useConversation";
+import { ChatHostId } from "./ChatTimelineItems";
 import type { ChatModel, TurnSettings } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
@@ -265,8 +266,13 @@ function SubagentConversation({
 }) {
 	const { t } = useTranslation();
 	const childSession = launchedSession(agent.launch);
-	const childItems = useConversation(childSession).snapshot?.items;
-	const shown = useMemo(() => (childSession && childItems ? sessionChildTranscript(agent, childItems) : agent), [agent, childItems, childSession]);
+	const child = useConversation(childSession, useContext(ChatHostId));
+	const childItems = child.snapshot?.items;
+	const { hasOlder, isLoadingOlder, loadOlder } = child;
+	useEffect(() => {
+		if (hasOlder && !isLoadingOlder) loadOlder();
+	}, [hasOlder, isLoadingOlder, loadOlder]);
+	const shown = useMemo(() => (childSession && childItems && !hasOlder ? sessionChildTranscript(agent, childItems) : agent), [agent, childItems, childSession, hasOlder]);
 	const elapsed = elapsedLabel(agent, now);
 	const backLabel = t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
