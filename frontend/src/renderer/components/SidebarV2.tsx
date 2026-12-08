@@ -2440,6 +2440,8 @@ const ProjectItem = memo(function ProjectItem({
 									count={sessions.length}
 									data-project-label-row=""
 									expanded={expanded}
+									// The group names the project once, so its rows show only their branch.
+									icon={<ProjectIcon avatarUrl={avatarUrl} className="size-4 shrink-0" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />}
 									label={workspace.name}
 									marks={
 										<>
@@ -2822,6 +2824,7 @@ function SidebarGroupHeader({
 	toggleLabel,
 	telemetryId,
 	active = false,
+	icon,
 	marks,
 	children,
 	actionsReserveClassName = "pr-1",
@@ -2837,6 +2840,8 @@ function SidebarGroupHeader({
 	toggleLabel?: string;
 	telemetryId: string;
 	active?: boolean;
+	/** What the group is, before its name: a project's avatar. */
+	icon?: ReactNode;
 	/** Small marks after the name (shared, host, cloud). */
 	marks?: ReactNode;
 	/** The group's actions, at the row's right end. */
@@ -2863,6 +2868,7 @@ function SidebarGroupHeader({
 				onClick={onToggle}
 				type="button"
 			>
+				{icon}
 				<span className="min-w-0 truncate" data-group-label="">{label}</span>
 				{marks}
 				<span className="flex shrink-0 items-center gap-0.5 text-passive opacity-0 group-hover/group-header:opacity-100 group-focus-visible/group-header:opacity-100" data-group-count="">
@@ -3231,6 +3237,7 @@ function ScratchpadSection({
 					count={sessions.length}
 					data-scratchpad-label=""
 					expanded={!collapsed}
+					icon={<ProjectlessMark className="size-4" />}
 					label={t("shell.noProject")}
 					onToggle={toggleCollapsed}
 					telemetryId="sidebar.no_project"
