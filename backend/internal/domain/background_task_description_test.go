@@ -39,8 +39,8 @@ func TestSanitizeTaskDescription(t *testing.T) {
 		{"curl -H 'Authorization: Bearer abc.def-123'", "curl -H 'Authorization: Bearer [redacted]'"},
 		{"one\n\t two\u202ethree\u200b", "one twothree"},
 		{strings.Repeat("界", 250), strings.Repeat("界", 239) + "…"},
-		{"echo ghp_0123456789abcdefghijABCDEFGHIJ012345 | gh auth login --with-token", "echo [redacted] | gh auth login --with-token"},
-		{strings.Repeat("a ", 115) + "ghp_0123456789abcdefghijABCDEFGHIJ012345", strings.Repeat("a ", 115) + "[redacted]"},
+		{"echo ghp_" + "0123456789abcdefghijABCDEFGHIJ012345 | gh auth login --with-token", "echo [redacted] | gh auth login --with-token"},
+		{strings.Repeat("a ", 115) + "ghp_" + "0123456789abcdefghijABCDEFGHIJ012345", strings.Repeat("a ", 115) + "[redacted]"},
 	} {
 		if got := SanitizeTaskDescription(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)

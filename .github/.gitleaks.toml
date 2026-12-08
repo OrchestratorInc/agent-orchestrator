@@ -253,4 +253,8 @@ title = "gitleaks config"
         # (backend/internal/cli/render_images_test.go), split in #8550;
         # this #6378 merge of main from before that split still carries it.
         "fc3d1db67f311a03187807b4f4a7f15601f06144",
+        # Fake GitHub token in the background-task sanitizer tests
+        # (backend/internal/domain/background_task_description_test.go), split in
+        # #10704; this PR commit still carries the literal.
+        "ecb4080bf08016f8a55d6377166883561f2f5910",
     ]
