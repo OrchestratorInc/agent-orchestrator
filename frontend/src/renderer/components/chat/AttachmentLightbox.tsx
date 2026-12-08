@@ -39,7 +39,7 @@ export function AttachmentLightbox({
 	const { t } = useTranslation();
 	// Nothing here is a Radix trigger, so focus goes back to whatever opened the preview.
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
-	const pressStartedOutside = useRef(false);
+	const backdropPress = useRef(false);
 	const mediaClass = "block max-h-[calc(100svh-8rem)] max-w-[calc(100vw-8rem)] rounded-xl object-contain shadow-[0_24px_64px_-16px_rgb(0_0_0/0.6)]";
 	const bare = kind === "video"
 		? (
@@ -59,11 +59,14 @@ export function AttachmentLightbox({
 					// The content fills the window, so a press on its empty part is outside the picture.
 					// Only a press that starts and ends there closes: dragging off the video's scrubber doesn't.
 					onMouseDown={(event) => {
-						pressStartedOutside.current = event.target === event.currentTarget;
+						backdropPress.current = event.target === event.currentTarget;
 					}}
-					onClick={(event) => {
-						if (pressStartedOutside.current && event.target === event.currentTarget) onOpenChange(false);
-						pressStartedOutside.current = false;
+					onMouseUp={(event) => {
+						backdropPress.current &&= event.target === event.currentTarget;
+					}}
+					onClick={() => {
+						if (backdropPress.current) onOpenChange(false);
+						backdropPress.current = false;
 					}}
 					className="fixed inset-0 z-overlay flex items-center justify-center outline-none data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none"
 				>

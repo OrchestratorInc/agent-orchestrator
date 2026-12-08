@@ -1276,6 +1276,26 @@ describe("ChatMarkdown images", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	});
 
+	it("closes the full-size image only for a press that starts and ends on the backdrop", async () => {
+		const user = userEvent.setup();
+		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		await user.click(screen.getByRole("button", { name: "Open image: diagram" }));
+		const dialog = await screen.findByRole("dialog", { name: "diagram" });
+		const image = screen.getByRole("img", { name: "diagram" });
+
+		// A browser clicks the closest element holding both ends of a press, here the backdrop.
+		fireEvent.mouseDown(dialog);
+		fireEvent.mouseUp(image);
+		fireEvent.click(dialog);
+		fireEvent.mouseDown(image);
+		fireEvent.mouseUp(dialog);
+		fireEvent.click(dialog);
+		expect(screen.getByRole("dialog", { name: "diagram" })).toBeInTheDocument();
+
+		await user.click(dialog);
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
 	it("falls back to the alt text when an image fails to load", () => {
 		render(<ChatMarkdown text={"![build graph](https://example.com/missing.png)"} />);
 
