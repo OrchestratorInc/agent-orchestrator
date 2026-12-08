@@ -229,6 +229,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECT_REMOVE_FAILED":                     {},
 	"PROJECT_SETTINGS_UPDATE_FAILED":            {},
 	"REPORT_CREATE_FAILED":                      {},
+	"REPORT_ESCALATE_FAILED":                    {},
 	"REPORT_LIST_FAILED":                        {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},

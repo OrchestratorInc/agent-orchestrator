@@ -32,6 +32,9 @@ func TestReportValidation(t *testing.T) {
 		{"invalid created PR", []string{"report", "--pr-created", "git://github.com/o/r/pull/1"}},
 		{"invalid reviewed PR host", []string{"report", "--pr-reviewed", "https://example.com/o/r/pull/1"}},
 		{"invalid PR path", []string{"report", "--pr-created", "https://github.com/o/r/issues/1"}},
+		{"needs input that asks nothing", []string{"report", "--needs-input", "--note", "#11218 complete, MERGEABLE"}},
+		{"unknown audience", []string{"report", "--needs-input", "--note", "A or B?", "--for", "team"}},
+		{"audience on a checkpoint", []string{"report", "--checkpoint", "--note", "x", "--for", "user"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,7 +60,9 @@ func TestReportModesAndBoundaries(t *testing.T) {
 		{name: "output only repeated", args: []string{"report", "--artifact", "one", "--artifact", "two", "--pr-created", pr1, "--pr-reviewed", pr2}, want: reportAPIRequest{SessionID: "worker-1", Outputs: []reportAPIOutput{{Kind: "artifact", Reference: "one"}, {Kind: "artifact", Reference: "two"}, {Kind: "pr_created", Reference: pr1}, {Kind: "pr_reviewed", Reference: pr2}}}},
 		{name: "GitLab merge request", args: []string{"report", "--pr-created", "https://gitlab.com/team/app/-/merge_requests/4"}, want: reportAPIRequest{SessionID: "worker-1", Outputs: []reportAPIOutput{{Kind: "pr_created", Reference: "https://gitlab.com/team/app/-/merge_requests/4"}}}},
 		{name: "checkpoint with output", args: []string{"report", "--checkpoint", "--note", "x", "--artifact", "opaque://anything"}, want: reportAPIRequest{SessionID: "worker-1", State: "checkpoint", Note: "x", Outputs: []reportAPIOutput{{Kind: "artifact", Reference: "opaque://anything"}}}},
-		{name: "needs input", args: []string{"report", "--needs-input", "--note", "x"}, want: reportAPIRequest{SessionID: "worker-1", State: "needs_input", Note: "x"}},
+		{name: "needs input", args: []string{"report", "--needs-input", "--note", "x?"}, want: reportAPIRequest{SessionID: "worker-1", State: "needs_input", Note: "x?"}},
+		{name: "needs input for the user", args: []string{"report", "--needs-input", "--note", "A or B?", "--for", "user"}, want: reportAPIRequest{SessionID: "worker-1", State: "needs_input", Note: "A or B?", For: "user"}},
+		{name: "stuck for the orchestrator", args: []string{"report", "--stuck", "--note", "x", "--for", "orchestrator"}, want: reportAPIRequest{SessionID: "worker-1", State: "stuck", Note: "x", For: "orchestrator"}},
 		{name: "stuck", args: []string{"report", "--stuck", "--note", "x"}, want: reportAPIRequest{SessionID: "worker-1", State: "stuck", Note: "x"}},
 		{name: "done without output", args: []string{"report", "--done", "--note", strings.Repeat("x", 1000)}, want: reportAPIRequest{SessionID: "worker-1", State: "done", Note: strings.Repeat("x", 1000)}},
 	}
@@ -97,5 +102,26 @@ func TestReportPreservesAPIEnvelopeAsRuntimeError(t *testing.T) {
 	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "report", "hello")
 	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "bad report (INVALID_REPORT) [request req-7]") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+// An orchestrator hands a worker's question to the user.
+func TestSessionEscalatePostsToTheSession(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			path = r.URL.Path
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "escalate", "immybot-268")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/api/v1/sessions/immybot-268/escalate" || !strings.Contains(out, "handed to the user") {
+		t.Fatalf("path = %q, out = %q", path, out)
 	}
 }

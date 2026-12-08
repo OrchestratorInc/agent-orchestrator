@@ -46,7 +46,7 @@ const acknowledgeReport = `-- name: AcknowledgeReport :one
 UPDATE reports
 SET delivery_state = 'acknowledged', acknowledged_at = ?1
 WHERE id = ?2 AND delivery_state = 'claimed' AND claim_token = ?3
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type AcknowledgeReportParams struct {
@@ -78,6 +78,9 @@ func (q *Queries) AcknowledgeReport(ctx context.Context, arg AcknowledgeReportPa
 		&i.DeliveryBatchID,
 		&i.UnacknowledgedAttempts,
 		&i.TargetSessionID,
+		&i.Audience,
+		&i.AudienceSessionID,
+		&i.EscalatedAt,
 		&i.DeliveredTurnID,
 	)
 	return i, err
@@ -89,7 +92,7 @@ SET delivery_state = 'acknowledged', acknowledged_at = ?1,
     delivered_turn_id = ?2
 WHERE project_id = ?3 AND delivery_state = 'claimed'
   AND claim_token = ?4
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type AcknowledgeReportBatchParams struct {
@@ -133,6 +136,9 @@ func (q *Queries) AcknowledgeReportBatch(ctx context.Context, arg AcknowledgeRep
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -204,7 +210,7 @@ SET delivery_state = 'claimed', claim_token = ?1,
     last_error = ''
 WHERE project_id = ?3 AND delivery_state = 'pending'
   AND delivery_batch_id = ?4
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type ClaimPendingReportsByBatchParams struct {
@@ -248,6 +254,9 @@ func (q *Queries) ClaimPendingReportsByBatch(ctx context.Context, arg ClaimPendi
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -269,7 +278,7 @@ SET delivery_state = 'claimed', claim_token = ?1,
     claimed_at = ?2, delivery_attempts = delivery_attempts + 1,
     last_error = ''
 WHERE id = ?3 AND delivery_state = 'pending' AND available_at <= ?2
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type ClaimReportParams struct {
@@ -301,6 +310,9 @@ func (q *Queries) ClaimReport(ctx context.Context, arg ClaimReportParams) (Repor
 		&i.DeliveryBatchID,
 		&i.UnacknowledgedAttempts,
 		&i.TargetSessionID,
+		&i.Audience,
+		&i.AudienceSessionID,
+		&i.EscalatedAt,
 		&i.DeliveredTurnID,
 	)
 	return i, err
@@ -309,10 +321,10 @@ func (q *Queries) ClaimReport(ctx context.Context, arg ClaimReportParams) (Repor
 const createReport = `-- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count, target_session_id, delivery_state
+    settlement_deadline, repeat_count, target_session_id, delivery_state, audience, audience_session_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type CreateReportParams struct {
@@ -328,6 +340,8 @@ type CreateReportParams struct {
 	RepeatCount        int64
 	TargetSessionID    string
 	DeliveryState      string
+	Audience           string
+	AudienceSessionID  string
 }
 
 func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Report, error) {
@@ -344,6 +358,8 @@ func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Rep
 		arg.RepeatCount,
 		arg.TargetSessionID,
 		arg.DeliveryState,
+		arg.Audience,
+		arg.AudienceSessionID,
 	)
 	var i Report
 	err := row.Scan(
@@ -366,6 +382,9 @@ func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Rep
 		&i.DeliveryBatchID,
 		&i.UnacknowledgedAttempts,
 		&i.TargetSessionID,
+		&i.Audience,
+		&i.AudienceSessionID,
+		&i.EscalatedAt,
 		&i.DeliveredTurnID,
 	)
 	return i, err
@@ -401,7 +420,7 @@ SET delivery_state = 'pending', available_at = max(available_at, ?1),
     claim_token = '', claimed_at = NULL, last_error = ?2
 WHERE project_id = ?3 AND delivery_state = 'claimed'
   AND claim_token = ?4
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type DeferReportBatchParams struct {
@@ -445,6 +464,9 @@ func (q *Queries) DeferReportBatch(ctx context.Context, arg DeferReportBatchPara
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -460,12 +482,37 @@ func (q *Queries) DeferReportBatch(ctx context.Context, arg DeferReportBatchPara
 	return items, nil
 }
 
+const escalateNewestQuestion = `-- name: EscalateNewestQuestion :execrows
+UPDATE reports
+SET escalated_at = COALESCE(escalated_at, ?1)
+WHERE id = (
+    SELECT q.id FROM reports q
+    WHERE q.session_id = ?2 AND q.state IN ('needs_input', 'stuck')
+    ORDER BY q.created_at DESC, q.id DESC
+    LIMIT 1
+)
+`
+
+type EscalateNewestQuestionParams struct {
+	EscalatedAt sql.NullTime
+	SessionID   string
+}
+
+// Hands a session's newest question or stuck report on to the user, once.
+func (q *Queries) EscalateNewestQuestion(ctx context.Context, arg EscalateNewestQuestionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, escalateNewestQuestion, arg.EscalatedAt, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const failReportBatch = `-- name: FailReportBatch :many
 UPDATE reports
 SET delivery_state = 'failed', claim_token = '', claimed_at = NULL, last_error = ?1
 WHERE project_id = ?2 AND delivery_state = 'claimed'
   AND claim_token = ?3
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type FailReportBatchParams struct {
@@ -503,6 +550,9 @@ func (q *Queries) FailReportBatch(ctx context.Context, arg FailReportBatchParams
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -519,7 +569,7 @@ func (q *Queries) FailReportBatch(ctx context.Context, arg FailReportBatchParams
 }
 
 const getReport = `-- name: GetReport :one
-SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id FROM reports WHERE id = ?
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id FROM reports WHERE id = ?
 `
 
 func (q *Queries) GetReport(ctx context.Context, id string) (Report, error) {
@@ -545,6 +595,9 @@ func (q *Queries) GetReport(ctx context.Context, id string) (Report, error) {
 		&i.DeliveryBatchID,
 		&i.UnacknowledgedAttempts,
 		&i.TargetSessionID,
+		&i.Audience,
+		&i.AudienceSessionID,
+		&i.EscalatedAt,
 		&i.DeliveredTurnID,
 	)
 	return i, err
@@ -598,7 +651,7 @@ func (q *Queries) IncrementUnacknowledgedReportBatch(ctx context.Context, arg In
 }
 
 const listPendingReportSchedule = `-- name: ListPendingReportSchedule :many
-SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id FROM reports
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id FROM reports
 WHERE delivery_state = 'pending'
 ORDER BY available_at, created_at, id
 LIMIT ?
@@ -633,6 +686,9 @@ func (q *Queries) ListPendingReportSchedule(ctx context.Context, limit int64) ([
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -649,7 +705,7 @@ func (q *Queries) ListPendingReportSchedule(ctx context.Context, limit int64) ([
 }
 
 const listPendingReports = `-- name: ListPendingReports :many
-SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id FROM reports
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id FROM reports
 WHERE delivery_state = 'pending' AND available_at <= ?
 ORDER BY created_at, id
 LIMIT ?
@@ -689,6 +745,9 @@ func (q *Queries) ListPendingReports(ctx context.Context, arg ListPendingReports
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -705,7 +764,7 @@ func (q *Queries) ListPendingReports(ctx context.Context, arg ListPendingReports
 }
 
 const listPendingReportsByProjectSchedule = `-- name: ListPendingReportsByProjectSchedule :many
-SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id FROM reports
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id FROM reports
 WHERE project_id = ? AND target_session_id = ? AND delivery_state = 'pending'
 ORDER BY available_at, created_at, id
 LIMIT ?
@@ -746,6 +805,9 @@ func (q *Queries) ListPendingReportsByProjectSchedule(ctx context.Context, arg L
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -762,7 +824,7 @@ func (q *Queries) ListPendingReportsByProjectSchedule(ctx context.Context, arg L
 }
 
 const listPendingReportsOfDoneProjects = `-- name: ListPendingReportsOfDoneProjects :many
-SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id FROM reports
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id FROM reports
 WHERE delivery_state = 'pending' AND (project_id, target_session_id) IN (
   SELECT project_id, target_session_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
 )
@@ -798,6 +860,9 @@ func (q *Queries) ListPendingReportsOfDoneProjects(ctx context.Context) ([]Repor
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -818,7 +883,7 @@ WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
 )
-SELECT r.session_id, r.state, r.note, r.created_at,
+SELECT r.session_id, r.state, r.note, r.created_at, r.audience, r.audience_session_id, r.escalated_at,
     CAST(NOT EXISTS (
         SELECT 1
         FROM reports newer
@@ -875,12 +940,15 @@ WHERE r.state != ''
 `
 
 type ListReportClaimsBySessionsRow struct {
-	SessionID string
-	State     string
-	Note      string
-	CreatedAt time.Time
-	IsLatest  int64
-	Answered  int64
+	SessionID         string
+	State             string
+	Note              string
+	CreatedAt         time.Time
+	Audience          string
+	AudienceSessionID string
+	EscalatedAt       sql.NullTime
+	IsLatest          int64
+	Answered          int64
 }
 
 // Each listed session's newest report that makes a claim (done, needs input,
@@ -911,6 +979,9 @@ func (q *Queries) ListReportClaimsBySessions(ctx context.Context, jsonEach inter
 			&i.State,
 			&i.Note,
 			&i.CreatedAt,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.IsLatest,
 			&i.Answered,
 		); err != nil {
@@ -991,7 +1062,7 @@ func (q *Queries) ListReportedPRURLs(ctx context.Context, sessionID string) ([]s
 }
 
 const listReportsByProject = `-- name: ListReportsByProject :many
-SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id FROM reports WHERE project_id = ? ORDER BY created_at, id
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id FROM reports WHERE project_id = ? ORDER BY created_at, id
 `
 
 func (q *Queries) ListReportsByProject(ctx context.Context, projectID string) ([]Report, error) {
@@ -1023,6 +1094,9 @@ func (q *Queries) ListReportsByProject(ctx context.Context, projectID string) ([
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -1039,7 +1113,7 @@ func (q *Queries) ListReportsByProject(ctx context.Context, projectID string) ([
 }
 
 const listReportsBySession = `-- name: ListReportsBySession :many
-SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id FROM reports WHERE session_id = ? ORDER BY created_at, id
+SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id FROM reports WHERE session_id = ? ORDER BY created_at, id
 `
 
 func (q *Queries) ListReportsBySession(ctx context.Context, sessionID string) ([]Report, error) {
@@ -1071,6 +1145,9 @@ func (q *Queries) ListReportsBySession(ctx context.Context, sessionID string) ([
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err
@@ -1107,7 +1184,7 @@ UPDATE reports
 SET delivery_state = 'pending', available_at = ?1,
     claim_token = '', claimed_at = NULL, last_error = ?2
 WHERE id = ?3 AND delivery_state = 'claimed' AND claim_token = ?4
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type ReleaseReportParams struct {
@@ -1145,6 +1222,9 @@ func (q *Queries) ReleaseReport(ctx context.Context, arg ReleaseReportParams) (R
 		&i.DeliveryBatchID,
 		&i.UnacknowledgedAttempts,
 		&i.TargetSessionID,
+		&i.Audience,
+		&i.AudienceSessionID,
+		&i.EscalatedAt,
 		&i.DeliveredTurnID,
 	)
 	return i, err
@@ -1156,7 +1236,7 @@ SET delivery_state = 'pending', available_at = min(available_at, ?1),
     claim_token = '', claimed_at = NULL, last_error = ?2
 WHERE project_id = ?3 AND delivery_state = 'claimed'
   AND claim_token = ?4
-RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, audience, audience_session_id, escalated_at, delivered_turn_id
 `
 
 type ReleaseReportBatchParams struct {
@@ -1200,6 +1280,9 @@ func (q *Queries) ReleaseReportBatch(ctx context.Context, arg ReleaseReportBatch
 			&i.DeliveryBatchID,
 			&i.UnacknowledgedAttempts,
 			&i.TargetSessionID,
+			&i.Audience,
+			&i.AudienceSessionID,
+			&i.EscalatedAt,
 			&i.DeliveredTurnID,
 		); err != nil {
 			return nil, err

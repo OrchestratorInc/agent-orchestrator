@@ -2150,3 +2150,55 @@ func TestDeriveKanbanPresentationWaitsOnTheBasesCI(t *testing.T) {
 		t.Fatalf("next step = %q, want it waiting on master's CI", got.NextStep)
 	}
 }
+
+// A worker's question for its orchestrator waits on the orchestrator, in
+// Validating and without the question mark, until it answers. Unanswered for
+// OrchestratorAnswerWindow, or handed on with ao session escalate, it is the
+// user's question mark at once; a question for the user always is.
+func TestDeriveKanbanPresentationAQuestionForTheOrchestratorWaitsOnIt(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 8, 15, 0, 0, 0, time.Local)
+	ask := func(age time.Duration, mut func(*contract.KanbanReport)) contract.KanbanSessionFacts {
+		q := contract.KanbanReport{State: contract.ReportNeedsInput, Note: "Should #11901 wait for master's fix?", At: now.Add(-age),
+			Audience: contract.ReportForOrchestrator, AskedSession: "immybot-434"}
+		if mut != nil {
+			mut(&q)
+		}
+		return contract.KanbanSessionFacts{
+			SessionFacts: contract.SessionFacts{Activity: contract.ActivityIdle, LastActivityAt: now.Add(-age), HasSignal: true},
+			AutoInjectCI: true, LastReport: q, LastHold: q,
+		}
+	}
+	failing := []contract.KanbanPRFacts{{URL: "pr/11901", CI: contract.CIFailing, Mergeability: contract.MergeMergeable}}
+	for _, tc := range []struct {
+		name     string
+		session  contract.KanbanSessionFacts
+		prs      []contract.KanbanPRFacts
+		column   contract.KanbanColumn
+		status   contract.DisplayStatus
+		nextStep string
+	}{
+		{"it waits on the orchestrator", ask(10*time.Minute, nil), nil,
+			contract.KanbanValidating, contract.DisplayWaitingOnOrchestrator, "Asked immybot-434 10 minutes ago: Should #11901 wait for master's fix?"},
+		{"so does one with a failing PR", ask(10*time.Minute, nil), failing,
+			contract.KanbanValidating, contract.DisplayWaitingOnOrchestrator, "Asked immybot-434 10 minutes ago: Should #11901 wait for master's fix?"},
+		{"unanswered for 30 minutes it is the user's", ask(contract.OrchestratorAnswerWindow, nil), nil,
+			contract.KanbanNeedsAttention, contract.DisplayNeedsInput, "Asked 30 minutes ago: Should #11901 wait for master's fix?"},
+		{"escalated it is the user's at once", ask(2*time.Minute, func(q *contract.KanbanReport) { q.EscalatedAt = now.Add(-time.Minute) }), nil,
+			contract.KanbanNeedsAttention, contract.DisplayNeedsInput, "Asked 2 minutes ago: Should #11901 wait for master's fix?"},
+		{"one for the user is the user's at once", ask(time.Minute, func(q *contract.KanbanReport) { q.Audience, q.AskedSession = contract.ReportForUser, "" }), nil,
+			contract.KanbanNeedsAttention, contract.DisplayNeedsInput, "Asked 1 minute ago: Should #11901 wait for master's fix?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := contract.DeriveKanbanPresentation(tc.session, tc.prs, now, time.Minute)
+			if got.Column != tc.column || got.DisplayStatus != tc.status || got.NextStep != tc.nextStep {
+				t.Fatalf("got %+v, want %s / %s / %q", got, tc.column, tc.status, tc.nextStep)
+			}
+		})
+	}
+	answered := ask(10*time.Minute, func(q *contract.KanbanReport) { q.Answered = true })
+	if got := contract.DeriveKanbanPresentation(answered, nil, now, time.Minute); got.DisplayStatus == contract.DisplayWaitingOnOrchestrator || got.DisplayStatus == contract.DisplayNeedsInput {
+		t.Fatalf("answered question still held: %+v", got)
+	}
+}

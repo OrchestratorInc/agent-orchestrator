@@ -745,3 +745,30 @@ func TestSessionKanbanReadsTheAgentsLatestReport(t *testing.T) {
 		t.Fatalf("asking session = %s %q, want its question", got.KanbanColumn, got.NextStep)
 	}
 }
+
+// A question for the orchestrator shows as waiting on it, not the user's
+// question mark, until the orchestrator hands it on with ao session escalate:
+// then it is the user's at once.
+func TestSessionKanbanAQuestionForTheOrchestratorUntilEscalated(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityIdle}}
+	question := domain.ReportRecord{State: domain.ReportNeedsInput, Note: "A or B?", CreatedAt: time.Now().Add(-5 * time.Minute),
+		Audience: domain.ReportForOrchestrator, AudienceSessionID: "mer-orch"}
+	st.claims = map[domain.SessionID]domain.ReportClaims{"mer-2": {Latest: question, Hold: question}}
+	svc := &Service{store: st}
+	got, err := svc.Get(context.Background(), "mer-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.KanbanColumn != domain.KanbanValidating || got.DisplayStatus != "Waiting on orchestrator" || got.NextStep != "Asked mer-orch 5 minutes ago: A or B?" {
+		t.Fatalf("waiting session = %s %s %q, want it waiting on mer-orch", got.KanbanColumn, got.DisplayStatus, got.NextStep)
+	}
+	question.EscalatedAt = time.Now()
+	st.claims["mer-2"] = domain.ReportClaims{Latest: question, Hold: question}
+	if got, err = svc.Get(context.Background(), "mer-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got.KanbanColumn != domain.KanbanNeedsAttention || got.DisplayStatus != "Needs input" {
+		t.Fatalf("escalated session = %s %s, want the user's question mark", got.KanbanColumn, got.DisplayStatus)
+	}
+}

@@ -84,6 +84,16 @@ const (
 	ReportDone       ReportState = "done"
 )
 
+// ReportAudience is who a question or stuck report asks.
+type ReportAudience string
+
+// Report audiences. A report with none asks the user, as every report did
+// before audiences.
+const (
+	ReportForUser         ReportAudience = "user"
+	ReportForOrchestrator ReportAudience = "orchestrator"
+)
+
 // Valid reports whether s is a supported structured state.
 func (s ReportState) Valid() bool {
 	switch s {
@@ -161,6 +171,13 @@ type ReportRecord struct {
 	DeliveredTurnID    string
 	// FromSubagent is resolved at delivery time and not persisted.
 	FromSubagent bool
+	// Audience is who a question or stuck report asks, and AudienceSessionID
+	// the session asked: the report's recipient, the worker's parent or the
+	// project's orchestrator. EscalatedAt is when that session handed the
+	// question on to the user.
+	Audience          ReportAudience
+	AudienceSessionID SessionID
+	EscalatedAt       time.Time
 }
 
 // SubagentOutcome is one of a subagent's turns and the last thing it said in it.

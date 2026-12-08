@@ -81,6 +81,7 @@ export const DISPLAY_STATUSES = [
 	"Commented",
 	"Changes requested",
 	"Waiting on base PR",
+	"Waiting on orchestrator",
 	"Needs approval",
 	"Mergeable",
 	"Approved",
