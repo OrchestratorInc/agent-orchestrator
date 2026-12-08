@@ -17,3 +17,36 @@ index 2264507..f1a0a65 100644
    }
  
    return result;
+diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
+index 0000000..1111111 100644
+--- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
++++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
+@@ -743,12 +743,27 @@
+       }
+     }
+ 
++    // Rows put in above a list that shows its first row render with the rows
++    // they push down, a batch of them. Left to a spacer of estimated size, the
++    // spacer can be the view iOS holds the visible content by (it reaches into
++    // view when space above the first row, a header, shows), and when the rows
++    // replaced it the estimate's error moved what the person was reading.
++    const insertedLead =
++      maintainVisibleContentPositionAdjustment != null &&
++      maintainVisibleContentPositionAdjustment > 0 &&
++      prevState.cellsAroundViewport.first === 0
++        ? Math.min(
++            maintainVisibleContentPositionAdjustment,
++            maxToRenderPerBatchOrDefault(newProps.maxToRenderPerBatch),
++          )
++        : 0;
+     const constrainedCells = VirtualizedList._constrainToItemCount(
+       maintainVisibleContentPositionAdjustment != null
+         ? {
+             first:
+               prevState.cellsAroundViewport.first +
+-              maintainVisibleContentPositionAdjustment,
++              maintainVisibleContentPositionAdjustment -
++              insertedLead,
+             last:
+               prevState.cellsAroundViewport.last +
+               maintainVisibleContentPositionAdjustment,
