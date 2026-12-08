@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -126,6 +128,12 @@ func (s *Service) replaceWithChatOrchestrator(ctx context.Context, projectID dom
 	if err != nil {
 		return EnsureChatResult{}, err
 	}
+	// Replacing saves the project's orchestrator agent, a settings change, so a
+	// token caller needs the level project settings need.
+	if refusal := projectSettingsRefusal(ctx, project.ID); refusal != "" {
+		return EnsureChatResult{State: EnsureChatFailed, Session: &old, ReasonCode: "ORCHESTRATOR_REPLACE_NEEDS_MANAGE",
+			Reason: "This orchestrator's agent cannot run in Chat, and replacing it changes the project's settings: " + refusal}, nil
+	}
 	harness := s.chatHarnessFor(project)
 	if harness == "" {
 		return EnsureChatResult{State: EnsureChatFailed, Session: &old, ReasonCode: "CHAT_AGENT_UNAVAILABLE",
@@ -146,6 +154,23 @@ func (s *Service) replaceWithChatOrchestrator(ctx context.Context, projectID dom
 		return EnsureChatResult{}, err
 	}
 	return EnsureChatResult{State: EnsureChatReady, Session: &sess, Replaced: true}, nil
+}
+
+// projectSettingsRefusal says why the caller may not change project settings,
+// or "" when it may. A caller without a grant has no limit.
+func projectSettingsRefusal(ctx context.Context, projectID string) string {
+	grant := access.CallerFrom(ctx).Grant
+	if grant == nil {
+		return ""
+	}
+	action, ok := access.ActionByID("project.configure")
+	if !ok {
+		return "project settings are not in the access catalog"
+	}
+	if refusal := grant.Check(action, projectID, true); refusal != nil {
+		return refusal.Message
+	}
+	return ""
 }
 
 // chatHarnessFor picks the agent a replacement Chat orchestrator runs on: the

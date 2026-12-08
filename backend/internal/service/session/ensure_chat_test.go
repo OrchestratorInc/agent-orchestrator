@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -117,6 +119,43 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			}
 			if tc.replaced && (store.saved.Orchestrator.Harness != domain.HarnessClaudeCode || len(fc.retired) != 1) {
 				t.Fatalf("replacement saved agent %q and retired %v; want claude-code and the old orchestrator", store.saved.Orchestrator.Harness, fc.retired)
+			}
+		})
+	}
+}
+
+// Replacing an orchestrator saves the project's orchestrator agent, so an
+// operate token is refused it while a manage token may; switching a terminal
+// orchestrator to Chat stays at operate.
+func TestEnsureChatReplacementNeedsManage(t *testing.T) {
+	for _, tc := range []struct {
+		level    string
+		replaced bool
+	}{{access.LevelOperate, false}, {access.LevelManage, true}} {
+		t.Run(tc.level, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
+			store := &settingsSavingStore{fakeStore: st}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"}, chatAgent: domain.HarnessClaudeCode}
+			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness}
+			}
+			svc := &Service{manager: fc, store: store}
+			grant, err := access.NewGrant(tc.level, []string{"mer"}, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerToken, Grant: &grant})
+			got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+			if err != nil {
+				t.Fatalf("EnsureChatOrchestrator: %v", err)
+			}
+			if got.Replaced != tc.replaced {
+				t.Fatalf("result = %+v, want replaced %v", got, tc.replaced)
+			}
+			if !tc.replaced && (got.ReasonCode != "ORCHESTRATOR_REPLACE_NEEDS_MANAGE" || store.saved.Orchestrator.Harness != "" || len(fc.retired) != 0 || fc.spawned) {
+				t.Fatalf("operate token changed the project: result %+v, saved %q, retired %v, spawned %v", got, store.saved.Orchestrator.Harness, fc.retired, fc.spawned)
 			}
 		})
 	}
