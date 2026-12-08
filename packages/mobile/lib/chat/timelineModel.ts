@@ -93,36 +93,75 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
  * A turn remains one readable exchange even when queued-message sequencing
  * interleaves it with the turn currently running. This is presentation grouping
  * over daemon-owned sequence/turn identities, never inferred lifecycle state.
+ *
+ * `seams` names the items an older page was joined above (see nextPageSeams).
+ * Each one starts a row, grouped as it was before that page came, so the rows
+ * a person was reading keep their keys and contents and the page's rows go
+ * in above them as rows of their own.
  */
 export function groupConversationByTurn(
 	snapshot: ConversationSnapshot,
 	items = readableConversationItems(snapshot),
+	seams: ReadonlySet<string> = NO_SEAMS,
 ): ConversationGroup[] {
 	const turns = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const byTurn = new Map<string, ConversationGroup>();
 	const groups: ConversationGroup[] = [];
+	// A turn's rows above a seam, each with when the rows below it begin.
+	const cutAt = new Map<ConversationGroup, string>();
 	for (const item of items) {
+		const seam = seams.has(item.id);
 		if (!item.turnId) {
 			const previous = groups.at(-1);
-			if (previous && !previous.turnId) previous.items.push(item);
+			if (previous && !previous.turnId && !seam) previous.items.push(item);
 			else groups.push({ key: `loose-${item.sequence}`, anchor: item.sequence, items: [item] });
 			continue;
 		}
 		const existing = byTurn.get(item.turnId);
-		if (existing) existing.items.push(item);
+		if (existing && !seam) existing.items.push(item);
 		else {
 			// The first loaded item can move backward when an older page arrives. The
 			// durable turn identity cannot, so use it as the React/FlatList key and
 			// preserve expanded rows and scroll measurements across pagination.
 			const turn = turns.get(item.turnId);
-			const group = { key: `turn-${item.turnId}`, turnId: item.turnId, anchor: turn?.anchorSequence ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			const group = { key: `turn-${item.turnId}`, turnId: item.turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			if (existing) cutAt.set(existing, item.createdAt);
 			byTurn.set(item.turnId, group);
 			groups.push(group);
 		}
 	}
+	// The turn's key stays with its newest rows, which were loaded first; rows a
+	// page put above a seam are keyed by their own first item.
+	for (const group of cutAt.keys()) group.key = `${group.key}@${group.items[0].id}`;
 	groups.sort((left, right) => left.anchor - right.anchor);
-	attachCurrentPlans(groups);
-	return mergeQueuedPullRequestFeedback(groups.flatMap(splitAtSteers));
+	// The plan draws under the turn's last rows, below any seam.
+	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
+	return mergeQueuedPullRequestFeedback(groups.flatMap((group) => splitAtSteers(group, cutAt.get(group))));
+}
+
+const NO_SEAMS: ReadonlySet<string> = new Set();
+
+/** Where older pages joined the loaded items, and the item that was first. */
+export type PageSeams = { first?: string; seams: ReadonlySet<string> };
+
+/**
+ * The seams after the items change. When an older page lands, the item that
+ * was first is now further down: it becomes a seam, where a row must start so
+ * the rows below it keep their keys and contents (groupConversationByTurn).
+ * Otherwise a page could join the oldest row, which renamed it (a loose run is
+ * keyed by its first item) or moved its key onto the new rows (a turn whose
+ * steer was still unloaded), and the list lost its place: Android showed a
+ * blank screen until the next scroll. Seams whose item left the list (another
+ * branch, a fresh first page) are dropped. The same object while nothing changed.
+ */
+export function nextPageSeams(previous: PageSeams, items: readonly ConversationItem[]): PageSeams {
+	const first = items[0]?.id;
+	if (first === previous.first) return previous;
+	const present = new Set(items.map((item) => item.id));
+	const seams = new Set([...previous.seams].filter((id) => present.has(id)));
+	if (previous.first !== undefined && present.has(previous.first)) seams.add(previous.first);
+	const same = seams.size === previous.seams.size && [...seams].every((id) => previous.seams.has(id));
+	return { first, seams: same ? previous.seams : seams };
 }
 
 /**
@@ -178,28 +217,37 @@ function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): Conversati
  * carries the real turn's live state, outcome, actions and plan. A steer another
  * session or a labelled automation sent stays in the work (isAutomationSteer).
  */
-function splitAtSteers(group: ConversationGroup): ConversationGroup[] {
+function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGroup[] {
 	const turn = group.turn;
 	if (!turn) return [group];
 	if (turn.state === "queued") return [{ ...group, endsTurn: true, sourceTurn: turn }];
+	// Rows above a page's seam (`cutAt`, when the rows below it begin) end where
+	// the turn goes on below, settled like a part a steer ends. They begin at
+	// their own first item, so loading still older rows above them changes
+	// nothing in them.
+	const ends = cutAt === undefined;
 	const starts = group.items.flatMap((item, index) => isHumanSteer(item) ? [index] : []);
-	if (starts.length === 0) return [{ ...group, endsTurn: true, sourceTurn: turn }];
+	if (starts.length === 0) {
+		return [ends
+			? { ...group, endsTurn: true, sourceTurn: turn }
+			: { ...group, turn: segmentTurn(turn, false, group.items[0].createdAt, cutAt), endsTurn: false, sourceTurn: turn }];
+	}
 	// A loaded page can open on a steer, the prompt above it not loaded yet. That
 	// part is the steer's, keyed and timed by it, so loading the prompt later
 	// adds the opening part above it and moves no part's key.
 	const bounds = starts[0] === 0 ? [...starts, group.items.length] : [0, ...starts, group.items.length];
 	const opens = (from: number) => from === 0 && starts[0] !== 0;
-	const startedAt = (from: number) => opens(from) ? turn.startedAt ?? turn.requestedAt : group.items[from].createdAt;
+	const startedAt = (from: number) => !opens(from) ? group.items[from].createdAt : ends ? turn.startedAt ?? turn.requestedAt : group.items[0].createdAt;
 	return bounds.slice(0, -1).map((from, index) => {
 		const to = bounds[index + 1];
 		const items = group.items.slice(from, to);
-		const last = to === group.items.length;
+		const last = to === group.items.length && ends;
 		const part: ConversationGroup = {
 			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
-			turn: segmentTurn(turn, last, startedAt(from), last ? undefined : startedAt(to)),
+			turn: segmentTurn(turn, last, startedAt(from), last ? undefined : to === group.items.length ? cutAt : startedAt(to)),
 			endsTurn: last,
 			sourceTurn: turn,
 		};
@@ -386,8 +434,9 @@ export function startupPlacement(groups: ReadonlyArray<Pick<ConversationGroup, "
 export function conversationTimelineRenderPlan(
 	snapshot: ConversationSnapshot,
 	items = readableConversationItems(snapshot),
+	seams?: ReadonlySet<string>,
 ): ConversationTimelineRenderPlan {
-	const groups = groupConversationByTurn(snapshot, items);
+	const groups = groupConversationByTurn(snapshot, items, seams);
 	return groups.length === 0 ? { kind: "empty", groups: [] } : { kind: "list", groups };
 }
 

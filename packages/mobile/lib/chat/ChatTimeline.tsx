@@ -122,6 +122,7 @@ import {
 	conversationTimelineRenderPlan,
 	editableHumanTurns,
 	newestLiveGroupIndex,
+	nextPageSeams,
 	sameEditableTurns,
 	countActivityNodes,
 	partitionTurnItems,
@@ -132,6 +133,7 @@ import {
 	summarizeActivities,
 	type ActivityNode,
 	type ConversationGroup,
+	type PageSeams,
 } from "./timelineModel";
 import { fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
@@ -182,6 +184,13 @@ function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
 	});
 	previous.current = next;
 	return stable;
+}
+
+/** The item ids older pages joined above (see nextPageSeams), for this list's life. */
+function usePageSeams(items: readonly ConversationItem[]): ReadonlySet<string> {
+	const seams = useRef<PageSeams>({ seams: new Set() });
+	seams.current = nextPageSeams(seams.current, items);
+	return seams.current.seams;
 }
 
 /** The conversation's rows; its user rows share one width (see `MenuRowWidthScope`). */
@@ -509,7 +518,9 @@ function Timeline({
 	const latestSignature = useMemo(() => [...latestKeys].sort().join("\n"), [latestKeys]);
 	// Keyed on the signature, not the set: a new set with the same keys keeps the old one.
 	const latestUpdates = useMemo(() => latestKeys, [latestSignature]);
-	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items), [items, snapshot.turns]);
+	// Where older pages joined, so their rows go in above the ones being read.
+	const seams = usePageSeams(items);
+	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items, seams), [items, seams, snapshot.turns]);
 	// An empty conversation draws no list: native code lets go of the one it
 	// had, and a list drawn again is handed over on its first layout.
 	const listShown = plan.kind !== "empty";
