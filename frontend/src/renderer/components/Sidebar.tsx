@@ -175,6 +175,8 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
+import { isProjectBotWorkspace } from "./projectbots/ProjectBotsSidebar";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { isBotSession } from "../lib/bots";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
@@ -1019,10 +1021,16 @@ export const Sidebar = memo(function Sidebar({
 	// gets its own Sessions section above the project list rather than a
 	// project row appended to the end of it. The person's own Cloud standalone
 	// agents join it there; each keeps its project, which routes it.
+	// In Orchestrator V2 the projects shown as bots leave the project list.
+	const orchestratorMode = useOrchestratorMode();
 	const projectWorkspaces = useMemo(() => {
 		const scratchpads = new Set(ownScratchpadWorkspaces(orderedWorkspaces));
-		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace));
-	}, [orderedWorkspaces]);
+		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace) && (orchestratorMode !== "v2" || !isProjectBotWorkspace(workspace)));
+	}, [orchestratorMode, orderedWorkspaces]);
+	const listedRemoteWorkspaces = useMemo(
+		() => orchestratorMode === "v2" ? remoteWorkspaces.filter((workspace) => !isProjectBotWorkspace(workspace)) : remoteWorkspaces,
+		[orchestratorMode, remoteWorkspaces],
+	);
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
 		const scratchpads = ownScratchpadWorkspaces(workspaces);
 		const local = scratchpads.find((workspace) => workspace.kind === STANDALONE_PROJECT_KIND);
@@ -1494,7 +1502,7 @@ export const Sidebar = memo(function Sidebar({
 										))}
 										<RemoteHostsSection
 											hosts={remoteHosts}
-											workspaces={remoteWorkspaces}
+											workspaces={listedRemoteWorkspaces}
 											failedHostIds={remoteFailedHostIds}
 											renderProject={renderRemoteProject}
 											onRetry={onRetryRemoteHosts}

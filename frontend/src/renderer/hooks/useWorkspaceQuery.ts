@@ -372,6 +372,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			path: project.path,
 			folderMissing: project.folderMissing,
 			autoSpawnPauses: project.autoSpawnPauses,
+			bot: project.bot,
 			orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
 			sessions: sessions
 				.filter((session) => session.projectId === project.id)
@@ -444,6 +445,7 @@ function toRemoteWorkspaces(
 		path: project.path,
 		folderMissing: project.folderMissing,
 		autoSpawnPauses: project.autoSpawnPauses,
+		bot: project.bot,
 		orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
 		sessions: sessions.filter((session) => session.projectId === project.id).map((session) => ({
 			...toWorkspaceSession(session, project, botHomes),

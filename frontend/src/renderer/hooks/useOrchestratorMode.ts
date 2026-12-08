@@ -1,0 +1,40 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { settingsQueryKey, useSettings } from "./useSettings";
+
+export type OrchestratorMode = "v1" | "v2";
+
+/**
+ * Which interface the app shows over the same projects: V1 (projects) or V2
+ * (bots). It is this desktop's choice and covers every local and self-hosted
+ * project. It fails closed to V1: settings still loading, or a daemon that
+ * predates the setting, read as V1.
+ */
+export function useOrchestratorMode(enabled = true): OrchestratorMode {
+	const { settings } = useSettings(undefined, enabled);
+	return enabled && settings?.orchestratorMode === "v2" ? "v2" : "v1";
+}
+
+/** Whether this daemon knows the setting at all, so the switch can show. */
+export function useOrchestratorModeSupported(): boolean {
+	const { settings } = useSettings();
+	return settings?.orchestratorMode === "v1" || settings?.orchestratorMode === "v2";
+}
+
+/** Switches the mode. The daemon owns it, so every window agrees. */
+export function useUpdateOrchestratorMode() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (mode: OrchestratorMode) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/orchestrator-mode", { body: { mode } });
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+	return {
+		update: (mode: OrchestratorMode) => mutation.mutate(mode),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
