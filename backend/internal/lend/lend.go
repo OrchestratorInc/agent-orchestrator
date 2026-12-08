@@ -51,6 +51,12 @@ type Lender struct {
 	current *websocket.Conn
 	conn    net.Conn
 	curMac  Record
+	pending map[net.Conn]peer
+}
+
+type peer struct {
+	ws  *websocket.Conn
+	mac Record
 }
 
 // New loads the saved record from dataDir.
@@ -58,11 +64,12 @@ func New(dataDir string, log *slog.Logger) *Lender {
 	if log == nil {
 		log = slog.Default()
 	}
-	l := &Lender{log: log, path: filepath.Join(dataDir, fileName), broker: browserruntime.New(log, "")}
+	l := &Lender{log: log, path: filepath.Join(dataDir, fileName), broker: browserruntime.New(log, ""), pending: map[net.Conn]peer{}}
 	if data, err := os.ReadFile(l.path); err == nil {
 		_ = json.Unmarshal(data, &l.record)
 	}
 	l.broker.OnRows(l.setRows)
+	l.broker.OnHello(l.admit)
 	return l
 }
 
@@ -94,24 +101,38 @@ func (l *Lender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
 	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	l.mu.Lock()
-	old, oldMac := l.current, l.curMac
-	l.current, l.conn, l.curMac = ws, conn, Record{MacHostID: macID, MacName: macName}
+	l.pending[conn] = peer{ws: ws, mac: Record{MacHostID: macID, MacName: macName}}
 	l.mu.Unlock()
-	if old != nil {
-		if oldMac.MacHostID != macID {
-			_ = old.Close(CloseMoved, "moved:"+macName)
-		} else {
-			_ = old.Close(websocket.StatusNormalClosure, "")
-		}
-	}
 
 	l.broker.ServeConn(ctx, conn)
 
 	l.mu.Lock()
+	delete(l.pending, conn)
 	if l.current == ws {
 		l.current, l.conn, l.curMac = nil, nil, Record{}
 	}
 	l.mu.Unlock()
+}
+
+func (l *Lender) admit(conn net.Conn, rows []string) bool {
+	l.mu.Lock()
+	next, ok := l.pending[conn]
+	delete(l.pending, conn)
+	if !ok || (l.current != nil && l.curMac.MacHostID != next.mac.MacHostID && len(rows) == 0) {
+		l.mu.Unlock()
+		return false
+	}
+	old, oldMac := l.current, l.curMac
+	l.current, l.conn, l.curMac = next.ws, conn, next.mac
+	l.mu.Unlock()
+	if old != nil {
+		if oldMac.MacHostID != next.mac.MacHostID {
+			_ = old.Close(CloseMoved, "moved:"+next.mac.MacName)
+		} else {
+			_ = old.Close(websocket.StatusNormalClosure, "")
+		}
+	}
+	return true
 }
 
 func (l *Lender) setRows(conn net.Conn, rows []string) {

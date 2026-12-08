@@ -170,6 +170,7 @@ type Broker struct {
 	exclusive         bool
 	pongAt            time.Time
 	onRows            func(net.Conn, []string)
+	admit             func(net.Conn, []string) bool
 
 	liveness livenessConfig
 }
@@ -222,6 +223,14 @@ func (b *Broker) SetPeerVerifier(verify func(net.Conn) error) {
 func (b *Broker) OnRows(fn func(conn net.Conn, rows []string)) {
 	b.mu.Lock()
 	b.onRows = fn
+	b.mu.Unlock()
+}
+
+// OnHello decides whether a connection whose hello is valid replaces the
+// current one; false refuses it. Call before ServeConn.
+func (b *Broker) OnHello(admit func(conn net.Conn, rows []string) bool) {
+	b.mu.Lock()
+	b.admit = admit
 	b.mu.Unlock()
 }
 
@@ -377,6 +386,14 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	var hello wireMessage
 	_ = json.Unmarshal(helloFrame, &hello) // validated by helloRejection
 	if b.busy() {
+		_ = writeHelloReply(conn, wireMessage{Type: "hello-rejected", Error: errRuntimeBusy})
+		_ = conn.Close()
+		return
+	}
+	b.mu.Lock()
+	admit := b.admit
+	b.mu.Unlock()
+	if admit != nil && !admit(conn, hello.Rows) {
 		_ = writeHelloReply(conn, wireMessage{Type: "hello-rejected", Error: errRuntimeBusy})
 		_ = conn.Close()
 		return

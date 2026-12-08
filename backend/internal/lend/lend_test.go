@@ -161,6 +161,33 @@ func TestTakeoverClosesOldMac(t *testing.T) {
 	}
 }
 
+func TestTakeoverWaitsForAValidHelloWithRows(t *testing.T) {
+	l := New(t.TempDir(), nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "0")
+	pro.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+
+	dropped := dialMac(t, server, "h-air", "MacBook Air", "1")
+	_ = dropped.conn.Close()
+	empty := dialMac(t, server, "h-air", "MacBook Air", "1")
+	_ = empty.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{}})
+	_ = empty.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var reply map[string]any
+	if err := empty.dec.Decode(&reply); err == nil && reply["type"] == "hello-ok" {
+		t.Fatalf("an empty takeover was accepted: %v", reply)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	if mac, on := l.Serving(KindBrowser); !on || mac != "MacBook Pro" || !l.Status().Connected {
+		t.Fatalf("Serving = %q,%v connected=%v; want MacBook Pro still lending", mac, on, l.Status().Connected)
+	}
+	if err := pro.enc.Encode(map[string]any{"type": "pong"}); err != nil {
+		t.Fatalf("pro was disconnected: %v", err)
+	}
+}
+
 func TestSameMacReconnectReplaces(t *testing.T) {
 	l := New(t.TempDir(), nil)
 	server := httptest.NewServer(l)
