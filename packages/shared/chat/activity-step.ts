@@ -158,20 +158,25 @@ export function ranCommand(detail: { command?: string; rawCommand?: string } | u
 export function unwrapShellCommand(command: string): string {
 	let text = command.trim();
 	for (let depth = 0; depth < 2; depth += 1) {
-		const wrapped = /^(?:\S*\/)?(?<shell>(?:ba|z|da|k|fi)?sh)[ \t]+-[A-Za-z]*c[ \t]+(?<terminator>--[ \t]+)?(?<quote>['"])(?<script>[\s\S]*)\k<quote>$/.exec(text);
-		if (!wrapped?.groups) break;
-		const { shell, terminator, quote, script } = wrapped.groups;
-		if (terminator && shell === "fish") break;
-		if (quote === "'") {
-			// A single-quoted script can only hold a quote as '\''.
-			if (script.replace(/'\\''/g, "").includes("'")) break;
-			text = script.replace(/'\\''/g, "'").trim();
-		} else {
-			if (!/^(?:[^"\\]|\\[\s\S])*$/.test(script)) break;
-			text = script.replace(/\\(["\\$`])/g, "$1").trim();
-		}
+		const script = unwrapQuotedShellScript(text);
+		if (script === undefined) break;
+		text = script;
 	}
 	return text;
+}
+
+function unwrapQuotedShellScript(text: string, requireTerminator = false): string | undefined {
+	const wrapper = /^(?:\S*\/)?(?<shell>(?:ba|z|da|k|fi)?sh)[ \t]+-[A-Za-z]*c[ \t]+(?<terminator>--[ \t]+)?(?<quote>['"])(?<script>[\s\S]*)\k<quote>$/.exec(text)?.groups;
+	if (!wrapper) return undefined;
+	const { shell, terminator, quote, script } = wrapper;
+	if ((requireTerminator && !terminator) || (terminator && shell === "fish")) return undefined;
+	if (quote === "'") {
+		// A single-quoted script can only hold a quote as '\''.
+		if (script.replace(/'\\''/g, "").includes("'")) return undefined;
+		return script.replace(/'\\''/g, "'").trim();
+	}
+	if (!/^(?:[^"\\]|\\[\s\S])*$/.test(script)) return undefined;
+	return script.replace(/\\(["\\$`])/g, "$1").trim();
 }
 
 /** Programs that only steer or narrate a file step: they neither make one nor stop one. */
@@ -531,6 +536,8 @@ function isUnexpanded(target: string | undefined, command: string): boolean {
 
 /** The script of a `bash -c` / `-lc` / `-ic` command, when it is not the command itself. */
 function inlineScript(command: string): string | undefined {
+	const terminated = unwrapQuotedShellScript(command.trim(), true);
+	if (terminated !== undefined) return terminated;
 	const segment = mainSegment(command);
 	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
 	return inline !== command ? inline : undefined;
