@@ -906,7 +906,6 @@ function Composer({
 			initialText: latestText.current,
 			placeholder,
 			sendLabel: active || starting ? "Queue message" : "Send message",
-			canSendEmpty: quotes.length > 0 || attachments.length > 0,
 			onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
 			onCursor: setCursor,
 			onSend: () => { void latestSubmit.current("send"); },
@@ -1286,7 +1285,7 @@ function Composer({
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
 			</View>}
-			{editor ? <WindowOverlay><ComposerEditorHost editor={editor} sendBlocked={sendBlocked} text={text} onDismissed={() => setEditor(null)} /></WindowOverlay> : null}
+			{editor ? <WindowOverlay><ComposerEditorHost editor={editor} sendBlocked={sendBlocked} text={text} canSendEmpty={quotes.length > 0 || attachments.length > 0} onDismissed={() => setEditor(null)} /></WindowOverlay> : null}
 		</Animated.View>
 	);
 }

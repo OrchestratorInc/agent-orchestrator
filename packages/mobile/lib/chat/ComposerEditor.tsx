@@ -37,8 +37,6 @@ export type ComposerEditorOpening = {
 	initialText: string;
 	placeholder: string;
 	sendLabel: string;
-	/** Quotes or attachments go with it, so an empty text can still be sent. */
-	canSendEmpty: boolean;
 	onChange(text: string): void;
 	/** The editor's caret moved, so the draft's caret stays current while it is open. */
 	onCursor(cursor: number): void;
@@ -380,12 +378,14 @@ export function ComposerEditor({
  * it leaves (collapse, back, send), the composer learns once, with the caret
  * where it was left.
  */
-export function ComposerEditorHost({ editor, sendBlocked, text, onDismissed }: {
+export function ComposerEditorHost({ editor, sendBlocked, text, canSendEmpty, onDismissed }: {
 	editor: ComposerEditorOpening;
-	/** Live from the composer, unlike the rest of the opening. */
+	/** Live from the composer, unlike the rest of the opening, as are the two below. */
 	sendBlocked: boolean;
-	/** The composer's draft, live. */
+	/** The composer's draft. */
 	text: string;
+	/** Quotes or attachments go with it, so an empty text can still be sent. */
+	canSendEmpty: boolean;
 	onDismissed(): void;
 }) {
 	const cursor = useRef(editor.initialText.length);
@@ -394,7 +394,7 @@ export function ComposerEditorHost({ editor, sendBlocked, text, onDismissed }: {
 		initialText={editor.initialText}
 		placeholder={editor.placeholder}
 		sendLabel={editor.sendLabel}
-		canSendEmpty={editor.canSendEmpty}
+		canSendEmpty={canSendEmpty}
 		sendBlocked={sendBlocked}
 		liveText={text}
 		origin={editor.origin}
