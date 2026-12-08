@@ -61,6 +61,7 @@ func (e *RateLimitError) Error() string {
 // Is lets errors.Is match a *RateLimitError against ErrRateLimited.
 func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
 
+// GetRetryAfter returns the Retry-After hint for observer cooldowns.
 func (e *RateLimitError) GetRetryAfter() time.Duration {
 	if e == nil {
 		return 0
@@ -68,6 +69,7 @@ func (e *RateLimitError) GetRetryAfter() time.Duration {
 	return e.RetryAfter
 }
 
+// GetResetAt returns the rate-limit reset time for observer cooldowns.
 func (e *RateLimitError) GetResetAt() time.Time {
 	if e == nil {
 		return time.Time{}
