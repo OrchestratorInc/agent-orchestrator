@@ -2707,6 +2707,28 @@ paths:
           description: The key is revoked.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ServiceKeyId"
+    put:
+      operationId: setServiceKeyComputers
+      tags: [Service Keys]
+      description: >-
+        Replaces the caller-owned key's computer selection. Only computers
+        linked to the caller with an Orchestrator fixed address may be selected.
+        An empty array removes computer access. Service keys cannot call this route.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetServiceKeyComputersInput"
+      responses:
+        "204":
+          description: The computer selection is saved.
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/chat-search:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -10369,6 +10391,11 @@ components:
         revokedAt:
           type: [string, "null"]
           format: date-time
+        computerIds:
+          type: array
+          description: The selected computer IDs. Omission means no computers are selected.
+          items:
+            type: string
     ServiceKeyList:
       type: object
       additionalProperties: false
@@ -10378,6 +10405,33 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ServiceKey"
+        computers:
+          type: array
+          description: The caller's linked computers. Omission means this server does not support key computer access.
+          items:
+            $ref: "#/components/schemas/ServiceKeyComputer"
+    ServiceKeyComputer:
+      type: object
+      additionalProperties: false
+      required: [id, name, fixedAddress]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        fixedAddress:
+          type: boolean
+          description: Whether the computer has an Orchestrator fixed address.
+    SetServiceKeyComputersInput:
+      type: object
+      additionalProperties: false
+      required: [computerIds]
+      properties:
+        computerIds:
+          type: array
+          maxItems: 10
+          items:
+            type: string
     CreateServiceKeyInput:
       type: object
       additionalProperties: false

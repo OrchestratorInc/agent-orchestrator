@@ -2349,7 +2349,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							className="pointer-events-none absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] px-3 py-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 							role="status"
 						>
-							<LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
+							<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 motion-safe:animate-spin" />
 							<span className="truncate">
 								{dropNotice.names.length === 1
 									? t("terminal.drop.attachingOne", { name: dropNotice.names[0] })
@@ -2361,7 +2361,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							className="absolute left-1/2 top-3 z-10 flex w-max max-w-[min(36rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 							role="alert"
 						>
-							<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-error" />
+							<TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-error" />
 							<ul className="min-w-0 space-y-0.5">
 								{dropNotice.failures.map((failure, index) => (
 									<li key={`${failure.name}-${index}`} className="break-words">

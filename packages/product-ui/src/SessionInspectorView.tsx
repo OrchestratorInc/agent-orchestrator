@@ -1,5 +1,6 @@
 import {
 	type KeyboardEvent,
+	type ReactElement,
 	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
 	type Ref,
@@ -19,7 +20,6 @@ import {
 	CheckIcon,
 	ChevronIcon,
 	GitPullRequestIcon,
-	LayoutGridIcon,
 	MoreHorizontalIcon,
 	PlusIcon,
 	XIcon,
@@ -238,17 +238,11 @@ export function SessionInspectorShellView({
 	filesView,
 	headerActions,
 	isVisible = true,
-	launcherAriaLabel,
-	launcherOpen: launcherOpenProp,
 	launcherTabs,
 	loadingText,
-	newTabIcon,
-	newTabLabel,
-	newTabOpen: newTabOpenProp,
+	addTabLabel,
 	onCloseTab,
-	onLauncherOpenChange,
-	onNewTabOpenChange,
-	onOpenLauncherTab,
+	renderAddTab,
 	onReorderTabs,
 	onTabDragStart,
 	onViewChange,
@@ -275,20 +269,17 @@ export function SessionInspectorShellView({
 	filesView?: ReactNode;
 	headerActions?: ReactNode;
 	isVisible?: boolean;
-	launcherAriaLabel?: string;
-	launcherOpen?: boolean;
-	/** Modular panels offered when clicking the `+` new-tab button. */
+	/** Modular panels the host offers from the `+` button. Given, the strip is modular. */
 	launcherTabs?: InspectorLauncherItem[];
 	loadingText?: string;
-	/** Optional leading icon for the temporary "New tab" tab (defaults to a grid icon). */
-	newTabIcon?: ReactNode;
-	newTabLabel?: string;
-	/** Whether the temporary "New tab" tab is present in the modular tab strip. */
-	newTabOpen?: boolean;
+	/** Names the `+` button. */
+	addTabLabel?: string;
 	onCloseTab?: (view: InspectorView) => void;
-	onLauncherOpenChange?: (open: boolean) => void;
-	onNewTabOpenChange?: (open: boolean) => void;
-	onOpenLauncherTab?: (view: InspectorView) => void;
+	/**
+	 * Wraps the `+` button in the host's menu of panels. Without it there is no
+	 * `+`: the shell has no panel picker of its own.
+	 */
+	renderAddTab?: (button: ReactElement) => ReactNode;
 	/** Reorders open modular tabs when dragged horizontally in the tab strip. */
 	onReorderTabs?: (orderedIds: InspectorView[]) => void;
 	/** A press on a reorderable tab, for a host that lets tabs leave the strip. */
@@ -306,64 +297,10 @@ export function SessionInspectorShellView({
 	/** Optional second-row toolbar (Browser address bar, Files filter/actions) beneath modular tabs. */
 	toolbar?: ReactNode;
 }) {
-	const [internalLauncherOpen, setInternalLauncherOpen] = useState(false);
-	const [internalNewTabOpen, setInternalNewTabOpen] = useState(false);
 	const [draggingTab, setDraggingTab] = useState(false);
 	const prefersReducedMotion = Boolean(useReducedMotion());
 	const modular = launcherTabs !== undefined;
 	const activeKind = inspectorViewKind(activeView);
-	const launcherOpen = modular && (launcherOpenProp ?? internalLauncherOpen);
-	const newTabOpen = modular && ((newTabOpenProp ?? internalNewTabOpen) || launcherOpen);
-	const setLauncherOpen = (next: boolean) => {
-		setInternalLauncherOpen(next);
-		onLauncherOpenChange?.(next);
-	};
-	const setNewTabOpen = (next: boolean) => {
-		setInternalNewTabOpen(next);
-		onNewTabOpenChange?.(next);
-	};
-	const openNewTab = () => {
-		setNewTabOpen(true);
-		setLauncherOpen(true);
-	};
-	const shellRef = useRef<HTMLElement>(null);
-	const closeNewTab = () => {
-		// Closing removes the focused New tab control; hand focus to the tab that
-		// becomes selected, unless focus already sits outside the inspector.
-		const shell = shellRef.current;
-		const active = typeof document === "undefined" ? null : document.activeElement;
-		const focusInside = Boolean(shell && active && shell.contains(active));
-		setNewTabOpen(false);
-		setLauncherOpen(false);
-		if (focusInside) {
-			requestAnimationFrame(() => {
-				shell?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-			});
-		}
-	};
-	const closeNewTabRef = useRef(closeNewTab);
-	closeNewTabRef.current = closeNewTab;
-
-	useEffect(() => {
-		if (!isVisible || !launcherOpen) return;
-		const onKeyDown = (event: globalThis.KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			if (document.querySelector("[role='dialog'], [role='menu'], [data-radix-popper-content-wrapper]")) return;
-			const active = document.activeElement as HTMLElement | null;
-			if (
-				active
-				&& !shellRef.current?.contains(active)
-				&& (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
-			) {
-				return;
-			}
-			event.preventDefault();
-			closeNewTabRef.current();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [isVisible, launcherOpen]);
-
 	if (loadingText) {
 		return (
 			<aside className={inspectorShellClass} aria-label={ariaLabel}>
@@ -374,7 +311,7 @@ export function SessionInspectorShellView({
 		);
 	}
 
-	const totalTabCount = tabs.length + (modular && newTabOpen ? 1 : 0);
+	const totalTabCount = tabs.length;
 	const selectAdjacentTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
 		let nextIndex: number;
 		switch (event.key) {
@@ -394,17 +331,7 @@ export function SessionInspectorShellView({
 				return;
 		}
 		event.preventDefault();
-		if (modular && newTabOpen && nextIndex === tabs.length) {
-			setLauncherOpen(true);
-		} else {
-			const nextId = tabs[nextIndex].id;
-			if (launcherOpen) {
-				setLauncherOpen(false);
-				if (nextId !== activeView) onViewChange(nextId);
-			} else {
-				onViewChange(nextId);
-			}
-		}
+		onViewChange(tabs[nextIndex].id);
 		event.currentTarget
 			.closest('[role="tablist"]')
 			?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
@@ -413,11 +340,11 @@ export function SessionInspectorShellView({
 	};
 
 	const hasHiddenBadge = modular && launcherTabs.some((item) => item.badge && !item.isOpen);
-	const showToolbar = Boolean(toolbar) && !launcherOpen;
-	const resolvedNewTabLabel = newTabLabel ?? "New tab";
+	const showToolbar = Boolean(toolbar);
+	const resolvedAddTabLabel = addTabLabel ?? "Open a panel";
 
 	return (
-		<aside className={inspectorShellClass} aria-label={ariaLabel} data-tab-dock-body="sidebar" ref={shellRef}>
+		<aside className={inspectorShellClass} aria-label={ariaLabel} data-tab-dock-body="sidebar">
 			<div
 				className={cn(
 					"session-inspector__topbar flex h-inspector-tabs shrink-0 items-center border-b border-border-strong",
@@ -439,7 +366,7 @@ export function SessionInspectorShellView({
 						>
 							{(() => {
 								const renderModularTab = (tab: InspectorTab, index: number) => {
-									const selected = !launcherOpen && activeView === tab.id;
+									const selected = activeView === tab.id;
 									const closable = Boolean(tab.closable && onCloseTab);
 									return (
 										<span
@@ -467,20 +394,14 @@ export function SessionInspectorShellView({
 													"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 outline-none in-data-dragging:cursor-grabbing!",
 													closable ? "pl-2 pr-1.5" : "px-2",
 												)}
-												onClick={() => {
-													if (launcherOpen) {
-														setLauncherOpen(false);
-														if (tab.id === activeView) return;
-													}
-													onViewChange(tab.id);
-												}}
+												onClick={() => onViewChange(tab.id)}
 												onKeyDown={(event) => selectAdjacentTab(event, index)}
 												role="tab"
 												tabIndex={selected ? 0 : -1}
 												title={tab.label}
 												type="button"
 											>
-												<span className="pointer-events-none relative grid size-icon-base shrink-0 place-items-center [&_svg]:size-3.5">
+												<span className="pointer-events-none relative grid size-icon-md shrink-0 place-items-center [&_svg]:size-icon-sm">
 													{tab.icon}
 													{tab.badge ? (
 														<span
@@ -503,18 +424,18 @@ export function SessionInspectorShellView({
 												{tab.count && tab.displayLabel === tab.label ? (
 													<span
 														aria-hidden="true"
-														className="shrink-0 font-mono text-[11px] tabular-nums text-passive"
+														className="shrink-0 font-mono text-caption tabular-nums text-passive"
 													>
 														{tab.count > 99 ? "99+" : tab.count}
 													</span>
 												) : null}
 											</button>
 											{closable ? (
-												<span className="mr-2 grid size-icon-base shrink-0 place-items-center" data-terminal-tab-action="">
+												<span className="mr-2 grid size-icon-md shrink-0 place-items-center" data-terminal-tab-action="">
 													<button
 														aria-label={closeTabLabel ? closeTabLabel(tab.label) : tab.label}
 														className={cn(
-															"relative isolate grid size-icon-base cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
+															"relative isolate grid size-icon-md cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
 															!selected && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 in-data-dragging:pointer-events-auto in-data-dragging:opacity-100",
 														)}
 														data-testid={`inspector-close-tab-${tab.id}`}
@@ -565,84 +486,32 @@ export function SessionInspectorShellView({
 									</div>
 								));
 							})()}
-							{newTabOpen ? (
-								<div className="inline-flex h-full shrink-0 items-center [-webkit-app-region:no-drag]" data-terminal-tab-key="__new-tab__" key="__new-tab__">
-									<span
-										className={cn(
-											"session-inspector__modular-tab group relative inline-flex h-full min-w-0 max-w-shell-tab-max shrink-0 self-stretch items-center border-r border-border",
-											launcherOpen
-												? "bg-overlay text-foreground"
-												: "text-passive hover:bg-raised hover:text-foreground has-[:focus-visible]:bg-raised has-[:focus-visible]:text-foreground",
-										)}
-										data-active={launcherOpen || undefined}
-										data-terminal-tab-frame=""
-										data-testid="inspector-tab-new"
-										onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
-										onAuxClick={(event) => {
-											if (event.button !== 1) return;
-											event.preventDefault();
-											closeNewTab();
-										}}
-									>
-										<button
-											aria-label={resolvedNewTabLabel}
-											aria-selected={launcherOpen}
-											className="inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2 pr-1.5 text-control leading-4 outline-none"
-											onClick={() => setLauncherOpen(true)}
-											onKeyDown={(event) => selectAdjacentTab(event, tabs.length)}
-											role="tab"
-											tabIndex={launcherOpen ? 0 : -1}
-											title={resolvedNewTabLabel}
-											type="button"
-										>
-											<span className="pointer-events-none relative grid size-icon-base shrink-0 place-items-center [&_svg]:size-3.5">
-												{newTabIcon ?? <LayoutGridIcon />}
-											</span>
-											<span className="truncate">{resolvedNewTabLabel}</span>
-										</button>
-										<span className="mr-2 grid size-icon-base shrink-0 place-items-center" data-terminal-tab-action="">
-											<button
-												aria-label={closeTabLabel ? closeTabLabel(resolvedNewTabLabel) : resolvedNewTabLabel}
-												className={cn(
-													"relative isolate grid size-icon-base cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
-													!launcherOpen && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
-												)}
-												data-testid="inspector-close-tab-new"
-												onClick={(event) => {
-													event.stopPropagation();
-													closeNewTab();
-												}}
-												onDoubleClick={(event) => event.stopPropagation()}
-												type="button"
-											>
-												<XIcon className="size-icon-sm" />
-											</button>
-										</span>
-									</span>
-								</div>
-							) : null}
 						</div>
-						{launcherTabs.length > 0 ? (
+						{launcherTabs.length > 0 && renderAddTab ? (
 							<div className="workspace-topbar-actions flex shrink-0 items-center pl-(--gap-topbar-control)" data-tab-strip-action="">
-								<button
-									aria-label={resolvedNewTabLabel}
-									className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
-									data-testid="inspector-add-tab"
-									onClick={openNewTab}
-									title={resolvedNewTabLabel}
-									type="button"
-								>
-									<PlusIcon className="size-icon-md" />
-									{hasHiddenBadge ? (
-										<span
-											aria-hidden="true"
-											className="absolute right-1 top-1 inline-flex size-dot-sm"
-											data-testid="browser-unseen-indicator"
-										>
-											<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
-										</span>
-									) : null}
-								</button>
+								{(() => {
+									const addTab = (
+									<button
+										aria-label={resolvedAddTabLabel}
+										className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
+										data-testid="inspector-add-tab"
+										title={resolvedAddTabLabel}
+										type="button"
+									>
+										<PlusIcon className="size-icon-sm" />
+										{hasHiddenBadge ? (
+											<span
+												aria-hidden="true"
+												className="absolute right-1 top-1 inline-flex size-dot-sm"
+												data-testid="browser-unseen-indicator"
+											>
+												<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
+											</span>
+										) : null}
+									</button>
+									);
+									return renderAddTab?.(addTab);
+								})()}
 							</div>
 						) : null}
 					</div>
@@ -671,7 +540,7 @@ export function SessionInspectorShellView({
 								onKeyDown={(event) => selectAdjacentTab(event, index)}
 								title={tab.label}
 							>
-								<span className="relative z-[1] inline-flex shrink-0 [&_svg]:size-icon-md">
+								<span className="relative z-[1] inline-flex shrink-0 [&_svg]:size-icon-sm">
 									{tab.icon}
 									{tab.badge ? (
 										<span
@@ -720,86 +589,31 @@ export function SessionInspectorShellView({
 				className={cn(
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
-					launcherOpen && "flex flex-col overflow-y-auto p-0",
-					!launcherOpen && activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && inspectorScrollableBodyClass,
+					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
-					!launcherOpen && (activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
+					(activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
-					!launcherOpen && (activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr") && "p-0 overflow-hidden",
-					!launcherOpen && activeView === "browser" &&
+					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr") && "p-0 overflow-hidden",
+					activeView === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
-					!launcherOpen && activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
+					activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
 				)}
 				inert={!isVisible}
 				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeKind]}`}
 			>
-				{launcherOpen ? (
-					<div
-						aria-label={launcherAriaLabel}
-						className="flex h-full min-h-0 flex-1 flex-col items-center px-6 py-8 select-none"
-						data-testid="inspector-tab-launcher"
-						role="region"
-					>
-						{/* my-auto centers the list when it fits and starts it at the top when it
-						    overflows, so the first entries stay reachable by scrolling. */}
-						<div className="my-auto flex w-full max-w-[232px] flex-col gap-0.5">
-							{launcherTabs.map((item) => (
-								<button
-									className="group/launcher flex w-full cursor-pointer items-center justify-between gap-4 rounded-md px-2.5 py-2 text-left text-sm text-foreground/90 outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-									data-inspector-launcher-item=""
-									data-testid={`inspector-launcher-item-${item.id}`}
-									key={item.id}
-									onClick={() => {
-										// Open first: closing the New tab when it stands alone closes the sidebar.
-										if (onOpenLauncherTab) onOpenLauncherTab(item.id);
-										else onViewChange(item.id);
-										closeNewTab();
-									}}
-									type="button"
-								>
-									<span className="inline-flex min-w-0 items-center gap-2.5">
-										<span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground group-hover/launcher:text-foreground [&_svg]:size-4">
-											{item.icon}
-										</span>
-										<span className="truncate">{item.label}</span>
-										{item.badge ? (
-											<span
-												aria-hidden="true"
-												className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary"
-											/>
-										) : null}
-									</span>
-									<span className="inline-flex shrink-0 items-center gap-2 text-xs text-passive">
-										{item.count ? (
-											<span className="font-mono tabular-nums">{item.count > 99 ? "99+" : item.count}</span>
-										) : null}
-										{item.shortcut ? (
-											<span className="tracking-wide" data-inspector-launcher-shortcut="">{item.shortcut}</span>
-										) : item.isOpen ? (
-											<CheckIcon className="size-3.5 text-passive" />
-										) : null}
-									</span>
-								</button>
-							))}
-						</div>
-					</div>
-				) : (
-					<>
-						{activeView === "summary" ? summaryView : null}
-						{activeView === "reviews" ? reviewsView : null}
-						{activeView === "browser" ? browserView : null}
-						{activeView === "device" ? deviceView : null}
-						{activeView === "sideChat" ? sideChatView : null}
-						{activeView === "subagents" ? subagentsView : null}
-						{activeView === "files" ? filesView : null}
-						{activeView === "artifacts" ? artifactsView : null}
-						{activeView === "canvas" ? canvasView : null}
-						{activeView === "task" ? taskView : null}
-						{activeView === "computerUse" ? computerUseView : null}
-						{activeKind === "pr" ? prView : null}
-					</>
-				)}
+				{activeView === "summary" ? summaryView : null}
+				{activeView === "reviews" ? reviewsView : null}
+				{activeView === "browser" ? browserView : null}
+				{activeView === "device" ? deviceView : null}
+				{activeView === "sideChat" ? sideChatView : null}
+				{activeView === "subagents" ? subagentsView : null}
+				{activeView === "files" ? filesView : null}
+				{activeView === "artifacts" ? artifactsView : null}
+				{activeView === "canvas" ? canvasView : null}
+				{activeView === "task" ? taskView : null}
+				{activeView === "computerUse" ? computerUseView : null}
+				{activeKind === "pr" ? prView : null}
 			</div>
 		</aside>
 	);
@@ -838,7 +652,7 @@ export function InspectorSection({
 					<span className="relative z-[1] flex w-full min-w-0 items-center justify-between gap-2 text-sm">
 						<span className="min-w-0 flex-1">{title}</span>
 						{meta ? <span className="shrink-0 pr-1.5 text-xs text-passive">{meta}</span> : null}
-						<ChevronIcon aria-hidden="true" className="size-icon-2xs shrink-0 text-passive" direction={open ? "down" : "right"} />
+						<ChevronIcon aria-hidden="true" className="size-icon-xs shrink-0 text-passive" direction={open ? "down" : "right"} />
 					</span>
 				</button>
 			</div>
@@ -1039,13 +853,13 @@ export function InspectorPullRequestCardView({
 				>
 					{pullRequestIcon ?? <GitPullRequestIcon className="size-icon-sm shrink-0" />}
 					<span className="truncate">{pr.repositoryLabel ? `${pr.repositoryLabel} ` : ""}PR #{pr.number}</span>
-					{externalIcon ?? <ArrowUpRightIcon className="size-icon-2xs shrink-0" />}
+					{externalIcon ?? <ArrowUpRightIcon className="size-icon-xs shrink-0" />}
 				</ExternalLink>
 				<span
 					className={cn(
 						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-3",
 						"border-border text-foreground hover:bg-muted",
-						"h-5 px-1.5 text-glyph leading-none font-medium",
+						"h-5 px-1.5 text-caption leading-none font-medium",
 						prStateTone[pr.state],
 					)}
 					data-slot="badge"
@@ -1361,7 +1175,7 @@ const reviewerVerdictTone: Record<InspectorVerdict["tone"], string> = {
 
 function VerdictBadge({ className, verdict }: { className?: string; verdict: InspectorVerdict }) {
 	return (
-		<span className={cn("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-2xs font-medium", reviewerVerdictTone[verdict.tone], className)}>
+		<span className={cn("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-caption font-medium", reviewerVerdictTone[verdict.tone], className)}>
 			<span className="size-1.5 shrink-0 rounded-full bg-current" />
 			{verdict.label}
 		</span>
@@ -1382,7 +1196,7 @@ function ReviewSourceLabel({
 			<span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-muted/55 [&_svg]:size-icon-xs">
 				{icon}
 			</span>
-			<span className="shrink-0 text-2xs font-semibold text-foreground">
+			<span className="shrink-0 text-caption font-semibold text-foreground">
 				{children}
 			</span>
 			{marker ? (
@@ -1390,7 +1204,7 @@ function ReviewSourceLabel({
 					className={cn(
 						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-3",
 						"border-border text-foreground hover:bg-muted",
-						"h-4 px-1.5 text-glyph leading-none text-passive",
+						"h-4 px-1.5 text-caption leading-none text-passive",
 					)}
 					data-slot="badge"
 				>
@@ -1427,14 +1241,14 @@ function ReviewDisclosure({
 				<div className="flex min-w-0 flex-col gap-1 border-b border-border/70 px-3 py-2.5">
 					<span className="flex min-w-0 items-start justify-between gap-2 @max-[420px]/inspector:flex-col @max-[420px]/inspector:items-stretch">
 						<span
-							className="min-w-0 whitespace-normal break-words text-sm-md font-semibold leading-snug text-foreground"
+							className="min-w-0 whitespace-normal break-words text-label font-semibold leading-snug text-foreground"
 							title={title}
 						>
 							{title}
 						</span>
 						{verdict ? <VerdictBadge className="@max-[420px]/inspector:self-start" verdict={verdict} /> : null}
 					</span>
-					<span className="whitespace-normal break-words font-mono text-micro leading-snug text-passive" title={meta}>
+					<span className="whitespace-normal break-words font-mono text-caption leading-snug text-passive" title={meta}>
 						{meta}
 					</span>
 				</div>
@@ -1453,10 +1267,10 @@ function ReviewDisclosure({
 			>
 				<ChevronIcon className="mt-[1.65px] size-icon-sm shrink-0 text-passive" direction={open ? "down" : "right"} />
 					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-					<span className="whitespace-normal break-words text-sm-md font-semibold leading-snug text-foreground" title={title}>
+					<span className="whitespace-normal break-words text-label font-semibold leading-snug text-foreground" title={title}>
 						{title}
 					</span>
-					<span className="whitespace-normal break-words font-mono text-micro leading-snug text-passive" title={meta}>
+					<span className="whitespace-normal break-words font-mono text-caption leading-snug text-passive" title={meta}>
 						{meta}
 					</span>
 				</span>
@@ -1609,7 +1423,7 @@ function ReviewHistoryPager({
 					onClick={onCollapse}
 					type="button"
 				>
-					<ChevronIcon className="size-icon-2xs shrink-0" direction="up" />
+					<ChevronIcon className="size-icon-xs shrink-0" direction="up" />
 					<span className="truncate">{labels.showLatestReviewOnly}</span>
 				</button>
 			) : null}
@@ -1619,7 +1433,7 @@ function ReviewHistoryPager({
 					onClick={onLoadMore}
 					type="button"
 				>
-					<ChevronIcon className="size-icon-2xs shrink-0" direction="down" />
+					<ChevronIcon className="size-icon-xs shrink-0" direction="down" />
 					<span className="truncate">{labels.loadMoreReviews(remaining)}</span>
 				</button>
 			) : null}
@@ -1716,11 +1530,11 @@ function ExternalReviewCard({
 			<span className="flex min-w-0 flex-col gap-0.5">
 				<span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
 					<span className="min-w-0 break-words">{entry.reviewerId}</span>
-					{entry.isBot ? <span className="shrink-0 font-mono text-micro text-passive">{labels.bot}</span> : null}
+					{entry.isBot ? <span className="shrink-0 font-mono text-caption text-passive">{labels.bot}</span> : null}
 				</span>
-				{entry.submittedAtLabel ? <span className="font-mono text-micro text-passive">{entry.kind === "comment" && labels.commentedAt ? labels.commentedAt(entry.submittedAtLabel) : labels.reviewedAt(entry.submittedAtLabel)}</span> : null}
+				{entry.submittedAtLabel ? <span className="font-mono text-caption text-passive">{entry.kind === "comment" && labels.commentedAt ? labels.commentedAt(entry.submittedAtLabel) : labels.reviewedAt(entry.submittedAtLabel)}</span> : null}
 			</span>
-			<span className={cn("flex shrink-0 items-center gap-2 whitespace-nowrap pr-1 text-2xs font-medium @max-[420px]/inspector:col-start-2 @max-[420px]/inspector:row-start-2 @max-[420px]/inspector:justify-self-start", reviewerVerdictTone[entry.verdict.tone])}>
+			<span className={cn("flex shrink-0 items-center gap-2 whitespace-nowrap pr-1 text-caption font-medium @max-[420px]/inspector:col-start-2 @max-[420px]/inspector:row-start-2 @max-[420px]/inspector:justify-self-start", reviewerVerdictTone[entry.verdict.tone])}>
 				<span>{entry.verdict.label}</span>
 				{openComments.length > 0 ? (
 					<span className="rounded-sm px-0.5 text-muted-foreground" title={labels.openInlineComments(openComments.length)}>{openComments.length}</span>
@@ -1780,7 +1594,7 @@ function GithubInlineComments({
 	return (
 		<section className="min-w-0" data-testid="github-inline-comments">
 			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
-				<ChevronIcon className="size-icon-2xs shrink-0" direction={open ? "down" : "right"} />
+				<ChevronIcon className="size-icon-xs shrink-0" direction={open ? "down" : "right"} />
 				<span>{labels.openComments} · {comments.length}</span>
 			</button>
 			{open ? <InlineCommentList comments={comments} externalLink={ExternalLink} labels={labels} onResolveInlineComment={onResolveInlineComment} onSendInlineComment={onSendInlineComment} onViewInlineCommentInFile={onViewInlineCommentInFile} reviewerId={reviewerId} renderMarkdown={renderMarkdown} reviewUrl={reviewUrl} /> : null}
@@ -1809,7 +1623,7 @@ function ResolvedInlineComments({
 	return (
 		<section className="min-w-0 border-t border-border/60 pt-2" data-testid="github-resolved-comments">
 			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
-				<ChevronIcon className="size-icon-2xs shrink-0" direction={open ? "down" : "right"} />
+				<ChevronIcon className="size-icon-xs shrink-0" direction={open ? "down" : "right"} />
 				<span>{labels.resolvedComments(comments.length)}</span>
 			</button>
 			{open ? <InlineCommentList comments={comments} externalLink={ExternalLink} labels={labels} onViewInlineCommentInFile={onViewInlineCommentInFile} reviewerId={reviewerId} renderMarkdown={renderMarkdown} reviewUrl={reviewUrl} /> : null}
@@ -1979,8 +1793,8 @@ function InlineCommentRow({
 				} : undefined}
 			>
 				<span className="flex min-w-0 items-start gap-2">
-					<span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-2xs font-semibold text-foreground">
-						{canExpand ? <ChevronIcon className="size-icon-2xs shrink-0 text-passive" direction={expanded ? "down" : "right"} /> : null}
+					<span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-caption font-semibold text-foreground">
+						{canExpand ? <ChevronIcon className="size-icon-xs shrink-0 text-passive" direction={expanded ? "down" : "right"} /> : null}
 						<span className="truncate" title={fileLabel}>{fileLabel}</span>
 					</span>
 					<span className="flex shrink-0 items-center justify-end" onClick={(event) => event.stopPropagation()}>
@@ -1995,7 +1809,7 @@ function InlineCommentRow({
 							<MoreHorizontalIcon className="size-icon-xs" />
 						</button>
 						{menuOpen ? (
-							<div className="isolate absolute right-0 top-8 z-[100] flex w-40 flex-col rounded-md border border-border-strong bg-[var(--color-bg-settings-menu)] p-1 text-2xs shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
+							<div className="isolate absolute right-0 top-8 z-[100] flex w-40 flex-col rounded-md border border-border-strong bg-[var(--color-bg-settings-menu)] p-1 text-caption shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
 								{onSend && !sent ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-60" data-telemetry-id="inspector.comment_send_to_agent" disabled={sending} onClick={() => { setMenuOpen(false); onSend(); }} type="button">{labels.sendToWorkerAgent}</button> : null}
 								{onResolve ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-60" data-telemetry-id="inspector.comment_resolve" disabled={resolving} onClick={() => void onResolve()} type="button">{labels.resolveComment}</button> : null}
 								{onViewInFile ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground" data-telemetry-id="inspector.comment_view_in_file" onClick={onViewInFile} type="button">{labels.viewInFile}</button> : null}
@@ -2009,9 +1823,9 @@ function InlineCommentRow({
 			</div>
 			{/* Outside the toggle, so a link or a <details> in the text works without folding the comment. */}
 			{rendered ? <ReviewMarkdownBody body={body} clamped={false} renderMarkdown={renderMarkdown} testId="inline-comment-body" /> : null}
-			{resolvedSuccess ? <p className="m-0 text-2xs font-medium text-success">{labels.resolvedReview}</p> : null}
-			{resolveError ? <p className="m-0 text-2xs font-medium text-error">{labels.resolveReviewFailed}</p> : null}
-			{sendError && !sent ? <p className="m-0 text-2xs font-medium text-error">{labels.sendToWorkerAgentError}</p> : null}
+			{resolvedSuccess ? <p className="m-0 text-caption font-medium text-success">{labels.resolvedReview}</p> : null}
+			{resolveError ? <p className="m-0 text-caption font-medium text-error">{labels.resolveReviewFailed}</p> : null}
+			{sendError && !sent ? <p className="m-0 text-caption font-medium text-error">{labels.sendToWorkerAgentError}</p> : null}
 		</div>
 	);
 }
@@ -2068,14 +1882,14 @@ function ReviewSummaryCard({
 		<article className="flex min-w-0 flex-col gap-1 rounded-md bg-overlay/50 px-2.5 py-2.5">
 			<span className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1.5 gap-y-1 @max-[420px]/inspector:grid-cols-[minmax(0,1fr)_auto]">
 				<span className="inline-flex min-w-0 items-center gap-1.5">
-					<span className="inline-flex min-w-0 flex-1 items-center gap-1 text-micro font-medium text-muted-foreground">
+					<span className="inline-flex min-w-0 flex-1 items-center gap-1 text-caption font-medium text-muted-foreground">
 						{renderAvatar(actor)}
 						<span className="truncate">{actor}</span>
-						{isBot ? <span className="shrink-0 font-mono text-micro text-passive">{labels.bot}</span> : null}
+						{isBot ? <span className="shrink-0 font-mono text-caption text-passive">{labels.bot}</span> : null}
 					</span>
 					<VerdictBadge className="shrink-0" verdict={verdict} />
 				</span>
-				<span className="ml-auto inline-flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-right text-micro text-passive @max-[420px]/inspector:col-span-2 @max-[420px]/inspector:col-start-1 @max-[420px]/inspector:row-start-2 @max-[420px]/inspector:ml-0 @max-[420px]/inspector:justify-self-start @max-[420px]/inspector:text-left">
+				<span className="ml-auto inline-flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-right text-caption text-passive @max-[420px]/inspector:col-span-2 @max-[420px]/inspector:col-start-1 @max-[420px]/inspector:row-start-2 @max-[420px]/inspector:ml-0 @max-[420px]/inspector:justify-self-start @max-[420px]/inspector:text-left">
 					{isEarlier ? <span>{labels.earlierPass}</span> : null}
 					<span className="font-mono">{timestamp}</span>
 				</span>
@@ -2217,7 +2031,7 @@ function ReviewSummaryActions({
 				<MoreHorizontalIcon className="size-icon-xs" />
 			</button>
 			{menuOpen ? (
-				<span className="isolate absolute right-0 top-8 z-[100] flex w-48 flex-col rounded-md border border-border-strong bg-[var(--color-bg-settings-menu)] p-1 text-2xs shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
+				<span className="isolate absolute right-0 top-8 z-[100] flex w-48 flex-col rounded-md border border-border-strong bg-[var(--color-bg-settings-menu)] p-1 text-caption shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
 					{canSend ? <button data-telemetry-id="inspector.review_send_to_agent" className={cn("rounded px-2 py-1.5 text-left hover:bg-interactive-hover disabled:pointer-events-none", sendState === "sent" ? "text-success" : sendState === "error" ? "text-error" : "text-muted-foreground hover:text-foreground")} disabled={sendState === "sending" || sendState === "sent"} onClick={() => void send()} type="button">{sendState === "sent" ? labels.sentToWorkerAgent : sendState === "error" ? labels.sendToWorkerAgentError : labels.sendToWorkerAgent}</button> : null}
 					{onRequestRereview ? <button data-telemetry-id="inspector.review_rerequest" className={cn("rounded px-2 py-1.5 text-left hover:bg-interactive-hover disabled:pointer-events-none", rereviewState === "requested" ? "text-success" : rereviewState === "error" ? "text-error" : "text-muted-foreground hover:text-foreground")} disabled={rereviewState === "requesting" || rereviewState === "requested"} onClick={() => void requestRereview()} type="button">{rereviewState === "requested" ? labels.rereviewRequested : rereviewState === "error" ? labels.rereviewRequestFailed : labels.requestRereviewPR}</button> : null}
 					{url && onOpenInAOBrowser ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground" data-telemetry-id="inspector.review_open_in_browser" onClick={() => onOpenInAOBrowser(url)} type="button">{labels.openInAOBrowser}</button> : null}
@@ -2256,7 +2070,7 @@ function ReviewLinks({
 }) {
 	if (!clamped) return null;
 	return (
-		<span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-micro text-passive">
+		<span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-passive">
 			<button className="font-medium transition-colors hover:text-foreground" onClick={onExpandedChange} type="button">
 				{expanded ? labels.showLess : labels.showMore}
 			</button>

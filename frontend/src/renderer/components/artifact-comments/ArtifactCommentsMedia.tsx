@@ -633,7 +633,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 								{PLAYBACK_SPEEDS.map((choice) => (
 									<OptionMenuItem active={choice === speed} key={choice} onSelect={() => setSpeed(choice)} radio>
 										<span className="flex-1 tabular-nums">{t("files.video.speedValue", { speed: choice })}</span>
-										<Check aria-hidden="true" className={cn("size-3 shrink-0", choice !== speed && "invisible")} />
+										<Check aria-hidden="true" className={cn("size-icon-xs shrink-0", choice !== speed && "invisible")} />
 									</OptionMenuItem>
 								))}
 							</OptionMenuContent>

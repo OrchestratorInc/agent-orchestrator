@@ -139,6 +139,7 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 }
 
 func TestMCPListsBothTools(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCatalog(all)
 	if len(all) != 3+len(catalog)+len(canvasTools) || len(tools) != 3 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" || tools[2].Name != "media_post" {
@@ -307,7 +308,7 @@ func TestMCPToolFailuresAreToolResults(t *testing.T) {
 		want string
 	}{
 		{"daemon 4xx", mcpCall("html_render", map[string]any{"html": "<p>x</p>"}),
-			"invalid render: a title is required (RENDER_INVALID) [request q1]"},
+			"invalid render: a title is required (RENDER_INVALID)"},
 		{"missing image", mcpCall("html_render", map[string]any{"html": `<img src="` + gone + `">`, "title": "x"}),
 			"Cannot inline these local images: " + gone + ". Check their paths, permissions, and image formats."},
 		{"html over the cap", mcpCall("html_preview", map[string]any{"html": strings.Repeat("a", maxMCPHTMLChars+1)}),

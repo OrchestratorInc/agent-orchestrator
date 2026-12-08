@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -172,19 +174,12 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 
 func decodeDaemonResponse(resp *http.Response, out any) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var e struct{ Message, Code, RequestID string }
+		var e struct{ Message, Code string }
 		_ = json.NewDecoder(resp.Body).Decode(&e)
 		if e.Message == "" {
 			return daemonStatusError{resp.StatusCode, fmt.Sprintf("daemon returned HTTP %d", resp.StatusCode)}
 		}
-		msg := e.Message
-		if e.Code != "" {
-			msg += " (" + e.Code + ")"
-		}
-		if e.RequestID != "" {
-			msg += " [request " + e.RequestID + "]"
-		}
-		return daemonStatusError{resp.StatusCode, msg}
+		return daemonStatusError{resp.StatusCode, agentMessage(e.Message, e.Code)}
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
@@ -193,6 +188,52 @@ func decodeDaemonResponse(resp *http.Response, out any) error {
 		return fmt.Errorf("decode response: %w", err)
 	}
 	return nil
+}
+
+var nextSteps = map[string]string{
+	"SESSION_NOT_FOUND":    "session_list lists session ids.",
+	"SESSION_TERMINATED":   "Call session_restore, then try again.",
+	"PROJECT_NOT_FOUND":    "project_list lists project ids.",
+	"AGENT_NOT_FOUND":      "capabilities lists agent ids.",
+	"UNKNOWN_AGENT_ID":     "capabilities lists agent ids.",
+	"AUTOMATION_NOT_FOUND": "automation_list lists automation ids.",
+	"ACTION_NOT_FOUND":     "The actions tool lists action ids.",
+	"AGENT_TOKEN_INVALID":  "Ask the user for a new agent token.",
+}
+
+var cliHintSteps = map[string]string{
+	"PROVIDER_SWITCH_unsupported": "capabilities lists agent ids.",
+	"REVIEW_INVALID":              "Pass prUrl with the pull request's URL.",
+	"PROJECT_NOT_RESOLVABLE":      "project_list lists the registered projects.",
+}
+
+var (
+	cliCommand = regexp.MustCompile("`?\\bao [a-z]")
+	webURL     = regexp.MustCompile("https?://[^\\s`,;]+")
+)
+
+func agentMessage(message, code string) string {
+	step := nextSteps[code]
+	if at := cliCommand.FindStringIndex(message); at != nil {
+		if hint, ok := cliHintSteps[code]; ok {
+			step = hint
+		}
+		head := message[:at[0]]
+		if cut := max(strings.LastIndex(head, "; "), strings.LastIndex(head, ". ")); cut > 0 && step != "" {
+			if urls := webURL.FindAllString(message[cut:], -1); len(urls) > 0 {
+				step = strings.TrimSuffix(step, ".") + ": " + strings.Join(slices.Compact(urls), ", ") + "."
+			}
+			message = message[:cut]
+		}
+	}
+	message = strings.TrimRight(message, ". ")
+	if code != "" {
+		message += " (" + code + ")"
+	}
+	if step != "" {
+		message += ". " + step
+	}
+	return message
 }
 
 func reportToolCall(d Daemon, name string, failed bool) {

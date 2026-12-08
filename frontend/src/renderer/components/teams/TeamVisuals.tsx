@@ -14,7 +14,7 @@ export function PersonAvatar({ name, email, invited, size = "md", className }: {
 	size?: "xs" | "sm" | "md";
 	className?: string;
 }) {
-	const box = size === "xs" ? "size-4 text-nano" : size === "sm" ? "size-5 text-glyph" : "size-6 text-micro";
+	const box = size === "xs" ? "size-4 text-nano" : size === "sm" ? "size-5 text-glyph" : "size-6 text-caption";
 	if (invited || (!name && email)) {
 		return (
 			<span
@@ -22,7 +22,7 @@ export function PersonAvatar({ name, email, invited, size = "md", className }: {
 				className={cn("inline-grid shrink-0 place-items-center rounded-full border border-dashed border-foreground/25 text-muted-foreground", box, className)}
 				data-person-avatar="email"
 			>
-				<Mail className={size === "md" ? "size-3" : "size-2.5"} />
+				<Mail className={size === "md" ? "size-icon-xs" : "size-2.5"} />
 			</span>
 		);
 	}
@@ -41,14 +41,14 @@ export function PersonAvatar({ name, email, invited, size = "md", className }: {
 export function TeamTile({ name, size = "md", className }: { name: string; size?: "xs" | "sm" | "md" | "lg" | "xl"; className?: string }) {
 	const box =
 		size === "xs" ? "size-4 rounded-xs text-nano"
-		: size === "sm" ? "size-5 rounded-[5px] text-glyph"
-		: size === "lg" ? "size-7 rounded-[7px] text-2xs"
-		: size === "xl" ? "size-10 rounded-[9px] text-control"
-		: "size-6 rounded-sm text-micro";
+		: size === "sm" ? "size-5 rounded-sm text-glyph"
+		: size === "lg" ? "size-7 rounded-md text-caption"
+		: size === "xl" ? "size-10 rounded-lg text-control"
+		: "size-6 rounded-sm text-caption";
 	return (
 		<span
 			aria-hidden="true"
-			className={cn("inline-grid shrink-0 place-items-center bg-foreground/[0.11] font-semibold tracking-[0.02em] text-foreground/80", box, className)}
+			className={cn("inline-grid shrink-0 place-items-center bg-foreground/[0.11] font-semibold tracking-[0.02em] text-foreground", box, className)}
 			data-team-tile=""
 		>
 			{teamInitials(name)}

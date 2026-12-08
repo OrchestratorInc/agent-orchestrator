@@ -29,7 +29,7 @@ export type ArtifactCardSelection = {
 	onToggle: () => void;
 };
 
-export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, selection, className, openedAt, sharedPreview = false }: {
+export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, panelVisible = true, selection, className, openedAt, sharedPreview = false }: {
 	row: ArtifactRow;
 	className?: string;
 	/** When someone else's link was last opened here, shown instead of its last change (Recently opened). */
@@ -40,6 +40,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 	onPreview: () => void;
 	actions: ReactNode;
 	previewLive?: boolean;
+	panelVisible?: boolean;
 	selection?: ArtifactCardSelection;
 }) {
 	const { t } = useTranslation();
@@ -53,7 +54,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					: row.shared
 					// Someone else's link has no copy here to draw a preview from.
 					? <span className="flex size-full items-center justify-center bg-[var(--solid-muted,var(--muted))] text-muted-foreground"><File aria-hidden="true" className="size-6" /></span>
-					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} previewLive={previewLive} />}
+					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} panelVisible={panelVisible} row={row} previewLive={previewLive} />}
 			</span>
 			<Pressable
 				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "cursor-not-allowed hover:bg-transparent")}
@@ -81,7 +82,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					aria-describedby={descriptionId}
 					aria-label={selection.label}
 					checked={selection.selected}
-					className="absolute left-3 top-3 z-[2] size-5 rounded-[5px] border-foreground/40 bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] shadow-sm transition-none duration-0 hover:border-foreground/70 data-[state=checked]:border-primary [&_svg]:size-3.5"
+					className="absolute left-3 top-3 z-[2] size-5 rounded-sm border-foreground/40 bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] shadow-sm transition-none duration-0 hover:border-foreground/70 data-[state=checked]:border-primary [&_svg]:size-icon-sm"
 					disabled={Boolean(selection.disabledReason)}
 					onCheckedChange={toggle}
 					title={selection.disabledReason}

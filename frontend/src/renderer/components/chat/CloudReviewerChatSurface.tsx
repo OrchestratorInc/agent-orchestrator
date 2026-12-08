@@ -27,14 +27,14 @@ export function CloudReviewerChatSurface({ session, reviewId, harness, hideHeade
 	if (conversation.isLoading)
 		return (
 			<Centered>
-				<Loader2 className="size-4 animate-spin" />
+				<Loader2 className="size-icon-md animate-spin" />
 				{t("inspector.loadingSession")}
 			</Centered>
 		);
 	if (!snapshot)
 		return (
 			<Centered>
-				<AlertTriangle className="size-4 text-destructive" />
+				<AlertTriangle className="size-icon-md text-destructive" />
 				{conversation.loadError ?? t("shell.couldNotLoadSessions")}
 			</Centered>
 		);

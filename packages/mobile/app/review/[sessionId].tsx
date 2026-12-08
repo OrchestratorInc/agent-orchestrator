@@ -2,6 +2,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { isAppActive } from "../../lib/appStatePoll";
 import { buildReviewBlocks } from "../../../shared/review/review-comments";
 import { sessionTitle, type DashboardSession, type SessionPRSummary, type SessionReviews } from "../../lib/api";
 import { canRestore } from "../../lib/sessionStatus";
@@ -209,12 +210,12 @@ function ReviewDetailContent() {
 	useEffect(() => {
 		if (!awaitingMerge) return;
 		void load(true);
-		const timer = setInterval(() => void load(true), 2_000);
+		const timer = setInterval(() => { if (isAppActive()) void load(true); }, 2_000);
 		return () => clearInterval(timer);
 	}, [awaitingMerge, load]);
 	useEffect(() => {
 		if (review?.status !== "running" && !autoReviewEnabled) return;
-		const timer = setInterval(() => void load(true), 2_000);
+		const timer = setInterval(() => { if (isAppActive()) void load(true); }, 2_000);
 		return () => clearInterval(timer);
 	}, [autoReviewEnabled, load, review?.status]);
 

@@ -236,7 +236,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 
 	const driverAction = installing ? (
 		<span role="status" className="inline-flex items-center gap-1.5 text-xs text-settings-muted">
-			<LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+			<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 			{t(installed ? "settings.computerUse.updating" : "settings.computerUse.installing")}
 		</span>
 	) : manualCommand ? (

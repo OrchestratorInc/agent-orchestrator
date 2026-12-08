@@ -474,7 +474,7 @@ function PlatformChooser({ onChoose, platforms }: { onChoose: (platform: DeviceP
 							key={platform.platform}
 							onClick={() => onChoose(platform)}
 						>
-							{StateIcon ? <StateIcon aria-hidden="true" className={cn("absolute top-3 right-3 size-icon-base", tone)} /> : null}
+							{StateIcon ? <StateIcon aria-hidden="true" className={cn("absolute top-3 right-3 size-icon-md", tone)} /> : null}
 							<Logo aria-hidden="true" className="size-10 text-muted-foreground transition-colors duration-fast group-hover:text-foreground" />
 							<span className="min-w-0">
 								<span className="block text-subtitle font-medium text-foreground">{t(name)}</span>

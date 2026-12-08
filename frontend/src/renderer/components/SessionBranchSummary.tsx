@@ -322,7 +322,7 @@ export function SessionIssueLine({ issue }: { issue: BoardTrackerIssue }) {
 				className="inline-flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
 				href={issue.url}
 			>
-				<CircleDot aria-hidden="true" className="size-icon-2xs shrink-0" />
+				<CircleDot aria-hidden="true" className="size-icon-xs shrink-0" />
 				<span className="min-w-0 truncate">{id}</span>
 			</ProductExternalLink>
 		</div>
@@ -332,7 +332,7 @@ export function SessionIssueLine({ issue }: { issue: BoardTrackerIssue }) {
 function BranchLine({ base, branch, naming }: { base?: string; branch?: string; naming: boolean }) {
 	return (
 		<div className="flex min-w-0 items-center gap-1.5 pb-3 font-mono last:pb-0 text-xs text-muted-foreground">
-			<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />
+			<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
 			{naming ? <BranchNamingLabel /> : <span className="min-w-0 truncate" title={branch}>
 				{branch ? branchTopic(branch) : branch}
 			</span>}

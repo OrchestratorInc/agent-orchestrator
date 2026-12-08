@@ -63,8 +63,14 @@ type RowPosition = ComponentProps<typeof GroupedRow>["position"];
  * Create, as the bar's trailing check, as the machine editor and the coding
  * agent page save: Android's bar draws icons only. Back cancels. Memoized on
  * what it shows, so the header is not registered again on every key.
+ *
+ * The bar draws its icons in a tint of its own, which also covers the
+ * Compose button's disabled colour: left to it, a check that can't create yet
+ * looks the same as one that can, and a tap on it does nothing. A disabled
+ * check takes the dimmed ink instead.
  */
 export function NewProjectBar({ canCreate, busy, onCreate }: NewProjectBarProps) {
+	const t = useTheme();
 	const createRef = useRef(onCreate);
 	createRef.current = onCreate;
 	return useMemo(() => (
@@ -74,10 +80,10 @@ export function NewProjectBar({ canCreate, busy, onCreate }: NewProjectBarProps)
 					<Spinner accessibilityLabel="Creating project" />
 				</Stack.Toolbar.View>
 			) : (
-				<Stack.Toolbar.Button icon={toolbarIcon("checkmark")} accessibilityLabel="Create project" disabled={!canCreate} onPress={() => createRef.current()} />
+				<Stack.Toolbar.Button icon={toolbarIcon("checkmark")} accessibilityLabel="Create project" disabled={!canCreate} tintColor={canCreate ? undefined : t.textTertiary} onPress={() => createRef.current()} />
 			)}
 		</Stack.Toolbar>
-	), [busy, canCreate]);
+	), [busy, canCreate, t.textTertiary]);
 }
 
 /**

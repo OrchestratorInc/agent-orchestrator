@@ -1117,7 +1117,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 					</div>
 					{selected ? (
 						<div className="pointer-events-none absolute left-1/2 top-full flex justify-center" data-canvas-overlay="" style={{ transform: "translateX(-50%)" }}>
-							<div className="mt-1.5 origin-top whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground) tabular-nums" style={counterScale}>
+							<div className="mt-1.5 origin-top whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-caption leading-none text-(--color-brand-logo-foreground) tabular-nums" style={counterScale}>
 								{`${frame.width} × ${frame.height}`}
 							</div>
 						</div>
@@ -1180,7 +1180,7 @@ function CommentChip({ onComment }: { onComment: () => void }) {
 			type="button"
 			variant="accent"
 		>
-			<MessageSquarePlus aria-hidden="true" className="size-3" />
+			<MessageSquarePlus aria-hidden="true" className="size-icon-xs" />
 			{t("canvas.addComment")}
 		</Button>
 	);
@@ -1232,7 +1232,7 @@ function ElementOutline({
 		>
 			{selected ? (
 				<div className="absolute bottom-full left-0 flex origin-bottom-left items-center gap-1 pb-1" style={counterScale}>
-					<span aria-hidden="true" className="block whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground)">
+					<span aria-hidden="true" className="block whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-caption leading-none text-(--color-brand-logo-foreground)">
 						{mark.element.tag}
 					</span>
 					{onComment ? <CommentChip onComment={onComment} /> : null}
@@ -1248,9 +1248,9 @@ function pinStyle(frame: CanvasFrame, x: number, y: number): CSSProperties {
 }
 
 /** The pin's teardrop: round with its tip at the bottom-left, on the spot it marks. */
-const PIN_BUTTON_CLASS = "rounded-full rounded-bl-none text-micro font-medium tabular-nums";
+const PIN_BUTTON_CLASS = "rounded-full rounded-bl-none text-caption font-medium tabular-nums";
 const PIN_CLASS =
-	"flex size-6 items-center justify-center rounded-full rounded-bl-none bg-(--color-brand-logo) text-micro font-medium leading-none text-(--color-brand-logo-foreground) tabular-nums shadow-(--shadow-popover) ring-2 ring-white";
+	"flex size-6 items-center justify-center rounded-full rounded-bl-none bg-(--color-brand-logo) text-caption font-medium leading-none text-(--color-brand-logo-foreground) tabular-nums shadow-(--shadow-popover) ring-2 ring-white";
 
 /** A numbered pin for an open comment; clicking it shows the comment. */
 function CommentPin({ comment, frame, number, onResolve }: { comment: CanvasComment; frame: CanvasFrame; number: number; onResolve: (id: string) => void }) {
