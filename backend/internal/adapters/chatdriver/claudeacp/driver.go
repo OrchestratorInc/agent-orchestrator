@@ -41,6 +41,8 @@ const (
 	claudeEntrypointEnv = "CLAUDE_CODE_ENTRYPOINT"
 	claudeEntrypoint    = "agent-orchestrator"
 	claudeArtifactEnv   = "CLAUDE_CODE_ARTIFACT"
+
+	mallocSpaceEfficientEnv = "MallocSpaceEfficient"
 )
 
 // claudePlanGuidance asks Claude to plan multi-step work with its to-do tools.
@@ -401,6 +403,10 @@ func claudeACPLaunchEnv(
 	}
 	if strings.TrimSpace(input[claudeEntrypointEnv]) == "" {
 		env[claudeEntrypointEnv] = claudeEntrypoint
+	}
+	// Without it macOS malloc keeps the adapter's freed buffers as dirty memory.
+	if _, set := input[mallocSpaceEfficientEnv]; !set {
+		env[mallocSpaceEfficientEnv] = "1"
 	}
 	if strings.TrimSpace(input[claudeArtifactEnv]) == "" {
 		if strings.TrimSpace(os.Getenv(claudeArtifactEnv)) == "" {

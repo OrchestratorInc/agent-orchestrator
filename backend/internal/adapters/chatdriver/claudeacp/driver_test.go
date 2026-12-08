@@ -103,6 +103,16 @@ func TestClaudeACPLaunchEnvEnablesTodoToolsByDefault(t *testing.T) {
 	}
 }
 
+func TestClaudeACPLaunchEnvSetsSpaceEfficientMalloc(t *testing.T) {
+	if got := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)["MallocSpaceEfficient"]; got != "1" {
+		t.Fatalf("MallocSpaceEfficient = %q, want 1", got)
+	}
+	env := claudeACPLaunchEnv(map[string]string{"MallocSpaceEfficient": "0"}, "/opt/claude", "", nil)
+	if got := env["MallocSpaceEfficient"]; got != "0" {
+		t.Fatalf("MallocSpaceEfficient = %q, want the project's 0 kept", got)
+	}
+}
+
 func TestClaudeACPLaunchEnvTreatsBlankTodoToolsValueAsNoChoice(t *testing.T) {
 	t.Run("project env", func(t *testing.T) {
 		t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "")
