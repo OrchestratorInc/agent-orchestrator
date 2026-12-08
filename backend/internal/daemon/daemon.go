@@ -392,6 +392,7 @@ func Run(buildVersion string) (retErr error) {
 		}()
 	}
 	startGitHubLoginResolver(ctx, cfg, telemetryIdentity, log)
+	startHelperErrorDrain(ctx, cfg.DataDir)
 	cdcPipe, err := startCDC(ctx, store, log)
 	if err != nil {
 		return err
