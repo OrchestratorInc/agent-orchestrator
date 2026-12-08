@@ -13,9 +13,10 @@
  */
 
 import { useEffect, useRef } from "react";
-import { CornerDownLeft, GitPullRequest, Loader2, MessageSquare } from "@/components/app-icons";
+import { CornerDownLeft, GitPullRequest, Loader2 } from "@/components/app-icons";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { cn } from "../../lib/utils";
+import { AgentAvatar } from "../AgentAvatar";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -90,7 +91,7 @@ export function ComposerSuggestMenu({
 					</span>
 				) : item.reference ? (
 					item.reference.kind === "session"
-						? <MessageSquare aria-hidden="true" className="size-icon-sm shrink-0" />
+						? <AgentAvatar className="size-icon-sm! shrink-0" decorative provider={item.reference.provider} />
 						: <GitPullRequest aria-hidden="true" className="size-icon-sm shrink-0" />
 				) : kind === "file" ? (
 					item.value.endsWith("/")

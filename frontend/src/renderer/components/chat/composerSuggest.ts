@@ -150,12 +150,14 @@ export interface Suggestion {
 /** What a picked session or pull request puts in the message. */
 export type ComposerReference =
 	| { kind: "link"; href: string }
-	| { kind: "session"; href: string; title: string };
+	| { kind: "session"; href: string; title: string; provider: string };
 
 export interface ComposerSessionCandidate {
 	/** The session's `ao://sessions/...` link. */
 	href: string;
 	title: string;
+	/** The agent running it, for its logo. */
+	provider: string;
 	detail?: string;
 }
 
@@ -435,7 +437,7 @@ function rankSessions(sessions: readonly ComposerSessionCandidate[], query: stri
 			value: session.href,
 			label: session.title,
 			detail: session.detail,
-			reference: { kind: "session", href: session.href, title: session.title },
+			reference: { kind: "session", href: session.href, title: session.title, provider: session.provider },
 		}),
 	);
 }

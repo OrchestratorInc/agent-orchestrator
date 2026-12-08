@@ -297,7 +297,7 @@ describe("rankFiles", () => {
 
 describe("withReferences", () => {
 	const source = {
-		sessions: [{ href: "ao://sessions/p/s1", title: "Top bar fix", detail: "In review" }],
+		sessions: [{ href: "ao://sessions/p/s1", title: "Top bar fix", provider: "codex", detail: "In review" }],
 		pullRequests: [{ url: "https://github.com/o/r/pull/7", number: 7, detail: "Top bar fix" }],
 	};
 	const sections = { files: "Files", sessions: "Sessions", pullRequests: "Pull requests" };
@@ -309,7 +309,7 @@ describe("withReferences", () => {
 			["Sessions", "Top bar fix"],
 			["Pull requests", "#7"],
 		]);
-		expect(rows[1]?.reference).toEqual({ kind: "session", href: "ao://sessions/p/s1", title: "Top bar fix" });
+		expect(rows[1]?.reference).toEqual({ kind: "session", href: "ao://sessions/p/s1", title: "Top bar fix", provider: "codex" });
 		expect(rows[2]?.reference).toEqual({ kind: "link", href: "https://github.com/o/r/pull/7" });
 	});
 

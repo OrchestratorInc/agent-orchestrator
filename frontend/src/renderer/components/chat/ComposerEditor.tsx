@@ -59,11 +59,12 @@ import {
 	type JSX,
 	type KeyboardEvent,
 } from "react";
-import { Box, Folder, Image as ImageIcon, MessageSquare } from "@/components/app-icons";
+import { Box, Folder, Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
 import { MentionChip } from "./MentionChip";
@@ -397,11 +398,10 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				/>
 			);
 		}
+		const provider = this.__kind === "session" ? sessionChipProvider(this.__value) : undefined;
 		const Icon = this.__kind === "skill"
 			? Box
-			: this.__kind === "session"
-				? MessageSquare
-				: this.__value.endsWith("/") ? Folder : composerFileIcon(this.__value);
+			: this.__value.endsWith("/") ? Folder : composerFileIcon(this.__value);
 		return (
 			<span
 				data-composer-token={this.__kind}
@@ -415,7 +415,9 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 					this.__kind === "session" && "max-w-64",
 				)}
 			>
-				<Icon aria-hidden="true" className="size-icon-xs shrink-0" />
+				{this.__kind === "session"
+					? provider ? <AgentAvatar className="size-icon-xs! shrink-0" decorative provider={provider} /> : null
+					: <Icon aria-hidden="true" className="size-icon-xs shrink-0" />}
 				{this.__kind === "session"
 					? <span className="-my-[0.15em] truncate py-[0.15em]">{this.__display}</span>
 					: this.__display}
@@ -441,16 +443,28 @@ function $createMentionNode(mention: ComposerMention): ComposerTokenNode {
 	return new ComposerTokenNode(mention.kind, JSON.stringify(mention), mention.name, mentionText(mention));
 }
 
-/** A session's chip reads as its title; the message carries a link the agent and the sent message both resolve. */
-function $createSessionNode(href: string, title: string): ComposerTokenNode {
+/**
+ * A session's chip reads as its title beside its agent's logo; the message
+ * carries a link the agent and the sent message both resolve.
+ */
+function $createSessionNode({ href, title, provider }: Extract<ComposerReference, { kind: "session" }>): ComposerTokenNode {
 	const label = title.replace(/\s+/g, " ").trim().replace(/[\\[\]]/g, "\\$&");
-	return new ComposerTokenNode("session", href, title, label ? `[${label}](${href})` : href);
+	return new ComposerTokenNode("session", JSON.stringify({ href, provider }), title, label ? `[${label}](${href})` : href);
+}
+
+function sessionChipProvider(value: string): string | undefined {
+	try {
+		const provider = (JSON.parse(value) as { provider?: unknown }).provider;
+		return typeof provider === "string" && provider ? provider : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): ComposerTokenNode {
 	if (typeof value === "string") return $createComposerTokenNode(kind, value);
 	if (value.kind === "link") return $createComposerTokenNode("link", value.href);
-	if (value.kind === "session") return $createSessionNode(value.href, value.title);
+	if (value.kind === "session") return $createSessionNode(value);
 	return $createMentionNode(value);
 }
 
