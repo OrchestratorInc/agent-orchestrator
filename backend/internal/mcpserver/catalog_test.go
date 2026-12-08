@@ -186,6 +186,7 @@ func checkStructuredContent(t *testing.T, tool, text string, isError bool, struc
 
 func TestCatalogToolsListTheShapeOfTheirResult(t *testing.T) {
 	setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "aa-47")
 	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	outputs := map[string]map[string]any{}
 	for _, tool := range replies[0].Result.Tools {
@@ -266,6 +267,7 @@ func TestAReadActionOverTheCapThroughCallIsAnError(t *testing.T) {
 
 func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 	setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "aa-47")
 	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	listed := map[string]bool{}
 	for _, tool := range replies[0].Result.Tools {
@@ -295,7 +297,8 @@ func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions": fixed(200, `{"total":2,"sessions":[{"id":"ao-2","status":"working","activity":{"state":"active"},"artifactFiles":["big"],"provisionSteps":[1,2]},`+
-			`{"id":"ao-3","status":"idle","activity":{"state":"idle"},"lastTurnError":"Insufficient balance"}]}`),
+			`{"id":"ao-3","status":"idle","activity":{"state":"idle"},"lastTurnError":"Insufficient balance"},`+
+			`{"id":"ao-4","status":"terminated","isTerminated":true,"lastTurnError":"old limit","provisionError":"old failure"}]}`),
 	})
 	text, isError := callTool(t, "session_list", map[string]any{"projectId": "proj", "active": true})
 	if isError {
@@ -305,7 +308,8 @@ func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 		t.Errorf("query = %q", got)
 	}
 	if strings.Contains(text, "artifactFiles") || !strings.Contains(text, `"activity":"active"`) || !strings.Contains(text, `"id":"ao-2"`) ||
-		!strings.Contains(text, `"lastTurnError":"Insufficient balance"`) {
+		!strings.Contains(text, `"lastTurnError":"Insufficient balance"`) || !strings.Contains(text, `"id":"ao-4"`) ||
+		strings.Contains(text, "old limit") || strings.Contains(text, "old failure") {
 		t.Errorf("answer = %s", text)
 	}
 	if len(daemon.seen()) != 1 {
@@ -1210,5 +1214,63 @@ func TestProjectInstructionsGetRefusesDegradedProject(t *testing.T) {
 	})
 	if text, isError := callTool(t, "project_instructions_get", map[string]any{"projectId": "proj-1"}); !isError || !strings.Contains(text, "degraded") || !strings.Contains(text, "path missing") {
 		t.Fatalf("degraded get: isError=%v text=%s", isError, text)
+	}
+}
+
+func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
+	for name, env := range map[string][2]string{
+		"agent token":      {"", "aoa_test"},
+		"user's own shell": {"aa-47", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setConfigEnv(t)
+			t.Setenv("AO_SESSION_ID", env[0])
+			t.Setenv("AO_TOKEN", env[1])
+			if env[0] != "" {
+				t.Setenv("AO_SHELL_TERMINAL", "1")
+			}
+			listed := map[string]bool{}
+			for _, tool := range runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools {
+				listed[tool.Name] = true
+			}
+			for _, name := range []string{"html_preview", "html_render", "media_post", "session_rename", "pr_claim", "report", "connector_list", "connector_propose"} {
+				if listed[name] {
+					t.Errorf("%s is listed outside a session", name)
+				}
+			}
+			for _, name := range []string{"session_list", "session_spawn", "session_send", "call"} {
+				if !listed[name] {
+					t.Errorf("%s is not listed outside a session", name)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionSearchKeepsWhatAnAgentNeeds(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/search/sessions": fixed(200, `{"query":"calc","total":1,"limit":20,"sort":"relevance","group":"session",`+
+			`"coverage":{"state":"ready","indexedSources":3},"results":[{"sessionId":"ao-7","sessionName":"Add divide","projectId":"proj",`+
+			`"harness":"codex","sessionState":"terminated","snippet":"…divide…","createdAt":"2026-12-05T23:11:51Z","messageId":"m1","seq":13,`+
+			`"rank":-1.1,"highlights":[{"start":1,"end":7}],"resumeCommand":"ao session restore ao-7","namedForQuery":true}]}`),
+	})
+	text, isError := callTool(t, "session_search", map[string]any{"query": "calc"})
+	want := `{"results":[{"createdAt":"2026-12-05T23:11:51Z","harness":"codex","projectId":"proj","sessionId":"ao-7","sessionName":"Add divide",` +
+		`"sessionState":"terminated","snippet":"…divide…"}],"total":1}`
+	if isError || text != want {
+		t.Fatalf("answer = %s, want %s", text, want)
+	}
+}
+
+func TestReviewTriggerPassesThePullRequestURL(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation":     fixed(200, bypassConversation),
+		"POST /api/v1/sessions/ao-2/reviews/trigger": fixed(201, `{"created":true,"reviews":[],"runs":[]}`),
+	})
+	if text, isError := callTool(t, "review_trigger", map[string]any{"sessionId": "ao-2", "prUrl": "https://github.com/o/r/pull/9"}); isError {
+		t.Fatalf("review_trigger failed: %s", text)
+	}
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/reviews/trigger").body; !strings.Contains(body, `"prUrl":"https://github.com/o/r/pull/9"`) {
+		t.Fatalf("body = %s", body)
 	}
 }

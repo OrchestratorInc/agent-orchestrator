@@ -381,7 +381,9 @@ Without `AO_TOKEN` the agent acts as you, with no limit. An agent inside an
 Orchestrator session acts as that session. The tools reach the Orchestrator on
 this machine, which must be running. They include `session_spawn`,
 `session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
-and `call` for the catalog actions that have no tool of their own. Every tool goes through the same catalog and grant check as
+and `call` for the catalog actions that have no tool of their own. Tools that
+act on the calling session, such as `html_render`, `report` and
+`connector_list`, are listed only inside a session. Every tool goes through the same catalog and grant check as
 `ao call`; a refusal comes back as a tool error:
 
 ```text
