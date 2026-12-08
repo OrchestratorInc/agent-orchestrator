@@ -11,6 +11,7 @@ vi.mock("expo-secure-store", () => ({
 const { CloudError } = await import("./errors");
 const { forgetShareLinksMadeHere } = await import("./shareLinkUrls");
 const { useSessionSharing } = await import("./useSessionSharing");
+const { LINK_CHANGED, LINK_EXPIRED, LINK_OFF } = await import("./shareLinkErrors");
 type Sharing = ReturnType<typeof useSessionSharing>;
 
 const CODE = "AbCdEfGhIjKlMnOpQrStUv";
@@ -134,6 +135,148 @@ it("keeps a later change to a grant when an earlier one fails after it, and puts
 	expect(client.getShareAccess.mock.calls.length).toBe(reads + 1);
 });
 
+it("shows the access Cloud last confirmed when every change to a grant is refused, even when reading it again fails", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let first!: { take: () => void; refuse: (error: Error) => void };
+	let second!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((done, fail) => { first = { take: () => done({ entry: ann }), refuse: fail }; }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { second = fail; }));
+	await mount(client);
+	let a!: Promise<void>;
+	let b!: Promise<void>;
+	act(() => { a = sharing.update(ann, "editor", "standard"); });
+	act(() => { b = sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	client.state.access = new Error("offline");
+	await act(async () => {
+		second(new Error("nope"));
+		await expect(b).rejects.toThrow("nope");
+	});
+	await flush();
+	// The newer change refused: back to what Cloud had, not the older change still on its way.
+	expect(sharing.entries[0]).toMatchObject({ role: "viewer", modeCap: "read-only" });
+	await act(async () => {
+		first.refuse(new Error("nope"));
+		await expect(a).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "viewer", modeCap: "read-only" });
+
+	// An older change Cloud takes after the newer one was refused is what the row shows.
+	let c!: Promise<void>;
+	let d!: Promise<void>;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((done, fail) => { first = { take: () => done({ entry: ann }), refuse: fail }; }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { second = fail; }));
+	act(() => { c = sharing.update(sharing.entries[0]!, "editor", "standard"); });
+	act(() => { d = sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	await act(async () => {
+		second(new Error("nope"));
+		await expect(d).rejects.toThrow("nope");
+	});
+	await act(async () => {
+		first.take();
+		await c;
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "standard" });
+});
+
+it("goes back to the access a read confirmed while a change was on its way", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let refuseA!: (error: Error) => void;
+	let refuseB!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseA = fail; }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseB = fail; }));
+	await mount(client);
+	let a!: Promise<void>;
+	act(() => { a = sharing.update(ann, "editor", "standard"); });
+	// Another device makes it Trusted, and a read sees that while the change is on its way.
+	client.state.access = { entries: [{ ...ann, role: "editor", modeCap: "trusted" }] };
+	act(() => sharing.refresh());
+	await flush();
+	let b!: Promise<void>;
+	act(() => { b = sharing.update(sharing.entries[0]!, "viewer", "read-only"); });
+	client.state.access = new Error("offline");
+	await act(async () => {
+		refuseB(new Error("nope"));
+		await expect(b).rejects.toThrow("nope");
+	});
+	await act(async () => {
+		refuseA(new Error("nope"));
+		await expect(a).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "trusted" });
+});
+
+it("keeps a change Cloud took over a read that started before it", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let takeA!: () => void;
+	let refuseB!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((done) => { takeA = () => done({ entry: ann }); }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseB = fail; }));
+	await mount(client);
+	let a!: Promise<void>;
+	let b!: Promise<void>;
+	act(() => { a = sharing.update(ann, "editor", "standard"); });
+	act(() => { b = sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	// A read starts and sees the access from before A; A lands before the read answers.
+	let answer!: (value: CloudShareAccess) => void;
+	client.getShareAccess.mockImplementationOnce(() => new Promise((done) => { answer = done; }));
+	act(() => sharing.refresh());
+	await act(async () => {
+		takeA();
+		await a;
+	});
+	await act(async () => { answer({ entries: [ann] }); });
+	await flush();
+	client.state.access = new Error("offline");
+	await act(async () => {
+		refuseB(new Error("nope"));
+		await expect(b).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "standard" });
+});
+
+it("keeps a change Cloud took over an older read that answers once the next change has started", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let takeA!: () => void;
+	let refuseB!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((done) => { takeA = () => done({ entry: ann }); }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseB = fail; }));
+	await mount(client);
+	let a!: Promise<void>;
+	act(() => { a = sharing.update(ann, "editor", "standard"); });
+	// A read starts and sees the access from before A; A lands, then B starts, then the read answers.
+	let answer!: (value: CloudShareAccess) => void;
+	client.getShareAccess.mockImplementationOnce(() => new Promise((done) => { answer = done; }));
+	act(() => sharing.refresh());
+	await act(async () => {
+		takeA();
+		await a;
+	});
+	let b!: Promise<void>;
+	act(() => { b = sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	await act(async () => { answer({ entries: [ann] }); });
+	await flush();
+	client.state.access = new Error("offline");
+	await act(async () => {
+		refuseB(new Error("nope"));
+		await expect(b).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "standard" });
+});
+
 it("turns off the links Cloud has now, not only the ones the page showed", async () => {
 	const client = sharingClient({ links: [link({ id: "a" })] });
 	await mount(client);
@@ -142,6 +285,63 @@ it("turns off the links Cloud has now, not only the ones the page showed", async
 	client.listShareLinks.mockResolvedValueOnce({ links: [link({ id: "a" }), link({ id: "b" })] });
 	await act(async () => { await sharing.turnOff(false); });
 	expect(client.revokeShareLink.mock.calls.map((call) => call[2]).sort()).toEqual(["a", "b"]);
+});
+
+it("makes no new link when changing a link that expired or was turned off while the owner confirmed", async () => {
+	const ends = Date.now() + 30 * 60_000;
+	const client = sharingClient({ links: [link({ id: "a", expiresAt: new Date(ends).toISOString() })] });
+	await mount(client);
+	expect(sharing.broadest?.id).toBe("a");
+	// It expires: Cloud's list no longer has it live.
+	const clock = vi.spyOn(Date, "now").mockReturnValue(ends + 1_000);
+	await act(async () => { await expect(sharing.replace("editor", "standard", false)).rejects.toThrow(LINK_EXPIRED); });
+	clock.mockRestore();
+	expect(client.createShareLink).not.toHaveBeenCalled();
+
+	// Turned off on another device instead, with time left.
+	const other = sharingClient({ links: [link({ id: "b" })] });
+	act(() => renderer?.unmount());
+	await mount(other);
+	other.listShareLinks.mockResolvedValueOnce({ links: [] });
+	await act(async () => { await expect(sharing.replace("editor", "standard", false)).rejects.toThrow(LINK_OFF); });
+	expect(other.createShareLink).not.toHaveBeenCalled();
+	expect(other.revokeShareLink).not.toHaveBeenCalled();
+	// Sharing a new link for it, too.
+	other.listShareLinks.mockResolvedValueOnce({ links: [] });
+	await act(async () => { await expect(sharing.copyNew()).rejects.toThrow(LINK_OFF); });
+	expect(other.createShareLink).not.toHaveBeenCalled();
+});
+
+it("shares a new link only with the access the page showed, never one another device added since", async () => {
+	const watch = link({ id: "a" });
+	const client = sharingClient({ links: [watch] });
+	await mount(client);
+	expect(sharing.copyMode).toBe("new");
+	// Another device adds a link that can write; the one shown still works.
+	const write = link({ id: "b", role: "editor", modeCap: "standard" });
+	client.listShareLinks.mockResolvedValueOnce({ links: [watch, write] });
+	await act(async () => { await sharing.copyNew(); });
+	expect(client.createShareLink).toHaveBeenCalledTimes(1);
+	expect(client.createShareLink).toHaveBeenLastCalledWith("o", "p", expect.objectContaining({ role: "viewer", modeCap: "read-only" }));
+
+	// The one shown was replaced by a link that can write: nothing is made.
+	act(() => renderer?.unmount());
+	const other = sharingClient({ links: [watch] });
+	await mount(other);
+	other.listShareLinks.mockResolvedValueOnce({ links: [write] });
+	await act(async () => { await expect(sharing.copyNew()).rejects.toThrow(LINK_CHANGED); });
+	expect(other.createShareLink).not.toHaveBeenCalled();
+});
+
+it("makes no new link when Cloud's links can't be read first", async () => {
+	const client = sharingClient({ links: [link({ id: "a" })] });
+	await mount(client);
+	client.listShareLinks.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { await expect(sharing.replace("editor", "standard", false)).rejects.toThrow("offline"); });
+	client.listShareLinks.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { await expect(sharing.copyNew()).rejects.toThrow("offline"); });
+	expect(client.createShareLink).not.toHaveBeenCalled();
+	expect(client.revokeShareLink).not.toHaveBeenCalled();
 });
 
 it("drops a revoked link and its URL at once, even when the next list read fails", async () => {

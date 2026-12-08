@@ -21,7 +21,7 @@ import {
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 import { forgetShareLinkUrls, recallShareLinkUrls, rememberShareLinkUrl } from "./shareLinkUrls";
-import { LINK_EXPIRED, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
+import { LINK_CHANGED, LINK_EXPIRED, LINK_OFF, linkError, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
 import { recipientKey, type ShareRecipient } from "./sharePeople";
 import { createdShareLinkUrl } from "./shareLinks";
 import type { CloudShareAccess, CloudShareEntry, CloudShareLink } from "./types";
@@ -73,6 +73,20 @@ function pendingEntry(recipient: ShareRecipient, role: ShareRole, modeCap: Share
 
 type Load<T> = { data?: T; error?: unknown; loading: boolean };
 
+type GrantEdits = {
+	/** The number of the latest change asked. */
+	latest: number;
+	/** Changes still waiting for Cloud. */
+	pending: number;
+	/** The row as Cloud last confirmed it, and the change that did (0: before any). */
+	confirmed?: CloudShareEntry;
+	confirmedBy: number;
+	/** When Cloud last took a change to it, on the hook's count of changes taken: a read started before then is older. */
+	confirmedAt: number;
+	/** Whether Cloud refused the latest change, so the row shows `confirmed`. */
+	latestRefused: boolean;
+};
+
 export type SessionSharing = ReturnType<typeof useSessionSharing>;
 
 export function useSessionSharing({ client, orgId, projectId, sessionId, userId, active }: {
@@ -94,25 +108,35 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const reads = useRef({ access: 0, links: 0 });
 	const accessRef = useRef(access);
 	accessRef.current = access;
-	// The latest change asked of each grant, so an older one that fails never undoes it.
-	const edits = useRef(new Map<string, number>());
+	// Each grant's changes on their way: the latest asked, so an older one that
+	// fails never undoes it, and the access Cloud last confirmed, which the row
+	// goes back to when the latest is refused.
+	const edits = useRef(new Map<string, GrantEdits>());
+	// Changes Cloud has taken so far, counted so a read knows which happened after it started.
+	const taken = useRef(0);
 
 	const readAccess = useCallback(async () => {
 		const read = ++reads.current.access;
+		const startedAt = taken.current;
 		setAccess((current) => ({ ...current, loading: current.data === undefined }));
 		try {
 			const data = await client.getShareAccess(orgId, projectId, sessionId).catch((error: unknown) => {
 				if (teamsUnavailable(error)) return null;
 				throw error;
 			});
-			if (read === reads.current.access) setAccess({ data, loading: false });
+			if (read !== reads.current.access) return;
+			// What Cloud said is what a refused change goes back to, unless Cloud took a change after the read started.
+			for (const [id, state] of edits.current) {
+				if (state.confirmedAt <= startedAt) state.confirmed = data?.entries.find((other) => other.grantId === id);
+			}
+			setAccess({ data, loading: false });
 		} catch (error) {
 			if (read === reads.current.access) setAccess((current) => ({ data: current.data, error, loading: false }));
 		}
 	}, [client, orgId, projectId, sessionId]);
 
-	/** Reads the links again; resolves to the session's live ones, fresh or (when the read fails) as they were. */
-	const readLinks = useCallback(async (): Promise<CloudShareLink[] | undefined> => {
+	/** Reads the links again; resolves to them, or undefined when the read fails (it throws instead with `strict`). */
+	const readLinks = useCallback(async (strict = false): Promise<CloudShareLink[] | undefined> => {
 		const read = ++reads.current.links;
 		setAllLinks((current) => ({ ...current, loading: current.data === undefined }));
 		try {
@@ -121,6 +145,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			return links;
 		} catch (error) {
 			if (read === reads.current.links) setAllLinks((current) => ({ data: current.data, error, loading: false }));
+			if (strict) throw error;
 			return undefined;
 		}
 	}, [client, orgId, projectId]);
@@ -176,24 +201,50 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	}, [client, orgId, projectId, readAccess, sessionId]);
 
 	/**
-	 * Changes what a person or team can do. If Cloud refuses, the row goes back
-	 * and is read again, but only for the latest change to that grant: each
-	 * change sets the whole role and cap, so a newer one still on its way
-	 * decides the row, whatever happens to an older one.
+	 * Changes what a person or team can do. Each change sets the whole role and
+	 * cap, so the latest asked decides the row, whatever happens to an older
+	 * one. If Cloud refuses the latest, the row shows the access Cloud last
+	 * confirmed for the grant (an older change it took, or what it had before)
+	 * and is read again.
 	 */
 	const update = useCallback(async (entry: CloudShareEntry, role: ShareRole, modeCap: ShareModeCap) => {
-		const change = (edits.current.get(entry.grantId) ?? 0) + 1;
-		edits.current.set(entry.grantId, change);
-		const before = accessRef.current.data?.entries.find((other) => other.grantId === entry.grantId);
-		patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? { ...other, role, modeCap } : other)) }));
+		const id = entry.grantId;
+		const known = edits.current.get(id);
+		// A new round of changes starts from what Cloud last confirmed, kept from the round before, so a
+		// read that started before that confirmation still can't replace it.
+		const state: GrantEdits = known && known.pending > 0
+			? known
+			: {
+				latest: 0,
+				pending: 0,
+				confirmed: known?.confirmed ?? accessRef.current.data?.entries.find((other) => other.grantId === id),
+				confirmedBy: 0,
+				confirmedAt: known?.confirmedAt ?? 0,
+				latestRefused: false,
+			};
+		edits.current.set(id, state);
+		const change = ++state.latest;
+		state.pending += 1;
+		state.latestRefused = false;
+		const show = (row: CloudShareEntry) => patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === id ? row : other)) }));
+		patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === id ? { ...other, role, modeCap } : other)) }));
 		try {
-			await client.updateShareEntry(orgId, projectId, entry.grantId, { role, modeCap });
+			await client.updateShareEntry(orgId, projectId, id, { role, modeCap });
+			if (state.confirmed && change > state.confirmedBy) {
+				state.confirmed = { ...state.confirmed, role, modeCap };
+				state.confirmedBy = change;
+				state.confirmedAt = ++taken.current;
+				if (state.latestRefused) show(state.confirmed);
+			}
 		} catch (error) {
-			if (edits.current.get(entry.grantId) === change) {
-				if (before) patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? before : other)) }));
+			if (state.latest === change) {
+				state.latestRefused = true;
+				if (state.confirmed) show(state.confirmed);
 				void readAccess();
 			}
 			throw error;
+		} finally {
+			state.pending -= 1;
 		}
 	}, [client, orgId, projectId, readAccess]);
 
@@ -221,7 +272,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const make = async (role: ShareRole, modeCap: ShareModeCap, expiresInHours: number | undefined): Promise<string> => {
 		const { link } = await client.createShareLink(orgId, projectId, shareLinkRequest({ scope: "session", role, modeCap, expiresInHours, sessionId }));
 		const made = createdShareLinkUrl(baseUrl, orgId, link);
-		if (!made) throw new Error(MISSING_URL);
+		if (!made) throw linkError(MISSING_URL);
 		await rememberShareLinkUrl(baseUrl, userId, link.id, made);
 		setUrls((known) => ({ ...known, [link.id]: made }));
 		// Listed at once, without its secrets, so a list read that fails afterwards doesn't offer to make it again.
@@ -256,7 +307,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 
 	const hoursLeft = (link: CloudShareLink): number | undefined => {
 		const hours = remainingHours(link, Date.now());
-		if (hours === null) throw new Error(LINK_EXPIRED);
+		if (hours === null) throw linkError(LINK_EXPIRED);
 		return hours;
 	};
 
@@ -264,6 +315,22 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const liveLinks = async (): Promise<CloudShareLink[]> => {
 		const fresh = await readLinks();
 		return fresh ? scopeLinks(fresh, "session", sessionId, Date.now()) : links;
+	};
+
+	/**
+	 * The session's live links as Cloud has them now, and the broadest of them,
+	 * for a change that makes a link. Only Cloud's answer will do: when it can't
+	 * be read the change fails, and with no live link left (it expired, or was
+	 * turned off elsewhere, since the page showed it) nothing is made, so making
+	 * a link never turns link access back on or starts a new expiry.
+	 */
+	const liveForNewLink = async (): Promise<{ live: CloudShareLink[]; top: CloudShareLink }> => {
+		const live = scopeLinks((await readLinks(true)) ?? [], "session", sessionId, Date.now());
+		const top = broadestLink(live);
+		if (top) return { live, top };
+		// The link the page showed: hoursLeft says LINK_EXPIRED when it ran out.
+		if (broadest) hoursLeft(broadest);
+		throw linkError(LINK_OFF);
 	};
 
 	/** Runs one link change at a time, then reads the links (and, when people may have lost access, the access list) again. */
@@ -286,12 +353,12 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	 * Changes what the link allows. A link keeps the access it was made with, so
 	 * this makes a new one, ending no later than the broadest does, then turns
 	 * the old ones off. If an old one can't be turned off, the error says it
-	 * still works and carries the new URL.
+	 * still works and carries the new URL. It needs Cloud's live links first
+	 * (see liveForNewLink).
 	 */
 	const replace = (role: ShareRole, modeCap: ShareModeCap, removeJoined: boolean) => linkChange(async () => {
-		const old = await liveLinks();
-		const top = broadestLink(old);
-		const made = await make(role, modeCap, top ? hoursLeft(top) : EXPIRY_HOURS["168"]);
+		const { live: old, top } = await liveForNewLink();
+		const made = await make(role, modeCap, hoursLeft(top));
 		try {
 			await revokeAll(old, removeJoined);
 		} catch (error) {
@@ -299,10 +366,23 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		}
 		return made;
 	}, true)();
-	/** A new link with the broadest link's access, for a phone that never saw its URL. Never a Trusted one. */
+	/**
+	 * A new link with the access of the link the page shows, for a phone that
+	 * never saw its URL. Never a Trusted one. That link must still be live in
+	 * Cloud's list (see liveForNewLink): the copy has exactly the access the
+	 * owner saw, and never one another device gave a link since, so sharing
+	 * never makes a link that can write without asking.
+	 */
 	const copyNew = () => linkChange(async () => {
-		if (!broadest || isTrustedLink(broadest)) throw new Error(MISSING_URL);
-		return make(broadest.role, actualLinkCap(broadest.role, broadest.modeCap), hoursLeft(broadest));
+		if (!broadest || isTrustedLink(broadest)) throw linkError(MISSING_URL);
+		const shown = broadest;
+		const { live } = await liveForNewLink();
+		const still = live.find((other) => other.id === shown.id);
+		if (!still) {
+			hoursLeft(shown);
+			throw linkError(LINK_CHANGED);
+		}
+		return make(shown.role, actualLinkCap(shown.role, shown.modeCap), hoursLeft(still));
 	}, false)();
 	const revoke = (link: CloudShareLink, removeJoined: boolean) => linkChange(() => revokeAll([link], removeJoined), true)();
 
@@ -338,7 +418,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		/** Whether this Cloud reports, and so can remove, the people who joined by a link. */
 		canRemoveJoined: (allLinks.data ?? []).some((link) => typeof link.joinedCount === "number"),
 		linkBusy,
-		refreshLinks: readLinks,
+		refreshLinks: () => readLinks(),
 		refresh: () => { void readAccess(); void readLinks(); },
 		turnOn,
 		turnOff,
