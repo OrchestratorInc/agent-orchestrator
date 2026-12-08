@@ -38,7 +38,9 @@ function execute(t, script, inventory, extraEnv = {}) {
   writeFileSync(fakeGo, `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-if (args[0] === 'list' || args.includes('-list')) {
+if (args[0] === 'list' && args[1] === '-m') {
+  process.stdout.write('example/backend\\n');
+} else if (args[0] === 'list' || args.includes('-list')) {
   process.stdout.write(process.env.INVENTORY);
 } else {
   fs.appendFileSync(process.env.CAPTURE, JSON.stringify(args) + '\\n');
@@ -93,12 +95,13 @@ test('affected core selection runs only requested packages and sets shellterm fl
   const block = job(go, 'backend-core');
   const core = [
     'example/backend/internal/cli',
+    'example/backend/internal/foo/backend',
     'example/backend/internal/service/shellterm',
     'example/backend/internal/unrelated',
   ];
   const script = `${runStep(block, 'Select shard packages')}\n${runStep(block, 'Test')}`;
   const { result, calls, outputs } = execute(t, script, [...core, ...DEDICATED].join('\n') + '\n', {
-    CORE_PACKAGES: './internal/cli ./internal/service/shellterm',
+    CORE_PACKAGES: './internal/cli ./internal/foo/backend ./internal/service/shellterm',
     SHARD: '0',
     SHARD_COUNT: '1',
   });
@@ -107,6 +110,7 @@ test('affected core selection runs only requested packages and sets shellterm fl
   assertRace(calls[0]);
   assert.deepEqual(calls[0].filter(arg => arg.startsWith('example/')), [
     'example/backend/internal/cli',
+    'example/backend/internal/foo/backend',
     'example/backend/internal/service/shellterm',
   ]);
   assert.match(outputs, /has_shellterm=true/);

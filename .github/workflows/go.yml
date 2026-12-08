@@ -56,19 +56,22 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARD_COUNT: ${{ strategy.job-total }}
         run: |
+          mod=$(go list -m)
           all_packages=$(go list ./... | grep -v -e '/internal/storage/sqlite$' -e '/internal/service/chat$' -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$')
           if [ "$CORE_PACKAGES" = "all" ]; then
             packages="$all_packages"
           else
-            packages=$(printf '%s\n' "$all_packages" | awk -v list="$CORE_PACKAGES" '
+            packages=$(printf '%s\n' "$all_packages" | awk -v mod="$mod" -v list="$CORE_PACKAGES" '
               BEGIN { n = split(list, a, /[[:space:]]+/); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 }
               {
-                rel = $0
-                sub(/^.*\/backend/, ".", rel)
+                if ($0 == mod) rel = "."
+                else if (index($0, mod "/") == 1) rel = "." substr($0, length(mod) + 1)
+                else next
                 if (rel in want) print $0
               }
             ')
           fi
+          test -n "$packages"
           selected=$(printf '%s\n' "$packages" | awk -v shard="$SHARD" -v total="$SHARD_COUNT" 'NF && ((NR - 1) % total) == shard')
           if [ "$CORE_PACKAGES" = "all" ]; then
             test -n "$selected"
@@ -146,7 +149,8 @@ jobs:
           set -euo pipefail
           cache_dir="$(mktemp -d)"
           echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
-          if ! printf '%s\n' $STORAGE_PACKAGES | grep -qx './internal/storage/sqlite'; then
+          read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
+          if ! printf '%s\n' "${storage_pkgs[@]}" | grep -qx './internal/storage/sqlite'; then
             AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
             exit 0
           fi
@@ -187,7 +191,9 @@ jobs:
       - name: Test SQLite, chat, session manager and SQLite store
         env:
           STORAGE_PACKAGES: ${{ inputs.storage_packages }}
-        run: ../.github/scripts/go-test-parallel.sh 4 $STORAGE_PACKAGES
+        run: |
+          read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
+          ../.github/scripts/go-test-parallel.sh 4 "${storage_pkgs[@]}"
 
   # The suite above only ever runs on Linux, so the packages whose behaviour is
   # genuinely platform-specific have never been exercised on Windows: worktree

@@ -10,6 +10,13 @@ export const DEDICATED_STORAGE_PACKAGES = [
   './internal/storage/sqlite/store',
 ];
 
+// Fast repo-wide audit packages that walk backend/ source files via filepath.WalkDir
+// without importing the packages they inspect.
+export const ALWAYS_RUN_CORE_PACKAGES = [
+  './internal/observe/sentryobs',
+  './internal/sessionartifacts',
+];
+
 const DEDICATED_IMPORT_PATHS = new Set(
   DEDICATED_STORAGE_PACKAGES.map(rel => `${GO_MODULE}/${rel.slice(2)}`),
 );
@@ -38,6 +45,13 @@ export function extractModuleImports(src, mod = GO_MODULE) {
       break;
     }
   };
+  const skipSemicolons = () => {
+    while (true) {
+      skip();
+      if (src[i] === ';') { i++; continue; }
+      break;
+    }
+  };
   const readStr = () => {
     const q = src[i++];
     let s = '';
@@ -59,17 +73,17 @@ export function extractModuleImports(src, mod = GO_MODULE) {
     while (i < n && /\w/.test(src[i])) i++;
   }
   while (i < n) {
-    skip();
+    skipSemicolons();
     if (src.slice(i, i + 6) !== 'import' || /\w/.test(src[i + 6] || '')) break;
     i += 6;
     skip();
     if (src[i] === '(') {
       i++;
       while (i < n) {
-        skip();
+        skipSemicolons();
         if (src[i] === ')') { i++; break; }
         if (src[i] !== '"' && src[i] !== '`') {
-          while (i < n && !/[\s"`)]/.test(src[i])) i++;
+          while (i < n && !/[\s"`);]/.test(src[i])) i++;
           skip();
         }
         if (src[i] === '"' || src[i] === '`') record(readStr());
@@ -77,7 +91,7 @@ export function extractModuleImports(src, mod = GO_MODULE) {
       }
     } else {
       if (src[i] !== '"' && src[i] !== '`') {
-        while (i < n && !/[\s"`\n]/.test(src[i])) i++;
+        while (i < n && !/[\s"`\n;]/.test(src[i])) i++;
         skip();
       }
       if (src[i] === '"' || src[i] === '`') record(readStr());
@@ -123,6 +137,17 @@ export function buildGoGraph(backendRoot, mod = GO_MODULE) {
   };
 
   walk(backendRoot);
+
+  // backend/e2e builds ./cmd/ao and ./cmd/ao-chat-host via `go build` subprocesses
+  // rather than importing them directly; wire synthetic reverse-test edges so any
+  // change affecting those binaries runs ./e2e in backend-core.
+  const e2ePkg = `${mod}/e2e`;
+  if (packages.has(e2ePkg)) {
+    for (const binPkg of [`${mod}/cmd/ao`, `${mod}/cmd/ao-chat-host`]) {
+      if (packages.has(binPkg)) addRev(revTest, binPkg, e2ePkg);
+    }
+  }
+
   return { packages, revProd, revTest };
 }
 
@@ -134,7 +159,7 @@ export function fullGoTargets() {
   };
 }
 
-export function pickGoTargets({ full, lanes, files = [], graph, mod = GO_MODULE }) {
+export function pickGoTargets({ full, lanes, files = [], graph, goLaneRules = [], mod = GO_MODULE }) {
   if (!lanes.includes('go')) {
     return { corePackages: '', coreShards: [0], storagePackages: '' };
   }
@@ -148,11 +173,14 @@ export function pickGoTargets({ full, lanes, files = [], graph, mod = GO_MODULE 
   }
 
   // Non-backend files that triggered the go lane (contracts, schema.ts, package.json, etc.) fail open to full.
-  const goLaneOutsideBackend = paths.some(path =>
+  const nonBackendGoRules = goLaneRules.filter(rule => rule.source !== '^backend\\/');
+  const outsideBackendTriggered = paths.some(path =>
     !path.startsWith('backend/') &&
-    (/^(contracts\/session-start-interface\.json|frontend\/scripts\/prepare-cloudflared\.mjs|frontend\/src\/api\/schema\.ts|package(-lock)?\.json)$/.test(path)),
+    (nonBackendGoRules.length > 0
+      ? nonBackendGoRules.some(rule => rule.test(path))
+      : /^(contracts\/session-start-interface\.json|frontend\/scripts\/prepare-cloudflared\.mjs|frontend\/src\/api\/schema\.ts|package(-lock)?\.json)$/.test(path)),
   );
-  if (goLaneOutsideBackend) {
+  if (outsideBackendTriggered) {
     return fullGoTargets();
   }
 
@@ -164,21 +192,27 @@ export function pickGoTargets({ full, lanes, files = [], graph, mod = GO_MODULE 
   const prodSeeds = new Set();
   const testOnlySeeds = new Set();
   for (const path of backendFiles) {
-    let dir = path.slice('backend/'.length).split('/').slice(0, -1).join('/');
+    const relDir = path.slice('backend/'.length).split('/').slice(0, -1).join('/');
+    if (path.endsWith('.go')) {
+      // Exact directory match required for .go files so deleted/renamed packages fail open.
+      const pkg = relDir ? `${mod}/${relDir}` : mod;
+      if (!graph.packages.has(pkg)) {
+        return fullGoTargets();
+      }
+      if (path.endsWith('_test.go')) testOnlySeeds.add(pkg);
+      else prodSeeds.add(pkg);
+      continue;
+    }
+    // Non-.go files (SQL migrations, embedded fixtures, testdata) map to the nearest
+    // subdirectory package; root-level files like backend/sqlc.yaml fail open.
+    let dir = relDir;
     while (dir && !graph.packages.has(`${mod}/${dir}`)) {
       dir = dir.split('/').slice(0, -1).join('/');
     }
-    const pkg = dir && graph.packages.has(`${mod}/${dir}`)
-      ? `${mod}/${dir}`
-      : (graph.packages.has(mod) ? mod : null);
-    if (!pkg) {
+    if (!dir) {
       return fullGoTargets();
     }
-    if (path.endsWith('_test.go')) {
-      testOnlySeeds.add(pkg);
-    } else {
-      prodSeeds.add(pkg);
-    }
+    prodSeeds.add(`${mod}/${dir}`);
   }
 
   // Transitive closure only follows non-test imports; _test.go files cannot be imported by other packages.
@@ -198,6 +232,12 @@ export function pickGoTargets({ full, lanes, files = [], graph, mod = GO_MODULE 
   for (const pkg of prodAffected) {
     for (const importer of graph.revTest.get(pkg) || []) {
       affected.add(importer);
+    }
+  }
+  if (prodSeeds.size > 0) {
+    for (const rel of ALWAYS_RUN_CORE_PACKAGES) {
+      const auditPkg = `${mod}/${rel.slice(2)}`;
+      if (graph.packages.has(auditPkg)) affected.add(auditPkg);
     }
   }
 

@@ -42,7 +42,7 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
   const hit = lane => paths.some(path => LANES[lane].some(rule => rule.test(path)));
   const macos = full || labels.includes('ci:macos') || hit('mac-native');
   const lanes = Object.keys(LANES).filter(lane => (lane === 'mac-native' ? macos : every || hit(lane)));
-  const go = pickGoTargets({ full: every, lanes, files, graph: goGraph });
+  const go = pickGoTargets({ full: every, lanes, files, graph: goGraph, goLaneRules: LANES.go });
   return {
     lanes,
     full,
