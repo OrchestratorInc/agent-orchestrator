@@ -468,7 +468,15 @@ func (c *Coordinator) waitForTarget(ctx context.Context, recipient domain.Report
 			if err != nil || len(batch.Reports) == 0 {
 				return err
 			}
-			return c.fail(ctx, batch, cause)
+			// The claim takes the batch due first, which need not hold the
+			// expired report. Fail only a batch whose own reports expired; put
+			// a newer one back to wait like the rest.
+			if c.isExpired(batch) {
+				return c.fail(ctx, batch, cause)
+			}
+			if _, err := c.store.ReleaseReportBatch(ctx, recipient, batch.Token, c.now().UTC(), cause.Error()); err != nil {
+				return err
+			}
 		}
 	}
 	retryAt := c.now().UTC().Add(retry)

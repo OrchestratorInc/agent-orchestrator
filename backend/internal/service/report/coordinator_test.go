@@ -1131,9 +1131,21 @@ func (s *coordinatorStore) AcquireReportInterrupt(_ context.Context, worker doma
 	return true, at, nil
 }
 
+// reportScheduledBefore is the store's schedule order: available_at, then
+// created_at, then id.
+func reportScheduledBefore(a, b domain.ReportRecord) bool {
+	if !a.AvailableAt.Equal(b.AvailableAt) {
+		return a.AvailableAt.Before(b.AvailableAt)
+	}
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.Before(b.CreatedAt)
+	}
+	return a.ID < b.ID
+}
+
 func sortReports(records []domain.ReportRecord) {
 	for i := 1; i < len(records); i++ {
-		for j := i; j > 0 && (records[j].AvailableAt.Before(records[j-1].AvailableAt) || (records[j].AvailableAt.Equal(records[j-1].AvailableAt) && records[j].ID < records[j-1].ID)); j-- {
+		for j := i; j > 0 && reportScheduledBefore(records[j], records[j-1]); j-- {
 			records[j], records[j-1] = records[j-1], records[j]
 		}
 	}
@@ -1239,4 +1251,51 @@ func earlyOrchestratorAt(at time.Time) domain.SessionRecord {
 	rec := earlyOrchestrator()
 	rec.CreatedAt = at
 	return rec
+}
+
+// failingInbox has a target lookup that keeps failing.
+type failingInbox struct{ ProjectInbox }
+
+func (failingInbox) Target(context.Context, domain.ReportRecipient) (domain.SessionRecord, bool, error) {
+	return domain.SessionRecord{}, false, errors.New("lookup failed")
+}
+
+// A failing target fails only a batch whose own reports expired. An old
+// report that was postponed past a newer one must not take the newer one
+// down with it.
+func TestCoordinatorFailingTargetExpiresOnlyExpiredBatches(t *testing.T) {
+	start := time.Date(2026, 9, 14, 11, 0, 0, 0, time.UTC)
+	now := start
+	store := newCoordinatorStore(now)
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: failingInbox{}, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, RetryDelay: time.Second})
+	// The old report was postponed past the fresh one, so the fresh one is the
+	// batch due first.
+	now = start.Add(DefaultReportExpiry + time.Minute)
+	old := reportAt("old", "worker", start, now.Add(time.Hour), "old")
+	old.DeliveryBatchID = "report-batch:old"
+	fresh := reportAt("fresh", "worker", now, now, "fresh")
+	fresh.State = domain.ReportNeedsInput
+	store.add(old, fresh)
+
+	_, _ = c.RunDue(context.Background())
+	byID := map[string]domain.ReportRecord{}
+	for _, rec := range store.reports {
+		byID[rec.ID] = rec
+	}
+	if byID["fresh"].DeliveryState != domain.ReportPending {
+		t.Fatalf("fresh report = %s, want pending: it has not expired", byID["fresh"].DeliveryState)
+	}
+	// Once the expired batch is the one due, it fails.
+	for i := 0; i < 5; i++ {
+		now = now.Add(time.Hour)
+		_, _ = c.RunDue(context.Background())
+	}
+	for _, rec := range store.reports {
+		if rec.ID == "old" && rec.DeliveryState != domain.ReportFailed {
+			t.Fatalf("old report = %s, want failed", rec.DeliveryState)
+		}
+		if rec.ID == "fresh" && rec.DeliveryState == domain.ReportFailed {
+			t.Fatal("fresh report failed with the expired one")
+		}
+	}
 }
