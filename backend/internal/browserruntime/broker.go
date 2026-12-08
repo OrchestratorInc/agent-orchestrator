@@ -670,12 +670,11 @@ func (b *Broker) Detach(conn net.Conn) bool {
 	b.clientVersion = ""
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
-	writing := b.writing == conn
-	b.mu.Unlock()
-	failPending(pending, ErrUnavailable)
-	if writing {
+	if b.writing == conn {
 		_ = conn.SetWriteDeadline(time.Now())
 	}
+	b.mu.Unlock()
+	failPending(pending, ErrUnavailable)
 	<-b.writeGate
 	b.writeGate <- struct{}{}
 	return true
