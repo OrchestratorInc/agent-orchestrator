@@ -56,7 +56,13 @@ func (f *fakeOwners) Get(_ context.Context, id domain.SessionID) (domain.Session
 	if id == "gone" {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
-	return domain.Session{SessionRecord: domain.SessionRecord{ID: id}}, nil
+	s := domain.Session{SessionRecord: domain.SessionRecord{ID: id}}
+	for _, c := range f.calls {
+		if c.session == string(id) {
+			s.OwnerID, s.OwnerName = c.id, c.name
+		}
+	}
+	return s, nil
 }
 
 func (f *fakeOwners) SetOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string) error {
@@ -126,5 +132,24 @@ func TestOwnerRouteRecordsTheBotAndKeepsItsWebhook(t *testing.T) {
 	want := []ownerCall{{"s-1", "key-1", "Grok Bot"}, {"s-1", "", ""}}
 	if len(owners.calls) != 2 || owners.calls[0] != want[0] || owners.calls[1] != want[1] {
 		t.Fatalf("calls = %+v, want %+v", owners.calls, want)
+	}
+}
+
+func TestAClaimWhoseWebhookCannotBeSavedGivesTheSessionBack(t *testing.T) {
+	dir := t.TempDir()
+	owners := &fakeOwners{calls: []ownerCall{{"s-1", "key-0", "Old Bot"}}}
+	router := chi.NewRouter()
+	(&controllers.WebhookController{Svc: webhook.NewDispatcher(dir, "", nil), Owners: owners}).Register(router)
+	if err := os.WriteFile(filepath.Join(dir, "bot-webhooks.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/sessions/s-1/owner", strings.NewReader(`{"id":"key-1","name":"Grok","webhookUrl":"https://x.example/hook","webhookKey":"k"}`)))
+	if w.Code == http.StatusOK {
+		t.Fatal("claim succeeded without its webhook")
+	}
+	want := []ownerCall{{"s-1", "key-0", "Old Bot"}, {"s-1", "key-1", "Grok"}, {"s-1", "key-0", "Old Bot"}}
+	if len(owners.calls) != len(want) || owners.calls[1] != want[1] || owners.calls[2] != want[2] {
+		t.Fatalf("calls = %+v, want claim then give back: %+v", owners.calls, want)
 	}
 }

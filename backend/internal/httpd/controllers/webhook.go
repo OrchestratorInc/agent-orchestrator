@@ -25,7 +25,7 @@ type WebhookService interface {
 	Save(webhook.Config) error
 	Remove() error
 	Test(context.Context) (int, error)
-	SaveBot(id string, c webhook.Config) (func() error, error)
+	SaveBot(id string, c webhook.Config) error
 }
 
 // SessionOwners reads a session and sets the outside bot that owns it.
@@ -145,27 +145,26 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/owner")
 		return
 	}
-	sid, ownerName := sessionID(r), string(name[:min(len(name), 60)])
-	if _, err := c.Owners.Get(r.Context(), sid); err != nil {
+	sid, ownerName, ctx := sessionID(r), string(name[:min(len(name), 60)]), context.WithoutCancel(r.Context())
+	c.claims.Lock()
+	defer c.claims.Unlock()
+	prev, err := c.Owners.Get(ctx, sid)
+	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	c.claims.Lock()
-	defer c.claims.Unlock()
-	undo := func() error { return nil }
+	if err := c.Owners.SetOwner(ctx, sid, id, ownerName); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	if req.WebhookURL != "" {
-		var err error
-		if undo, err = c.Svc.SaveBot(id, webhook.Config{URL: req.WebhookURL, Key: req.WebhookKey}); err != nil {
+		if err := c.Svc.SaveBot(id, webhook.Config{URL: req.WebhookURL, Key: req.WebhookKey}); err != nil {
+			if undoErr := c.Owners.SetOwner(ctx, sid, prev.OwnerID, prev.OwnerName); undoErr != nil {
+				err = errors.Join(err, undoErr)
+			}
 			envelope.WriteError(w, r, err)
 			return
 		}
-	}
-	if err := c.Owners.SetOwner(context.WithoutCancel(r.Context()), sid, id, ownerName); err != nil {
-		if undoErr := undo(); undoErr != nil {
-			err = errors.Join(err, undoErr)
-		}
-		envelope.WriteError(w, r, err)
-		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sid, OwnerName: ownerName})
 }

@@ -262,7 +262,7 @@ func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
 	user, userSrv := newReceiver(t)
 	bot, botSrv := newReceiver(t)
 	d, h := start(t, &Config{URL: userSrv.URL, Key: "user-key"})
-	if _, err := d.SaveBot("key-1", Config{URL: botSrv.URL, Key: "bot-key"}); err != nil {
+	if err := d.SaveBot("key-1", Config{URL: botSrv.URL, Key: "bot-key"}); err != nil {
 		t.Fatal(err)
 	}
 	d.SetOwners(func(_ context.Context, id string) string {
@@ -286,7 +286,7 @@ func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
 func TestBotWebhookNeedsAnOwnerWithASavedWebhook(t *testing.T) {
 	bot, botSrv := newReceiver(t)
 	d, h := start(t, nil)
-	if _, err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
+	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
 		t.Fatal(err)
 	}
 	d.SetOwners(func(_ context.Context, id string) string {
@@ -303,16 +303,16 @@ func TestBotWebhookNeedsAnOwnerWithASavedWebhook(t *testing.T) {
 
 func TestSaveBotValidatesAndKeepsThePrivateFile(t *testing.T) {
 	d := NewDispatcher(t.TempDir(), "h", nil)
-	if _, err := d.SaveBot("key-1", Config{URL: "http://example.com/hook"}); !errors.Is(err, ErrInvalidURL) {
+	if err := d.SaveBot("key-1", Config{URL: "http://example.com/hook"}); !errors.Is(err, ErrInvalidURL) {
 		t.Fatalf("plain http to another host: %v", err)
 	}
-	if _, err := d.SaveBot("key-1", Config{URL: "https://example.com/hook", Key: "a\nb"}); !errors.Is(err, ErrInvalidKey) {
+	if err := d.SaveBot("key-1", Config{URL: "https://example.com/hook", Key: "a\nb"}); !errors.Is(err, ErrInvalidKey) {
 		t.Fatalf("two-line key: %v", err)
 	}
-	if _, err := d.SaveBot("", Config{URL: "https://example.com/hook"}); err == nil {
+	if err := d.SaveBot("", Config{URL: "https://example.com/hook"}); err == nil {
 		t.Fatal("saved a webhook with no owner id")
 	}
-	if _, err := d.SaveBot("key-1", Config{URL: "https://example.com/hook", Key: "k"}); err != nil {
+	if err := d.SaveBot("key-1", Config{URL: "https://example.com/hook", Key: "k"}); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
@@ -337,14 +337,14 @@ func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplaced(t *testing.T
 					if change == "release" {
 						owner.Store("")
 					} else {
-						_, _ = d.SaveBot("key-1", Config{URL: "https://new.example/hook", Key: "new"})
+						_ = d.SaveBot("key-1", Config{URL: "https://new.example/hook", Key: "new"})
 					}
 				})
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}))
 			t.Cleanup(srv.Close)
 			d, _ = start(t, nil)
-			if _, err := d.SaveBot("key-1", Config{URL: srv.URL, Key: "old"}); err != nil {
+			if err := d.SaveBot("key-1", Config{URL: srv.URL, Key: "old"}); err != nil {
 				t.Fatal(err)
 			}
 			d.SetOwners(func(context.Context, string) string { return owner.Load().(string) })
@@ -367,7 +367,7 @@ func TestSaveBotKeepsAnUnreadableFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.SaveBot("key-2", Config{URL: "https://example.com/hook", Key: "k"}); err == nil {
+	if err := d.SaveBot("key-2", Config{URL: "https://example.com/hook", Key: "k"}); err == nil {
 		t.Fatal("saved over a file it could not read")
 	}
 	if raw, _ := os.ReadFile(path); string(raw) != "{not json" {
@@ -380,7 +380,7 @@ func TestABotEventReleasedBeforeTheFirstPostIsNotSent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits <- struct{}{} }))
 	t.Cleanup(srv.Close)
 	d, _ := start(t, nil)
-	if _, err := d.SaveBot("key-1", Config{URL: srv.URL, Key: "k"}); err != nil {
+	if err := d.SaveBot("key-1", Config{URL: srv.URL, Key: "k"}); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
