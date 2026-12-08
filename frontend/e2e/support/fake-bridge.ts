@@ -755,12 +755,14 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					case "review_pending":
 					case "pr_open":
 					case "draft":
+					// A reviewer's changes request on a clean PR: the daemon
+					// keeps it in Validating while the worker owes the change.
+					case "changes_requested":
 						return "validating";
 					case "needs_input":
 					case "exited":
 					case "no_signal":
 					case "ci_failed":
-					case "changes_requested":
 						return "needs_attention";
 					default:
 						return "building";
