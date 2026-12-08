@@ -8496,7 +8496,8 @@ describe("SessionInspector modular sidebar", () => {
 
     // + opens a menu, not a New tab page.
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
+    // Marked as an overlay, so it draws above a live Browser page.
+    expect(screen.getByTestId("inspector-tab-menu")).toHaveAttribute("data-browser-native-overlay", "true");
     expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
     expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
     expect(screen.getByTestId("inspector-launcher-item-reviews")).toBeInTheDocument();

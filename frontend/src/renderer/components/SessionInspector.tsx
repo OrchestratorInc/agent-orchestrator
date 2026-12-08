@@ -874,7 +874,8 @@ export const SessionInspector = memo(function SessionInspector({
 				renderAddTab={modularSidebar ? (button) => (
 					<DropdownMenu onOpenChange={setTabMenuOpen} open={tabMenuOpen}>
 						<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
-						<DropdownMenuContent align="start" className="min-w-52" data-testid="inspector-tab-menu">
+						{/* Marked so the shell is raised above a live Browser page while the menu is open. */}
+						<DropdownMenuContent align="start" className="min-w-52" data-browser-native-overlay="true" data-testid="inspector-tab-menu">
 							<DropdownMenuLabel>{t("inspector.launcherAria")}</DropdownMenuLabel>
 							{launcherTabs.map((item) => (
 								// A panel already open is still listed: picking it goes to its tab.
