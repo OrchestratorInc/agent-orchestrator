@@ -39,6 +39,8 @@ func TestSanitizeTaskDescription(t *testing.T) {
 		{"curl -H 'Authorization: Bearer abc.def-123'", "curl -H 'Authorization: Bearer [redacted]'"},
 		{"one\n\t two\u202ethree\u200b", "one twothree"},
 		{strings.Repeat("界", 250), strings.Repeat("界", 239) + "…"},
+		{"echo ghp_0123456789abcdefghijABCDEFGHIJ012345 | gh auth login --with-token", "echo [redacted] | gh auth login --with-token"},
+		{strings.Repeat("a ", 115) + "ghp_0123456789abcdefghijABCDEFGHIJ012345", strings.Repeat("a ", 115) + "[redacted]"},
 	} {
 		if got := SanitizeTaskDescription(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
@@ -73,6 +75,8 @@ func TestSanitizeTaskCommand(t *testing.T) {
 		{"deploy --api-token\nnpm run dev", "deploy --api-token\nnpm run dev"},
 		{"api_key=abc APIKEY=def", "api_key=[redacted] APIKEY=[redacted]"},
 		{"curl https://user:pw@example.com\n--github-token secret", "curl https://[redacted]@example.com\n--github-token [redacted]"},
+		{"cd repo\nprintf %s github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz | gh auth login --with-token", "cd repo\nprintf %s [redacted] | gh auth login --with-token"},
+		{"grep -r ghp_ logs && git switch github_pat_docs && echo ghp_abc123", "grep -r ghp_ logs && git switch github_pat_docs && echo ghp_abc123"},
 	} {
 		if got := SanitizeTaskCommand(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
