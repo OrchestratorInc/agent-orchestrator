@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMPOSER_FIELD_MAX_FLOOR, composerDraftIsLong, composerFieldMaxHeight, hiddenEdges, snapFieldToLines } from "./composerLayout";
+import { COMPOSER_FIELD_MAX_FLOOR, composerDraftFromComposer, composerDraftIsLong, composerFieldMaxHeight, hiddenEdges, snapFieldToLines } from "./composerLayout";
 
 describe("composer field cap", () => {
 	it("follows the window on a phone", () => {
@@ -41,6 +41,18 @@ describe("long draft", () => {
 	it("follows a scaled line", () => {
 		expect(composerDraftIsLong(24 + 38 * 2, 24, 38)).toBe(false);
 		expect(composerDraftIsLong(24 + 38 * 3, 24, 38)).toBe(true);
+	});
+});
+
+describe("draft from the composer", () => {
+	it("ignores the editor's own keystrokes coming back", () => {
+		expect(composerDraftFromComposer(["a", "ab", "abc"], "ab")).toEqual({ sent: ["abc"], take: false });
+		expect(composerDraftFromComposer(["abc"], "abc")).toEqual({ sent: [], take: false });
+	});
+
+	it("takes a draft the composer changed itself", () => {
+		expect(composerDraftFromComposer(["a", "ab"], "")).toEqual({ sent: [], take: true });
+		expect(composerDraftFromComposer([], "restored text")).toEqual({ sent: [], take: true });
 	});
 });
 

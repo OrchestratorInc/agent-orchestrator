@@ -1286,7 +1286,7 @@ function Composer({
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
 			</View>}
-			{editor ? <WindowOverlay><ComposerEditorHost editor={editor} sendBlocked={sendBlocked} onDismissed={() => setEditor(null)} /></WindowOverlay> : null}
+			{editor ? <WindowOverlay><ComposerEditorHost editor={editor} sendBlocked={sendBlocked} text={text} onDismissed={() => setEditor(null)} /></WindowOverlay> : null}
 		</Animated.View>
 	);
 }

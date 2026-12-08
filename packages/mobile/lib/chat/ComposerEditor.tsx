@@ -14,7 +14,7 @@ import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
-import { hiddenEdges } from "./composerLayout";
+import { composerDraftFromComposer, hiddenEdges } from "./composerLayout";
 import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FONT_SCALE_CAP, COMPOSER_LINE_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS } from "./composerStyles";
 
 /** Where the composer's pill sits, in window points. */
@@ -114,6 +114,7 @@ export function ComposerEditor({
 	sendLabel,
 	canSendEmpty,
 	sendBlocked,
+	liveText,
 	origin,
 	measureOrigin,
 	focusComposer,
@@ -129,6 +130,8 @@ export function ComposerEditor({
 	canSendEmpty: boolean;
 	/** The composer cannot send right now (one is going out, the draft is still loading): Send waits, Collapse does not. */
 	sendBlocked: boolean;
+	/** The composer's draft now, which can change under the editor (cleared after a retried send lands, a discarded send given back). */
+	liveText: string;
 	/** The pill it grows out of, in window points; null to just fade in. */
 	origin: ComposerFrame | null;
 	measureOrigin(): Promise<ComposerFrame | null>;
@@ -156,6 +159,16 @@ export function ComposerEditor({
 	// dock's gap above it and rides up with a keyboard rising while it grows.
 	const keyboard = useReanimatedKeyboardAnimation();
 	const [text, setText] = useState(initialText);
+	// The draft is typed here and reaches the composer a render later, so its own
+	// keystrokes come back as `liveText` behind the field. Those are ignored; any
+	// other draft the composer holds is a change from outside, and the editor
+	// shows it. (Driving the field from `liveText` alone would lag the typing.)
+	const sentText = useRef<string[]>([]);
+	useEffect(() => {
+		const next = composerDraftFromComposer(sentText.current, liveText);
+		sentText.current = next.sent;
+		if (next.take && liveText !== text) setText(liveText);
+	}, [liveText]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the composer's draft moves
 	const inputRef = useRef<TextInput>(null);
 	// Only a draft that takes the keyboard over opens with the caret placed: a
 	// tap into it puts the caret where it lands.
@@ -305,7 +318,7 @@ export function ComposerEditor({
 						accessibilityLabel="Message the agent"
 						multiline
 						value={text}
-						onChangeText={(value) => { setText(value); onChange(value); }}
+						onChangeText={(value) => { sentText.current.push(value); setText(value); onChange(value); }}
 						onFocus={() => {
 							ready.current.focused = true;
 							growWhenReady();
@@ -367,10 +380,12 @@ export function ComposerEditor({
  * it leaves (collapse, back, send), the composer learns once, with the caret
  * where it was left.
  */
-export function ComposerEditorHost({ editor, sendBlocked, onDismissed }: {
+export function ComposerEditorHost({ editor, sendBlocked, text, onDismissed }: {
 	editor: ComposerEditorOpening;
 	/** Live from the composer, unlike the rest of the opening. */
 	sendBlocked: boolean;
+	/** The composer's draft, live. */
+	text: string;
 	onDismissed(): void;
 }) {
 	const cursor = useRef(editor.initialText.length);
@@ -381,6 +396,7 @@ export function ComposerEditorHost({ editor, sendBlocked, onDismissed }: {
 		sendLabel={editor.sendLabel}
 		canSendEmpty={editor.canSendEmpty}
 		sendBlocked={sendBlocked}
+		liveText={text}
 		origin={editor.origin}
 		measureOrigin={editor.measureOrigin}
 		focusComposer={editor.focusComposer}

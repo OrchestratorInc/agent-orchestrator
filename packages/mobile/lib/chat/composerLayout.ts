@@ -32,6 +32,20 @@ export function composerDraftIsLong(contentHeight: number, verticalPadding: numb
 }
 
 /**
+ * The composer's draft, seen from the full-screen editor typing into it. The
+ * editor's own keystrokes reach the composer a render later and come back in
+ * order, possibly skipping some; `sent` lists those not yet back. A draft that
+ * is one of them is an echo: drop it and everything sent before it. Any other
+ * draft is the composer's own change (cleared after a send landed, a discarded
+ * send given back), which the editor takes.
+ */
+export function composerDraftFromComposer(sent: readonly string[], draft: string): { sent: string[]; take: boolean } {
+	const echo = sent.indexOf(draft);
+	if (echo >= 0) return { sent: sent.slice(echo + 1), take: false };
+	return { sent: [], take: true };
+}
+
+/**
  * A scrolling field's height, made a whole number of lines past its vertical
  * padding, to the nearest line. Typing at the end keeps the field scrolled to
  * its foot, so its top edge then falls between two lines rather than through
