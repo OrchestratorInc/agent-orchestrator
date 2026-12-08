@@ -168,7 +168,7 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts, now time
 		return KanbanNeedsAttention
 	// A reviewer asked for changes: the worker owes a change before anyone
 	// can merge, whether or not something is making it yet.
-	case pr.ExternalReview.ChangesRequested:
+	case reviewerRequestedChanges(pr):
 		return KanbanValidating
 	// AO's own review holds the PR: a pass that asked for changes, and, while
 	// auto review is on, every head its own pass has not approved yet, whether
@@ -615,9 +615,18 @@ func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, n
 }
 
 // changesRequestedOn reports whether anyone asked the worker for changes on the
-// PR, whether that was AO's own pass or a person.
+// PR, whether that was AO's own pass or a reviewer.
 func changesRequestedOn(pr KanbanPRFacts) bool {
-	return pr.ReviewRun.ChangesRequested || pr.ExternalReview.ChangesRequested
+	return pr.ReviewRun.ChangesRequested || reviewerRequestedChanges(pr)
+}
+
+// reviewerRequestedChanges reports a changes request on the provider: a
+// reviewer's own verdict, or the aggregate decision, which is all GitLab
+// records when a reviewer asks for changes on a merge request. A GitHub
+// request left from an earlier head is cleared from the aggregate before it
+// gets here. Review required alone is not a request: only an approval is left.
+func reviewerRequestedChanges(pr KanbanPRFacts) bool {
+	return pr.ExternalReview.ChangesRequested || pr.Review == ReviewChangesRequest
 }
 
 // readyDisplayStatus reports what is left before the merge button: the stack
