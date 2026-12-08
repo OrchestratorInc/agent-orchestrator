@@ -2540,7 +2540,7 @@
 	"settings.updates.networkStale": "Updates konnten seit einiger Zeit nicht geprüft werden — ein Neustart der App behebt das Problem meist.",
 	"settings.updates.netErrorRestartGuidance": "Der Update-Server ist nicht erreichbar — die Netzwerkverbindung der App scheint blockiert zu sein. Ein Neustart der App behebt das Problem meist.",
 	"settings.updates.nightlyWarning": "Nightly-Builds werden täglich erstellt und können instabil sein oder Daten verlieren. Verwenden Sie Nightly nur, wenn Sie damit einverstanden sind.",
-	"settings.updates.rcHelp": "Release Candidates sind das nächste Stable, zuerst zum Testen. Beim Wechsel zurück zu Stable wird nichts herabgestuft.",
+	"settings.updates.rcHelp": "Release Candidates sind das nächste Stable, zuerst zum Testen. Wenn du Stable wählst oder den Entwicklermodus ausschaltest, kehrst du ohne Herabstufung zu Stable zurück.",
 	"settings.updates.onFeatureBuild": "Sie verwenden den Build von PR #{{pr}}.",
 	"settings.updates.returnToNightly": "Zu Nightly zurückkehren",
 	"settings.updates.returnToRc": "Zu Release Candidate zurückkehren",

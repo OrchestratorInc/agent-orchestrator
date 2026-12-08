@@ -2540,7 +2540,7 @@
 	"settings.updates.networkStale": "しばらくアップデートを確認できていません。アプリを再起動すると通常は解決します。",
 	"settings.updates.netErrorRestartGuidance": "アップデートサーバーに接続できません — アプリのネットワーク接続が止まっているようです。アプリを再起動すると通常は解決します。",
 	"settings.updates.nightlyWarning": "Nightly ビルドは毎日作成され、不安定だったりデータが失われることがあります。そのリスクを理解している場合のみ使用してください。",
-	"settings.updates.rcHelp": "リリース候補は次の Stable をテスト用に先行提供するものです。離れると、ダウングレードせずに Stable に戻ります。",
+	"settings.updates.rcHelp": "リリース候補は次の Stable をテスト用に先行提供するものです。Stable を選ぶか開発者モードをオフにすると、ダウングレードせずに Stable に戻ります。",
 	"settings.updates.onFeatureBuild": "PR #{{pr}} のビルドを利用中です。",
 	"settings.updates.returnToNightly": "Nightly に戻る",
 	"settings.updates.returnToRc": "リリース候補に戻る",

@@ -2998,7 +2998,7 @@
 	"settings.updates.networkStale": "Updates haven't been able to check for a while — restarting the app usually fixes this.",
 	"settings.updates.netErrorRestartGuidance": "Couldn't reach the update server — the app's network connection appears stuck. Restarting the app usually fixes this.",
 	"settings.updates.nightlyWarning": "Nightly updates daily and may be unstable or cause data loss.",
-	"settings.updates.rcHelp": "Release candidates are the next Stable, offered for testing first. Leaving returns you to Stable without downgrading.",
+	"settings.updates.rcHelp": "Release candidates are the next Stable, offered for testing first. Choosing Stable or turning off Developer Mode returns you to Stable without downgrading.",
 	"settings.updates.onFeatureBuild": "You are on PR #{{pr}}'s build.",
 	"settings.updates.returnToNightly": "Return to Nightly",
 	"settings.updates.returnToRc": "Return to Release Candidate",

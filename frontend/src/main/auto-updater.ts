@@ -181,6 +181,7 @@ async function reconcileAndPersist(
 export function configureFeed(
   settings: Pick<UpdateSettings, "channel" | "feature">,
 ): void {
+  configuredFeedSettings = { channel: settings.channel, feature: settings.feature };
   if (settings.channel === "latest" && !settings.feature) {
     directFeedReleaseNotes = undefined;
     directFeedDiscoveredAvailable = undefined;
@@ -1498,6 +1499,26 @@ let checkDeadlineHit = false;
  * to a promoted Stable is offered from "latest" while the channel reads "rc".
  */
 let offeredDownloadChannel: string | undefined;
+/** The channel selection the feed was last configured for; undefined until the first configuration. */
+let configuredFeedSettings: Pick<UpdateSettings, "channel" | "feature"> | undefined;
+
+/**
+ * electron-updater keeps the last offer across setFeedURL, so Download could
+ * still fetch an RC after the user left RC. An offer from a channel that no
+ * longer fits the configured selection is withdrawn and never downloaded.
+ */
+function cachedOfferFitsFeed(): boolean {
+  return offeredDownloadChannel === undefined || configuredFeedSettings === undefined ||
+    stagedChannelFits(offeredDownloadChannel, configuredFeedSettings);
+}
+
+const LEFT_CHANNEL_OFFER_MESSAGE = "This update belongs to a channel you left. Check for updates again.";
+
+function withdrawIncompatibleOffer(): void {
+  if (cachedOfferFitsFeed() || lastStatus.state !== "available") return;
+  recordUpdateDiagnostic("offer-withdrawn-left-channel", { version: lastStatus.version, channel: offeredDownloadChannel });
+  broadcast(hasStagedBuild() ? stagedDownloadedStatus() : { state: "idle" });
+}
 
 async function checkForUpdatesWithDeadline(): Promise<UpdateCheckOutcome> {
   const executor = (autoUpdater as typeof autoUpdater & { httpExecutor: UpdateMetadataExecutor }).httpExecutor;
@@ -2333,8 +2354,10 @@ function wireUpdaterEvents(): void {
     clearDownloadStallWatchdog();
     downloadStalled = false;
     const downloadedChannel = offeredDownloadChannel ?? autoUpdater.channel ?? undefined;
-    if (requestedChannelChange && downloadedChannel !== undefined &&
-        !stagedChannelFits(downloadedChannel, requestedChannelChange.settings)) {
+    // A pending switch decides first; otherwise the selection the feed is configured for.
+    const selection = requestedChannelChange?.settings ?? configuredFeedSettings;
+    if (selection && downloadedChannel !== undefined &&
+        !stagedChannelFits(downloadedChannel, selection)) {
       // Left this channel while it downloaded. Nothing valid is installable
       // until the selected channel stages a replacement, so install-on-quit
       // stays off and the macOS Squirrel handoff right after this event is skipped.
@@ -2828,6 +2851,7 @@ async function persistUpdaterSettings(
   const next = await persistRendererUpdateSettings(stateDir, settings);
   applyUpdaterPolicy(next);
   configureFeed(next);
+  withdrawIncompatibleOffer();
   reconcileAutomaticUpdateSchedule(stateDir, next);
 }
 
@@ -3062,6 +3086,10 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
     });
     return;
   }
+  if (!cachedOfferFitsFeed()) {
+    broadcast({ state: "error", message: LEFT_CHANNEL_OFFER_MESSAGE, requestId });
+    return;
+  }
   manualDownloadPending = true;
   broadcast({ state: "downloading", version, requestId });
   try {
@@ -3134,6 +3162,7 @@ export async function setMacDifferentialUpdates(
       developerModeHydrated = enabled && developerModeRequested;
       applyUpdaterPolicy(settings);
       configureFeed(settings);
+      withdrawIncompatibleOffer();
       // An RC build staged earlier must not install after leaving the channel.
       // Stable never downgrades: until a newer Stable is staged over it,
       // install-on-quit stays off (Windows/Linux); macOS keeps only a build

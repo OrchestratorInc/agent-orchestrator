@@ -3035,7 +3035,7 @@
 	"settings.updates.networkStale": "Давно не удаётся проверить обновления — обычно помогает перезапуск приложения.",
 	"settings.updates.netErrorRestartGuidance": "Не удалось подключиться к серверу обновлений — похоже, сетевое соединение приложения зависло. Обычно помогает перезапуск приложения.",
 	"settings.updates.nightlyWarning": "Nightly обновляется ежедневно и может быть нестабильной или привести к потере данных.",
-	"settings.updates.rcHelp": "Release candidate — это следующая версия Stable, сначала выпускаемая для тестирования. При выходе вы вернётесь на Stable без понижения версии.",
+	"settings.updates.rcHelp": "Release candidate — это следующая версия Stable, сначала выпускаемая для тестирования. Если выбрать Stable или выключить режим разработчика, вы вернётесь на Stable без понижения версии.",
 	"settings.updates.onFeatureBuild": "Вы используете сборку PR #{{pr}}.",
 	"settings.updates.returnToNightly": "Вернуться на Nightly",
 	"settings.updates.returnToRc": "Вернуться на Release Candidate",

@@ -2588,7 +2588,7 @@
 	"settings.updates.networkStale": "Les mises à jour n'ont pas pu être vérifiées depuis un moment — redémarrer l'application résout généralement le problème.",
 	"settings.updates.netErrorRestartGuidance": "Impossible de joindre le serveur de mise à jour — la connexion réseau de l'application semble bloquée. Redémarrer l'application résout généralement le problème.",
 	"settings.updates.nightlyWarning": "Les builds Nightly sont générés chaque jour et peuvent être instables ou entraîner des pertes de données. N'utilisez Nightly que si vous êtes à l'aise avec cela.",
-	"settings.updates.rcHelp": "Les release candidates sont la prochaine version Stable, proposée d'abord pour les tests. En quittant, vous revenez à Stable sans rétrogradation.",
+	"settings.updates.rcHelp": "Les release candidates sont la prochaine version Stable, proposée d'abord pour les tests. Choisir Stable ou désactiver le mode développeur vous ramène à Stable sans rétrogradation.",
 	"settings.updates.onFeatureBuild": "Vous utilisez le build du PR #{{pr}}.",
 	"settings.updates.returnToNightly": "Revenir à Nightly",
 	"settings.updates.returnToRc": "Revenir à Release Candidate",

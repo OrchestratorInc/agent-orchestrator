@@ -2524,7 +2524,7 @@
 	"settings.updates.networkStale": "已有一段时间无法检查更新，重启应用通常可以解决。",
 	"settings.updates.netErrorRestartGuidance": "无法连接到更新服务器 — 应用的网络连接似乎卡住了。重启应用通常可以解决此问题。",
 	"settings.updates.nightlyWarning": "每日构建每天生成，可能不稳定或导致数据丢失。仅在你能接受这些风险时使用。",
-	"settings.updates.rcHelp": "候选版本是下一个 Stable，先提供用于测试。离开后会回到 Stable，且不会降级。",
+	"settings.updates.rcHelp": "候选版本是下一个 Stable，先提供用于测试。选择 Stable 或关闭开发者模式会回到 Stable，且不会降级。",
 	"settings.updates.onFeatureBuild": "当前运行的是 PR #{{pr}} 的构建。",
 	"settings.updates.returnToNightly": "返回每日构建",
 	"settings.updates.returnToRc": "返回候选版本",

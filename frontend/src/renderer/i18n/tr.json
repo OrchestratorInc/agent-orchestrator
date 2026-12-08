@@ -2998,7 +2998,7 @@
 	"settings.updates.networkStale": "Güncellemeler bir süredir denetlenemiyor — uygulamayı yeniden başlatmak genellikle çözer.",
 	"settings.updates.netErrorRestartGuidance": "Güncelleme sunucusuna erişilemedi — uygulamanın ağ bağlantısı takılmış görünüyor. Uygulamayı yeniden başlatmak genellikle çözer.",
 	"settings.updates.nightlyWarning": "Nightly her gün güncellenir ve kararsız olabilir veya veri kaybına neden olabilir.",
-	"settings.updates.rcHelp": "Sürüm adayları, önce test için sunulan bir sonraki Stable sürümdür. Ayrıldığınızda sürüm düşürmeden Stable'a dönersiniz.",
+	"settings.updates.rcHelp": "Sürüm adayları, önce test için sunulan bir sonraki Stable sürümdür. Stable'ı seçmek veya Geliştirici modunu kapatmak sizi sürüm düşürmeden Stable'a döndürür.",
 	"settings.updates.onFeatureBuild": "PR #{{pr}} derlemesindesiniz.",
 	"settings.updates.returnToNightly": "Nightly'ye dön",
 	"settings.updates.returnToRc": "Sürüm Adayına dön",

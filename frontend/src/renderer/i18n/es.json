@@ -2588,7 +2588,7 @@
 	"settings.updates.networkStale": "No se han podido buscar actualizaciones desde hace un tiempo; reiniciar la aplicación suele solucionarlo.",
 	"settings.updates.netErrorRestartGuidance": "No se puede llegar al servidor de actualizaciones: la conexión de red de la aplicación parece bloqueada. Reiniciar la aplicación suele solucionarlo.",
 	"settings.updates.nightlyWarning": "Las compilaciones Nightly se generan cada día y pueden ser inestables o perder datos. Usa Nightly solo si te sientes cómodo con eso.",
-	"settings.updates.rcHelp": "Las release candidates son la próxima versión Stable, ofrecida antes para pruebas. Al salir vuelves a Stable sin bajar de versión.",
+	"settings.updates.rcHelp": "Las release candidates son la próxima versión Stable, ofrecida antes para pruebas. Si eliges Stable o desactivas el modo desarrollador, vuelves a Stable sin bajar de versión.",
 	"settings.updates.onFeatureBuild": "Estás en la compilación del PR #{{pr}}.",
 	"settings.updates.returnToNightly": "Volver a Nightly",
 	"settings.updates.returnToRc": "Volver a Release Candidate",

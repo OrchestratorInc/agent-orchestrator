@@ -2588,7 +2588,7 @@
 	"settings.updates.networkStale": "Não foi possível verificar atualizações por um tempo — reiniciar o app geralmente resolve.",
 	"settings.updates.netErrorRestartGuidance": "Não foi possível acessar o servidor de atualização — a conexão de rede do app parece travada. Reiniciar o app geralmente resolve.",
 	"settings.updates.nightlyWarning": "Builds Nightly são gerados todos os dias e podem ser instáveis ou causar perda de dados. Use Nightly apenas se estiver confortável com isso.",
-	"settings.updates.rcHelp": "Release candidates são a próxima versão Stable, oferecida antes para testes. Ao sair, você volta ao Stable sem fazer downgrade.",
+	"settings.updates.rcHelp": "Release candidates são a próxima versão Stable, oferecida antes para testes. Escolher Stable ou desativar o Modo desenvolvedor faz você voltar ao Stable sem downgrade.",
 	"settings.updates.onFeatureBuild": "Você está no build do PR #{{pr}}.",
 	"settings.updates.returnToNightly": "Voltar ao Nightly",
 	"settings.updates.returnToRc": "Voltar para Release Candidate",

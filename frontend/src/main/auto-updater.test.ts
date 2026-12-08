@@ -5933,6 +5933,47 @@ describe("release candidate channel", () => {
     expect(h.autoUpdater.autoInstallOnAppQuit).toBe(true);
   });
 
+  describe("an offer that is available but not downloaded when Developer Mode turns off", () => {
+    async function offered(feed: unknown[], version: string) {
+      serveReleases(feed);
+      const h = await rcHarness("0.15.9");
+      h.updateUpdateSettings.mockImplementation(async (_dir, update) => {
+        const next = await update(await h.readUpdateSettings());
+        const coerced = next.channel === "rc" && next.macDifferentialUpdates !== true ? { ...next, channel: "latest" as const } : next;
+        await h.writeUpdateSettings(_dir, coerced);
+        return coerced;
+      });
+      h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+        h.updaterEvents.get("update-available")?.({ version });
+        return { isUpdateAvailable: true, updateInfo: { version } };
+      });
+      await h.module.checkForUpdatesNow(stateDir);
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "available", version });
+      await h.module.setMacDifferentialUpdates(stateDir, false);
+      return h;
+    }
+
+    it("withdraws an RC offer, refuses to download it and refuses a late completion", async () => {
+      const h = await offered([release("v0.15.11-rc.1", true, ["rc"])], "0.15.11-rc.1");
+      expect(h.module.getUpdateStatus().state).toBe("idle");
+      await h.module.downloadUpdateNow("req-1");
+      expect(h.autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", message: expect.stringContaining("channel you left") });
+      h.updaterEvents.get("update-downloaded")?.({ version: "0.15.11-rc.1" });
+      expect(h.module.getUpdateStatus().staged).toBeUndefined();
+      expect(h.autoUpdater.autoInstallOnAppQuit).toBe(false);
+    });
+
+    it("keeps a promoted Stable offer available and downloadable", async () => {
+      const h = await offered([release("v0.15.10", false, ["latest"]), release("v0.15.10-rc.1", true, ["rc"])], "0.15.10");
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "available", version: "0.15.10" });
+      await h.module.downloadUpdateNow("req-2");
+      expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1);
+      h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
+      expect(h.module.getUpdateStatus()).toMatchObject({ staged: { version: "0.15.10" } });
+    });
+  });
+
   it("returns to Stable from a newer RC without downgrading", async () => {
     serveReleases([]);
     const h = await rcHarness("0.15.11-rc.1");
