@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -12,6 +13,11 @@ import (
 // orchestratorWakeRetry is how long after one wake attempt AO waits before
 // trying to wake the same orchestrator again for its reports.
 const orchestratorWakeRetry = 5 * time.Minute
+
+// orchestratorWakeTimeout bounds one wake. A wake takes seconds once the
+// daemon is up, but the coordinator delivers as soon as it starts, and a wake
+// begun during startup waits for it: one took 3 minutes.
+const orchestratorWakeTimeout = 10 * time.Minute
 
 // orchestratorWaker starts the chat of an orchestrator that reports found
 // with no running agent, the way a person resuming it would. It runs in the
@@ -50,9 +56,14 @@ func (w *orchestratorWaker) start(id domain.SessionID) bool {
 	w.tried[id] = w.now()
 	w.mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), orchestratorWakeTimeout)
 		defer cancel()
 		if err := w.wake(ctx, id); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				// The resume may still finish on its own; the reports are retried either way.
+				slog.Default().Info("reports: orchestrator still waking; its reports stay pending and are retried", "session", id, "waited", orchestratorWakeTimeout)
+				return
+			}
 			slog.Default().Warn("reports: could not wake the orchestrator to deliver its reports; they stay pending", "session", id, "err", err)
 			return
 		}
