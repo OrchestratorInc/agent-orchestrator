@@ -229,7 +229,10 @@ export function ComposerEditor({
 		return () => clearTimeout(timer);
 	}, [typing]); // eslint-disable-line react-hooks/exhaustive-deps -- once, as it mounts
 	const grow = (size: { width: number; height: number }) => {
-		if (opened.current) return;
+		// A close can start before the grow does (back or Collapse while the draft
+		// is still taking the keyboard): growing then would cancel the shrink, and
+		// the card would stay up with every way out already spent.
+		if (opened.current || closing.current) return;
 		opened.current = true;
 		holdPill(origin, size);
 		const time = (ms: number) => (reduceMotion ? 0 : ms);
