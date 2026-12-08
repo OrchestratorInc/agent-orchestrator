@@ -6738,7 +6738,8 @@ describe("SessionInspector Cloud reviews", () => {
     { choice: "explicit Cursor", saved: undefined, target: "Cursor", harness: "cursor", missing: true, override: "cursor" },
     { choice: "Default after install", saved: "cursor", target: "Claude Code", harness: "claude-code", missing: true, override: "" },
     { choice: "Default when already pinned to Claude Code", saved: "claude-code", target: "Claude Code", harness: "claude-code", missing: false, override: "" },
-  ] as const)("saves the Cloud reviewer choice: $choice", async ({ saved, target, harness, missing, override }) => {
+    { choice: "Default before inspection returns for the worker's own agent", saved: "claude-code", target: "Claude Code", harness: "claude-code", missing: false, override: "", inspecting: true },
+  ] as const)("saves the Cloud reviewer choice: $choice", async ({ saved, target, harness, missing, override, ...scenario }) => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
@@ -6764,6 +6765,9 @@ describe("SessionInspector Cloud reviews", () => {
         { harness: "cursor", status: harness === "cursor" ? "missing" : "ready" },
       ],
     });
+    if ("inspecting" in scenario) {
+      cloudCpMock.inspectSessionReviewerHarnesses.mockImplementationOnce(() => new Promise(() => {}));
+    }
     cloudCpMock.installSessionReviewerHarness.mockResolvedValue({
       harness,
       status: "ready",
@@ -6805,6 +6809,39 @@ describe("SessionInspector Cloud reviews", () => {
         },
       ),
     );
+  });
+  it("keeps a pending reviewer when the session refresh acknowledges an earlier save", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "claude-code",
+      availableReviewerHarnesses: ["claude-code", "cursor"], reviews: [], runs: [],
+    });
+    cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({ harnesses: [
+      { harness: "claude-code", status: "ready" },
+      { harness: "cursor", status: "missing" },
+    ] });
+    cloudCpMock.updateSessionPreferences.mockResolvedValue({ session: { harness: "claude-code" } });
+    const pinned = session([], { cloud: { orgId: "org-1" }, reviewerHarness: "claude-code" });
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={pinned} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await openReviewerMenu("Agent");
+    await userEvent.click(screen.getByRole("menuitemradio", { name: /^Claude Code/ }));
+    await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith(
+      "org-1", "sess-1", { reviewerHarness: "" },
+    ));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toBeEnabled());
+    await closeReviewerMenu();
+    await openReviewerMenu("Agent");
+    await userEvent.click(screen.getByRole("menuitemradio", { name: /^Cursor/ }));
+    expect(await screen.findByRole("button", { name: "Install" })).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider><SessionInspector session={{ ...pinned, reviewerHarness: undefined }} /></TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Select reviewer agent: Cursor" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install" })).toBeInTheDocument();
   });
   it("picks a cloud reviewer's model and effort, as a local reviewer's", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
