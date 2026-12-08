@@ -323,10 +323,10 @@ func (c ProjectConfig) Validate() error {
 		return errors.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
 	}
 	if err := validateRepoRelative(c.CodingStandardsFile); err != nil {
-		return fmt.Errorf("codingStandardsFile %q: %w", c.CodingStandardsFile, err)
+		return errors.Errorf("codingStandardsFile %q: %w", c.CodingStandardsFile, err)
 	}
 	if err := validateRepoRelative(c.ReviewGuidanceFile); err != nil {
-		return fmt.Errorf("reviewGuidanceFile %q: %w", c.ReviewGuidanceFile, err)
+		return errors.Errorf("reviewGuidanceFile %q: %w", c.ReviewGuidanceFile, err)
 	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {
