@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -3496,6 +3497,52 @@ func TestApplyActivitySignal_QuiescingCompletesDeferredMergeTermination(t *testi
 	if terminator.calls != 1 {
 		t.Fatalf("terminator calls after going idle = %d, want 1", terminator.calls)
 	}
+}
+
+func TestApplyActivitySignal_DeferredMergeRetriesTransientPRReadError(t *testing.T) {
+	m, st, _ := newManager()
+	m.deferredRetryDelay = 5 * time.Millisecond
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	rec := working("mer-1")
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	// Fail the initial check inside ApplyActivitySignal and the first deferred attempt,
+	// then succeed on the retry.
+	var mu sync.Mutex
+	failCount := 2
+	origStore := st
+	m.store = &flakyListPRsStore{
+		fakeStore: origStore,
+		listPRs: func(id domain.SessionID) ([]domain.PullRequest, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if failCount > 0 {
+				failCount--
+				return nil, errors.New("sqlite busy")
+			}
+			return origStore.prs[id], nil
+		},
+	}
+
+	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityIdle}); err != nil {
+		t.Fatal(err)
+	}
+	m.deferredWG.Wait()
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls after transient error retry = %d, want 1", terminator.calls)
+	}
+}
+
+type flakyListPRsStore struct {
+	*fakeStore
+	listPRs func(domain.SessionID) ([]domain.PullRequest, error)
+}
+
+func (s *flakyListPRsStore) ListPRsBySession(_ context.Context, id domain.SessionID) ([]domain.PullRequest, error) {
+	return s.listPRs(id)
 }
 
 func TestPRObservation_MergedTerminationIsSuppressedDuringSessionMutation(t *testing.T) {

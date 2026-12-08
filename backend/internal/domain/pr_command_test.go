@@ -17,6 +17,7 @@ func TestCommandMayChangePR(t *testing.T) {
 		"gh pr create --fill":                             true,
 		"gh pr edit 3 --title x":                          true,
 		"gh api -X PUT repos/acme/repo/pulls/10655/merge -f merge_method=squash": true,
+		"gh api -X PUT \\\n  repos/acme/repo/pulls/42/merge":                     true,
 		"gh api graphql -f query='mutation { mergePullRequest(input:{}) {} }'":   true,
 		"glab mr create --fill":               true,
 		"glab mr merge 42 --squash":           true,

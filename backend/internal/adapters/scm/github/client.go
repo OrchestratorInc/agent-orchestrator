@@ -61,6 +61,20 @@ func (e *RateLimitError) Error() string {
 // Is lets errors.Is match a *RateLimitError against ErrRateLimited.
 func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
 
+func (e *RateLimitError) GetRetryAfter() time.Duration {
+	if e == nil {
+		return 0
+	}
+	return e.RetryAfter
+}
+
+func (e *RateLimitError) GetResetAt() time.Time {
+	if e == nil {
+		return time.Time{}
+	}
+	return e.ResetAt
+}
+
 // ClientOptions configures a Client. Production code sets Token alone;
 // tests inject HTTPClient and the URL fields to point at an httptest fake.
 type ClientOptions struct {

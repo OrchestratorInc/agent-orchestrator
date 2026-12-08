@@ -154,6 +154,13 @@ func hookCommandMayChangePR(payload []byte) bool {
 	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(string(p.ToolInput.Command))
 }
 
+func hookIsInterrupt(payload []byte) bool {
+	var p struct {
+		IsInterrupt bool `json:"is_interrupt"`
+	}
+	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && p.IsInterrupt
+}
+
 // hookCreatedPRURLs returns the pull requests a post-tool-use payload's shell
 // command opened, read from the tool result the payload carries
 // (`tool_response`, or Cursor's `tool_output`). The event itself means the
@@ -1057,7 +1064,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			}
 		}
 	}
-	prMayHaveChanged := (event == "post-tool-use" || event == "post-tool-use-failure") && hookCommandMayChangePR(payload)
+	prMayHaveChanged := (event == "post-tool-use" || (event == "post-tool-use-failure" && !hookIsInterrupt(payload))) && hookCommandMayChangePR(payload)
 	var createdPRs []string
 	if event == "post-tool-use" && prMayHaveChanged {
 		createdPRs = hookCreatedPRURLs(payload)

@@ -2,6 +2,7 @@ package scm
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -276,7 +277,14 @@ func TestRequestSessionRefresh_WakesSleepingRetryImmediately(t *testing.T) {
 	obs, baseProvider, store, _ := sessionRefreshFixture(testObs(1))
 	obs.sessionRefreshRetryDelay = 10 * time.Second
 
-	firstFetched := make(chan struct{})
+	enteredRetryWait := make(chan struct{})
+	obs.onRetryWait = func() {
+		select {
+		case <-enteredRetryWait:
+		default:
+			close(enteredRetryWait)
+		}
+	}
 	var mu sync.Mutex
 	calls := 0
 	obs.provider = &scriptedFetchProvider{
@@ -287,7 +295,6 @@ func TestRequestSessionRefresh_WakesSleepingRetryImmediately(t *testing.T) {
 			n := calls
 			mu.Unlock()
 			if n == 1 {
-				close(firstFetched)
 				return []ports.SCMObservation{testObs(1)}, nil
 			}
 			return []ports.SCMObservation{merged}, nil
@@ -295,9 +302,7 @@ func TestRequestSessionRefresh_WakesSleepingRetryImmediately(t *testing.T) {
 	}
 
 	obs.RequestSessionRefresh("p-1")
-	<-firstFetched
-	// Wait briefly for the first pass to enter the 10s retry timer, then wake it.
-	time.Sleep(15 * time.Millisecond)
+	<-enteredRetryWait
 	obs.RequestSessionRefresh("p-1")
 
 	done := make(chan struct{})
@@ -373,4 +378,96 @@ func TestRequestSessionRefresh_RefreshesClosedUnmergedPR(t *testing.T) {
 	if pr1.Closed || pr1.Merged {
 		t.Fatalf("reopened PR stayed closed: %+v", pr1)
 	}
+}
+
+func TestRequestSessionRefresh_PersistsReopenedSiblingBeforeMergedTeardown(t *testing.T) {
+	merged1 := testObs(1)
+	merged1.PR.State = "merged"
+	merged1.PR.Merged = true
+	reopened2 := testObs(2)
+
+	obs, provider, store, _ := sessionRefreshFixture(merged1)
+	closedObs2 := testObs(2)
+	closedObs2.PR.State = "closed"
+	closedObs2.PR.Closed = true
+	closedPR2, _, _, _, _ := domainFromObservation("p-1", store.sessions[0], closedObs2, domain.PullRequest{}, persistenceOptions{}, time.Unix(1, 0).UTC())
+	store.prs["p-1"] = []domain.PullRequest{knownPR(1), closedPR2}
+	provider.observations[prKey(testRepo, 2)] = reopened2
+
+	var sawSiblingOpenOnMerge bool
+	obs.lifecycle = &callbackLifecycle{apply: func(_ context.Context, _ domain.SessionID, o ports.SCMObservation) error {
+		if o.PR.Number == 1 && o.PR.Merged {
+			store.mu.Lock()
+			for _, pr := range store.prs["p-1"] {
+				if pr.Number == 2 && !pr.Closed && !pr.Merged {
+					sawSiblingOpenOnMerge = true
+				}
+			}
+			store.mu.Unlock()
+		}
+		return nil
+	}}
+
+	obs.RequestSessionRefresh("p-1")
+	obs.refreshWG.Wait()
+	if !sawSiblingOpenOnMerge {
+		t.Fatal("merged PR lifecycle ran before reopened sibling PR was persisted as open")
+	}
+}
+
+func TestRequestSessionRefresh_RedeliversFailedMergeLifecycle(t *testing.T) {
+	merged := testObs(1)
+	merged.PR.State = "merged"
+	merged.PR.Merged = true
+	obs, _, _, _ := sessionRefreshFixture(merged)
+	obs.sessionRefreshRetryDelay = 5 * time.Millisecond
+
+	var mu sync.Mutex
+	attempts := 0
+	obs.lifecycle = &callbackLifecycle{apply: func(_ context.Context, _ domain.SessionID, o ports.SCMObservation) error {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts++
+		if attempts == 1 {
+			return errors.New("transient lifecycle error")
+		}
+		return nil
+	}}
+
+	obs.RequestSessionRefresh("p-1")
+	obs.refreshWG.Wait()
+
+	mu.Lock()
+	gotAttempts := attempts
+	mu.Unlock()
+	if gotAttempts != 2 {
+		t.Fatalf("lifecycle attempts = %d, want 2 (initial failure + retry redelivery)", gotAttempts)
+	}
+	if obs.hasPendingLifecycle(knownPR(1)) {
+		t.Fatal("pending lifecycle flag should clear after successful redelivery")
+	}
+}
+
+func TestSetRateLimitCooldown_KeepsLaterDeadline(t *testing.T) {
+	obs, _, _, _ := sessionRefreshFixture(testObs(1))
+	now := time.Unix(200, 0).UTC()
+	obs.setRateLimitCooldown(now, "github", 5*time.Minute)
+	obs.setRateLimitCooldown(now, "github", time.Minute)
+	if !obs.inRateLimitCooldown(now.Add(4*time.Minute), "github") {
+		t.Fatal("shorter cooldown overwrote longer active cooldown")
+	}
+}
+
+func TestRepoForTrackedPR_EmptyReposReturnsFalse(t *testing.T) {
+	if _, ok := repoForTrackedPR(domain.PullRequest{Number: 1, URL: "https://github.com/o/r/pull/1"}, nil); ok {
+		t.Fatal("expected ok=false for legacy PR with empty repos")
+	}
+}
+
+type callbackLifecycle struct {
+	apply func(ctx context.Context, id domain.SessionID, obs ports.SCMObservation) error
+}
+
+func (l *callbackLifecycle) ApplySCMObservation(ctx context.Context, id domain.SessionID, obs ports.SCMObservation) error {
+	return l.apply(ctx, id, obs)
 }
