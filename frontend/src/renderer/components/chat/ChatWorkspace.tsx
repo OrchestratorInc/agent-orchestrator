@@ -62,7 +62,7 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, Route, ScanSearch, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
+import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, Route, ScanSearch, ShieldCheck, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -883,6 +883,7 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const scopeKey = chatDraftScopeKey(draftScope);
 	const [activation, setActivation] = useState<ChatWorkspaceActivation>();
 	const [activationAttempt, setActivationAttempt] = useState(0);
+	const [welcomeHeadingSeed] = useState(() => Math.random());
 	const retryDraftPersistence = useCallback(() => setActivationAttempt((attempt) => attempt + 1), []);
 
 	useLayoutEffect(() => {
@@ -929,6 +930,7 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 			draftScope={draftScope}
 			draftPersistenceAvailable={draftPersistenceAvailable}
 			onRetryDraftPersistence={draftPersistenceAvailable ? undefined : retryDraftPersistence}
+			welcomeHeadingSeed={welcomeHeadingSeed}
 		/>
 	);
 }
@@ -1118,10 +1120,12 @@ function ChatWorkspaceContent({
 	draftScope,
 	draftPersistenceAvailable,
 	onRetryDraftPersistence,
+	welcomeHeadingSeed,
 }: ChatWorkspaceProps & {
 	draftScope: ChatDraftScope;
 	draftPersistenceAvailable: boolean;
 	onRetryDraftPersistence?: () => void;
+	welcomeHeadingSeed: number;
 }) {
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
@@ -2380,10 +2384,12 @@ function ChatWorkspaceContent({
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
 	// An orchestrator's empty chat asks in orchestration terms; its surface says
 	// "first task" instead while the project has no workers (welcomeHeading).
+	// The random seed is chosen once on ChatWorkspace mount so re-renders never
+	// shuffle the heading underneath the user.
 	const emptyChatHeading = welcomeHeading ?? t(
 		welcomeKind === "artifact" ? "chat.welcome.artifactHeading"
-		: welcomeKind === "orchestrator" ? "chat.welcome.orchestratorHeading"
-		: "chat.welcome.heading",
+		: welcomeKind === "orchestrator" ? pickWelcomeHeading(ORCHESTRATOR_WELCOME_HEADINGS, welcomeHeadingSeed)
+		: pickWelcomeHeading(CHAT_WELCOME_HEADINGS, welcomeHeadingSeed),
 	);
 	const composerDockRef = useRef<HTMLDivElement>(null);
 	// The composer itself, not the dock: the dock also holds the welcome heading, which
@@ -9549,6 +9555,48 @@ function rendersNothing(run: TimelineRun): boolean {
 	return (item.activityKind === "user_input" || item.activityKind === "approval") && item.status === "pending";
 }
 
+export const CHAT_WELCOME_HEADINGS = [
+	"chat.welcome.heading",
+	"chat.welcome.heading.2",
+	"chat.welcome.heading.3",
+	"chat.welcome.heading.4",
+	"chat.welcome.heading.5",
+	"chat.welcome.heading.6",
+	"chat.welcome.heading.7",
+	"chat.welcome.heading.8",
+	"chat.welcome.heading.9",
+	"chat.welcome.heading.10",
+	"chat.welcome.heading.11",
+	"chat.welcome.heading.12",
+	"chat.welcome.heading.13",
+	"chat.welcome.heading.14",
+	"chat.welcome.heading.15",
+] as const;
+
+export const ORCHESTRATOR_WELCOME_HEADINGS = [
+	"chat.welcome.orchestratorHeading",
+	"chat.welcome.orchestratorHeading.2",
+	"chat.welcome.orchestratorHeading.3",
+	"chat.welcome.orchestratorHeading.4",
+	"chat.welcome.orchestratorHeading.5",
+	"chat.welcome.orchestratorHeading.6",
+	"chat.welcome.orchestratorHeading.7",
+	"chat.welcome.orchestratorHeading.8",
+	"chat.welcome.orchestratorHeading.9",
+	"chat.welcome.orchestratorHeading.10",
+	"chat.welcome.orchestratorHeading.11",
+	"chat.welcome.orchestratorHeading.12",
+	"chat.welcome.orchestratorHeading.13",
+	"chat.welcome.orchestratorHeading.14",
+	"chat.welcome.orchestratorHeading.15",
+] as const;
+
+function pickWelcomeHeading<T extends readonly [string, ...string[]]>(headings: T, seed: number): T[number] {
+	const raw = Math.floor(seed * headings.length);
+	const index = Math.min(Math.max(raw, 0), headings.length - 1);
+	return headings[index] ?? headings[0];
+}
+
 // Each chip names its request in a few words; picking it fills in the whole request.
 const ARTIFACT_PROMPTS = [
 	{ prompt: "chat.welcome.artifactPrompt.plan", chip: "chat.welcome.chip.plan", icon: ListTodo },
@@ -9569,6 +9617,7 @@ const ORCHESTRATOR_PROMPTS = [
 	{ prompt: "chat.welcome.orchestratorPrompt.refine", chip: "chat.welcome.chip.refine", icon: Wrench },
 	{ prompt: "chat.welcome.orchestratorPrompt.bug", chip: "chat.welcome.chip.bug", icon: Bug },
 	{ prompt: "chat.welcome.orchestratorPrompt.tests", chip: "chat.welcome.chip.tests", icon: FlaskConical },
+	{ prompt: "chat.welcome.orchestratorPrompt.audit", chip: "chat.welcome.chip.audit", icon: ShieldCheck },
 ] as const;
 
 const WELCOME_PROMPTS = {
