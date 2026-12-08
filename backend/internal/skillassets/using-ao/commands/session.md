@@ -384,8 +384,11 @@ then end your turn. When the turn ends:
 - A message in the conversation says the agent is back and what changed. Continue
   from there.
 
-A second request while one is waiting is not queued twice. An agent that exited needs
-`ao session resume-agent`, which also starts it on fresh configuration.
+A second request while one is waiting is not queued twice. A reload waits at most six
+hours: if the agent is still busy then (a turn, a draft in its terminal, a command left
+running), the reload is dropped and no note is sent. Run `ao session reload` again once
+that has cleared. An agent that exited needs `ao session resume-agent`, which also
+starts it on fresh configuration.
 
 An agent may reload itself. Reloading another session needs operate access to it, and
 the `session_reload` tool needs full access for another session.
