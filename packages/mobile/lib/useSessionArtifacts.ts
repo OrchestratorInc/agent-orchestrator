@@ -1,5 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAppActive } from "./appStatePoll";
 import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { userFacingError } from "./connectionError";
@@ -59,7 +60,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		// board's poll keeps a listed session current.
 		if (focusedBefore.current && !isListed.current) void load();
 		focusedBefore.current = true;
-		const timer = setInterval(() => { if (!isListed.current) void load(); }, UNLISTED_POLL_MS);
+		const timer = setInterval(() => { if (!isListed.current && isAppActive()) void load(); }, UNLISTED_POLL_MS);
 		return () => clearInterval(timer);
 	}, [load]));
 

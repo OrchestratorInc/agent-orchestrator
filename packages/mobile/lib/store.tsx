@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useDeferredValue, useEffect, us
 // under a different name to avoid colliding with it.
 import { AppState as RNAppState } from "react-native";
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from "expo-network";
-import { shouldPoll } from "./appStatePoll";
+import { setAppStateForPolling, shouldPoll } from "./appStatePoll";
 import {
 	ApiError,
 	delegateTask,
@@ -562,6 +562,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		mountedRef.current = true;
 		pollActiveRef.current = shouldPoll(RNAppState.currentState);
+		setAppStateForPolling(RNAppState.currentState);
 		return () => {
 			mountedRef.current = false;
 			pollActiveRef.current = false;
@@ -809,6 +810,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
 	useEffect(() => {
 		const sub = RNAppState.addEventListener("change", (state) => {
+			setAppStateForPolling(state);
 			const active = shouldPoll(state);
 			if (active === pollActiveRef.current) return;
 			pollActiveRef.current = active;
