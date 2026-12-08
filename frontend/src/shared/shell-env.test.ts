@@ -74,6 +74,15 @@ describe("buildDaemonEnv", () => {
 		expect(env.AO_TELEMETRY_EVENTS).toBe("on");
 	});
 
+	it("hands the daemon the run file the desktop polls over the shell's AO_RUN_FILE", () => {
+		const env = buildDaemonEnv(
+			minimalProcessEnv,
+			{ PATH: "/opt/homebrew/bin", AO_RUN_FILE: "/tmp/shell-running.json" },
+			{ AO_RUN_FILE: "/Users/me/.ao/running.json" },
+		);
+		expect(env.AO_RUN_FILE).toBe("/Users/me/.ao/running.json");
+	});
+
 	it("keeps a credential present only in the shell env", () => {
 		const env = buildDaemonEnv(minimalProcessEnv, { PATH: "/opt/homebrew/bin", ANTHROPIC_API_KEY: "sk-ant" }, {});
 		expect(env.ANTHROPIC_API_KEY).toBe("sk-ant");
