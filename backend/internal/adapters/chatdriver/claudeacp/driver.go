@@ -520,7 +520,6 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		standing += claudePlanGuidance
 	}
 	if standing != "" && cfg.DisableTools {
-		// A text-only background task needs only its own instructions.
 		meta["systemPrompt"] = standing
 	} else if standing != "" {
 		// Append AO's standing instructions to Claude Code's own prompt. Replacing
@@ -548,7 +547,6 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		env[claudeAutoCompactWindowEnv] = window
 	}
 	if cfg.DisableTools {
-		// CLAUDE.md files and memory are 4K tokens or more of context a title or suggestion does not use.
 		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
