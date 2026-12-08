@@ -139,3 +139,23 @@ SET unacknowledged_attempts = unacknowledged_attempts + 1
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING unacknowledged_attempts;
+
+-- name: ListLatestClaimsBySessions :many
+-- Each listed session's newest report that makes a claim (done, needs input,
+-- stuck, a checkpoint), for the board. A message-only report makes none.
+WITH wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+)
+SELECT r.session_id, r.state, r.note, r.created_at
+FROM reports r
+JOIN wanted_session ON wanted_session.session_id = r.session_id
+WHERE r.state != ''
+  AND NOT EXISTS (
+      SELECT 1
+      FROM reports newer
+      WHERE newer.session_id = r.session_id
+        AND newer.state != ''
+        AND (newer.created_at > r.created_at
+             OR (newer.created_at = r.created_at AND newer.id > r.id))
+  );

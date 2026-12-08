@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -488,5 +489,44 @@ func TestReportStoreClaimsEachTargetSessionsReportsSeparately(t *testing.T) {
 	orchestrator, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "token-orch", now)
 	if err != nil || len(orchestrator) != 1 || orchestrator[0].ID != "to-orchestrator" {
 		t.Fatalf("orchestrator claim = %+v, err = %v", orchestrator, err)
+	}
+}
+
+// The board reads each session's newest claim: a later message-only report
+// does not hide it, and a session that never reported is absent.
+func TestReportStoreListsEachSessionsLatestClaim(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, rec := range []domain.ReportRecord{
+		{State: domain.ReportCheckpoint, Note: "half way", CreatedAt: now.Add(-3 * time.Hour)},
+		{State: domain.ReportDone, Note: "shipped it", CreatedAt: now.Add(-2 * time.Hour), SettlementDeadline: now},
+		{Message: "fyi", CreatedAt: now.Add(-time.Hour)},
+	} {
+		rec.ID = fmt.Sprintf("rpt_claim_%d", i)
+		rec.SessionID, rec.ProjectID = sess.ID, sess.ProjectID
+		rec.DeliveryState, rec.AvailableAt, rec.RepeatCount = domain.ReportPending, now, 1
+		if _, err := s.CreateReport(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ListLatestClaims(ctx, []domain.SessionID{sess.ID, quiet.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim := got[sess.ID]; claim.State != domain.ReportDone || claim.Note != "shipped it" || !claim.CreatedAt.Equal(now.Add(-2*time.Hour)) {
+		t.Fatalf("latest claim = %+v, want the done report", claim)
+	}
+	if _, ok := got[quiet.ID]; ok || len(got) != 1 {
+		t.Fatalf("claims = %+v, want only the reporting session", got)
 	}
 }

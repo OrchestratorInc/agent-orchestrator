@@ -1,6 +1,7 @@
 package contract_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -1772,6 +1773,11 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 		}), "Agent restarts within a minute"},
 		{"follow-ups that ran out", idle(nil), withPR(func(p *contract.KanbanPRFacts) { p.FollowUpsExhausted = true }), "Reminded 3 times, needs you"},
 		{"a conflict with auto-fix off", idle(func(s *contract.KanbanSessionFacts) { s.AutoInjectCI = false }), conflicting, "Auto-fix is off, needs you"},
+		// The conflict is the person's to fix; CI still running on the head does
+		// not change that.
+		{"a conflict with auto-fix off while ci runs", idle(func(s *contract.KanbanSessionFacts) { s.AutoInjectCI = false }), withPR(func(p *contract.KanbanPRFacts) {
+			p.CI, p.CIChangedAt = contract.CIPending, now.Add(-8*time.Minute)
+		}), "Auto-fix is off, needs you"},
 		{"ci still running", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPending, CIChangedAt: now.Add(-8 * time.Minute)}, "Waiting on CI since 16:52"},
 		{"threads the agent answered", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, UnresolvedThreads: true, ThreadsAnswered: true}, "Agent replied, waiting on the reviewer"},
 		{"a clean draft", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Draft: true}, "Draft, mark it ready when it is done"},
@@ -1788,5 +1794,179 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 				t.Fatalf("next step = %q, want %q (column %s)", got.NextStep, tc.want, got.Column)
 			}
 		})
+	}
+}
+
+// A stopped agent with no live PR is placed by its newest report: done is
+// finished work; anything else waits on a person, and the card says what for.
+func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 4, 16, 0, 0, 0, time.Local)
+	stoppedAt := time.Date(2026, 12, 4, 14, 5, 0, 0, time.Local)
+	reportAt := time.Date(2026, 12, 4, 13, 0, 0, 0, time.Local)
+	idle := contract.SessionFacts{Activity: contract.ActivityIdle, LastActivityAt: stoppedAt, HasSignal: true, SignalExpected: true}
+	report := func(state contract.ReportState, note string) contract.KanbanReport {
+		return contract.KanbanReport{State: state, Note: note, At: reportAt}
+	}
+	merged := []contract.KanbanPRFacts{{URL: "pr/1", Merged: true, SettledAt: reportAt.Add(-time.Hour)}}
+	tests := []struct {
+		name     string
+		session  contract.KanbanSessionFacts
+		prs      []contract.KanbanPRFacts
+		column   contract.KanbanColumn
+		status   contract.DisplayStatus
+		nextStep string
+	}{
+		{
+			name:     "done is finished work",
+			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportDone, "Shipped the\nfix to   staging")},
+			column:   contract.KanbanFinished,
+			status:   contract.DisplayDone,
+			nextStep: "Done Dec 4: Shipped the fix to staging",
+		},
+		{
+			name: "done with files is finished too",
+			session: contract.KanbanSessionFacts{
+				SessionFacts: idle, HasArtifactOutput: true, LastReport: report(contract.ReportDone, "Wrote the audit"),
+			},
+			column:   contract.KanbanFinished,
+			status:   contract.DisplayDone,
+			nextStep: "Done Dec 4: Wrote the audit",
+		},
+		{
+			name:     "needs input says the question",
+			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportNeedsInput, "Use A or B for the folder?")},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayIdle,
+			nextStep: "Waiting on your answer: Use A or B for the folder?",
+		},
+		{
+			name:     "stuck says on what",
+			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportStuck, "No access to the tenant")},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayIdle,
+			nextStep: "Stuck: No access to the tenant",
+		},
+		{
+			name:     "a checkpoint is a task stopped part way",
+			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportCheckpoint, "Half the tests pass")},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayIdle,
+			nextStep: "Stopped mid-task 14:05; last checkpoint: Half the tests pass",
+		},
+		{
+			name:     "no report says it stopped without one",
+			session:  contract.KanbanSessionFacts{SessionFacts: idle},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayIdle,
+			nextStep: "Stopped 14:05 without a report",
+		},
+		{
+			name:     "files with no report wait on a review",
+			session:  contract.KanbanSessionFacts{SessionFacts: idle, HasArtifactOutput: true},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayAwaitingReview,
+			nextStep: "Files waiting on your review",
+		},
+		{
+			name: "a person's prompt after done is new work",
+			session: contract.KanbanSessionFacts{
+				SessionFacts: idle, HumanPromptAt: reportAt.Add(time.Minute), LastReport: report(contract.ReportDone, "Shipped"),
+			},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayIdle,
+			nextStep: "Stopped 14:05, no report since your message",
+		},
+		{
+			name: "an agent asking something after done waits on the answer",
+			session: contract.KanbanSessionFacts{
+				SessionFacts: contract.SessionFacts{Activity: contract.ActivityWaitingInput, LastActivityAt: stoppedAt, HasSignal: true},
+				LastReport:   report(contract.ReportDone, "Shipped"),
+			},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayNeedsInput,
+			nextStep: "Waiting on your answer to the agent",
+		},
+		{
+			name: "resumed after its PRs merged and reported done again is finished",
+			session: contract.KanbanSessionFacts{
+				SessionFacts: idle, HumanPromptAt: reportAt.Add(-time.Minute), LastReport: report(contract.ReportDone, "Follow-up done"),
+			},
+			prs:      merged,
+			column:   contract.KanbanFinished,
+			status:   contract.DisplayDone,
+			nextStep: "Done Dec 4: Follow-up done",
+		},
+		{
+			name:     "a long note is cut to one line",
+			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportStuck, strings.Repeat("word ", 40))},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayIdle,
+			nextStep: "Stuck: " + strings.TrimSpace(strings.Repeat("word ", 20)) + "…",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := contract.DeriveKanbanPresentation(tt.session, tt.prs, now, time.Minute)
+			if got.Column != tt.column || got.DisplayStatus != tt.status || got.NextStep != tt.nextStep {
+				t.Fatalf("got %+v, want %s / %s / %q", got, tt.column, tt.status, tt.nextStep)
+			}
+		})
+	}
+}
+
+// Nothing automated picks up a card in Needs attention, so every one says what
+// it needs from a person, whatever mix of facts put it there.
+func TestDeriveKanbanPresentationEveryNeedsAttentionCardSaysWhatItNeeds(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 4, 16, 0, 0, 0, time.Local)
+	at := now.Add(-time.Hour)
+	var sessions []contract.KanbanSessionFacts
+	for _, activity := range []contract.ActivityState{contract.ActivityIdle, contract.ActivityExited, contract.ActivityWaitingInput, contract.ActivityBlocked, ""} {
+		for _, report := range []contract.ReportState{"", contract.ReportDone, contract.ReportNeedsInput, contract.ReportStuck, contract.ReportCheckpoint} {
+			for _, flags := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 31} {
+				s := contract.KanbanSessionFacts{
+					SessionFacts:      contract.SessionFacts{Activity: activity, LastActivityAt: at, HasSignal: activity != "", SignalExpected: true},
+					HasArtifactOutput: flags&1 != 0,
+					AutoInjectCI:      flags&2 != 0,
+					AutoInjectReview:  flags&4 != 0,
+					AutoReview:        flags&8 != 0,
+				}
+				if report != "" {
+					s.LastReport = contract.KanbanReport{State: report, Note: "note", At: at}
+				}
+				if flags&16 != 0 {
+					s.HumanPromptAt = at.Add(time.Minute)
+				}
+				sessions = append(sessions, s)
+			}
+		}
+	}
+	var prs [][]contract.KanbanPRFacts
+	prs = append(prs, nil, []contract.KanbanPRFacts{{URL: "pr/m", Merged: true, SettledAt: at.Add(-time.Hour)}})
+	for _, ci := range []contract.CIState{contract.CIPassing, contract.CIFailing, contract.CIPending, contract.CIUnknown} {
+		for _, merge := range []contract.Mergeability{contract.MergeMergeable, contract.MergeConflicting, contract.MergeBlocked} {
+			for bits := 0; bits < 64; bits++ {
+				pr := contract.KanbanPRFacts{
+					URL: "pr/1", CI: ci, Mergeability: merge, CIChangedAt: at,
+					Draft:              bits&1 != 0,
+					UnresolvedThreads:  bits&2 != 0,
+					ThreadsAnswered:    bits&6 == 6,
+					FollowUpsExhausted: bits&8 != 0,
+					ExternalReview:     contract.KanbanExternalReviewFacts{ChangesRequested: bits&16 != 0},
+					HasChecks:          bits&32 != 0,
+				}
+				prs = append(prs, []contract.KanbanPRFacts{pr})
+			}
+		}
+	}
+	for _, session := range sessions {
+		for _, set := range prs {
+			got := contract.DeriveKanbanPresentation(session, set, now, time.Minute)
+			if got.Column == contract.KanbanNeedsAttention && got.NextStep == "" {
+				t.Fatalf("Needs attention with no next step: %s\nsession %+v\nprs %+v", got.DisplayStatus, session, set)
+			}
+		}
 	}
 }

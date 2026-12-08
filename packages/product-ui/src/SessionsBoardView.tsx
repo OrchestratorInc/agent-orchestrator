@@ -234,6 +234,11 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 				</span>
 				<span className="ml-auto tabular-nums text-xs leading-none text-passive">{ordered.length}</span>
 			</div>
+			{column.hint ? (
+				<p className="-mt-1.5 px-4 text-xs text-passive" data-testid="board-column-hint">
+					{column.hint}
+				</p>
+			) : null}
 			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3" data-telemetry-zone="board.column_body">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (

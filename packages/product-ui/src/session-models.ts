@@ -85,6 +85,7 @@ export const DISPLAY_STATUSES = [
 	"Mergeable",
 	"Approved",
 	"Merged",
+	"Done",
 	"Closed without merge",
 	"Terminated",
 ] as const;
