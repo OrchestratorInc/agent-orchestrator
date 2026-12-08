@@ -13,8 +13,12 @@ import { BotMascot } from "./BotMascot";
  */
 export function BotSessionCrumb({ botId, ownerName }: { botId?: string; ownerName?: string }) {
 	// Most sessions have no bot: those read no settings and no bots at all.
-	if (ownerName) return <OwnerCrumb name={ownerName} />;
-	return botId ? <BotCrumb botId={botId} /> : null;
+	return (
+		<>
+			{botId ? <BotCrumb botId={botId} /> : null}
+			{ownerName ? <OwnerCrumb name={ownerName} /> : null}
+		</>
+	);
 }
 
 function OwnerCrumb({ name }: { name: string }) {

@@ -43,4 +43,10 @@ describe("BotSessionCrumb", () => {
 		expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Grok Bot");
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
+
+	it("keeps the link to the bot that started the session when an outside bot owns it", () => {
+		render(<BotSessionCrumb botId="b1" ownerName="Grok Bot" />);
+		expect(screen.getByRole("button", { name: "Open Bot 1" })).toBeInTheDocument();
+		expect(screen.getByText("Grok Bot")).toBeInTheDocument();
+	});
 });
