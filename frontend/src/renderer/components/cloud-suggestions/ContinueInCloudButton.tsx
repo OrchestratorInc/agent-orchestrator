@@ -27,8 +27,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
  */
 export function useContinueInCloud(session: WorkspaceSession): { available: boolean; signingIn: boolean; busy: boolean; start: () => void } {
 	const queryClient = useQueryClient();
-	// Cloud is this computer's setting, whichever host runs the session.
-	const { cloudEnabled } = useCloudGate();
+	// Cloud is this computer's setting, whichever host runs the session; a
+	// remote session reads it from the shell's polled cache without a fetch.
+	const { cloudEnabled } = useCloudGate(!session.hostId);
 	const { status } = useCloudSession();
 	const movable = cloudEnabled && canMoveToCloud(session);
 	const project = useQuery({
