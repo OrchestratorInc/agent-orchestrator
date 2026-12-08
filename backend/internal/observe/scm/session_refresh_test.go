@@ -464,6 +464,33 @@ func TestRepoForTrackedPR_EmptyReposReturnsFalse(t *testing.T) {
 	}
 }
 
+func TestApplyObservation_StaleCloseDoesNotOverwriteNewerReopen(t *testing.T) {
+	reopenTime := time.Unix(300, 0).UTC()
+	staleCloseTime := time.Unix(250, 0).UTC()
+
+	reopened := testObs(1)
+	reopened.PR.UpdatedAtProvider = reopenTime
+	obs, _, store, _ := sessionRefreshFixture(reopened)
+	storedReopened, _, _, _, _ := domainFromObservation("p-1", store.sessions[0], reopened, domain.PullRequest{}, persistenceOptions{}, reopenTime)
+	store.prs["p-1"] = []domain.PullRequest{storedReopened}
+
+	staleClosed := testObs(1)
+	staleClosed.PR.State = "closed"
+	staleClosed.PR.Closed = true
+	staleClosed.PR.UpdatedAtProvider = staleCloseTime
+	subj := &subject{session: store.sessions[0], repo: testRepo, branch: "feat", known: storedReopened, hasPR: true}
+
+	if got := obs.applyObservation(context.Background(), context.Background(), context.Background(), subj, staleClosed, ports.ReviewWritePreserve, persistenceOptions{}, time.Unix(301, 0).UTC()); got != dispatchUnchanged {
+		t.Fatalf("stale closed observation outcome = %v, want dispatchUnchanged", got)
+	}
+	store.mu.Lock()
+	pr1 := store.prs["p-1"][0]
+	store.mu.Unlock()
+	if pr1.Closed {
+		t.Fatalf("newer reopened PR was rolled back to closed: %+v", pr1)
+	}
+}
+
 type callbackLifecycle struct {
 	apply func(ctx context.Context, id domain.SessionID, obs ports.SCMObservation) error
 }

@@ -876,12 +876,11 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 	// Nil out transient per-observation failure metadata before persistence.
 	obs.Error = nil
 	local := o.latestLocalPR(writeCtx, subj)
-	// Never let a stale pre-merge or pre-close observation roll back local state.
+	// Never let a stale pre-merge or older non-merged observation roll back local state.
 	if local.Merged && !obs.PR.Merged {
 		return dispatchUnchanged
 	}
-	if local.Closed && !obs.PR.Closed && !obs.PR.Merged &&
-		!local.UpdatedAtProvider.IsZero() && !obs.PR.UpdatedAtProvider.IsZero() &&
+	if !obs.PR.Merged && !local.UpdatedAtProvider.IsZero() && !obs.PR.UpdatedAtProvider.IsZero() &&
 		obs.PR.UpdatedAtProvider.Before(local.UpdatedAtProvider) {
 		return dispatchUnchanged
 	}
