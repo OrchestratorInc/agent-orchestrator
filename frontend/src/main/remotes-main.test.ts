@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalIdentityUnavailableError, computerName, registerRemotesIpc, remotesFilePath, type RemotesIpcDeps } from "./remotes-main";
 import { RemoteRegistry } from "./remote-registry";
-import { setPasswordCipher } from "./remotes-store";
+import { readDevicesOff, setPasswordCipher } from "./remotes-store";
 import { createLocalHostIdentity, IncompatibleRemoteVersionError, type RemoteHealth } from "./remote-request";
 import { ExpectedIpcError, installIpcErrorCapture, resetMainErrorCaptureForTests, setMainErrorSink } from "./main-error-capture";
 
@@ -969,7 +969,7 @@ describe("registerRemotesIpc", () => {
 			const { file, remotes } = await registered();
 			await remotes.setLend("h_workbox", "browser", true);
 			await remotes.lendMoved("h_workbox", { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" });
-			expect((await saved(file))[0].lend).toEqual({ movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" }, devicesOff: true });
+			expect((await saved(file))[0].lend).toEqual({ movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" } });
 			expect(await remotes.lendHosts()).toEqual([]);
 			await remotes.setLend("h_workbox", "screen", true);
 			expect((await saved(file))[0].lend).toEqual({ screen: true });
@@ -998,52 +998,82 @@ describe("registerRemotesIpc", () => {
 			expect(JSON.parse(String(puts[0]?.init.body))).toEqual({ on: false });
 		});
 
-		it("keeps a moved host's paired-device turn-off until the daemon confirms it", async () => {
+		const pairedDaemon = (calls: Array<{ url: string; init: RequestInit }>, put: () => number) =>
+			(async (url: string | URL | Request, init?: RequestInit) => {
+				calls.push({ url: String(url), init: init ?? {} });
+				if (init?.method === "PUT") return new Response("{}", { status: put() });
+				return new Response(JSON.stringify({ devices: [{ deviceId: "d_on", name: "workbox", hostId: "h_workbox", on: true }] }), { status: 200, headers: { "content-type": "application/json" } });
+			}) as typeof fetch;
+		const movedWhileDaemonDown = async () => {
 			const calls: Array<{ url: string; init: RequestInit }> = [];
 			const file = await tempFile();
-			let base: string | null = null;
-			let putStatus = 500;
-			const remotes = registerRemotes(fakeIpc().ipcMain, {
+			const ipc = fakeIpc();
+			const daemon = { base: null as string | null, put: 500 };
+			const remotes = registerRemotes(ipc.ipcMain, {
 				file, requireAccount: signedIn,
 				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
-				localDaemonBase: () => base,
-				daemonFetch: (async (url: string | URL | Request, init?: RequestInit) => {
-					calls.push({ url: String(url), init: init ?? {} });
-					if (init?.method === "PUT") return new Response("{}", { status: putStatus });
-					return new Response(JSON.stringify({ devices: [{ deviceId: "d_on", name: "workbox", hostId: "h_workbox", on: true }] }), { status: 200, headers: { "content-type": "application/json" } });
-				}) as typeof fetch,
+				localDaemonBase: () => daemon.base,
+				daemonFetch: pairedDaemon(calls, () => daemon.put),
 			});
 			await remotes.setLend("h_workbox", "screen", true);
-			const to = { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" };
+			await remotes.lendMoved("h_workbox", { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" });
+			expect(await readDevicesOff(file)).toEqual(["h_workbox"]);
+			return { calls, file, ipc, daemon, remotes };
+		};
+		const puts = (calls: Array<{ url: string; init: RequestInit }>) => calls.filter((call) => call.init.method === "PUT").map((call) => call.url);
+
+		it("retries a moved host's failed paired-device turn-off while the daemon stays up", async () => {
 			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 			try {
-				await remotes.lendMoved("h_workbox", to);
-				expect((await saved(file))[0].lend).toEqual({ movedTo: to, devicesOff: true });
-				base = "http://127.0.0.1:3001";
+				const { calls, file, daemon, remotes } = await movedWhileDaemonDown();
+				expect((await saved(file))[0].lend).toEqual({ movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" } });
+				daemon.base = "http://127.0.0.1:3001";
 				await remotes.syncComputerUseTarget();
-				expect((await saved(file))[0].lend).toEqual({ movedTo: to, devicesOff: true });
-				putStatus = 200;
-				await vi.advanceTimersByTimeAsync(10_000);
-				await vi.waitFor(async () => expect((await saved(file))[0].lend).toEqual({ movedTo: to }));
+				expect(await readDevicesOff(file)).toEqual(["h_workbox"]);
+				daemon.put = 200;
+				await vi.advanceTimersByTimeAsync(30_000);
+				await vi.waitFor(async () => expect(await readDevicesOff(file)).toEqual([]));
+				expect(puts(calls)).toHaveLength(2);
 			} finally {
 				vi.useRealTimers();
 			}
-			expect(calls.filter((call) => call.init.method === "PUT")).toHaveLength(2);
 		});
 
-		it("retries a moved host's paired-device turn-off when its account signs back in", async () => {
+		it("keeps a failed paired-device turn-off when only the browser row is turned on again", async () => {
+			const { calls, file, daemon, remotes } = await movedWhileDaemonDown();
+			await remotes.setLend("h_workbox", "browser", true);
+			expect(await readDevicesOff(file)).toEqual(["h_workbox"]);
+			daemon.base = "http://127.0.0.1:3001";
+			daemon.put = 200;
+			await remotes.syncComputerUseTarget();
+			expect(puts(calls)).toEqual(["http://127.0.0.1:3001/api/v1/computer-use/remote/devices/d_on"]);
+			expect(await readDevicesOff(file)).toEqual([]);
+		});
+
+		it("keeps a failed paired-device turn-off when the host is forgotten", async () => {
+			const { calls, file, ipc, daemon, remotes } = await movedWhileDaemonDown();
+			await ipc.invoke("remotes:remove", "http://192.0.2.1:1");
+			expect(await readDevicesOff(file)).toEqual(["h_workbox"]);
+			daemon.base = "http://127.0.0.1:3001";
+			daemon.put = 200;
+			await remotes.syncComputerUseTarget();
+			expect(puts(calls)).toEqual(["http://127.0.0.1:3001/api/v1/computer-use/remote/devices/d_on"]);
+			expect(await readDevicesOff(file)).toEqual([]);
+		});
+
+		it("retries a pending paired-device turn-off when an account signs in", async () => {
 			const file = await tempFile();
-			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", password: "old", accountUserId: TEST_ACCOUNT, lend: { movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" }, devicesOff: true } }] }), "utf8");
+			const stored = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+			await writeFile(file, JSON.stringify({ ...stored, devicesOff: ["h_workbox"] }), "utf8");
+			const calls: Array<{ url: string; init: RequestInit }> = [];
 			const remotes = registerRemotes(fakeIpc().ipcMain, {
 				file, requireAccount: signedIn,
 				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
 				localDaemonBase: () => "http://127.0.0.1:3001",
-				daemonFetch: (async (_url: string | URL | Request, init?: RequestInit) => init?.method === "PUT"
-					? new Response("{}", { status: 200 })
-					: new Response(JSON.stringify({ devices: [{ deviceId: "d_on", name: "workbox", hostId: "h_workbox", on: true }] }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+				daemonFetch: pairedDaemon(calls, () => 200),
 			});
 			await remotes.reconcileComputerUseTarget();
-			expect((await saved(file))[0].lend).toEqual({ movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" } });
+			expect(await readDevicesOff(file)).toEqual([]);
 		});
 
 		it("keeps a removed host's turn-off across a restart until the host acknowledges it", async () => {

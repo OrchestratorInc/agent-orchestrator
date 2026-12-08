@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { IncompatibleRemoteVersionError, checkHostUpdate, pairDevice, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteHealth } from "./remote-request";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
-import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, forgetRevoking, holdsAccountToken, holdsPairingPassword, readRemotes, readRevoking, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
+import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addDevicesOff, addRemote, forgetDevicesOff, forgetRevoking, holdsAccountToken, holdsPairingPassword, readDevicesOff, readRemotes, readRevoking, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
 import { captureMainError, ExpectedIpcError } from "./main-error-capture";
 import { isUnreachableFetchError } from "./network-unreachable";
 
@@ -231,25 +231,17 @@ export function registerRemotesIpc(
 		await turnOffPendingDevices();
 	};
 	let deviceRetry: ReturnType<typeof setTimeout> | undefined;
-	let deviceRetryDelay = 5_000;
 	const turnOffPendingDevices = async () => {
 		clearTimeout(deviceRetry);
 		deviceRetry = undefined;
-		let pendingHosts = false;
-		for (const entry of await owned().catch(() => [] as RemoteEntry[])) {
-			if (!entry.hostId || !entry.lend?.devicesOff) continue;
-			if (await turnOffDevices(entry.hostId)) {
-				const { devicesOff: _devicesOff, ...lend } = entry.lend;
-				await updateRemote(file, entry.url, { lend });
-			} else pendingHosts = true;
+		let remaining = false;
+		for (const hostId of await readDevicesOff(file).catch(() => [] as string[])) {
+			if (await turnOffDevices(hostId)) await forgetDevicesOff(file, hostId);
+			else remaining = true;
 		}
-		if (!pendingHosts) {
-			deviceRetryDelay = 5_000;
-			return;
-		}
-		deviceRetry = setTimeout(() => void ordered(turnOffPendingDevices), deviceRetryDelay);
+		if (!remaining) return;
+		deviceRetry = setTimeout(() => void ordered(turnOffPendingDevices), 30_000);
 		deviceRetry.unref?.();
-		deviceRetryDelay = Math.min(deviceRetryDelay * 2, 300_000);
 	};
 	const hostsChanged = async () => {
 		onLendChange();
@@ -270,7 +262,7 @@ export function registerRemotesIpc(
 	const setLend = async (hostId: string, kind: LendKind, on: boolean) => {
 		if (kind !== "browser" && kind !== "screen") throw new ExpectedIpcError("Unknown row.");
 		const entry = await ownedHost(hostId);
-		const { movedTo: _movedTo, pendingOff: _pendingOff, devicesOff: _devicesOff, ...rows } = entry.lend ?? {};
+		const { movedTo: _movedTo, pendingOff: _pendingOff, ...rows } = entry.lend ?? {};
 		if (on) {
 			rows[kind] = true;
 			turnedOn.add(hostId);
@@ -304,8 +296,8 @@ export function registerRemotesIpc(
 	};
 	const lendMoved = async (hostId: string, to: { name: string; at: string }) => {
 		const entry = await ownedHost(hostId);
-		if (await turnOffDevices(hostId)) return saveLend(entry, { movedTo: to });
-		await saveLend(entry, { movedTo: to, devicesOff: true });
+		await addDevicesOff(file, hostId);
+		await saveLend(entry, { movedTo: to });
 		await turnOffPendingDevices();
 	};
 	const lendHosts = async () => {
