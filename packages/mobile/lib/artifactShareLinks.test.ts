@@ -6,7 +6,7 @@ vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { parseArtifacts } from "./artifacts";
-import { forgetShare, forgetShareRecords, loadSharePageFiles, recordShare, verifyShareLinks } from "./artifactShareLinks";
+import { forgetShare, forgetShareRecords, loadSharePageFiles, loadShareRecords, recordShare, rememberShareLinks, shareRecordsGeneration, verifyShareLinks } from "./artifactShareLinks";
 import type { CloudArtifactShareList } from "./cloud/types";
 
 const shares: CloudArtifactShareList = {
@@ -62,16 +62,25 @@ describe("verifyShareLinks", () => {
 
 describe("page file records", () => {
 	it("keeps the files a page link was published with until it is unpublished", async () => {
-		await recordShare("host-1", "sess-1", "site/index.html", "s1", { "chart.png": "c".repeat(64) });
-		await recordShare("host-1", "sess-1", "notes.md", "s2");
+		await recordShare("host-1", "sess-1", "site/index.html", "s1", { since: shareRecordsGeneration(), files: { "chart.png": "c".repeat(64) } });
+		await recordShare("host-1", "sess-1", "notes.md", "s2", { since: shareRecordsGeneration() });
 		expect(await loadSharePageFiles()).toEqual({ s1: { "chart.png": "c".repeat(64) } });
 		// Republished: the newest files replace the old.
-		await recordShare("host-1", "sess-1", "site/index.html", "s1", { "chart.png": "d".repeat(64) });
+		await recordShare("host-1", "sess-1", "site/index.html", "s1", { since: shareRecordsGeneration(), files: { "chart.png": "d".repeat(64) } });
 		expect((await loadSharePageFiles()).s1).toEqual({ "chart.png": "d".repeat(64) });
 		await forgetShare("s1");
 		expect(await loadSharePageFiles()).toEqual({});
-		await recordShare("host-1", "sess-1", "site/index.html", "s3", {});
+		await recordShare("host-1", "sess-1", "site/index.html", "s3", { since: shareRecordsGeneration(), files: {} });
 		await forgetShareRecords();
+		expect(await loadSharePageFiles()).toEqual({});
+	});
+
+	it("drops a write begun before the account's records were forgotten", async () => {
+		const since = shareRecordsGeneration();
+		await forgetShareRecords();
+		await recordShare("host-1", "sess-1", "site/index.html", "s4", { since, files: { "chart.png": "c".repeat(64) } });
+		await rememberShareLinks("host-1", "sess-1", [{ path: "notes.md", shareId: "s5" }], since);
+		expect(await loadShareRecords()).toEqual({});
 		expect(await loadSharePageFiles()).toEqual({});
 	});
 });

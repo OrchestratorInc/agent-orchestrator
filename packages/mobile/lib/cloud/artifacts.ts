@@ -4,7 +4,7 @@ import { resolveArtifactReference } from "../artifactPageInliner";
 import { isSafeArtifactPath, parseArtifacts, sortArtifacts } from "../artifacts";
 import type { ArtifactsBackend, ArtifactSource } from "../artifactsBackend";
 import { parseVersion, parseVersionSummaries } from "../artifactVersions";
-import { loadShareRecords, recordedShareId, rememberShareLinks } from "../artifactShareLinks";
+import { loadShareRecords, recordedShareId, rememberShareLinks, shareRecordsGeneration } from "../artifactShareLinks";
 import { forgetOnCloudAccountChange } from "./accountCaches";
 import type { CloudClient } from "./client";
 import type { CloudArtifact, CloudArtifactShare } from "./types";
@@ -247,6 +247,8 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 		canChange,
 		// Only the session's creator publishes its files, so only their list looks for links.
 		list: (_sessionId, signal) => inCloudWords(async () => {
+			// An account signing out mid-list must not have its links remembered afterwards.
+			const since = shareRecordsGeneration();
 			const [{ artifacts }, shares, records] = await Promise.all([
 				client.listSessionArtifacts(orgId, sessionId, signal),
 				canChange ? readShareLinks(client, signal) : Promise.resolve([]),
@@ -256,7 +258,7 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 			const linked = withCloudShareLinks(artifacts, shares, (artifact) => recordedShareId(records, key, sessionId, artifact));
 			// One found by its version is remembered, so it stays the file's once the file changes.
 			const found = linked.flatMap((artifact) => artifact.shareId && recordedShareId(records, key, sessionId, artifact) !== artifact.shareId ? [{ path: artifact.path, shareId: artifact.shareId }] : []);
-			if (found.length) void rememberShareLinks(key, sessionId, found);
+			if (found.length) void rememberShareLinks(key, sessionId, found, since);
 			return sortArtifacts(parseArtifacts(linked, { verifiedLinks: true }));
 		}),
 		text: (_sessionId, path, signal) => fetchFile(path, readText, signal),

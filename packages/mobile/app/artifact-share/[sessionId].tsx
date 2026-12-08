@@ -13,7 +13,7 @@ import {
 	type ArtifactSnapshot,
 } from "../../lib/api";
 import { isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
-import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare } from "../../lib/artifactShareLinks";
+import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare, shareRecordsGeneration } from "../../lib/artifactShareLinks";
 import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { cloudErrorMessage, CloudError } from "../../lib/cloud/errors";
@@ -168,6 +168,7 @@ function ArtifactShareContent() {
 		haptics.tap();
 		const controller = new AbortController();
 		cancel.current = controller;
+		const since = shareRecordsGeneration();
 		const shareId = link?.id;
 		// An active link keeps its own access; a new one opens for whom the person chose.
 		const chosen = !link && privateLinks ? stagedAccess : undefined;
@@ -198,7 +199,7 @@ function ArtifactShareContent() {
 				}
 			}
 			const page = loaded.snapshot && isSharePage(loaded.snapshot.name) ? pageFileHashes(loaded.snapshot.files) : undefined;
-			await recordShare(backend.key, sessionId, path, shareIdNow, page);
+			await recordShare(backend.key, sessionId, path, shareIdNow, { since, files: page });
 			haptics.success();
 		} catch (error) {
 			if (!controller.signal.aborted) {

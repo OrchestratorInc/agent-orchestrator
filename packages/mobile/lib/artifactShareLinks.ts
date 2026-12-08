@@ -21,6 +21,13 @@ type PageFileRecords = Record<string, Record<string, string>>;
 
 let records: Promise<Records> | null = null;
 let pageFiles: Promise<PageFileRecords> | null = null;
+/** Bumped when the records are forgotten, so a write begun before then can't bring them back. */
+let generation = 0;
+
+/** Pass to a record write, read when the work behind it began: the write is dropped if the records were forgotten since. */
+export function shareRecordsGeneration(): number {
+	return generation;
+}
 
 function recordKey(host: string, sessionId: string, path: string): string {
 	return JSON.stringify([host, sessionId, path]);
@@ -52,8 +59,9 @@ export function recordedShareId(all: Records, host: string, sessionId: string, a
 }
 
 /** Remembers which link each file is (found in the person's list), in one write. */
-export async function rememberShareLinks(host: string, sessionId: string, links: ReadonlyArray<{ path: string; shareId: string }>): Promise<void> {
+export async function rememberShareLinks(host: string, sessionId: string, links: ReadonlyArray<{ path: string; shareId: string }>, since: number): Promise<void> {
 	const all = await loadShareRecords();
+	if (since !== generation) return;
 	await saveRecords({ ...all, ...Object.fromEntries(links.map(({ path, shareId }) => [recordKey(host, sessionId, path), shareId])) });
 }
 
@@ -74,23 +82,29 @@ async function savePageFiles(next: PageFileRecords): Promise<void> {
 }
 
 /** Records the link a file was published to and, for a page, the files it went with. */
-export async function recordShare(host: string, sessionId: string, path: string, shareId: string, files?: Record<string, string>): Promise<void> {
+export async function recordShare(host: string, sessionId: string, path: string, shareId: string, { since, files }: { since: number; files?: Record<string, string> }): Promise<void> {
 	const all = await loadShareRecords();
+	if (since !== generation) return;
 	await saveRecords({ ...all, [recordKey(host, sessionId, path)]: shareId });
 	const { [shareId]: _previous, ...others } = await loadSharePageFiles();
+	if (since !== generation) return;
 	await savePageFiles(files ? { ...others, [shareId]: files } : others);
 }
 
 /** Drops every record of a link, once it is unpublished. */
 export async function forgetShare(shareId: string): Promise<void> {
+	const since = generation;
 	const all = await loadShareRecords();
+	if (since !== generation) return;
 	await saveRecords(Object.fromEntries(Object.entries(all).filter(([, id]) => id !== shareId)));
 	const { [shareId]: _published, ...others } = await loadSharePageFiles();
+	if (since !== generation) return;
 	await savePageFiles(others);
 }
 
 /** Forgets every record, when the account that published them signs out or gives way to another. */
 export async function forgetShareRecords(): Promise<void> {
+	generation++;
 	records = Promise.resolve({});
 	pageFiles = Promise.resolve({});
 	await Promise.all([AsyncStorage.removeItem(RECORDS_KEY), AsyncStorage.removeItem(PAGE_FILES_KEY)]);
