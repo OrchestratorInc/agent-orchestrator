@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import type { CookiesSetDetails } from "electron";
 import { getDomain } from "tldts";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
+import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 
 export const CLOUD_SIGNINS_PREPARE_CHANNEL = "cloudSignins:prepare";
 export const CLOUD_SIGNINS_SEND_CHANNEL = "cloudSignins:send";
@@ -14,7 +15,7 @@ const ID = /^[\w-]{1,128}$/;
 
 export type CloudSigninSite = { site: string; cookies: number };
 export type CloudSigninsPrepared = { token: string; sites: CloudSigninSite[] };
-export type CloudSigninsSaved = { sites: number; cookies: number; sessions: number };
+export type CloudSigninsSaved = { sites: number; cookies: number; sessions: number; failed: number };
 
 type WireCookie = {
 	name: string;
@@ -38,11 +39,15 @@ export type CloudSigninsDeps = {
 
 const SAME_SITE: Record<string, WireCookie["sameSite"]> = { strict: "Strict", lax: "Lax", no_restriction: "None" };
 
+const LOOPBACK = new BlockList();
+LOOPBACK.addSubnet("127.0.0.0", 8, "ipv4");
+LOOPBACK.addAddress("::1", "ipv6");
+
 function loopback(host: string): boolean {
-	const bare = host.replace(/^\[|\]$/g, "");
+	const bare = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
 	if (bare === "localhost" || bare.endsWith(".localhost")) return true;
-	if (isIP(bare) === 4) return bare.startsWith("127.");
-	return isIP(bare) === 6 && /^(?:0*:)*:?0*1$/.test(bare);
+	const family = isIP(bare);
+	return family !== 0 && LOOPBACK.check(bare, family === 4 ? "ipv4" : "ipv6");
 }
 
 export function groupBySite(cookies: CookiesSetDetails[]): Map<string, WireCookie[]> {
@@ -80,16 +85,23 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 	const fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
 	const now = deps.now ?? Date.now;
 	let held: { token: string; sites: Map<string, WireCookie[]>; until: number } | undefined;
+	let generation = 0;
+	const drop = (): void => {
+		generation += 1;
+		held = undefined;
+	};
 
 	const call = async (method: string, path: string, body?: unknown): Promise<Response> => {
-		const base = await deps.controlPlaneUrl();
-		if (!base) throw new Error("No Orchestrator Cloud control plane is configured.");
+		const configured = await deps.controlPlaneUrl();
+		if (!configured) throw new Error("No Orchestrator Cloud control plane is configured.");
+		const base = parseCloudBaseUrl(configured).href;
 		const token = await deps.getToken().catch(() => null);
 		if (!token) throw new Error("Sign in to Orchestrator Cloud, then try again.");
 		return fetchImpl(`${base.replace(/\/+$/, "")}/api/cloud/v1/orgs/${path}`, {
 			method,
 			headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
 			...(body ? { body: JSON.stringify(body) } : {}),
+			redirect: "error",
 			signal: AbortSignal.timeout(60_000),
 		});
 	};
@@ -100,37 +112,44 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		const answer = (await response.json().catch(() => null)) as { sites?: number; cookies?: number; sessions?: string[]; message?: string } | null;
 		if (!response.ok) throw new Error(answer?.message || `Orchestrator Cloud answered ${response.status}.`);
 		const sessions = (answer?.sessions ?? []).filter((id) => ID.test(id));
-		await Promise.allSettled(sessions.map((id) =>
-			call("POST", `${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(id)}/agent-browser/signins/refresh`)));
-		return { sites: answer?.sites ?? 0, cookies: answer?.cookies ?? 0, sessions: sessions.length };
+		const refreshed = await Promise.all(sessions.map((id) =>
+			call("POST", `${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(id)}/agent-browser/signins/refresh`)
+				.then((reply) => reply.ok || reply.status === 409, () => false)));
+		return { sites: answer?.sites ?? 0, cookies: answer?.cookies ?? 0, sessions: sessions.length, failed: refreshed.filter((ok) => !ok).length };
 	};
 
 	return {
 		async prepare(input: unknown): Promise<CloudSigninsPrepared> {
 			const { sourceId, profileIds } = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
-			held = undefined;
+			drop();
+			const reading = generation;
 			const sites = groupBySite(await deps.readCookies(sourceId, profileIds));
-			held = { token: randomUUID(), sites, until: now() + HOLD_MS };
+			if (reading !== generation) throw new Error("Reading the sign-ins was cancelled.");
+			const token = randomUUID();
+			held = { token, sites, until: now() + HOLD_MS };
+			setTimeout(() => {
+				if (held?.token === token) drop();
+			}, HOLD_MS).unref?.();
 			return {
-				token: held.token,
+				token,
 				sites: [...sites].map(([site, cookies]) => ({ site, cookies: cookies.length })).sort((a, b) => a.site.localeCompare(b.site)),
 			};
 		},
 		discard(): void {
-			held = undefined;
+			drop();
 		},
 		async send(input: unknown): Promise<CloudSigninsSaved> {
 			const { token, sites } = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
 			const current = held;
 			if (!current || current.token !== token || current.until < now()) {
-				held = undefined;
+				drop();
 				throw new Error("The sign-ins were read too long ago. Read them again.");
 			}
 			const picked = Array.isArray(sites) ? [...new Set(sites.filter((site): site is string => current.sites.has(site as string)))] : [];
 			if (picked.length === 0) throw new Error("Tick at least one site.");
 			const cookies = picked.flatMap((site) => current.sites.get(site)!);
 			const saved = await save(input, { sites: picked.length, cookies });
-			held = undefined;
+			if (held === current) drop();
 			return saved;
 		},
 		clear(input: unknown): Promise<CloudSigninsSaved> {

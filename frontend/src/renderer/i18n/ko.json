@@ -882,6 +882,8 @@
 	"browser.signins.sent_one": "사이트 {{count}}개의 로그인 정보를 이 Cloud 프로젝트에 저장했습니다.",
 	"browser.signins.sent_other": "사이트 {{count}}개의 로그인 정보를 이 Cloud 프로젝트에 저장했습니다.",
 	"browser.signins.cleared": "이 Cloud 프로젝트에서 로그인 정보를 지웠습니다.",
+	"browser.signins.notReloaded_one": "실행 중인 세션 {{count}}개에 이전 로그인 정보가 남아 있습니다. 다시 시도하세요.",
+	"browser.signins.notReloaded_other": "실행 중인 세션 {{count}}개에 이전 로그인 정보가 남아 있습니다. 다시 시도하세요.",
 	"browser.continueElsewhere.openIn": "{{browser}}에서 열기",
 	"browser.continueElsewhere.openInYourBrowser": "내 브라우저에서 열기",
 	"browser.continueElsewhere.continueIn": "{{browser}}에서 계속",

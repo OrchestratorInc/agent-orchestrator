@@ -50,7 +50,7 @@ export function CloudSigninsDialog({
 	onOpenChange: (open: boolean) => void;
 	orgId: string;
 	projectId: string;
-	onSent: (sites: number) => void;
+	onSent: (sites: number, failed: number) => void;
 }) {
 	const { t } = useTranslation();
 	const bridge = aoBridge as Bridge;
@@ -69,9 +69,13 @@ export function CloudSigninsDialog({
 		setQuery("");
 		setError("");
 		setBusy("discover");
-		void (bridge.browserProfiles?.discoverImportSources() ?? Promise.resolve({ sources: [] })).then(
-			(discovery) => {
-				const found = profileChoices(discovery.sources);
+		const profiles = bridge.browserProfiles;
+		void (profiles?.discoverImportSources() ?? Promise.resolve({ sources: [] })).then(
+			async (discovery) => {
+				const sources = await Promise.all(discovery.sources.map(async (source) => source.profilesDeferred && profiles
+					? (await profiles.discoverImportSources({ sourceId: source.id }).catch(() => null))?.sources.find((found) => found.id === source.id) ?? source
+					: source));
+				const found = profileChoices(sources);
 				setChoices(found);
 				setChoice(found[0]?.key ?? "");
 				if (found.length === 0) setError(t("browser.signins.noSource"));
@@ -109,7 +113,7 @@ export function CloudSigninsDialog({
 		try {
 			const saved = await bridge.cloud.sendBrowserSignins({ token: read.token, sites: ticked.map((site) => site.site), orgId, projectId });
 			onOpenChange(false);
-			onSent(saved.sites);
+			onSent(saved.sites, saved.failed);
 		} catch (reason) {
 			setError(bridgeErrorMessage(reason));
 		} finally {

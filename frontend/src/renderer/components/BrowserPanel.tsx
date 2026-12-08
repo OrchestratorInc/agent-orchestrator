@@ -727,8 +727,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		try {
-			await aoBridge.cloud.clearBrowserSignins(signinsTarget);
-			showGlobalToast(t("browser.signins.cleared"), undefined, "top-center");
+			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			showGlobalToast(cleared.failed > 0 ? `${t("browser.signins.cleared")} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : t("browser.signins.cleared"), undefined, "top-center");
 		} catch (reason) {
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
@@ -1784,7 +1784,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				{signinsTarget ? (
 					<CloudSigninsDialog
 						onOpenChange={setSigninsOpen}
-						onSent={(sites) => showGlobalToast(t("browser.signins.sent", { count: sites }), undefined, "top-center")}
+						onSent={(sites, failed) => showGlobalToast(failed > 0 ? `${t("browser.signins.sent", { count: sites })} ${t("browser.signins.notReloaded", { count: failed })}` : t("browser.signins.sent", { count: sites }), undefined, "top-center")}
 						open={signinsOpen}
 						orgId={signinsTarget.orgId}
 						projectId={signinsTarget.projectId}

@@ -882,6 +882,8 @@
 	"browser.signins.sent_one": "Anmeldungen für {{count}} Website in diesem Cloud-Projekt gespeichert.",
 	"browser.signins.sent_other": "Anmeldungen für {{count}} Websites in diesem Cloud-Projekt gespeichert.",
 	"browser.signins.cleared": "Anmeldungen aus diesem Cloud-Projekt gelöscht.",
+	"browser.signins.notReloaded_one": "{{count}} laufende Sitzung hat noch die alten Anmeldungen. Versuche es erneut.",
+	"browser.signins.notReloaded_other": "{{count}} laufende Sitzungen haben noch die alten Anmeldungen. Versuche es erneut.",
 	"browser.continueElsewhere.openIn": "In {{browser}} öffnen",
 	"browser.continueElsewhere.openInYourBrowser": "In deinem Browser öffnen",
 	"browser.continueElsewhere.continueIn": "In {{browser}} fortfahren",

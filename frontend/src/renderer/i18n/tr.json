@@ -849,6 +849,8 @@
 	"browser.signins.sent_one": "{{count}} sitenin oturum açma bilgileri bu Cloud projesine kaydedildi.",
 	"browser.signins.sent_other": "{{count}} sitenin oturum açma bilgileri bu Cloud projesine kaydedildi.",
 	"browser.signins.cleared": "Oturum açma bilgileri bu Cloud projesinden temizlendi.",
+	"browser.signins.notReloaded_one": "Çalışan {{count}} oturumda eski oturum açma bilgileri duruyor. Yeniden dene.",
+	"browser.signins.notReloaded_other": "Çalışan {{count}} oturumda eski oturum açma bilgileri duruyor. Yeniden dene.",
 	"browser.continueElsewhere.openIn": "{{browser}} ile açın",
 	"browser.continueElsewhere.openInYourBrowser": "Tarayıcınızda açın",
 	"browser.continueElsewhere.continueIn": "{{browser}} ile devam edin",

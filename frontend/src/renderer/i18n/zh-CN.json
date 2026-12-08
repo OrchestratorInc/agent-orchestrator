@@ -882,6 +882,8 @@
 	"browser.signins.sent_one": "已将 {{count}} 个网站的登录信息保存到此 Cloud 项目。",
 	"browser.signins.sent_other": "已将 {{count}} 个网站的登录信息保存到此 Cloud 项目。",
 	"browser.signins.cleared": "已从此 Cloud 项目清除登录信息。",
+	"browser.signins.notReloaded_one": "{{count}} 个运行中的会话仍保留旧的登录信息。请重试。",
+	"browser.signins.notReloaded_other": "{{count}} 个运行中的会话仍保留旧的登录信息。请重试。",
 	"browser.continueElsewhere.openIn": "在 {{browser}} 中打开",
 	"browser.continueElsewhere.openInYourBrowser": "在你的浏览器中打开",
 	"browser.continueElsewhere.continueIn": "在 {{browser}} 中继续",
