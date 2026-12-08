@@ -154,11 +154,15 @@ const OpenChatLink = createContext<{
 
 export function ChatLinkSessionScope({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
 	const parent = useContext(OpenChatLink);
+	const parentMenu = useContext(ChatPathMenuContext);
 	const value = useMemo(
 		() => (sessionId ? { ...parent, sessionId, openFile: undefined, openFileDefault: undefined, markdownFileSource: undefined, workspacePaths: EMPTY_WORKSPACE_PATHS, findFile: () => undefined, findDir: () => false, otherWorkspace: true } : parent),
 		[parent, sessionId],
 	);
-	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+	const menu = useMemo(() => (sessionId && parentMenu ? { ...parentMenu, sessionId } : parentMenu), [parentMenu, sessionId]);
+	return <ChatPathMenuContext.Provider value={menu}>
+		<OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>
+	</ChatPathMenuContext.Provider>;
 }
 const EMPTY_WORKSPACE_PATHS: string[] = [];
 const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
