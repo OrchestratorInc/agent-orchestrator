@@ -243,7 +243,18 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 					return err
 				}
 			} else if pr.AutoInjectCI {
-				baseFixed = baseFixedRaise(pr, m.inheritedCheck(pr.URL), base)
+				// A failure recorded as the base's, or one the base commit it
+				// was pushed against had too (so a fix that landed while AO was
+				// down still counts), that the base's head passes now.
+				check := m.inheritedCheck(pr.URL)
+				if check == "" {
+					check, _ = m.fixedOnBase(ctx, pr, base)
+				}
+				baseFixed = baseFixedRaise(pr, check, base)
+				// Told once per PR head and base head.
+				if baseFixed != nil && m.seenSig(baseFixed.key) == baseFixed.sig {
+					baseFixed = nil
+				}
 			}
 		}
 		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil)
@@ -251,6 +262,13 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			return err
 		}
 		if leftAlone {
+			// The one-time notice that its base passes again still reaches an
+			// idle agent held for a person's answer: it is news, not a
+			// reminder, and may be what it waits on (immybot-430 was stuck on
+			// master's failure).
+			if baseFixed != nil && heldForPerson && rec.Activity.State == domain.ActivityIdle {
+				conflicts = append(conflicts, *baseFixed)
+			}
 			continue
 		}
 		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited, BaseFailure: inherited}
@@ -286,7 +304,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			plans[pr.URL] = plan
 		}
 	}
-	if leftAlone || len(conflicts) == 0 && len(due) == 0 {
+	if leftAlone && len(conflicts) == 0 || len(conflicts) == 0 && len(due) == 0 {
 		return nil
 	}
 	if rec.Activity.State == domain.ActivityExited {

@@ -503,6 +503,20 @@ func (o *Observer) BranchChecks(ctx context.Context, obs ports.SCMObservation, b
 	return set, err
 }
 
+// CommitChecks reads the checks on one commit of obs's repository: the base
+// commit a PR was last pushed against.
+func (o *Observer) CommitChecks(ctx context.Context, obs ports.SCMObservation, sha string) (ports.SCMBranchCheckSet, error) {
+	reader, ok := o.provider.(ports.SCMBranchChecks)
+	if !ok {
+		return ports.SCMBranchCheckSet{}, ports.ErrSCMUnsupported
+	}
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	set, err := reader.FetchCommitChecks(ctx, repo, sha)
+	o.logProviderRequest("fetch_commit_checks", repoFullName(repo), started, err)
+	return set, err
+}
+
 // CheckRunFailures reads the tests a failed check run names.
 func (o *Observer) CheckRunFailures(ctx context.Context, obs ports.SCMObservation, runID string) ([]string, error) {
 	reader, ok := o.provider.(ports.SCMBranchChecks)

@@ -229,6 +229,14 @@ func (p *Provider) FetchBranchChecks(ctx context.Context, repo ports.SCMRepo, br
 	if err != nil {
 		return ports.SCMBranchCheckSet{}, err
 	}
+	return p.FetchCommitChecks(ctx, repo, head)
+}
+
+// FetchCommitChecks reads the latest run of each check on one commit.
+func (p *Provider) FetchCommitChecks(ctx context.Context, repo ports.SCMRepo, head string) (ports.SCMBranchCheckSet, error) {
+	if strings.TrimSpace(head) == "" {
+		return ports.SCMBranchCheckSet{}, fmt.Errorf("%w: empty commit", ErrNotFound)
+	}
 	q := url.Values{}
 	q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
 	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits", head, "check-runs"), q, nil)

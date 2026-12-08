@@ -232,6 +232,15 @@ func (m *Provider) FetchBranchChecks(ctx context.Context, repo ports.SCMRepo, br
 	return reader.FetchBranchChecks(ctx, repo, branch)
 }
 
+// FetchCommitChecks delegates like FetchBranchChecks.
+func (m *Provider) FetchCommitChecks(ctx context.Context, repo ports.SCMRepo, sha string) (ports.SCMBranchCheckSet, error) {
+	reader, err := m.branchChecks(repo)
+	if err != nil {
+		return ports.SCMBranchCheckSet{}, err
+	}
+	return reader.FetchCommitChecks(ctx, repo, sha)
+}
+
 // FetchCheckRunFailures delegates like FetchBranchChecks.
 func (m *Provider) FetchCheckRunFailures(ctx context.Context, repo ports.SCMRepo, runID string) ([]string, error) {
 	reader, err := m.branchChecks(repo)
