@@ -4,9 +4,10 @@ package mobilebridge
 
 import (
 	"context"
-	"errors"
 	"syscall"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 func lockWakeSetup(ctx context.Context, path string) (func(), error) {

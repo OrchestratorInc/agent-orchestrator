@@ -3,11 +3,12 @@ package usage
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )

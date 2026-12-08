@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Activity, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -19,7 +19,8 @@ import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
-import { resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
+import { panelTabId } from "../lib/dock-panels";
+import { openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { cloudPRSummaryToSessionPRSummary, sessionScmSummaryQueryKey, useSessionScmSummary } from "../hooks/useSessionScmSummary";
@@ -2375,6 +2376,43 @@ describe("SessionInspector PR section", () => {
     }
   });
 
+  it("re-enables Add to chat when the PR tab is hidden in Activity and revealed again", async () => {
+    const received: string[] = [];
+    let setModeRef: ((mode: "visible" | "hidden") => void) | null = null;
+    const stop = subscribeChatComposerText(sessionUiKey("sess-1"), (text) => {
+      received.push(text);
+      // Mirror switching back to Chat as soon as a PR comment is added.
+      setModeRef?.("hidden");
+      return true;
+    });
+    try {
+      const summary = conversationPR();
+      const respond = commonGetsResponder();
+      getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+        ? { data: { prs: [summary], linkedPrs: [] } }
+        : respond(path));
+      const targetSession = session([pr(summary.number, summary.state, { url: summary.url })]);
+      function Harness() {
+        const [mode, setMode] = useState<"visible" | "hidden">("visible");
+        setModeRef = setMode;
+        return <Activity mode={mode}><PRTabPane session={targetSession} url={summary.url} /></Activity>;
+      }
+      renderWithQuery(<Harness />, undefined, (client) => seedPRSummaries(client, [summary]));
+      const add = async () => {
+        const comments = within(await screen.findByTestId("pr-comments"));
+        await userEvent.click(within(comments.getByRole("article", { name: "src/search.ts:12" })).getByRole("button", { name: "Actions for src/search.ts:12" }));
+        await userEvent.click(await screen.findByRole("menuitem", { name: "Add to chat" }));
+      };
+      await add();
+      // Reveal the PR tab again; the cancelled confirmation timer must not leave "Added to chat" stuck.
+      act(() => { setModeRef?.("visible"); });
+      await add();
+      expect(received).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  });
+
   it("offers Merge when the provider requires no review", async () => {
     servePR(prSummary(7, "open"));
 
@@ -3997,6 +4035,34 @@ describe("SessionInspector tabs", () => {
     expect(screen.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("subagents-slot")).toBeInTheDocument();
     expect(onViewChange).not.toHaveBeenCalled();
+  });
+
+  it("brings the chat back in front when a docked panel loses its content", async () => {
+    mockCommonGets([], "", []);
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const key = sessionUiKey("sess-1");
+    function Front() {
+      return <output data-testid="front-tab">{usePRTabs(key).active ?? ""}</output>;
+    }
+    const inspector = (subagentsView?: ReactNode) => (
+      <>
+        <SessionInspector session={session([])} sideChatView={<div />} subagentsView={subagentsView} />
+        <Front />
+      </>
+    );
+    openPRTab(key, panelTabId("subagents"));
+    const { rerender, queryClient } = renderWithQuery(inspector(<div data-testid="subagents-slot" />));
+
+    // With its content, the docked panel stays in front.
+    expect(screen.getByTestId("front-tab")).toHaveTextContent("panel:subagents");
+
+    // The chat closes and takes Subagents with it: the tab stays, behind the chat.
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{inspector()}</TooltipProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("front-tab")).toBeEmptyDOMElement());
   });
 
   it("keeps the Reviews tab available for draft PRs", async () => {

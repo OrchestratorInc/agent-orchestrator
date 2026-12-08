@@ -479,8 +479,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const userBrowser = useUserBrowser();
 	const [urlInput, setUrlInput] = useState(navState.url);
 	// A popped-out panel is portaled outside #root; the popout flag covers that
-	// case, so this one marks only a live page docked inside the shell.
-	useDocumentFlag("data-browser-native-live", Boolean(navState.url) && !poppedOut);
+	// case, so this one marks only a live page actively docked inside the shell.
+	// Inactive panels stay mounted while the inspector is closed or covered by
+	// the launcher, so leaving this set would clear the session panel surface
+	// behind Quick Details.
+	useDocumentFlag("data-browser-native-live", active && Boolean(navState.url) && !poppedOut);
 	const [urlCopied, setUrlCopied] = useState(false);
 	const [historySuggestions, setHistorySuggestions] = useState<Array<{ url: string; title?: string }>>([]);
 	const historyMenuId = useId();
@@ -1330,7 +1333,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				agentStatusLabel && "browser-panel--agent-active",
 			)}
 			data-browser-dock-target={poppedOut ? undefined : ""}
-			data-browser-native-page={navState.url ? "live" : "empty"}
+			data-browser-native-page={active && navState.url ? "live" : "empty"}
 			data-testid="browser-panel"
 			onBlurCapture={(event: FocusEvent<HTMLDivElement>) => {
 				if (!viewId || event.currentTarget.contains(event.relatedTarget)) return;
