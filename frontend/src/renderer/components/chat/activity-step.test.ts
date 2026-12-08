@@ -11,6 +11,7 @@ import {
 	runsAOSpawn,
 	isFileStepCommand,
 	ranCommand,
+	summaryShellCommand,
 	unwrapShellCommand,
 	type CommandStep,
 } from "./activity-step";
@@ -245,7 +246,7 @@ describe("describeCommandStep", () => {
 		expect(done("timeout 30 npm test")).toBe("Ran tests");
 		expect(done("bash -lc 'git status'")).toBe("Checked git status");
 		// A wrapper's option values are not the program.
-		expect(done("sudo -u postgres psql")).toBe("Ran psql");
+		expect(done("sudo -u postgres psql")).toBe("Queried database psql");
 		expect(done("timeout -s KILL 30 npm test")).toBe("Ran tests");
 		expect(done("env -u DEBUG node server.js")).toBe("Ran server.js");
 	});
@@ -262,6 +263,13 @@ describe("describeCommandStep", () => {
 		expect(done("if ! grep -q TODO notes.md; then echo none; fi")).toBe("Searched for TODO");
 		expect(done("while true; do sleep 5; done")).toBe("Waited 5s");
 		expect(done("test -f a.ts && cat a.ts")).toBe("Read a.ts");
+		expect(done('n=0; while true; do s=$(ao session get standalone-2 2>&1); if echo "$s" | grep -q "idle"; then n=$((n+1)); [ $n -ge 2 ] && break; else n=0; fi; sleep 10; done; echo "$s" | head -10')).toBe("Waited for standalone-2");
+		expect(done("while true; do s=`ao session get s-1`; sleep 10; done")).toBe("Waited for s-1");
+		expect(done("while ao session get s-1; do npm test; sleep 10; done")).toBe("Ran tests");
+		expect(done('echo "while sleep ao session get s-1" && npm test')).toBe("Ran tests");
+		expect(done("echo 'while `ao session get s-1` sleep 10' && npm test")).toBe("Ran tests");
+		expect(done("rg \\`README\\` docs")).toBe("Searched for \\`README\\`");
+		expect(done('echo "---" && git status -s')).toBe("Checked git status");
 	});
 
 	it("names files in any script and Windows paths by their name", () => {
@@ -270,15 +278,26 @@ describe("describeCommandStep", () => {
 		expect(describeCommandStep("cat C:\\repo\\src\\a.ts").targetTitle).toBe("C:\\repo\\src\\a.ts");
 	});
 
-	it("names any other program instead of saying Ran command", () => {
-		expect(done("docker compose up -d")).toBe("Ran docker");
-		expect(live("docker compose up -d")).toBe("Running docker");
+	it("names containers, cloud CLIs, releases, and any other program clearly", () => {
+		expect(done("docker compose up -d")).toBe("Started containers");
+		expect(live("docker compose up -d")).toBe("Starting containers");
+		expect(describeCommandStep("docker ps").icon).toBe("container");
+		expect(done("gh release list --repo Untrivial-ai/agent-orchestrator --limit 15")).toBe("Listed releases");
+		expect(describeCommandStep("gh release view v0.15.10")).toMatchObject({ done: "Viewed release", target: "v0.15.10", icon: "release" });
+		expect(done("kubectl get pods -n prod")).toBe("Inspected cluster pods");
+		expect(done("terraform plan")).toBe("Planned infrastructure");
+		expect(done("uv run --with pytest pytest tests/")).toBe("Ran tests");
+		expect(done("uv run --with ruff ruff format")).toBe("Formatted files");
+		expect(done("git worktree add -b feat ../wt main")).toBe("Created worktree wt");
+		expect(done("git worktree add --orphan ../empty")).toBe("Created worktree empty");
+		expect(pastTenseHoldsOnFailure({ done: "Queried database" })).toBe(true);
+		expect(pastTenseHoldsOnFailure({ done: "Inspected cluster" })).toBe(true);
 		expect(done("node -e 'console.log(1)'")).toBe("Ran node");
 		// `-` is stdin, usually a heredoc, not a script named "-".
 		expect(done("python3 - <<'PY'\nprint(1)\nPY")).toBe("Ran python3");
 		expect(done("bash - <<'SH'\necho hi\nSH")).toBe("Ran bash");
 		expect(done("sh -")).toBe("Ran sh");
-		expect(describeCommandStep("docker ps").icon).toBe("run");
+		expect(describeCommandStep("ffmpeg -i in.mp4 out.mp4").icon).toBe("run");
 		expect(done("")).toBe("Ran command");
 	});
 
@@ -492,6 +511,9 @@ describe("activityCommandStep", () => {
 		const step = activityCommandStep(commandActivity({ summary: "Searched the web for latest stable Node.js version" }));
 		expect(step).toMatchObject({ done: "Searched the web for", live: "Searching the web for", target: "latest stable Node.js version", icon: "web" });
 		expect(text(activityCommandStep(commandActivity({ summary: "Searched the web" })), "done")).toBe("Searched the web");
+		// A web search whose query contains `&&` is never recovered as a shell command.
+		const ampSearch = commandActivity({ summary: 'Searched the web for site:example.com "a && b"' });
+		expect(summaryShellCommand(ampSearch)).toBeUndefined();
 	});
 
 	it("reads a summary that is a known command line", () => {
@@ -504,7 +526,7 @@ describe("activityCommandStep", () => {
 		expect(text(activityCommandStep(commandActivity({ summary: "make the build pass" })), "done")).toBe("make the build pass");
 		expect(text(activityCommandStep(commandActivity({ summary: "touch up README" })), "done")).toBe("touch up README");
 		expect(text(activityCommandStep(commandActivity({ summary: "`touch README`" })), "done")).toBe("Created README");
-		expect(text(activityCommandStep(commandActivity({ summary: "`docker ps`" })), "done")).toBe("Ran docker");
+		expect(text(activityCommandStep(commandActivity({ summary: "`docker ps`" })), "done")).toBe("Listed containers");
 	});
 
 	it("keeps the generic label for a title that names nothing", () => {
@@ -527,10 +549,14 @@ describe("activityToolStep", () => {
 	it("names untitled ACP calls in words instead of their raw titles", () => {
 		const query = '"GitHub Event Streams" "OAuth app" OR "GitHub App"';
 		const search = activityToolStep(toolActivity(undefined, "search", { query }, `${JSON.stringify(query)} on Web`))!;
-		expect(text(search, "done")).toBe(`Searched the web for ${query}`);
+		expect(text(search, "done")).toBe("Searched the web for GitHub Event Streams OAuth app, GitHub App");
+		expect(search.targetTitle).toBe(query);
 		expect(search.icon).toBe("web");
-		// With no input, the query is read from the title with its escapes undone.
-		expect(activityToolStep(toolActivity(undefined, "search", undefined, '"\\"a b\\" c" on Web'))).toMatchObject({ target: '"a b" c' });
+		// With no input, the query is read from the title with its escapes undone and cleaned.
+		expect(activityToolStep(toolActivity(undefined, "search", undefined, '"\\"a b\\" c" on Web'))).toMatchObject({
+			target: "a b c",
+			targetTitle: '"a b" c',
+		});
 
 		const read = activityToolStep(toolActivity(undefined, "read", { Path: "/w/app/docs/DESIGN.md", EndLine: 40 }, "File docs/DESIGN.md"))!;
 		expect(text(read, "done")).toBe("Read DESIGN.md");
@@ -558,6 +584,28 @@ describe("activityToolStep", () => {
 		expect(text(step, "done")).toBe("Searched the web for latest stable Node.js version");
 		expect(text(step, "live")).toBe("Searching the web for latest stable Node.js version");
 		expect(step.icon).toBe("web");
+
+		// Search operators like site: and OR split into a clean site chip and readable query.
+		const raw = 'site:docs.github.com "if: ${{ !cancelled() }}" OR "always()"';
+		const scoped = activityToolStep(toolActivity("WebSearch", "fetch", { query: raw }, raw))!;
+		expect(scoped).toMatchObject({
+			done: "Searched",
+			live: "Searching",
+			site: "docs.github.com",
+			target: "if: ${{ !cancelled() }}, always()",
+			targetTitle: raw,
+			icon: "web",
+		});
+
+		// Long grep alternations collapse to the first pattern plus a remaining count.
+		const grep = activityToolStep(toolActivity("Grep", "search", { pattern: "ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow" }))!;
+		expect(grep).toMatchObject({
+			done: "Searched for",
+			target: "ActivityRow",
+			targetTitle: "ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow",
+			extraCount: 3,
+			icon: "search",
+		});
 	});
 
 	it("names reads, searches and fetches like the commands that do the same", () => {

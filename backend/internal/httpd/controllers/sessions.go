@@ -29,6 +29,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -174,6 +175,13 @@ type PRRefresher interface {
 	RequestSessionRefresh(id domain.SessionID)
 }
 
+// CreatedPRClaimer attaches the pull requests an agent's finished command
+// opened to its session. It claims in the background, and never takes a PR
+// from another active session.
+type CreatedPRClaimer interface {
+	ClaimCreatedPRs(id domain.SessionID, urls []string)
+}
+
 // ManagedPreviewServer is the deterministic server lifecycle attached to a
 // worker. It is separate from static file rendering and browser automation.
 type ManagedPreviewServer interface {
@@ -209,6 +217,7 @@ type SessionsController struct {
 	}
 	Activity                 ActivityRecorder
 	PRRefresh                PRRefresher
+	CreatedPRs               CreatedPRClaimer
 	NativeSessions           ports.AgentNativeSessionResolver
 	TerminalReplies          ports.AgentResolver // adapters whose Stop hook omits the reply
 	DataDir                  string
@@ -225,7 +234,10 @@ type SessionsController struct {
 	ArtifactVersions ArtifactVersionService
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
 	Canvas *canvas.Store
-	HostID string
+	// Snapshots prepares artifacts for a client publishing them elsewhere;
+	// nil leaves the artifact-snapshots routes unimplemented.
+	Snapshots *artifactsnapshot.Store
+	HostID    string
 }
 
 // Register mounts the session routes on the supplied router.
@@ -247,6 +259,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Delete("/sessions/{sessionId}/artifact-files", c.deleteArtifactFile)
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
 	c.registerCanvasRoutes(r)
+	c.registerArtifactSnapshotRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
@@ -388,7 +401,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.RequestedOutput.Valid() {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\" or omitted", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\", \"onboarding\" or omitted", nil)
 		return
 	}
 	if len(in.Prompt) > maxPromptLen {
@@ -409,6 +422,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
+	}
+	if in.RequestedOutput == domain.RequestedOutputOnboarding && (in.ProjectID != "" || in.Kind != domain.KindWorker) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput \"onboarding\" is only for a standalone worker", nil)
+		return
 	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
@@ -2910,7 +2927,29 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 	if in.PRMayHaveChanged && c.PRRefresh != nil {
 		c.PRRefresh.RequestSessionRefresh(sessionID(r))
 	}
+	if urls := createdPRURLs(in.CreatedPRs); len(urls) > 0 && c.CreatedPRs != nil {
+		c.CreatedPRs.ClaimCreatedPRs(sessionID(r), urls)
+	}
 	envelope.WriteJSON(w, http.StatusOK, SetActivityResponse{OK: true, SessionID: sessionID(r), State: in.State})
+}
+
+// maxCreatedPRs and maxCreatedPRURLLen bound the created pull requests one
+// hook may report. The session service validates each URL when it claims.
+const (
+	maxCreatedPRs      = 16
+	maxCreatedPRURLLen = 2048
+)
+
+func createdPRURLs(reported []string) []string {
+	var urls []string
+	for _, raw := range reported {
+		prURL := strings.TrimSpace(raw)
+		if prURL == "" || len(prURL) > maxCreatedPRURLLen || len(urls) == maxCreatedPRs {
+			continue
+		}
+		urls = append(urls, prURL)
+	}
+	return urls
 }
 
 // codewhaleActivity translates Codewhale's v0.10 lifecycle outbox webhook into

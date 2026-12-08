@@ -610,13 +610,13 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 						: item.id.startsWith("env_") && !account ? savedKeySummary(t, providerKeyFor(item.id)) ?? t("settings.apiKeys.notSet")
 						: "";
 					return <div key={item.id}><button type="button" data-login-method="" aria-label={label} aria-expanded={item.secret ? selected : undefined} aria-describedby={titleId + "-" + item.id} onClick={() => choose(item)} className="group/method relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left outline-none transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60">
-						<MethodIcon className="size-3.5 shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
+						<MethodIcon className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
 						<span className={`min-w-0 flex-1 truncate text-control leading-5 ${secondaryMethod(item.id) ? "text-settings-muted group-hover/method:text-settings-label" : "text-settings-label"}`}>{label}</span>
 						<span id={titleId + "-" + item.id} className={trailing ? "shrink-0 truncate text-xs leading-4 text-settings-muted" : "sr-only"}>{trailing || methodHint(item, key)}</span>
-						{busy && selected ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
-							: item.secret ? <ChevronDown className="size-3.5 shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />
-							: item.id === "native" ? <ChevronRight className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />
-							: <ExternalLink className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />}
+						{busy && selected ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+							: item.secret ? <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />
+							: item.id === "native" ? <ChevronRight className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />
+							: <ExternalLink className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />}
 					</button>
 					{open && <div ref={secretRowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); choose(item); } }}>
 						{item.id === CATALOG_METHOD && <>
@@ -663,7 +663,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 								<span>{providerKeysError}</span>
 								{onRetryProviderKeys && <Button type="button" size="sm" variant="ghost" className="-my-1" onClick={onRetryProviderKeys}>{t("settings.harness.retry")}</Button>}
 							</div>
-							: <p role="status" className="col-start-2 flex items-center gap-2 text-xs leading-4 text-settings-muted"><LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />{t("settings.apiKeys.loading")}</p>)}
+							: <p role="status" className="col-start-2 flex items-center gap-2 text-xs leading-4 text-settings-muted"><LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />{t("settings.apiKeys.loading")}</p>)}
 						{selectedKey?.deviceAvailable ? <DeviceEnvToggle className="col-start-2" checked={device} disabled={locked} onChange={setDevice} /> : null}
 						{removableKey ? <div className="col-start-2 flex justify-end">
 							<Button type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void removeSavedKey()}>
@@ -687,8 +687,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			{!operation?.deviceCode && <p className="text-xs leading-4 text-settings-muted">{methodLabel}</p>}
 			<div className="space-y-1">
 				<p role="status" aria-live="polite" className={connected ? "flex items-center gap-2.5 text-subtitle leading-5 font-medium text-settings-label" : "flex items-center gap-2 text-control leading-5 text-settings-label"}>
-					{connected ? <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${configured ? "bg-(--color-bg-tertiary) text-settings-muted" : "bg-success/10 text-success"}`}>{configured ? <KeyRound className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}</span> : needsTerminal ? <Terminal className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />
-						: <LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />}
+					{connected ? <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${configured ? "bg-(--color-bg-tertiary) text-settings-muted" : "bg-success/10 text-success"}`}>{configured ? <KeyRound className="size-icon-md" aria-hidden="true" /> : <Check className="size-icon-md" aria-hidden="true" />}</span> : needsTerminal ? <Terminal className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />
+						: <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />}
 					{status}
 				</p>
 				{connected && <p className="pl-8.5 text-xs leading-4 text-settings-muted">{configured ? t("settings.harness.models.configuredProviderHint") : t("settings.harness.loginUi.connectedDescription")}</p>}

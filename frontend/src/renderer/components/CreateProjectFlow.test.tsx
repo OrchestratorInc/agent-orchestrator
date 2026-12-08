@@ -671,6 +671,21 @@ describe("CreateProjectFlow droppedPath", () => {
 		expect(screen.queryByRole("button", { name: "Open a workspace" })).not.toBeInTheDocument();
 	});
 
+	it("opens for a drop still pending at mount and reports it handled", async () => {
+		const onDroppedPathHandled = vi.fn();
+		render(
+			<CreateProjectFlow
+				mode="choose"
+				{...noop}
+				droppedPath={{ nonce: 3, path: "/dropped/while-hidden" }}
+				onDroppedPathHandled={onDroppedPathHandled}
+			/>,
+		);
+
+		expect(await screen.findByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
+		expect(onDroppedPathHandled).toHaveBeenCalledWith(3);
+	});
+
 	it("opens the mode picker without invoking the native folder chooser", async () => {
 		const { rerender } = render(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} />);
 
@@ -1624,9 +1639,13 @@ describe("CreateProjectFlow project import validation", () => {
 	});
 
 	it.each([
-		"/repo/AO Desktop App",
-		"C:\\repo\\AO Desktop App",
-	])("normalizes spaces in a repository name from %s", async (repoPath) => {
+		["/repo/AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["C:\\repo\\AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["/repo/notes, ideas, drafts", "notes, ideas, drafts", "notes-ideas-drafts"],
+		["/repo/Q3 plan (v2)", "Q3 plan (v2)", "Q3-plan-v2"],
+		["/repo/notes.git, v2.git", "notes.git, v2", "notes.git-v2"],
+		["/repo/--release--", "--release--", "release"],
+	])("normalizes a repository name from %s", async (repoPath, folderName, repoName) => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
 		apiMocks.POST
@@ -1646,11 +1665,11 @@ describe("CreateProjectFlow project import validation", () => {
 		renderChooseFlow();
 		await openSource(user, "Open a local folder");
 
-		expect(await screen.findByLabelText("Repository name")).toHaveValue("AO Desktop App");
-		expect(screen.getByText("Will create `AO-Desktop-App`")).toBeInTheDocument();
+		expect(await screen.findByLabelText("Repository name")).toHaveValue(folderName);
+		expect(screen.getByText(`Will create \`${repoName}\``)).toBeInTheDocument();
 		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({
 			owner: "username",
-			name: "AO-Desktop-App",
+			name: repoName,
 		}));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 		await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
@@ -1660,11 +1679,50 @@ describe("CreateProjectFlow project import validation", () => {
 				importKind: "project",
 				path: repoPath,
 				approvedActions: ["create_remote_repository"],
-				remoteUrl: "https://github.com/username/AO-Desktop-App.git",
-				githubRepository: { owner: "username", name: "AO-Desktop-App", private: true },
+				remoteUrl: `https://github.com/username/${repoName}.git`,
+				githubRepository: { owner: "username", name: repoName, private: true },
 				stepwise: true,
 			},
 		}));
+	});
+
+	it.each(["/repo/日本語", "/repo/🚀", "/repo/,,,,"])("starts from a generic repository name when %s has no character GitHub keeps", async (repoPath) => {
+		const user = userEvent.setup();
+		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
+		apiMocks.POST.mockResolvedValueOnce({
+			data: projectValidation(repoPath, {
+				nextStep: "prepare_git",
+				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
+			}),
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a local folder");
+
+		expect(await screen.findByLabelText("Repository name")).toHaveValue("repository");
+		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({ owner: "username", name: "repository" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
+	});
+
+	it("says why a typed repository name with no valid character cannot be created", async () => {
+		const user = userEvent.setup();
+		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
+		apiMocks.POST.mockResolvedValueOnce({
+			data: projectValidation("/repo/project", {
+				nextStep: "prepare_git",
+				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
+			}),
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a local folder");
+		const repoNameInput = await screen.findByLabelText("Repository name");
+		await user.clear(repoNameInput);
+		await user.type(repoNameInput, "日本, 🚀");
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("Add at least one of the letters A–Z or a–z, or a digit 0–9.");
+		expect(repoNameInput).toHaveAccessibleDescription(/letters A–Z or a–z, or a digit 0–9/);
+		expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeDisabled();
 	});
 
 	it("prepares the project and then opens agent selection", async () => {
@@ -2104,7 +2162,9 @@ describe("CreateProjectFlow project import validation", () => {
 			await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 			await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
 
-		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toMatch(/failed while running Initial commit/i));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe("Orchestrator could not create the first commit in this folder."));
+		expect(screen.getAllByText("Orchestrator could not create the first commit in this folder.").length).toBeGreaterThan(0);
+		expect(screen.getByText("commit hook failed")).toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("dialog", { name: "Prepare project" })).toHaveClass("modal-shake"));
 		expect(screen.getAllByText("Done")).toHaveLength(1);
 		expect(screen.getAllByText("Needs attention")).toHaveLength(1);

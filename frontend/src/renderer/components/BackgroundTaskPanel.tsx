@@ -144,11 +144,11 @@ function BackgroundTaskRow({ entry, now, onClick }: { entry: BackgroundTaskTab; 
 			onClick={onClick}
 		>
 			<TaskMark entry={entry} />
-			<span className="min-w-0 truncate text-foreground/90">{backgroundTaskName(entry.task, t)}</span>
+			<span className="min-w-0 truncate text-foreground">{backgroundTaskName(entry.task, t)}</span>
 			<span className="flex flex-1 items-center justify-end gap-2">
 				<TaskState entry={entry} />
-				{time ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground/70">{time}</span> : null}
-				<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/40 group-hover/task:text-muted-foreground" />
+				{time ? <span className="shrink-0 text-caption tabular-nums text-passive">{time}</span> : null}
+				<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-passive group-hover/task:text-muted-foreground" />
 			</span>
 		</Pressable>
 	);
@@ -161,7 +161,7 @@ function TaskMark({ entry }: { entry: BackgroundTaskTab }) {
 	const failed = !entry.ended && entry.task.state === "failed";
 	return (
 		<span aria-hidden="true" className="relative flex shrink-0">
-			<SquareTerminal className="size-4 text-muted-foreground" />
+			<SquareTerminal className="size-icon-md text-muted-foreground" />
 			{isRunning(entry) || failed ? (
 				<span className={cn("absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-background", failed ? "bg-destructive" : "bg-status-working")} />
 			) : null}
@@ -177,19 +177,19 @@ function TaskMark({ entry }: { entry: BackgroundTaskTab }) {
 function TaskState({ entry }: { entry: BackgroundTaskTab }) {
 	const { t } = useTranslation();
 	const { task, ended } = entry;
-	if (ended) return <span className="shrink-0 text-caption text-muted-foreground/70">{t("backgroundTasks.state.ended")}</span>;
+	if (ended) return <span className="shrink-0 text-caption text-passive">{t("backgroundTasks.state.ended")}</span>;
 	switch (task.state) {
 		case "failed":
 			return <span className="shrink-0 text-caption text-destructive">{t("backgroundTasks.state.failed")}</span>;
 		case "stopped":
 			return (
-				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground/70">
+				<span className="flex shrink-0 items-center gap-1 text-caption text-passive">
 					<Square aria-hidden="true" className="size-2.5" />
 					{t("backgroundTasks.state.stopped")}
 				</span>
 			);
 		case "paused":
-			return <span className="shrink-0 text-caption text-muted-foreground/70">{t("backgroundTasks.state.paused")}</span>;
+			return <span className="shrink-0 text-caption text-passive">{t("backgroundTasks.state.paused")}</span>;
 		default:
 			return <span className="sr-only">{stateLabel(task.state, t)}</span>;
 	}
@@ -270,7 +270,7 @@ export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack,
 								onBlur={() => { quietFocus.current = false; }}
 								onPointerEnter={() => { quietFocus.current = false; }}
 							>
-								<ArrowLeft aria-hidden="true" className="size-3.5" />
+								<ArrowLeft aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent>{backLabel}</TooltipContent>
@@ -279,14 +279,14 @@ export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack,
 					<h3 className="min-w-0 truncate text-xs font-medium text-foreground">{name}</h3>
 					{time ? (
 						<>
-							<span aria-hidden="true" className="shrink-0 text-caption text-muted-foreground/70">·</span>
-							<span className="shrink-0 text-caption tabular-nums text-muted-foreground/70">{time}</span>
+							<span aria-hidden="true" className="shrink-0 text-caption text-passive">·</span>
+							<span className="shrink-0 text-caption tabular-nums text-passive">{time}</span>
 						</>
 					) : null}
 					<span className="ml-auto flex shrink-0 items-center gap-1.5">
 						{failed === task.id ? <span role="status" className="shrink-0 text-caption text-destructive">{t("backgroundTasks.stopFailed")}</span> : null}
 						<TaskState entry={tab} />
-						{stale ? <span className="shrink-0 text-caption text-muted-foreground/70">{t("backgroundTasks.stale")}</span> : null}
+						{stale ? <span className="shrink-0 text-caption text-passive">{t("backgroundTasks.stale")}</span> : null}
 						{live && task.stoppable ? (
 							<Button
 								type="button"
@@ -448,7 +448,7 @@ export function TailedOutput({ text, truncated, label }: { text: string; truncat
 				tabIndex={0}
 			>
 				{shown.truncated ? <p className="px-3 pb-1 text-xs text-passive">{t("backgroundTasks.output.truncated")}</p> : null}
-				<pre className="font-mono text-xs leading-[18px] text-foreground/90 select-text" ref={preRef}>
+				<pre className="font-mono text-xs leading-[18px] text-foreground select-text" ref={preRef}>
 					{lines.map((line, index) => {
 						const tone = lineTone(line);
 						return (
@@ -472,7 +472,7 @@ export function TailedOutput({ text, truncated, label }: { text: string; truncat
 			{!following ? (
 				<div className="flex h-8 shrink-0 items-center justify-center border-t border-border bg-card">
 					<Button type="button" variant="ghost" size="xs" onClick={jumpToLatest}>
-						<ArrowDown aria-hidden="true" className="size-3" />
+						<ArrowDown aria-hidden="true" className="size-icon-xs" />
 						{t("backgroundTasks.output.jumpToLatest")}
 					</Button>
 				</div>

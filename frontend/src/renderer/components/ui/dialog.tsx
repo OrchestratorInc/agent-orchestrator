@@ -54,6 +54,7 @@ function DialogContent({
 			{overlay === undefined ? <DialogOverlay /> : overlay}
 			<DialogPrimitive.Content
 				data-slot="dialog-content"
+				data-has-dialog-x={showCloseButton ? "" : undefined}
 				className={cn(
 					"fixed left-[50%] top-[50%] z-50 w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex flex-col gap-4 bg-overlay shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none border border-(--color-border-overlay) p-4 sm:rounded-lg",
 					className,
@@ -63,7 +64,7 @@ function DialogContent({
 				{children}
 				{showCloseButton && (
 					<DialogPrimitive.Close data-slot="dialog-close" data-dialog-x="" className="absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary">
-						<XIcon className="size-4" />
+						<XIcon className="size-icon-md" />
 						<span className="sr-only">{t("common.close")}</span>
 					</DialogPrimitive.Close>
 				)}

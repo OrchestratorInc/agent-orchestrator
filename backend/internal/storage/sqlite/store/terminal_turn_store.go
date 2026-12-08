@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -51,7 +51,7 @@ func (s *Store) RecordTerminalTurnResponse(ctx context.Context, id domain.Sessio
 	if err := s.qw.CloseTerminalTurn(ctx, gen.CloseTerminalTurnParams{
 		AgentResponse: strings.TrimSpace(response), RespondedAt: sql.NullTime{Time: at.UTC(), Valid: true}, SessionID: string(id),
 	}); err != nil {
-		return fmt.Errorf("record terminal turn response: %w", err)
+		return errors.Errorf("record terminal turn response: %w", err)
 	}
 	return nil
 }
@@ -65,7 +65,7 @@ func (s *Store) RecordTerminalTurnFailure(ctx context.Context, id domain.Session
 	if err := s.qw.FailTerminalTurn(ctx, gen.FailTerminalTurnParams{
 		TurnError: strings.TrimSpace(turnError), RespondedAt: sql.NullTime{Time: at.UTC(), Valid: true}, SessionID: string(id),
 	}); err != nil {
-		return fmt.Errorf("record terminal turn failure: %w", err)
+		return errors.Errorf("record terminal turn failure: %w", err)
 	}
 	return nil
 }
@@ -77,7 +77,7 @@ func (s *Store) ClearTerminalTurnError(ctx context.Context, id domain.SessionID,
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.ClearTerminalTurnError(ctx, gen.ClearTerminalTurnErrorParams{SessionID: string(id), PromptedAt: sql.NullTime{Time: promptedAt.UTC(), Valid: true}}); err != nil {
-		return fmt.Errorf("clear terminal turn error: %w", err)
+		return errors.Errorf("clear terminal turn error: %w", err)
 	}
 	return nil
 }
@@ -93,11 +93,11 @@ func (s *Store) ListFailedLatestTerminalTurns(ctx context.Context, ids []domain.
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("marshal session ids: %w", err)
+		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
 	rows, err := s.qr.ListFailedLatestTerminalTurns(ctx, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("list failed latest terminal turns: %w", err)
+		return nil, errors.Errorf("list failed latest terminal turns: %w", err)
 	}
 	for _, row := range rows {
 		out[domain.SessionID(row.SessionID)] = row.TurnError
@@ -109,7 +109,7 @@ func (s *Store) ListFailedLatestTerminalTurns(ctx context.Context, ids []domain.
 func (s *Store) ListTerminalTurns(ctx context.Context, id domain.SessionID) ([]domain.HandoffTurn, error) {
 	rows, err := s.qr.ListTerminalTurns(ctx, string(id))
 	if err != nil {
-		return nil, fmt.Errorf("list terminal turns: %w", err)
+		return nil, errors.Errorf("list terminal turns: %w", err)
 	}
 	turns := make([]domain.HandoffTurn, len(rows))
 	for index, row := range rows {
@@ -128,7 +128,7 @@ func (s *Store) DeleteTerminalTurnsForThread(ctx context.Context, id domain.Sess
 	if err := s.qw.DeleteTerminalTurnsForThread(ctx, gen.DeleteTerminalTurnsForThreadParams{
 		SessionID: string(id), Harness: string(harness), NativeSessionID: nativeSessionID,
 	}); err != nil {
-		return fmt.Errorf("delete imported terminal turns: %w", err)
+		return errors.Errorf("delete imported terminal turns: %w", err)
 	}
 	return nil
 }

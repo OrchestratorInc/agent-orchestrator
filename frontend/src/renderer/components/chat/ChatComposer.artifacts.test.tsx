@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactGroup } from "../../lib/artifacts";
@@ -60,6 +60,31 @@ describe("ChatComposer artifact picker", () => {
 		await userEvent.click(screen.getByLabelText("Message the agent"));
 		await userEvent.keyboard("x");
 		await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+	});
+
+	it("keeps the error for an artifact that could not be read when others in the batch attach", async () => {
+		mocks.groups[0]!.rows.push({ ...mocks.groups[0]!.rows[0]!, path: "out/broken.md", name: "broken.md", rawUrl: "http://127.0.0.1:1/raw/broken.md" });
+		vi.mocked(globalThis.fetch).mockImplementation(async (input) => String(input).endsWith("/broken.md")
+			? new Response("", { status: 500 })
+			: new Response("# hello", { headers: { "content-type": "text/markdown" } }));
+		// Browse all's list is virtualized: give it room to render rows.
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			const height = this.id === "artifact-browse-list" ? 600 : 44;
+			return { top: 0, left: 0, right: 500, bottom: height, width: 500, height, x: 0, y: 0, toJSON() { return this; } } as DOMRect;
+		});
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
+		render(<ChatComposer draftSessionId="composer-artifact-partial" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Browse all artifacts…" }));
+		const list = await screen.findByRole("listbox");
+		const options = await within(list).findAllByRole("option");
+		for (const option of options) await userEvent.click(option);
+		await userEvent.click(screen.getByRole("button", { name: "Add 2" }));
+		await screen.findByLabelText("Remove notes.md");
+		// The one that attached doesn't hide the one that didn't.
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't add broken.md");
 	});
 
 	it("waits for an artifact still being read before sending", async () => {

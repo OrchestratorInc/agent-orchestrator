@@ -1,4 +1,4 @@
-import { CircleAlert, GitMerge, GitPullRequest, LoaderCircle, QuestionMark } from "@/components/app-icons";
+import { CircleAlert, GitMerge, GitPullRequest, LoaderCircle, QuestionMark, SpinningIcon } from "@/components/app-icons";
 import type { SessionRowMarker } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
 
@@ -17,7 +17,7 @@ export const SESSION_MARKER_ICONS = {
 	ready: { Icon: GitPullRequest, tone: "text-status-ready" },
 	review: { Icon: CircleAlert, tone: "text-status-in-review" },
 	// Done, so it sits a step below the colours that ask something of you.
-	merged: { Icon: GitMerge, tone: "text-status-merged opacity-70" },
+	merged: { Icon: GitMerge, tone: "text-status-merged" },
 } as const satisfies Record<SessionRowMarker, { Icon: unknown; tone: string }>;
 
 export function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
@@ -28,7 +28,7 @@ export function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
 	const { Icon, tone } = SESSION_MARKER_ICONS[marker];
 	return (
 		<Icon
-			className={cn("-mx-0.5 size-3", tone, popped && "session-marker-pop")}
+			className={cn("-mx-0.5 size-icon-xs", tone, popped && "session-marker-pop")}
 			data-session-marker={marker}
 			onAnimationEnd={onPopEnd}
 			{...rest}
@@ -44,8 +44,9 @@ export function SessionActivityGlyph({ state, ...rest }: {
 } & Record<`data-${string}`, string | undefined>) {
 	if (state === "working") {
 		return (
-			<LoaderCircle
-				className="-mx-0.5 size-3 animate-spin text-status-working motion-reduce:animate-none"
+			<SpinningIcon
+				className="-mx-0.5 size-icon-xs animate-spin text-status-working motion-reduce:animate-none"
+				icon={LoaderCircle}
 				{...rest}
 			/>
 		);

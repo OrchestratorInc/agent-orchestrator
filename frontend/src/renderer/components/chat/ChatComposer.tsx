@@ -2791,12 +2791,14 @@ export const ChatComposer = memo(function ChatComposer({
 			if (artifactOwnerKey.current !== owner) return;
 			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
 			const failed = results.findIndex((result) => result.status === "rejected");
+			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
+			// It clears the read error as it starts, so a failure in this batch is set after it.
+			const attached = files.length > 0 ? attachFilesRef.current(files) : undefined;
 			if (failed >= 0) {
 				const reason = (results[failed] as PromiseRejectedResult).reason;
 				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
 			}
-			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
-			if (files.length > 0) await attachFilesRef.current(files);
+			await attached;
 		});
 		pendingArtifactReads.current.add(landed);
 		void landed.finally(() => pendingArtifactReads.current.delete(landed));
@@ -2916,16 +2918,23 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!stack) return;
 		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
 		if (!placement) return;
-		const sync = () => {
-			const h = Math.ceil(stack.getBoundingClientRect().height);
+		let lastHeight = -1;
+		const applyHeight = (rawHeight: number) => {
+			const h = Math.ceil(rawHeight);
+			if (h === lastHeight) return;
+			lastHeight = h;
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
 		};
+		const sync = () => applyHeight(stack.getBoundingClientRect().height);
 		sync();
 		if (typeof ResizeObserver === "undefined") {
 			return () => { placement.style.removeProperty("--composer-float-height"); };
 		}
-		const observer = new ResizeObserver(sync);
+		const observer = new ResizeObserver((entries) => {
+			const blockSize = entries[0]?.borderBoxSize?.[0]?.blockSize;
+			applyHeight(blockSize ?? stack.getBoundingClientRect().height);
+		});
 		observer.observe(stack);
 		return () => {
 			observer.disconnect();
@@ -3286,7 +3295,7 @@ export const ChatComposer = memo(function ChatComposer({
 											title="Add files or change mode"
 											className={cn("size-7 shrink-0 justify-center rounded-full bg-transparent p-0 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground", GHOST_PILL_CLASS)}
 										>
-											<Plus aria-hidden="true" className="size-3.5" />
+											<Plus aria-hidden="true" className="size-icon-sm" />
 										</OptionMenuTrigger>
 										<OptionMenuContent
 											align="start"
@@ -3345,7 +3354,7 @@ export const ChatComposer = memo(function ChatComposer({
 										aria-label="Attach a file"
 										className="shrink-0"
 									>
-										<Plus aria-hidden="true" className="size-3.5" />
+										<Plus aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</span>
 								)}
@@ -3378,22 +3387,28 @@ export const ChatComposer = memo(function ChatComposer({
 											}}
 											data-shortcut-target="dictate"
 											data-telemetry-id="composer.dictation"
-											aria-label={dictating ? "Finish dictation" : "Dictate"}
+											aria-label={dictating ? "Stop dictation" : "Dictate"}
 											aria-pressed={dictating}
 											className={cn(
 												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
-												dictating ? "w-[76px]" : "w-7",
+												dictating ? "w-[96px] justify-between pl-2.5 pr-1" : "w-7",
 											)}
 										>
 											{dictating ? (
-												<DictationMeter listening={dictation.phase === "listening"} />
+												<>
+													<DictationMeter listening={dictation.phase === "listening"} />
+													{/* The whole pill stops dictation; the square shows where. */}
+													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
+														<span className="size-2 rounded-[2px] bg-current" />
+													</span>
+												</>
 											) : (
-												<Mic aria-hidden="true" className="size-3.5" />
+												<Mic aria-hidden="true" className="size-icon-sm" />
 											)}
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
+								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
 							</Tooltip>
 						) : null}
 						<Tooltip>
@@ -3410,17 +3425,17 @@ export const ChatComposer = memo(function ChatComposer({
 										data-telemetry-id={canStopTurn ? "composer.stop" : "composer.send"}
 									>
 										{canStopTurn && stopping ? (
-											<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : canStopTurn ? (
 											<Square aria-hidden="true" className="size-2.5 fill-current" />
 										) : canContinueTurn && !continuing ? (
-											<Play aria-hidden="true" className="size-3 translate-x-px fill-current" />
+											<Play aria-hidden="true" className="size-icon-xs translate-x-px fill-current" />
 										) : continuing || (!starting && (submitting || steerPending || savingQueuedEditPending || sendPending)) ? (
-											<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : showsSteer ? (
-											<CornerUpRight aria-hidden="true" className="size-3.5" />
+											<CornerUpRight aria-hidden="true" className="size-icon-sm" />
 										) : (
-											<ArrowUp aria-hidden="true" className="size-3.5" />
+											<ArrowUp aria-hidden="true" className="size-icon-sm" />
 										)}
 									</Button>
 								</span>

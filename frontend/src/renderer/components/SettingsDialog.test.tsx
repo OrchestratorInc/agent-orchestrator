@@ -282,6 +282,14 @@ describe("SettingsDialog", () => {
 		expect(putMock).not.toHaveBeenCalled();
 	});
 
+	it("shows General for a page this project does not offer, as an in-app link to Sharing on a local project asks", async () => {
+		useUiStore.getState().openProjectSettings("proj-1", { section: "sharing" });
+		renderSettingsDialog();
+		await screen.findByRole("dialog");
+		expect(await screen.findByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		expect(screen.queryByRole("button", { name: "Sharing" })).toBeNull();
+	});
+
 	it.each(["Start request with invalid draft", "Start saving invalid draft"])("blocks swipes for %s", async (saveAction) => {
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderSettingsDialog();

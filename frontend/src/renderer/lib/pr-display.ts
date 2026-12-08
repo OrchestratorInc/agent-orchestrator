@@ -174,17 +174,23 @@ export function sessionPRDisplaySummaries(
 /**
  * The open PR the worktree's checked-out branch belongs to, which is where new
  * commits and pushes land. A session can list PRs from other branches, so it is
- * matched by the pushed branch name, then by the tip commit. The first open PR
- * stands in only while the daemon has not reported the branch.
+ * matched by the observed branch name when available, reserving the tip commit
+ * fallback for when branch identity is unavailable. The first open PR stands in
+ * only while the daemon has not reported the branch.
  */
 export function sessionBranchPR(session: WorkspaceSession, prs: SessionPRSummary[]): SessionPRSummary | undefined {
 	const open = prs.filter((pr) => pr.state === "open" || pr.state === "draft");
 	const state = session.branchState;
 	if (!state) return open[0];
 	// remoteBranch names the remote first: "origin/feat/x".
-	const pushed = state.remoteBranch?.slice(state.remoteBranch.indexOf("/") + 1);
-	return (pushed ? open.find((pr) => pr.sourceBranch === pushed) : undefined)
-		?? (state.head ? open.find((pr) => pr.headSha === state.head) : undefined);
+	const branchName = state.branch || (state.remoteBranch ? state.remoteBranch.slice(state.remoteBranch.indexOf("/") + 1) : undefined);
+	if (branchName) {
+		// A placeholder summary from sessionPRFactToSummary has an empty headSha and
+		// takes sourceBranch from session.branch, so it must not be name-matched: until
+		// provider details load it could attach another branch's open PR to this checkout.
+		return open.find((pr) => pr.headSha !== "" && pr.sourceBranch === branchName);
+	}
+	return state.head ? open.find((pr) => pr.headSha === state.head) : undefined;
 }
 
 // The view-only PR fields (labels, requested reviewers, commits) for a summary
@@ -682,6 +688,15 @@ export const PR_NO_CHECKS_SETTLE_MS = 2 * 60_000;
 export function prHasNoChecks(pr: SessionPRSummary, now = Date.now()): boolean {
 	const settlesAt = noChecksSettlesAt(pr);
 	return settlesAt !== undefined && now >= settlesAt;
+}
+
+/**
+ * Whether a PR's loaded details list no checks yet and it changed too recently
+ * to say nothing checks it: just opened or pushed to, its checks are starting.
+ */
+export function prAwaitingChecks(pr: SessionPRSummary, now = Date.now()): boolean {
+	const settlesAt = noChecksSettlesAt(pr);
+	return settlesAt !== undefined && now < settlesAt;
 }
 
 /** When a PR with an empty rollup counts as having no checks, if it has one. See usePRNoChecksClock. */
@@ -1308,6 +1323,8 @@ export type PRQuickStatus = {
 	className: string;
 	dotClassName?: string;
 	checks?: { state: "failed" | "running" | "passed"; count: number; total: number; breakdown: PRChecksBreakdown };
+	/** Checks are expected and none has been reported yet: a PR just opened or pushed to. */
+	starting?: boolean;
 };
 
 /**
@@ -1351,6 +1368,12 @@ export function prQuickStatus(
 	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
 	/** The CI state the checks were listed with, which says whether they are this run's. */
 	checksCi?: SessionPRSummary["ci"]["state"],
+	/**
+	 * The PR's details have loaded and its checks are still to come (see
+	 * prAwaitingChecks). Left out, a PR with none reported reads as plain
+	 * "Open", since nothing may check it at all.
+	 */
+	awaitingChecks = false,
 ): PRQuickStatus {
 	const listed = checks ?? [];
 	const counted = listed.filter((check) => check.status !== "skipped" && check.status !== "cancelled");
@@ -1389,6 +1412,11 @@ export function prQuickStatus(
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
 	if (ci === "passing" && total > 0 && passed === total) {
 		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total, breakdown: prChecksBreakdown(listed) } };
+	}
+	// Just opened or pushed to: the provider has not listed a check yet. Saying so
+	// beats a bare "Open", which reads as if nothing were happening.
+	if (awaitingChecks && (ci ?? "unknown") === "unknown" && listed.length === 0) {
+		return { label: appI18n.t("pr.card.checksStarting"), className: "text-muted-foreground", starting: true };
 	}
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
 }

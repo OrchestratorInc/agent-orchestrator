@@ -46,17 +46,19 @@ vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: (pr: { number: number }, _summary: unknown, badge?: { more: number }) => `Pull request ${pr.number}${badge?.more ? ` and ${badge.more} more` : ""}` }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
-// A real open/close for the effort slider, with a level to pick, so the two overlays can close each other.
+vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+// A real switch for the effort slider, with a level to pick, so the two overlays can close each other.
 vi.mock("./useChatEffort", async () => {
 	const React = await import("react");
+	const { createEffortSliderSwitch } = await import("../useEffortSlider");
 	return { useChatEffort: () => {
-		const [open, setOpen] = React.useState(false);
-		// Stable, as the real hook's are (useEffortSliderOpen's callbacks).
-		const toggle = React.useCallback(() => setOpen((v: boolean) => !v), []);
-		const close = React.useCallback(() => setOpen(false), []);
-		return { choices: [{ value: "high", label: "High", selected: true }], open, toggle, close, choose: () => {}, release: () => {} };
+		const [slider] = React.useState(createEffortSliderSwitch);
+		// Stable, as the real hook's are.
+		const close = React.useCallback(() => slider.setOpen(false), [slider]);
+		return { choices: [{ value: "high", label: "High", selected: true }], slider, busy: false, close, choose: () => {}, commit: () => {} };
 	} };
 });
+vi.mock("../effort-slider-host", () => ({ EffortSliderHost: "EffortSliderHost" }));
 
 import { ChatComposer } from "./ChatComposer";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
@@ -119,15 +121,23 @@ it("several PRs open the list, and a row opens its review", async () => {
 
 it("the list and the effort slider close each other", async () => {
 	await render({ pullRequests: model(pr(9137, "open"), pr(9125, "merged")) });
-	const effortOpen = () => renderer.root.findByType(ChatTurnSettingsControl).props.effort.open;
+	const effortOpen = () => renderer.root.findByType(ChatTurnSettingsControl).props.effort.slider.isOpen();
 	act(() => chip().props.onPress());
 	expect(picker()).toHaveLength(1);
-	act(() => renderer.root.findByType(ChatTurnSettingsControl).props.effort.onToggle());
+	act(() => renderer.root.findByType(ChatTurnSettingsControl).props.effort.slider.setOpen(true));
 	expect(effortOpen()).toBe(true);
 	expect(picker()).toHaveLength(0);
 	act(() => chip().props.onPress());
 	expect(picker()).toHaveLength(1);
 	expect(effortOpen()).toBe(false);
+});
+
+it("the permission picker opening closes the list", async () => {
+	await render({ pullRequests: model(pr(9137, "open"), pr(9125, "merged")) });
+	act(() => chip().props.onPress());
+	expect(picker()).toHaveLength(1);
+	act(() => renderer.root.findByType(ChatTurnSettingsControl).props.permissions.slider.setOpen(true));
+	expect(picker()).toHaveLength(0);
 });
 
 // Review Focus 3: the touch that closed the actions sheet is not a touch outside the list.

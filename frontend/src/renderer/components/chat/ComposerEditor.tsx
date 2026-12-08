@@ -175,7 +175,7 @@ function ComposerImageChip({ path }: { path: string }) {
 				contentEditable={false}
 				className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-dashed border-border-strong px-1.5 py-0.5 align-middle text-[0.9em] leading-none text-muted-foreground select-none"
 			>
-				<ImageIcon aria-hidden="true" className="size-3 shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 				…
 			</span>
 		);
@@ -191,7 +191,7 @@ function ComposerImageChip({ path }: { path: string }) {
 			{image?.src ? (
 				<img src={image.src} alt="" className="size-4 shrink-0 rounded-sm object-cover" />
 			) : (
-				<ImageIcon aria-hidden="true" className="size-3 shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 			)}
 			{/* Numbered like the sent message will be; the file name stays in the tooltip. */}
 			<span className="-my-[0.15em] truncate py-[0.15em]">
@@ -265,12 +265,8 @@ const DICTATION_LETTER_STAGGER_MS = 14;
 
 /** The draft's text sits this far inside the composer's padding on both sides. */
 const COMPOSER_TEXT_INSET = "px-[7px]";
-/**
- * Reserved on both edges of whichever element scrolls the draft, and on the placeholder
- * standing in for it. A classic scrollbar then neither reflows the text when it appears
- * nor pushes the text off-centre; overlay scrollbars reserve nothing.
- */
-const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable_both-edges]";
+/** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
+const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
 
 /**
  * One letter of a dictation in progress. A letter fades in once, when it first
@@ -408,7 +404,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 						: "text-foreground",
 				)}
 			>
-				<Icon aria-hidden="true" className="size-3 shrink-0" />
+				<Icon aria-hidden="true" className="size-icon-xs shrink-0" />
 				{this.__display}
 			</span>
 		);
