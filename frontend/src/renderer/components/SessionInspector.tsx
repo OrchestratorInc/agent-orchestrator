@@ -483,6 +483,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
 	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
 	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
+	// A PR tab's name says "Checks starting" only until its empty rollup settles.
+	usePRNoChecksClock(sidebarPRs);
 	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
 	// session fact's URL; the list may hold the SCM summary's spelling of the same
 	// PR, so match by canonical identity.
