@@ -246,6 +246,28 @@ describe("ChatAttachmentMenu on Android", () => {
 			expect(dropdown().props.expanded).toBe(false);
 		});
 
+		// TalkBack presses with no touch; a touch that slid away earlier must not
+		// lend it a time that matches the popup closing.
+		it("opens on a TalkBack press after a cancelled touch", () => {
+			vi.useFakeTimers({ toFake: ["setTimeout"] });
+			try {
+				render(ChatAttachmentMenu);
+				now(1_000);
+				open();
+				now(2_000);
+				act(() => dropdown().props.onDismissRequest());
+				now(2_010);
+				act(() => plus().props.onTouchStart());
+				act(() => plus().props.onTouchCancel());
+				act(() => { vi.runAllTimers(); });
+				now(5_000);
+				open();
+				expect(dropdown().props.expanded).toBe(true);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		// A tap on the keyboard or the transcript closes the menu; a quick tap on
 		// the plus right after is a new tap and opens it again.
 		it("opens on a tap of the plus just after a tap elsewhere closed the menu", () => {

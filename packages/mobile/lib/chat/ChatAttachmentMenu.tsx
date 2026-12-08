@@ -121,6 +121,13 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	// Taken as the finger lands rather than on press-in, which fires again when
 	// a finger slides off the plus and back on.
 	const touchedAt = useRef<number | undefined>(undefined);
+	// A touch that ends without a press (the finger slid away) leaves no time
+	// for a later TalkBack press. A tick later, since the touch's end and its
+	// press arrive in either order.
+	const touchEnded = () => {
+		const at = touchedAt.current;
+		setTimeout(() => { if (touchedAt.current === at) touchedAt.current = undefined; }, 0);
+	};
 	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled } } as const;
 	// A plus, not a paperclip: the composer is one row of three controls, and the
 	// clip read as an attachment badge on the field rather than a way in.
@@ -146,6 +153,8 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 		<Pressable
 			{...button}
 			onTouchStart={() => { touchedAt.current = Date.now(); }}
+			onTouchEnd={touchEnded}
+			onTouchCancel={touchEnded}
 			onPress={() => {
 				const at = touchedAt.current;
 				touchedAt.current = undefined;
