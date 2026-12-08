@@ -747,7 +747,7 @@
 	"firstRun.checkAgain": "もう一度確認",
 	"firstRun.agentMissing": "未インストール",
 	"firstRun.continue": "続行",
-	"firstRun.defaultsTitle": "エージェントの作業の仕上げ方",
+	"firstRun.defaultsTitle": "Orchestrator を自分好みに",
 	"firstRun.defaultsBody": "追加するすべてのプロジェクトがこの設定で始まります。あとからプロジェクトやチャットごとに変更できます。",
 	"firstRun.defaultsArchive": "PR がマージされたらチャットをアーカイブ",
 	"firstRun.defaultsArchiveDetail": "完了した作業をサイドバーとボードから片付けます。",

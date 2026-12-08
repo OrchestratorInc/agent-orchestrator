@@ -709,7 +709,7 @@
 	"firstRun.checkAgain": "Check again",
 	"firstRun.agentMissing": "Not installed",
 	"firstRun.continue": "Continue",
-	"firstRun.defaultsTitle": "How should agents finish their work?",
+	"firstRun.defaultsTitle": "Make Orchestrator yours",
 	"firstRun.defaultsBody": "Every project you add starts with these. You can change them later for each project or chat.",
 	"firstRun.defaultsArchive": "Archive chats when their PR merges",
 	"firstRun.defaultsArchiveDetail": "Keeps your sidebar and board clear of finished work.",

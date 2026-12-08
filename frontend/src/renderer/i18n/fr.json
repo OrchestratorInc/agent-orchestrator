@@ -760,7 +760,7 @@
 	"firstRun.checkAgain": "Vérifier à nouveau",
 	"firstRun.agentMissing": "Non installé",
 	"firstRun.continue": "Continuer",
-	"firstRun.defaultsTitle": "Comment les agents doivent-ils terminer leur travail ?",
+	"firstRun.defaultsTitle": "Personnalisez Orchestrator",
 	"firstRun.defaultsBody": "Chaque projet que vous ajoutez démarre ainsi. Vous pourrez le modifier plus tard pour chaque projet ou conversation.",
 	"firstRun.defaultsArchive": "Archiver les conversations quand leur PR est fusionnée",
 	"firstRun.defaultsArchiveDetail": "Garde la barre latérale et le tableau libres du travail terminé.",
