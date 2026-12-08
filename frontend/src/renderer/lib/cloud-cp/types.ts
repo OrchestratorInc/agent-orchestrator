@@ -2369,6 +2369,14 @@ export interface CloudCpTerminalTicketResponse {
 // Provider connections (`provider_handlers.go`)
 // ---------------------------------------------------------------------------
 
+/** One coding agent Cloud offers, from GET /orgs/{orgId}/agents. */
+export interface CloudCpAgentProfileEntry {
+	id: string;
+	label: string;
+	capabilities: string[];
+	availability: { available: boolean; installation: string; authentication: string; organizationPolicy: string; reason?: string };
+}
+
 /** Coding-agent providers the control plane accepts (`validAgentProvider`). */
 export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode" | "agy";
 
