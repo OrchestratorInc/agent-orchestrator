@@ -97,6 +97,7 @@ For code entry points:
 ## Coding conventions
 
 - Keep every change surgical and directly tied to the task. Avoid drive-by cleanup, broad renames, formatting churn, speculative abstractions, and architectural refactors unless the task explicitly asks for them.
+- Do not add code comments. Use clear names and simple code instead. Add a comment only when it is essential (a constraint or workaround the code cannot show) or a linter requires it, and keep it to one short line.
 - Follow existing Go package boundaries. CLI code should call daemon HTTP routes through shared CLI client helpers; it should not open SQLite, spawn runtimes, or call adapters directly.
 - Keep Cobra commands in the relevant command file; when a command's tests clear the testing policy keep bar below, table-test them in the style of `backend/internal/cli/*_test.go`.
 - Mirror existing response/request DTOs in the CLI instead of importing HTTP controller packages into CLI code, unless the package already establishes that dependency.
