@@ -741,10 +741,12 @@ const WEB_DOWNLOAD_MATCHED_EVENT = "ao.app.web_download_matched";
 // match by network and build; see docs/telemetry.md.
 async function sendWebDownloadMatch(): Promise<void> {
 	if (analyticsOptedOut || isDeniedEvent(WEB_DOWNLOAD_MATCHED_EVENT)) return;
+	const generation = optOutGeneration;
 	const match = await Promise.resolve()
 		.then(() => aoBridge.telemetry.claimWebDownload())
 		.catch(() => null);
-	if (!match || analyticsOptedOut || !posthogReady) return;
+	// An opt-out while the request was out, even one undone since, discards it.
+	if (!match || analyticsOptedOut || generation !== optOutGeneration || !posthogReady) return;
 	posthog.capture(WEB_DOWNLOAD_MATCHED_EVENT, withTelemetryContext({
 		website_distinct_id: match.websiteDistinctId,
 		minutes_since_download: match.minutesSinceDownload,
