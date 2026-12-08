@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -181,6 +182,10 @@ func TestUploadSendsPartsToPresignedURLsOnly(t *testing.T) {
 	view, err := store.Prepare(context.Background(), "s1", artifacts, "data.txt")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The largest part size is one part, not an overflow.
+	if whole, err := store.PartHashes(context.Background(), "s1", view.ID, "", math.MaxInt64); err != nil || len(whole) != 1 || whole[0].SHA256 != sum(content) {
+		t.Fatalf("huge part size = %+v, %v", whole, err)
 	}
 	hashes, err := store.PartHashes(context.Background(), "s1", view.ID, "", 8)
 	if err != nil {

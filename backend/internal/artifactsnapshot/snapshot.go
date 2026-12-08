@@ -501,7 +501,8 @@ func partCount(size, partSize int64) int64 {
 	if size == 0 {
 		return 1
 	}
-	return (size + partSize - 1) / partSize
+	// Not (size+partSize-1)/partSize: a huge partSize would overflow it.
+	return 1 + (size-1)/partSize
 }
 
 func partLength(size, partSize int64, number int) int64 {
