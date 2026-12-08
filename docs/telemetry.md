@@ -1512,10 +1512,10 @@ identifier, or error message is sent.
 When desktop product telemetry is enabled, Orchestrator.inc records how new
 users move through first-run onboarding, so we can see where they stop and
 why. The flow is: the startup dependency dialog (only when git, tmux or a
-coding agent is missing, before onboarding), the optional AO Cloud sign-in,
-Your tools (the GitHub CLI and coding agents), how agents finish their work
-(defaults for the projects added next, beside a preview of the orchestrator
-chat starting its workers), then the real app with Add Project
+coding agent is missing, before onboarding), Your tools (the GitHub CLI and
+coding agents), how agents finish their work (defaults for the projects added
+next, beside a preview of the orchestrator chat starting its workers), the
+optional AO Cloud sign-in, then the real app with Add Project
 open: adding a project lands on its orchestrator's chat, where the person
 sends the first message. There is no guided tour; the last three steps only
 measure whether the app gets people there on its own.
@@ -1529,10 +1529,11 @@ GitHub CLI is signed in and `ao_cloud_user_id` when signed in to AO Cloud.
 
 ### Steps
 
-The funnel to read is the pages and then the app: `sign_in` →
-`tools` → `work_defaults` → `tour_project` → `tour_orchestrator` →
+The funnel to read is the pages and then the app: `tools` →
+`work_defaults` → `sign_in` → `tour_project` → `tour_orchestrator` →
 `first_task`. `work_defaults` was added after the others, so its `step_index`
-(10) is out of flow order. The `tour_*`
+(10) is out of flow order, and `sign_in` (2) moved to the last page when the
+welcome page was removed, so it is out of flow order too. The `tour_*`
 names are from the guided tour that used to cover those steps, but the steps
 now complete on different signals (below), so they do not read the same across
 versions: every event the unguided funnel sends for `tour_project`,

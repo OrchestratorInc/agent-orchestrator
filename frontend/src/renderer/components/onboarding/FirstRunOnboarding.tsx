@@ -92,19 +92,19 @@ import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPrev
 import { SchematicPhoneScreen, SchematicScene, type SceneFocus } from "./OnboardingSchematic";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-// Three pages: the optional account, the tools a worker needs (GitHub CLI and
-// a coding agent), and the defaults new projects start with (the agent they
-// run on, review, auto-fix, archive on merge, assigned issues), where the
-// preview plays the orchestrator chat starting its workers. Log in and Your
-// tools are skipped when there is nothing to do on them, the first page
-// included; the defaults page always shows. Then the real app takes over with Add Project open: no tour, the
+// Three pages: the tools a worker needs (GitHub CLI and a coding agent), the
+// defaults new projects start with (the agent they run on, review, auto-fix,
+// archive on merge, assigned issues), where the preview plays the
+// orchestrator chat starting its workers, and last the optional AO Cloud
+// account. Your tools and Log in are skipped when there is nothing to do on
+// them, the first page included; the defaults page always shows. Then the real app takes over with Add Project open: no tour, the
 // app has to make the first project and task obvious on its own
 // (FirstTaskFunnel only measures whether it does).
-const STEPS = ["signin", "tools", "defaults"] as const;
+const STEPS = ["tools", "defaults", "signin"] as const;
 type Step = (typeof STEPS)[number];
 // Where a step stored by the earlier seven-page flow resumes.
 const LEGACY_STEPS: Record<string, Step> = {
-	welcome: "signin",
+	welcome: "tools",
 	github: "tools",
 	agents: "tools",
 	orchestrator: "tools",
