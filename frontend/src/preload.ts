@@ -50,6 +50,12 @@ import type {
 	OpenSessionTargetInput,
 	OpenSessionTargetResult,
 } from "./shared/editor-handoff";
+import type {
+	LocalFileInspectInput,
+	LocalFileInspectResult,
+	OpenDefaultAppInput,
+	OpenDefaultAppResult,
+} from "./shared/local-file";
 import type { TelemetryBootstrap } from "./shared/telemetry";
 import type { CloudPlan } from "./shared/cloud-plan";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
@@ -537,6 +543,14 @@ const api = {
 				ipcRenderer.off("window:fullscreen", wrapped);
 			};
 		},
+		isFocused: () => ipcRenderer.invoke("window:isFocused") as Promise<boolean>,
+		onFocused: (listener: (focused: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, focused: boolean) => listener(focused);
+			ipcRenderer.on("window:focused", wrapped);
+			return () => {
+				ipcRenderer.off("window:focused", wrapped);
+			};
+		},
 	},
 	theme: {
 		// Propagate the app's theme preference to Electron's nativeTheme so embedded
@@ -553,7 +567,7 @@ const api = {
 		// macOS only: swap the painted window background for native vibrancy so
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
-			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<void>,
+			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<{ applied: boolean; requiresRestart: boolean } | void>,
 		// macOS only: Interface v2 moves the native window buttons with its wider
 		// edge spacing.
 		setInterfaceV2: (enabled: boolean) => ipcRenderer.invoke("theme:set-interface-v2", enabled) as Promise<void>,
@@ -677,6 +691,12 @@ const api = {
 			ipcRenderer.invoke("editorHandoff:openArtifactInBrowser", input) as Promise<void>,
 		copyWorkspacePath: (sessionId: string) =>
 			ipcRenderer.invoke("editorHandoff:copyWorkspacePath", sessionId) as Promise<void>,
+	},
+	localFile: {
+		inspect: (input: LocalFileInspectInput) =>
+			ipcRenderer.invoke("localFile:inspect", input) as Promise<LocalFileInspectResult>,
+		openInDefaultApp: (input: OpenDefaultAppInput) =>
+			ipcRenderer.invoke("localFile:openInDefaultApp", input) as Promise<OpenDefaultAppResult>,
 	},
 	telemetry: {
 		getBootstrap: async () => {

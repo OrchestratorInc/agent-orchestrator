@@ -14,19 +14,26 @@ export function useWindowZoomFactor(): number {
 			setZoomFactor(value);
 		});
 		// Native menu zoom roles do not emit zoom-changed. Chromium does resize
-		// the CSS viewport, so refresh the native placement and reserve here too.
+		// the CSS viewport, so refresh the native placement once resize settles
+		// instead of issuing an IPC round-trip on every pixel of a window drag.
+		let resizeTimer: number | undefined;
 		const refresh = () => {
 			const requestVersion = ++version;
 			void aoBridge.window.getZoomFactor().then((value) => {
 				if (live && version === requestVersion) setZoomFactor(value);
 			});
 		};
+		const onResize = () => {
+			window.clearTimeout(resizeTimer);
+			resizeTimer = window.setTimeout(refresh, 150);
+		};
 		refresh();
-		window.addEventListener("resize", refresh);
+		window.addEventListener("resize", onResize);
 		return () => {
 			live = false;
+			window.clearTimeout(resizeTimer);
 			off();
-			window.removeEventListener("resize", refresh);
+			window.removeEventListener("resize", onResize);
 		};
 	}, []);
 	// Set tokens on their declaration scope: inherited custom properties have

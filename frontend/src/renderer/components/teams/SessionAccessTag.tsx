@@ -17,6 +17,7 @@ type TaggedSession = Pick<WorkspaceSession, "id" | "cloud" | "isTerminated">;
  * to read the role from, like the other live subscribers).
  */
 export function SessionAccessTag({ session }: { session: TaggedSession }) {
+	"use no memo";
 	const teams = useTeamsEnabled();
 	if (!teams || session.cloud?.shared !== true || session.isTerminated === true) return null;
 	return <SharedSessionAccessTag session={session} />;

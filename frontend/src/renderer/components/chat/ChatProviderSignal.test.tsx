@@ -103,10 +103,11 @@ describe("MCP tool call", () => {
 
 	it("names the server and the tool, not a shell command", () => {
 		render(<ActivityRow activity={call} />);
-		expect(screen.getByText("search_issues")).toBeInTheDocument();
+		expect(screen.getByText("Search issues")).toBeInTheDocument();
 		// The distinction the kind exists to draw: nothing ran in the worktree, a
-		// tool server answered. The row reads "<tool> · <server>".
-		expect(screen.getByText("· github")).toBeInTheDocument();
+		// tool server answered. The row shows the humanized tool, primary target, and server chip.
+		expect(screen.getByText("aoagents/ao")).toBeInTheDocument();
+		expect(screen.getByText("GitHub")).toBeInTheDocument();
 	});
 
 	it("shows the arguments and the answer when opened", async () => {
@@ -114,7 +115,7 @@ describe("MCP tool call", () => {
 		await userEvent.click(screen.getByRole("button"));
 		expect(screen.getByText("Arguments")).toBeInTheDocument();
 		expect(screen.getByText("Result")).toBeInTheDocument();
-		expect(screen.getByText(/aoagents\/ao/)).toBeInTheDocument();
+		expect(screen.getByText(/"aoagents\/ao"/)).toBeInTheDocument();
 	});
 
 	it("reports a failed call as failed", () => {

@@ -174,6 +174,13 @@ type PRRefresher interface {
 	RequestSessionRefresh(id domain.SessionID)
 }
 
+// CreatedPRClaimer attaches the pull requests an agent's finished command
+// opened to its session. It claims in the background, and never takes a PR
+// from another active session.
+type CreatedPRClaimer interface {
+	ClaimCreatedPRs(id domain.SessionID, urls []string)
+}
+
 // ManagedPreviewServer is the deterministic server lifecycle attached to a
 // worker. It is separate from static file rendering and browser automation.
 type ManagedPreviewServer interface {
@@ -209,6 +216,7 @@ type SessionsController struct {
 	}
 	Activity                 ActivityRecorder
 	PRRefresh                PRRefresher
+	CreatedPRs               CreatedPRClaimer
 	NativeSessions           ports.AgentNativeSessionResolver
 	TerminalReplies          ports.AgentResolver // adapters whose Stop hook omits the reply
 	DataDir                  string
@@ -2928,7 +2936,29 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 	if in.PRMayHaveChanged && c.PRRefresh != nil {
 		c.PRRefresh.RequestSessionRefresh(sessionID(r))
 	}
+	if urls := createdPRURLs(in.CreatedPRs); len(urls) > 0 && c.CreatedPRs != nil {
+		c.CreatedPRs.ClaimCreatedPRs(sessionID(r), urls)
+	}
 	envelope.WriteJSON(w, http.StatusOK, SetActivityResponse{OK: true, SessionID: sessionID(r), State: in.State})
+}
+
+// maxCreatedPRs and maxCreatedPRURLLen bound the created pull requests one
+// hook may report. The session service validates each URL when it claims.
+const (
+	maxCreatedPRs      = 16
+	maxCreatedPRURLLen = 2048
+)
+
+func createdPRURLs(reported []string) []string {
+	var urls []string
+	for _, raw := range reported {
+		prURL := strings.TrimSpace(raw)
+		if prURL == "" || len(prURL) > maxCreatedPRURLLen || len(urls) == maxCreatedPRs {
+			continue
+		}
+		urls = append(urls, prURL)
+	}
+	return urls
 }
 
 // codewhaleActivity translates Codewhale's v0.10 lifecycle outbox webhook into
