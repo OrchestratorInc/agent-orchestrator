@@ -577,3 +577,22 @@ func TestPromptSuggestionRegeneratesWhenTheAnswerIsRevised(t *testing.T) {
 		t.Fatalf("revised answer kept the old suggestion: %q, %v, calls = %d", prompt, err, calls)
 	}
 }
+
+func TestPromptSuggestionStoresAnEmptyDecisionButNotAFailure(t *testing.T) {
+	h := newHarness(t)
+	turnID := settledSuggestionTurn(t, h)
+	answers := []string{`{"error":"provider unavailable"}`, `{"prompt":""}`, `{"prompt":"Should not be asked"}`}
+	var calls int
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		calls++
+		return answers[calls-1], nil
+	})
+	for range 3 {
+		if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "" {
+			t.Fatalf("suggestion = %q, %v", prompt, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("model calls = %d, want a retry after the failure and none after the empty decision", calls)
+	}
+}

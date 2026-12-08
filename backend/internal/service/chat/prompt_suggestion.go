@@ -134,8 +134,8 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 		// of this optional feature. Preserve a caller's cancellation for cleanup.
 		return "", ctx.Err()
 	}
-	prompt := decodePromptSuggestion(raw)
-	if prompt == "" {
+	prompt, valid := decodePromptSuggestion(raw)
+	if !valid {
 		return "", nil
 	}
 	// Revalidation belongs to the caller's lifetime, not the model-call deadline.
@@ -151,25 +151,28 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 	return prompt, nil
 }
 
-func decodePromptSuggestion(raw string) string {
+// decodePromptSuggestion reports valid false for an answer that is not the
+// requested JSON, so provider errors are not stored as a decision.
+func decodePromptSuggestion(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	// Accept a single JSON fence without searching prose or provider diagnostics
 	// for a JSON fragment that could be mistaken for a successful suggestion.
 	opening, content, fenced := strings.Cut(raw, "\n")
 	if fenced && (strings.EqualFold(strings.TrimSpace(opening), "```json") || strings.TrimSpace(opening) == "```") {
 		if !strings.HasSuffix(raw, "\n```") {
-			return ""
+			return "", false
 		}
 		raw = strings.TrimSuffix(content, "\n```")
 	}
 	var suggestion struct {
-		Prompt string `json:"prompt"`
+		Prompt *string `json:"prompt"`
 	}
 	// Some ACP adapters report provider errors as successful plain-text answers.
-	if json.Unmarshal([]byte(raw), &suggestion) != nil {
-		return ""
+	if json.Unmarshal([]byte(raw), &suggestion) != nil || suggestion.Prompt == nil {
+		return "", false
 	}
-	return cleanPromptSuggestion(suggestion.Prompt)
+	prompt := cleanPromptSuggestion(*suggestion.Prompt)
+	return prompt, prompt != "" || strings.TrimSpace(*suggestion.Prompt) == ""
 }
 
 func cleanPromptSuggestion(text string) string {
