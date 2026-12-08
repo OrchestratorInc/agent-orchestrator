@@ -1847,6 +1847,7 @@
 	"pr.card.checksLoading": "Проверка готовности к слиянию",
 	"pr.card.checksPassing": "Проверки пройдены",
 	"pr.card.checksPending": "Проверки выполняются",
+	"pr.card.checksStarting": "Проверки запускаются",
 	"pr.card.checksUnknown": "Статус проверок неизвестен",
 	"pr.card.closed": "Pull request закрыт",
 	"pr.card.draft": "Черновик pull request",

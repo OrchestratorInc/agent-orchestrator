@@ -1881,6 +1881,7 @@
 	"pr.card.checksLoading": "Merge-Bereitschaft wird geprüft",
 	"pr.card.checksPassing": "Checks erfolgreich",
 	"pr.card.checksPending": "Checks laufen",
+	"pr.card.checksStarting": "Checks starten",
 	"pr.card.checksUnknown": "Prüfstatus unbekannt",
 	"pr.card.closed": "Pull Request geschlossen",
 	"pr.card.draft": "Pull-Request-Entwurf",

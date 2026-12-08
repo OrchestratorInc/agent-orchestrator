@@ -1910,6 +1910,7 @@
 	"pr.card.checksLoading": "Comprobando si se puede fusionar",
 	"pr.card.checksPassing": "Comprobaciones correctas",
 	"pr.card.checksPending": "Comprobaciones en curso",
+	"pr.card.checksStarting": "Iniciando comprobaciones",
 	"pr.card.checksUnknown": "Comprobaciones desconocidas",
 	"pr.card.closed": "Pull request cerrada",
 	"pr.card.draft": "Pull request en borrador",
