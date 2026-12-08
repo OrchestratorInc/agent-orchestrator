@@ -7923,19 +7923,43 @@ func projectRemoved(key string, envRemove []string, caseInsensitive bool) bool {
 // envWithRemovedBlanked returns env with an explicit empty entry for each
 // removed name, so a lookup that reads env treats a removed variable as
 // absent instead of falling back to the daemon environment (nativeconfig
-// and the credential resolvers both honor an explicit empty entry). The
-// input map is never mutated; without removals env is returned unchanged.
+// and the credential resolvers both honor an explicit empty entry). On
+// Windows, where environment names compare case-insensitively, every
+// present case variant is blanked and the name's upper-case form is
+// tombstoned too, so a consumer reading its own canonical spelling still
+// sees the removal. The input map is never mutated; without removals env
+// is returned unchanged.
 func envWithRemovedBlanked(env map[string]string, envRemove []string) map[string]string {
 	if len(envRemove) == 0 {
 		return env
 	}
-	filtered := make(map[string]string, len(env)+len(envRemove))
+	caseInsensitive := runtime.GOOS == "windows"
+	filtered := make(map[string]string, len(env)+2*len(envRemove))
 	for key, value := range env {
 		filtered[key] = value
 	}
-	for _, name := range envRemove {
+	blank := func(name string) {
 		if _, set := filtered[name]; !set {
 			filtered[name] = ""
+		}
+	}
+	for _, name := range envRemove {
+		blank(name)
+		if caseInsensitive {
+			blank(strings.ToUpper(name))
+		}
+	}
+	if caseInsensitive {
+		for key := range filtered {
+			if filtered[key] == "" {
+				continue
+			}
+			for _, name := range envRemove {
+				if strings.EqualFold(name, key) {
+					filtered[key] = ""
+					break
+				}
+			}
 		}
 	}
 	return filtered

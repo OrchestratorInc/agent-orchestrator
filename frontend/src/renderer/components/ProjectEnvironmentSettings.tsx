@@ -171,10 +171,17 @@ function VariablesEditor({ initial, initialRemove, removals = false, description
 	const mutation = useMutation({
 		mutationFn: async ({ env, envRemove, removalsTouched }: { env: Record<string, string>; envRemove: string[]; removalsTouched: boolean }) => {
 			const persistedRemove = await persist(env, envRemove, removalsTouched);
-			return { env, envRemove: persistedRemove };
+			return { env, envRemove: persistedRemove, submittedRemove: envRemove, removalsTouched };
 		},
-		onSuccess: ({ env, envRemove }) => {
+		onSuccess: ({ env, envRemove, submittedRemove, removalsTouched }) => {
 			setSaved(JSON.stringify(env));
+			// Reconcile only while the draft still holds what this save submitted:
+			// an untouched draft adopts removals another editor added (the
+			// refreshed list above), while an edit made while the request ran
+			// stays in the draft and keeps reporting itself as changed.
+			if (!removalsTouched && JSON.stringify(removeRows.filter((name) => name !== "")) === JSON.stringify(submittedRemove)) {
+				setRemoveRows(envRemove.length ? envRemove : []);
+			}
 			setSavedRemove(JSON.stringify(envRemove));
 			setSavedAt(true);
 			onSaved();
