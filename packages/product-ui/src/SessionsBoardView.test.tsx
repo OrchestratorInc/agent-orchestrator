@@ -121,6 +121,12 @@ describe("SessionsBoardView", () => {
 
 		expect(within(screen.getByRole("region", { name: "Ready to merge sessions" })).getByTestId("card-ready")).toBeInTheDocument();
 		expect(within(screen.getByRole("region", { name: "Needs attention sessions" })).getByTestId("card-attention")).toBeInTheDocument();
+		// Nothing automated picks up a card in Needs attention, and only that lane
+		// says so, once, under its header.
+		expect(within(screen.getByRole("region", { name: "Needs attention sessions" })).getByTestId("board-column-hint")).toHaveTextContent(
+			"Nothing here is picked up automatically. Each card says what it needs from you.",
+		);
+		expect(screen.getAllByTestId("board-column-hint")).toHaveLength(1);
 		expect(within(screen.getByRole("region", { name: "Finished sessions" })).getByTestId("card-finished")).toBeInTheDocument();
 		// Empty lanes still render, so the five-column grid never collapses.
 		expect(screen.getByRole("region", { name: "Validating sessions" })).toBeInTheDocument();

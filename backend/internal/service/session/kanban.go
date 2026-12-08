@@ -12,11 +12,12 @@ func deriveKanbanPresentation(
 	prs []domain.PRFacts,
 	runs []domain.CurrentHeadReviewRun,
 	interrupted bool,
+	claim domain.ReportRecord,
 	now time.Time,
 	signalCapable bool,
 ) contract.KanbanPresentation {
 	return contract.DeriveKanbanPresentation(
-		toContractKanbanSessionFacts(rec, interrupted, signalCapable),
+		toContractKanbanSessionFacts(rec, interrupted, claim, signalCapable),
 		toContractKanbanPRFacts(prs, runs),
 		now,
 		noSignalGrace,
@@ -27,7 +28,7 @@ func deriveKanbanPresentation(
 // lifecycle.Manager.ReconcileSessionOutputType maintains, as the source of
 // truth for artifact-output placement rather than re-scanning the artifact
 // directory on every Kanban derivation.
-func toContractKanbanSessionFacts(rec domain.SessionRecord, interrupted, signalCapable bool) contract.KanbanSessionFacts {
+func toContractKanbanSessionFacts(rec domain.SessionRecord, interrupted bool, claim domain.ReportRecord, signalCapable bool) contract.KanbanSessionFacts {
 	return contract.KanbanSessionFacts{
 		SessionFacts:      toContractSessionFacts(rec, signalCapable),
 		Interrupted:       interrupted,
@@ -39,6 +40,9 @@ func toContractKanbanSessionFacts(rec domain.SessionRecord, interrupted, signalC
 		// also counts messages from other sessions, such as an orchestrator's
 		// note after the merge, which must leave the session done.
 		HumanPromptAt: rec.Metadata.LatestUserPromptAt,
+		// The agent's newest claim says where a stopped session with no PR
+		// stands, and what it left a person.
+		LastReport: contract.KanbanReport{State: contract.ReportState(claim.State), Note: claim.Note, At: claim.CreatedAt},
 	}
 }
 

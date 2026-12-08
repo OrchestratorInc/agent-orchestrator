@@ -15,6 +15,7 @@ export type SessionPresentationMessageKey =
 	| `status.${SessionStatus}`
 	| `zone.${AttentionZone}`
 	| `column.${KanbanColumn}`
+	| "column.needs_attention.hint"
 	| `timeline.${SessionTimelinePillStatus}`
 	| (typeof displayStatusLabelKeys)[DisplayStatus];
 
@@ -57,6 +58,7 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"column.building": "Working",
 	"column.validating": "Validating",
 	"column.needs_attention": "Needs attention",
+	"column.needs_attention.hint": "Nothing here is picked up automatically. Each card says what it needs from you.",
 	// Not a board lane any more: older daemons send needs_review, and
 	// toKanbanColumn moves it onto a current lane.
 	"column.needs_review": "In review",
@@ -95,6 +97,7 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"displayStatus.mergeable": "Mergeable",
 	"displayStatus.approved": "Approved",
 	"displayStatus.merged": "Merged",
+	"displayStatus.done": "Done",
 	"displayStatus.closedWithoutMerge": "Closed without merge",
 	"displayStatus.terminated": "Terminated",
 };
@@ -131,6 +134,7 @@ export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${stri
 	Mergeable: "displayStatus.mergeable",
 	Approved: "displayStatus.approved",
 	Merged: "displayStatus.merged",
+	Done: "displayStatus.done",
 	"Closed without merge": "displayStatus.closedWithoutMerge",
 	Terminated: "displayStatus.terminated",
 };
@@ -396,6 +400,8 @@ function isSettledDisplayStatus(displayStatus: string | undefined): boolean {
 export type KanbanColumnView = {
 	column: KanbanColumn;
 	label: string;
+	/** One line under the lane's header saying how the lane works, when it needs one. */
+	hint?: string;
 	glow: string;
 	dot: string;
 	dotGlow: boolean;
@@ -403,8 +409,9 @@ export type KanbanColumnView = {
 	dotClassName: string;
 };
 
-type KanbanColumnBase = Omit<KanbanColumnView, "label"> & {
+type KanbanColumnBase = Omit<KanbanColumnView, "label" | "hint"> & {
 	labelKey: SessionPresentationMessageKey;
+	hintKey?: SessionPresentationMessageKey;
 };
 
 const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
@@ -429,6 +436,8 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 	needs_attention: {
 		column: "needs_attention",
 		labelKey: "column.needs_attention",
+		// Nothing automated picks a card up here, so the lane says so once.
+		hintKey: "column.needs_attention.hint",
 		glow: "color-mix(in srgb, var(--color-status-needs-you) 5%, transparent)",
 		dot: "var(--color-status-needs-you)",
 		dotGlow: false,
@@ -477,8 +486,8 @@ export function getKanbanColumnView(
 	column: KanbanColumn,
 	translate: ProductUITranslator = defaultProductUITranslator,
 ): KanbanColumnView {
-	const { labelKey, ...view } = kanbanColumnBases[column];
-	return { ...view, label: translate(labelKey) };
+	const { labelKey, hintKey, ...view } = kanbanColumnBases[column];
+	return { ...view, label: translate(labelKey), ...(hintKey ? { hint: translate(hintKey) } : {}) };
 }
 
 export function attentionZone(input: SessionStatus | SessionStatusModel): AttentionZone {
