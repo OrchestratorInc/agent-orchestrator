@@ -32000,6 +32000,10 @@ components:
           $ref: '#/components/schemas/TrackerIntakeConfig'
         worker:
           $ref: '#/components/schemas/RoleOverride'
+        workerHosts:
+          items:
+            $ref: '#/components/schemas/ProjectWorkerHost'
+          type: array
         workersRequestReview:
           type: boolean
       type: object
@@ -32061,6 +32065,17 @@ components:
       - kind
       - sessionPrefix
       - folderMissing
+      type: object
+    ProjectWorkerHost:
+      properties:
+        host:
+          type: string
+        maxWorkers:
+          type: integer
+        project:
+          type: string
+      required:
+      - host
       type: object
     PromoteQueuedTurnResponse:
       properties:

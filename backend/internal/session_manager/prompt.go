@@ -25,6 +25,9 @@ type promptProject struct {
 	// WorkersRequestReview is the project's opt-in for workers to request an
 	// AO review of their own PR when it is ready.
 	WorkersRequestReview bool
+	// WorkerHosts names the machines in the project's worker host pool, in
+	// pool order. Empty when every worker runs on this machine.
+	WorkerHosts []string
 }
 
 type taskPromptConfig struct {
@@ -291,8 +294,26 @@ func projectOrchestratorScope(project promptProject) orchestratorScope {
 		cloud:      true,
 		projectID:  project.ID,
 		mergeRules: "project rules",
-		tail:       projectContextSection(project),
+		tail:       projectContextSection(project) + workerHostsSection(project),
 	}
+}
+
+// workerHostsSection tells the orchestrator that `ao spawn` may place a worker
+// on another machine, and how to reach it there. Without it the orchestrator
+// would look for remote workers on this machine and find none.
+func workerHostsSection(project promptProject) string {
+	if len(project.WorkerHosts) == 0 {
+		return ""
+	}
+	return `
+
+## Worker Hosts
+
+This project's workers run on a pool of machines: ` + strings.Join(project.WorkerHosts, ", ") + `. ` + "`ao spawn`" + ` starts each worker on the least busy machine that answers and prints where it went (` + "`--json`" + ` adds ` + "`host`" + `). Pass ` + "`ao spawn --host <name>`" + ` to choose one yourself, or ` + "`--host local`" + ` for this machine.
+
+- ` + "`ao session ls --project " + project.ID + "`" + ` lists this machine's sessions, then each other machine's under its name.
+- A worker on another machine is managed there: add ` + "`--host <name>`" + ` to ` + "`ao session`" + `, ` + "`ao send`" + ` and ` + "`ao pr`" + ` commands for it, for example ` + "`ao send --host <name> --session <id> --message \"...\"`" + `. Session ids are only unique per machine.
+- A worker on another machine messages you with ` + "`ao send --host`" + ` naming this machine, so its messages arrive without the ` + "`[from <session-id>]`" + ` label; it signs them with its machine and session id instead.`
 }
 
 func orchestratorSystemPrompt(project promptProject) string {

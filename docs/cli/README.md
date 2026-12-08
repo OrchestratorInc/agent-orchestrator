@@ -342,6 +342,7 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | `ao logout` | Forget the sign-in. A machine on your account stays there. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
 | `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `ao spawn --host NAME` | Start a project's worker on one of those machines, `local` for this one, or `auto` for the least busy machine in the project's worker host pool (below). |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -359,6 +360,50 @@ background and reads their output; see
 A `--host` call goes with your account sign-in, not with `AO_TOKEN`. The other
 machine takes it as you, with no limit. To hold a caller to a grant on another
 machine, make the token on that machine and call it there.
+
+#### One project's workers on several machines
+
+A project's worker host pool lets one orchestrator spread its workers over your
+account's machines. Register the same repository as a project on each machine
+(`ao project add`), sign each machine in to the same account (`ao remote on`),
+then name the machines on the orchestrator's machine:
+
+```console
+$ ao project set-config notes-app --worker-host local:4 --worker-host build-box:8 --worker-host gpu-box
+```
+
+Each `--worker-host` is a name or id from `ao hosts`, or `local` for this
+machine, with an optional cap on the machine's live workers (counted across all
+of its projects). The project's id on another machine defaults to the same id;
+set `project` on that entry with `--config-json` when it differs.
+
+With a pool, `ao spawn` reads every machine in it at once and starts the worker
+on the one with the fewest live workers that is under its cap, the earlier one
+in the pool on a tie. It skips a machine that does not answer or lacks the
+project, and says so on stderr; it fails, starting nothing, when no machine can
+take the worker. `ao spawn --host NAME` picks the machine yourself.
+The worker's machine is in the output (`on build-box`) and in `--json` as
+`host`.
+
+A worker on another machine belongs to that machine's daemon: manage it with
+`--host NAME` on `ao session`, `ao send` and `ao pr`. `ao session ls --project
+P` lists this machine's sessions and then each other machine's; `--json` adds
+them under `hosts`, and `--quiet` stays on this machine. When the orchestrator
+spawns a worker on another machine, the worker's prompt tells it to message the
+orchestrator with `ao send --host <this machine's id>`, which needs this machine
+on the account (`ao remote on`).
+
+A worker on another machine has no parent session there, so this machine sends
+the project's worker permission along: it is the worker's mode when `--permission`
+is not given, and a looser `--permission` from inside a session is refused. When
+the project sets no permission, the other machine's project setting applies, not
+the orchestrator's own mode; set one with `ao project set-config --permission`
+to keep every machine the same.
+
+Placement happens only when a worker starts; a running worker stays where it
+started. `ao task start --worker` and orchestrator, standalone and bot sessions
+start on the machine they are called on. An `AO_TOKEN` caller places only on
+`local`, because a call to another machine runs as the signed-in account.
 
 ### Agents started outside the app
 

@@ -11192,6 +11192,7 @@ export interface components {
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
             worker?: components["schemas"]["RoleOverride"];
+            workerHosts?: components["schemas"]["ProjectWorkerHost"][];
             workersRequestReview?: boolean;
         };
         ProjectGetResponse: {
@@ -11214,6 +11215,11 @@ export interface components {
             path: string;
             resolveError?: string;
             sessionPrefix: string;
+        };
+        ProjectWorkerHost: {
+            host: string;
+            maxWorkers?: number;
+            project?: string;
         };
         PromoteQueuedTurnResponse: {
             activityId: string;

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -118,6 +119,83 @@ type ProjectConfig struct {
 	// (Settings, Advanced) is on; then every part is on unless disabled here.
 	// Read at spawn.
 	Attribution AttributionConfig `json:"attribution,omitempty"`
+
+	// WorkerHosts is the pool of account machines this project's workers run
+	// on. Empty keeps every worker on this machine. When set, `ao spawn` puts
+	// each new worker on the least busy reachable host in the pool, so one
+	// orchestrator spreads its workers across machines. The CLI reads it: only
+	// the CLI holds the account sign-in that reaches other machines.
+	WorkerHosts []ProjectWorkerHost `json:"workerHosts,omitempty"`
+}
+
+// WorkerHostLocal names this machine in a project's worker host pool.
+const WorkerHostLocal = "local"
+
+// MaxProjectWorkerHosts bounds the pool, which `ao spawn` probes host by host.
+const MaxProjectWorkerHosts = 16
+
+// MaxWorkerHostWorkers bounds a host's maxWorkers.
+const MaxWorkerHostWorkers = 256
+
+// maxWorkerHostNameLen bounds a host name or id.
+const maxWorkerHostNameLen = 128
+
+// ProjectWorkerHost is one machine in a project's worker host pool.
+type ProjectWorkerHost struct {
+	// Host is an account machine's name or id from `ao hosts`, or "local"
+	// for this machine.
+	Host string `json:"host"`
+	// Project is the project's id on that machine. Empty means the same id
+	// as here.
+	Project string `json:"project,omitempty"`
+	// MaxWorkers caps the live worker sessions the host runs, counted across
+	// all of its projects. Zero means no cap.
+	MaxWorkers int `json:"maxWorkers,omitempty"`
+}
+
+// IsLocal reports whether the entry names this machine.
+func (h ProjectWorkerHost) IsLocal() bool {
+	return strings.EqualFold(h.Host, WorkerHostLocal)
+}
+
+func validateWorkerHosts(hosts []ProjectWorkerHost) error {
+	if len(hosts) > MaxProjectWorkerHosts {
+		return errors.Errorf("workerHosts: at most %d hosts", MaxProjectWorkerHosts)
+	}
+	seen := make(map[string]bool, len(hosts))
+	for i, h := range hosts {
+		field := fmt.Sprintf("workerHosts[%d]", i)
+		switch {
+		case strings.TrimSpace(h.Host) == "":
+			return errors.Errorf("%s.host: required", field)
+		case strings.TrimSpace(h.Host) != h.Host:
+			return errors.Errorf("%s.host: must not have leading or trailing whitespace", field)
+		case len(h.Host) > maxWorkerHostNameLen:
+			return errors.Errorf("%s.host: at most %d characters", field, maxWorkerHostNameLen)
+		case strings.EqualFold(h.Host, "cloud"):
+			return errors.Errorf("%s.host: Orchestrator Cloud is not a worker host; use `ao task start --host cloud`", field)
+		case strings.ContainsFunc(h.Host, func(r rune) bool { return r < ' ' || r == 0x7f }):
+			return errors.Errorf("%s.host: must not contain control characters", field)
+		}
+		folded := strings.ToLower(h.Host)
+		if seen[folded] {
+			return errors.Errorf("%s.host: %q is listed twice", field, h.Host)
+		}
+		seen[folded] = true
+		if h.IsLocal() && h.Project != "" {
+			return errors.Errorf("%s.project: must be empty for local, which is this project", field)
+		}
+		if err := validateNoWhitespaceField(field+".project", h.Project); err != nil {
+			return err
+		}
+		if err := validateNameComponent(field+".project", h.Project); err != nil {
+			return err
+		}
+		if h.MaxWorkers < 0 || h.MaxWorkers > MaxWorkerHostWorkers {
+			return errors.Errorf("%s.maxWorkers: must be between 0 (no cap) and %d", field, MaxWorkerHostWorkers)
+		}
+	}
+	return nil
 }
 
 // AttributionConfig is the per-project opt-out for Orchestrator attribution.
@@ -319,7 +397,7 @@ func (c ProjectConfig) Validate() error {
 	if err := c.TrackerIntake.Validate(); err != nil {
 		return err
 	}
-	return nil
+	return validateWorkerHosts(c.WorkerHosts)
 }
 
 func validEnvName(name string) bool {

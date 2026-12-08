@@ -44,6 +44,8 @@ type spawnOptions struct {
 	skipAgentCheck  bool
 	json            bool
 	trackerProvider string
+	// host is --host: the machine the worker starts on (workerhosts.go).
+	host string
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
 	removedRepo []string
@@ -90,6 +92,9 @@ type spawnResult struct {
 	Session           spawnedSession `json:"session"`
 	PromptBytes       int            `json:"promptBytes,omitempty"`
 	SystemPromptBytes int            `json:"systemPromptBytes,omitempty"`
+	// Host is the machine the worker went to when the spawn placed it: a
+	// worker host pool name, or local. Absent for a spawn with no pool.
+	Host string `json:"host,omitempty"`
 }
 
 func newSpawnCommand(ctx *commandContext) *cobra.Command {
@@ -136,6 +141,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if cmd.Flags().Changed("repo") {
 				return usageError{errRepoFlagRemoved}
 			}
+			if cmd.Flags().Changed("host") && strings.TrimSpace(opts.host) == "" {
+				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`, local, or auto")}
+			}
+			if strings.EqualFold(strings.TrimSpace(opts.host), "cloud") {
+				return usageError{errors.New("ao spawn does not start sessions on Orchestrator Cloud; use `ao task start --host cloud`")}
+			}
 			botWorker := botWorkerSpawn(opts)
 			if botWorker {
 				if err := checkBotSpawn(&opts); err != nil {
@@ -178,6 +189,42 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.harness = resolveSpawnHarness(opts.harness, opts.kind, project)
 			}
 
+			placement := workerPlacement{on: ctx, project: project}
+			if opts.standalone || botWorker || opts.kind == "orchestrator" {
+				if h := strings.TrimSpace(opts.host); h != "" && !isLocalWorkerHost(h) {
+					return usageError{errors.New("--host places a project's workers; standalone, bot and orchestrator sessions start on this machine")}
+				}
+			} else if placement, err = ctx.placeWorker(cmd.Context(), cmd.ErrOrStderr(), opts.host, project); err != nil {
+				return err
+			}
+			on := placement.on
+			parentSessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+			if placement.remote() {
+				if opts.harness == "" {
+					opts.harness = resolveSpawnHarness("", opts.kind, placement.project)
+				}
+				// The other machine sees no parent, so it applies neither this
+				// project's permission ceiling nor its default: send them along.
+				if ceiling := projectWorkerPermission(project); ceiling != "" {
+					if opts.permission == "" {
+						opts.permission = ceiling
+					} else if parentSessionID != "" && permissionExceeds(opts.permission, ceiling) {
+						return usageError{fmt.Errorf("--permission %s exceeds project %s's worker permission %s", opts.permission, project.ID, ceiling)}
+					}
+				}
+				project = placement.project
+				opts.project = project.ID
+				// The parent lives on this machine; the daemon there cannot
+				// resolve it, so the prompt carries the way back instead.
+				if brief := ctx.remoteWorkerBrief(cmd.Context(), cmd.ErrOrStderr(), placement.host); brief != "" {
+					if opts.prompt == "" && opts.issue != "" {
+						opts.prompt = "Work on issue " + opts.issue + "."
+					}
+					opts.prompt += brief
+				}
+				parentSessionID = ""
+			}
+
 			if isScratchProject(project) {
 				if strings.TrimSpace(opts.branch) != "" {
 					return usageError{fmt.Errorf("scratch projects do not support --branch")}
@@ -191,7 +238,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 
 			if !opts.skipAgentCheck && opts.harness != "" {
-				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
+				if err := on.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
 					return err
 				}
 			}
@@ -201,7 +248,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					// The daemon resolves a number against the worker's repos.
 					claimRef, err = ctx.resolveSessionPRRef(cmd.Context(), opts.claimPR, "")
 				} else {
-					claimRef, err = ctx.resolvePRRef(cmd.Context(), opts.claimPR, project)
+					claimRef, err = on.resolvePRRef(cmd.Context(), opts.claimPR, project)
 				}
 				if err != nil {
 					return err
@@ -210,7 +257,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			req := spawnRequest{
 				ProjectID:           opts.project,
 				IssueID:             opts.issue,
-				ParentSessionID:     strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
+				ParentSessionID:     parentSessionID,
 				TrackerProvider:     opts.trackerProvider,
 				Kind:                opts.kind,
 				Harness:             opts.harness,
@@ -228,13 +275,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Async:               !opts.standalone && !botWorker,
 			}
 			var res spawnResult
-			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
+			if err := on.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
 				return err
 			}
+			res.Host = placement.host
 			if strings.TrimSpace(res.Session.ID) == "" {
 				return fmt.Errorf("daemon returned empty session id for spawn")
 			}
-			started, err := ctx.awaitSpawnStart(cmd.Context(), res.Session)
+			started, err := on.awaitSpawnStart(cmd.Context(), res.Session)
 			if err != nil {
 				return err
 			}
@@ -243,8 +291,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				// A review claim turns every switch off before the claim, so the
 				// claimed PR's CI failures, merge conflicts and review comments
 				// never reach the agent and the native reviewer never starts on it.
-				if err := ctx.setSessionReview(cmd.Context(), res.Session.ID, true); err != nil {
-					if killErr := ctx.rollbackSpawnedSession(cmd.Context(), res.Session.ID); killErr != nil {
+				if err := on.setSessionReview(cmd.Context(), res.Session.ID, true); err != nil {
+					if killErr := on.rollbackSpawnedSession(cmd.Context(), res.Session.ID); killErr != nil {
 						return fmt.Errorf("failed to turn off automatic fixing: %w; rollback of session %s failed: %w", err, res.Session.ID, killErr)
 					}
 					return fmt.Errorf("failed to turn off automatic fixing: %w; rolled back session %s", err, res.Session.ID)
@@ -253,8 +301,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			claimed := ""
 			var claim claimPRResponse
 			if opts.claimPR != "" {
-				if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(res.Session.ID)+"/pr/claim", claimPRRequest{PR: claimRef, AllowTakeover: !opts.noTakeover && !opts.review}, &claim); err != nil {
-					if killErr := ctx.rollbackSpawnedSession(cmd.Context(), res.Session.ID); killErr != nil {
+				if err := on.postJSON(cmd.Context(), "sessions/"+url.PathEscape(res.Session.ID)+"/pr/claim", claimPRRequest{PR: claimRef, AllowTakeover: !opts.noTakeover && !opts.review}, &claim); err != nil {
+					if killErr := on.rollbackSpawnedSession(cmd.Context(), res.Session.ID); killErr != nil {
 						return fmt.Errorf("failed to claim PR %s: %w; rollback of session %s failed: %w", opts.claimPR, err, res.Session.ID, killErr)
 					}
 					return fmt.Errorf("failed to claim PR %s: %w; rolled back session %s", opts.claimPR, err, res.Session.ID)
@@ -284,7 +332,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					BranchChanged bool   `json:"branchChanged,omitempty"`
 				}{res, claimed, claim.BranchChanged})
 			}
-			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize); err != nil {
+			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize, placedOnLabel(placement)); err != nil {
 				return err
 			}
 			if opts.claimPR != "" {
@@ -324,8 +372,21 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
+	f.StringVar(&opts.host, "host", "", "Machine to start the worker on: a name or ID from `ao hosts`, local for this machine, or auto for the least busy machine in the project's worker host pool (default: auto when the project has a pool, else this machine)")
 	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
+}
+
+// placedOnLabel names where a placed worker went, with the flag that reaches
+// it there; a spawn with no pool says nothing, as before pools.
+func placedOnLabel(p workerPlacement) string {
+	switch {
+	case p.remote():
+		return fmt.Sprintf(" on %s (manage it with --host %s)", p.host, p.host)
+	case p.host != "":
+		return " on this machine"
+	}
+	return ""
 }
 
 // spawnStartPollInterval paces the wait for a session started in the background.

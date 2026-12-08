@@ -7386,7 +7386,23 @@ func promptProjectContext(projectID domain.ProjectID, project domain.ProjectReco
 		Path:          project.Path,
 
 		WorkersRequestReview: cfg.WorkersRequestReview,
+		WorkerHosts:          workerHostNames(cfg.WorkerHosts),
 	}
+}
+
+func workerHostNames(hosts []domain.ProjectWorkerHost) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		if h.IsLocal() {
+			names = append(names, "local (this machine)")
+			continue
+		}
+		names = append(names, h.Host)
+	}
+	return names
 }
 
 func projectKindForSession(project domain.ProjectRecord, projectID domain.ProjectID) domain.ProjectKind {

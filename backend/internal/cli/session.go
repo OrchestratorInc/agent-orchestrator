@@ -284,6 +284,9 @@ type sessionListOutput struct {
 		// to show them. Omitted when nothing is hidden.
 		Hint string `json:"hint,omitempty"`
 	} `json:"meta"`
+	// Hosts holds the project's sessions on the other machines of its worker
+	// host pool; data stays this machine's, so existing readers are unchanged.
+	Hosts []remoteSessionList `json:"hosts,omitempty"`
 }
 
 func newSessionCommand(ctx *commandContext) *cobra.Command {
@@ -840,14 +843,27 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	if err != nil {
 		return err
 	}
+	// --quiet prints ids for other commands, which reach only this machine,
+	// so it stays local; --mine is a bot's list, which has no pool.
+	var poolLists []remoteSessionList
+	var poolSessions [][]sessionDTO
+	var poolSummaries []map[string][]sessionPRSummaryDTO
+	if !opts.mine {
+		if pool := c.remoteWorkerHosts(ctx, opts.project); len(pool) > 0 {
+			poolLists, poolSessions, poolSummaries = c.listPoolSessions(ctx, pool, opts.project, opts, agent)
+		}
+	}
 	if opts.json {
-		out := sessionListOutput{Data: sessionListEntries(sessions, prSummaries)}
+		out := sessionListOutput{Data: sessionListEntries(sessions, prSummaries), Hosts: poolLists}
 		out.Meta.HiddenTerminatedCount = hiddenTerminatedCount
 		out.Meta.HiddenOrchestratorCount = hiddenOrchestratorCount
 		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount)
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
-	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
+	if err := writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now()); err != nil {
+		return err
+	}
+	return writePoolSessionLists(cmd, poolLists, poolSessions, poolSummaries, c.deps.Now())
 }
 
 // listSessionPRSummaries fetches rich PR facts concurrently from the daemon.
