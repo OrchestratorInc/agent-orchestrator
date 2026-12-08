@@ -224,7 +224,7 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 		// No probe, but the pool's cap for this machine still goes to its
 		// daemon, which enforces it.
 		here.host = workerHostLocal
-		here.maxWorkers = poolEntry(pool, workerHostLocal).MaxWorkers
+		here.maxWorkers = c.poolEntry(ctx, pool, workerHostLocal).MaxWorkers
 		return here, nil
 	case requested == "" && len(pool) == 0:
 		return here, nil
@@ -233,7 +233,7 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 			return workerPlacement{}, usageError{fmt.Errorf("--host auto: project %s has no worker host pool; set one with `ao project set-config %s --worker-host <name>`", project.ID, project.ID)}
 		}
 	default:
-		pool = []workerHostConfig{poolEntry(pool, requested)}
+		pool = []workerHostConfig{c.poolEntry(ctx, pool, requested)}
 	}
 	// A --host call runs as the signed-in account, so an agent token caller
 	// may only place on this machine.
@@ -284,19 +284,36 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 
 // poolEntry is the pool's entry for name, so its project id and cap apply,
 // or a bare entry for a machine the pool does not list. The pool and --host
-// may each name a machine by its name or its id.
-func poolEntry(pool []workerHostConfig, name string) workerHostConfig {
+// may each name a machine by its name or its id. When the saved account list
+// cannot tie them together, --host is resolved the way the call to it will
+// be, reading the account again if needed, so a machine added since sign-in
+// still gets its own entry.
+func (c *commandContext) poolEntry(ctx context.Context, pool []workerHostConfig, name string) workerHostConfig {
 	var hosts []accountHost
 	if login, err := readCLILogin(); err == nil && login != nil {
 		hosts = login.Hosts
 	}
-	for _, entry := range pool {
-		if sameAccountHost(entry.Host, name, hosts) {
-			entry.Host = name
-			return entry
+	if entry, ok := matchPoolEntry(pool, name, hosts); ok {
+		return entry
+	}
+	if !isLocalWorkerHost(name) {
+		if resolved, err := c.onWorkerHost(name).resolveHost(ctx, false); err == nil {
+			if entry, ok := matchPoolEntry(pool, name, []accountHost{resolved}); ok {
+				return entry
+			}
 		}
 	}
 	return workerHostConfig{Host: name}
+}
+
+func matchPoolEntry(pool []workerHostConfig, name string, hosts []accountHost) (workerHostConfig, bool) {
+	for _, entry := range pool {
+		if sameAccountHost(entry.Host, name, hosts) {
+			entry.Host = name
+			return entry, true
+		}
+	}
+	return workerHostConfig{}, false
 }
 
 // sameAccountHost reports whether a and b name the same machine: equal

@@ -1763,6 +1763,41 @@ func TestSpawnHostFlagByIDUsesThePoolEntryForThatMachine(t *testing.T) {
 	}
 }
 
+func TestSpawnHostFlagForAMachineAddedSinceSignInUsesItsPoolEntry(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"h_c","project":"missing"}]}`}
+	box := &poolDaemon{hostID: "h_b"}
+	carol := &poolDaemon{hostID: "h_c"}
+	startPool(t, local, box)
+	carolURL := carol.serve(t).URL
+	workos := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"access-1","refresh_token":"refresh-2","user":{"id":"user_1"}}`)
+	}))
+	t.Cleanup(workos.Close)
+	previous := workOSAPIBase
+	workOSAPIBase = workos.URL
+	t.Cleanup(func() { workOSAPIBase = previous })
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"hosts":[{"hostId":"h_c","label":"carol","url":`+jsonQuote(carolURL)+`,"token":"tok-c"}]}`)
+	}))
+	t.Cleanup(cloud.Close)
+	login, err := readCLILogin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	login.CloudURL = cloud.URL
+	if err := writeCLILogin(login); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "carol")
+	if err == nil || !strings.Contains(err.Error(), "has no project missing") || len(carol.spawned) != 0 {
+		t.Fatalf("err = %v, spawns on carol = %d; want carol's pool entry (project missing) applied", err, len(carol.spawned))
+	}
+}
+
 func TestSpawnSaysWhenTheMachineFilledUpMeanwhile(t *testing.T) {
 	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"box","maxWorkers":2}]}`}
 	box := &poolDaemon{hostID: "h_b", full: true}
