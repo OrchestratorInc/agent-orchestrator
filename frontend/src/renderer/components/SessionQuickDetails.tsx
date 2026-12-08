@@ -92,10 +92,14 @@ export type SessionQuickDetailsProps = {
 	onRequestArchive?: () => void;
 };
 
-/** Files changed but not committed. An older daemon lists them in three groups, where a file can be in two. */
+/**
+ * Files changed but not committed. An older daemon, or a reading that could
+ * not collect all its Git state, lists them in three groups instead, where a
+ * file can be in two.
+ */
 function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
 	const { sections } = data;
-	if (sections.uncommitted) return sections.uncommitted;
+	if (sections.uncommitted && !data.degraded) return sections.uncommitted;
 	const byPath = new Map<string, (typeof sections.staged)[number]>();
 	for (const file of [...sections.staged, ...sections.unstaged, ...sections.untracked]) {
 		const seen = byPath.get(file.path);
@@ -185,7 +189,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const [artifactsExpanded, setArtifactsExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
-
 
 	// The design canvas lives on this computer's daemon, so only a local session has one.
 	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
