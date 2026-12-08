@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -69,7 +70,10 @@ func newStorageLab(t *testing.T) *storageLab {
 	return lab
 }
 
+// service is a sweeper over the lab as laid out so far, every file in it
+// last written long before storageNow.
 func (lab *storageLab) service() *Service {
+	lab.age(filepath.Dir(lab.dataDir), storageNow.Add(-100*time.Hour))
 	return &Service{
 		cfg: Config{
 			DataDir:        lab.dataDir,
@@ -78,6 +82,20 @@ func (lab *storageLab) service() *Service {
 			Now:            func() time.Time { return storageNow },
 		},
 		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+}
+
+// age sets everything under root as last written at t.
+func (lab *storageLab) age(root string, t time.Time) {
+	lab.t.Helper()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink != 0 {
+			return err
+		}
+		return os.Chtimes(path, t, t)
+	})
+	if err != nil {
+		lab.t.Fatal(err)
 	}
 }
 
@@ -225,6 +243,33 @@ func TestTheSweepDeletesOnlyBuildFoldersGitIgnores(t *testing.T) {
 	}
 	if exists(lab.app("android", "app", ".cxx")) {
 		t.Error("kept an ignored build folder")
+	}
+}
+
+// Someone building by hand in a quiet session's worktree, or a build running
+// as the sweep passes, writes to the folder: it is kept.
+func TestTheSweepKeepsFoldersWrittenLately(t *testing.T) {
+	lab := newStorageLab(t)
+	removed := lab.derivedFor("Removed-aaa", filepath.Join(lab.dataDir, "worktrees", "proj", "s-gone", "ios", "App.xcworkspace"))
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	svc := lab.service()
+	lately := storageNow.Add(-time.Hour)
+	apk := lab.app("android", "app", "build", "outputs", "app.apk")
+	plist := filepath.Join(removed, "Build", "Products", "App.app", "App")
+	for _, path := range []string{apk, plist} {
+		if err := os.Chtimes(path, lately, lately); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.sweepStorage(context.Background())
+	if !exists(apk) {
+		t.Error("deleted a build folder written an hour ago")
+	}
+	if !exists(plist) {
+		t.Error("deleted DerivedData written an hour ago")
+	}
+	if exists(lab.app("ios", "build")) {
+		t.Error("kept a build folder untouched for days")
 	}
 }
 

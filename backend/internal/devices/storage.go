@@ -123,12 +123,15 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 		return swept
 	}
 	s.emptySweptDir()
+	// A folder written lately is in use, whatever its session says: a build
+	// running now, or someone building by hand in a quiet session's worktree.
+	recent := s.cfg.Now().Add(-staleBuildsAfter)
 	for _, worktree := range targets.trees {
 		for _, dir := range buildOutputDirs(worktree) {
 			if ctx.Err() != nil {
 				return swept
 			}
-			if !removable(worktree, dir) || holdsWork(ctx, worktree, dir) {
+			if !removable(worktree, dir) || holdsWork(ctx, worktree, dir) || writtenSince(dir, recent) {
 				continue
 			}
 			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return slices.Contains(t.trees, worktree) }) {
@@ -151,7 +154,7 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 				return swept
 			}
 			dir := filepath.Join(derived, entry.Name())
-			if !derivedDataGone(ctx, dir, roots, targets.stale, targets.live) {
+			if !derivedDataGone(ctx, dir, roots, targets.stale, targets.live) || writtenSince(dir, recent) {
 				continue
 			}
 			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return derivedDataGone(ctx, dir, roots, t.stale, t.live) }) {
@@ -446,6 +449,23 @@ func inside(roots []string, path string) bool {
 func strictlyInside(root, path string) bool {
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// writtenSince reports whether anything in dir, the folder itself included,
+// was written after t. It stops at the first such entry.
+func writtenSince(dir string, t time.Time) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // an unreadable entry says nothing about when the rest was written
+		}
+		if info, err := d.Info(); err == nil && info.ModTime().After(t) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 func dirSize(dir string) int64 {
