@@ -496,8 +496,9 @@ The reload waits for the agent's current turn to end, so an agent can run it on
 itself: run it, then end your turn. A Codex Chat session reloads its tool
 servers in place when Orchestrator's connectors are the ones it started with;
 every other session restarts on its own conversation, a Terminal UI one once
-commands left running in its terminal finish. Unreal Agent in Chat cannot
-restart on its conversation, so its reload is refused. Orchestrator also refreshes its
+commands left running in its terminal finish. Unreal Agent in Chat, and a
+Terminal UI agent that has not reported its conversation id yet, cannot restart
+on their conversation, so their reload is refused. Orchestrator also refreshes its
 saved model list, clears a saved effort the model no longer offers, and sends
 the agent a note when it is back.
 
