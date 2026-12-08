@@ -793,8 +793,6 @@
 	"firstRun.importDescription": "任意です。以前エージェントと行ったチャットを取り込めます。あとから設定でも行えます。",
 	"firstRun.importFound_one": "このコンピューターで {{agents}} のチャットが {{count}} 件見つかりました。",
 	"firstRun.importFound_other": "このコンピューターで {{agents}} のチャットが {{count}} 件見つかりました。",
-	"firstRun.importAgentCount_one": "{{count}} 個のエージェント",
-	"firstRun.importAgentCount_other": "{{count}} 個のエージェント",
 	"firstRun.importChoose": "フォルダーを選択",
 	"firstRun.chooseRepo": "リポジトリを選択",
 	"firstRun.searchRepos": "リポジトリを検索するか、URL を貼り付け",

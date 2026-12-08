@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Archive, ArrowLeft, ChevronRight, CircleDot, Cloud, Code2, Eye, ListChecks, LoaderCircle, MessageSquare, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -36,7 +36,7 @@ import {
 } from "../../hooks/useSystemRequirementsGate";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
-import { agentLabel, type AgentId } from "../../lib/agent-options";
+import type { AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
 import { INITIAL_PROJECT_DEFAULTS, readProjectDefaults, saveProjectDefaults, type ProjectDefaults } from "../../lib/project-defaults";
@@ -73,11 +73,9 @@ import { AgentAvatar } from "../AgentAvatar";
 import { CloudLocalSignInDialog } from "../CloudLocalSignInDialog";
 import { GitHubIcon } from "../GitHubIcon";
 import { FocusScope } from "@radix-ui/react-focus-scope";
-import { countBy, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown, type ImportCandidate } from "../../lib/session-import";
-import { FolderImport } from "../SessionImportDialog";
 import { Badge } from "../ui/badge";
 import { ConfirmDialog } from "../ConfirmDialog";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "../ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "../ui/dialog";
 import { CloseButton } from "../ui/close-button";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { GitHubLoginActions, GitHubLoginTerminal, useGitHubLogin } from "../GitHubOnboardingNotice";
@@ -310,10 +308,6 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 	useLayoutEffect(() => beginOnboardingRun(runKind, FUNNEL_STEP[openedOn.current]), [runKind]);
 	const reduceMotion = useReducedMotion();
 	const harnessLogin = useOnboardingLogin();
-	// The earlier-chats import, opened from the defaults page, as a dialog over
-	// the flow: the flow's focus trap lets go while it is open.
-	const [importOpen, setImportOpen] = useState(false);
-	const [importing, setImporting] = useState(false);
 	// The window's width, for the copy column / stage split (stage from 900px).
 	const rowRef = useRef<HTMLDivElement>(null);
 	const [rowWidth, setRowWidth] = useState(0);
@@ -476,7 +470,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 		<BackContext.Provider value={previousStep ? goBack : undefined}>
 		{/* A modal: Tab and Shift+Tab stay inside it (the shell behind is inert,
 		    see _shell.tsx), except while Settings has it step aside. */}
-		<FocusScope asChild loop trapped={!settingsAside && !importOpen}>
+		<FocusScope asChild loop trapped={!settingsAside}>
 		<div
 			className={cn("first-run-onboarding fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
 			data-testid="first-run-onboarding"
@@ -515,11 +509,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 									login={harnessLogin}
 								/>
 							) : null}
-							{step === "defaults" ? <WorkDefaultsStep onNext={() => goNext()} onImport={() => {
-								// The projects an import adds must not close the flow as set up elsewhere.
-								onPersonMoved?.();
-								setImportOpen(true);
-							}} /> : null}
+							{step === "defaults" ? <WorkDefaultsStep onNext={() => goNext()} /> : null}
 						</motion.div>}
 					</AnimatePresence>
 				</div>
@@ -535,25 +525,6 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 					</div>
 				) : null}
 			</div>
-			{importOpen ? (
-				<Dialog open onOpenChange={(open) => !open && !importing && setImportOpen(false)}>
-					<DialogContent className={settingsDialogContentClass} data-testid="onboarding-import-dialog" showCloseButton={false}>
-						<FolderImport
-							header={
-								<div className={settingsDialogHeaderClass}>
-									<DialogTitle>{t("sessionImport.foldersTitle")}</DialogTitle>
-									<DialogDescription>{t("sessionImport.foldersDescription")}</DialogDescription>
-								</div>
-							}
-							source="onboarding"
-							cancelLabel={t("sessionImport.cancel")}
-							onCancel={() => setImportOpen(false)}
-							onImported={() => setImportOpen(false)}
-							onImporting={setImporting}
-						/>
-					</DialogContent>
-				</Dialog>
-			) : null}
 			{/* Progress floats over the bottom of the drawing; the actions sit under each step's copy. */}
 			<div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex h-14 items-center pl-12">
 				<Progress index={index} />
@@ -1488,69 +1459,7 @@ function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
  * agents pick up issues assigned to you. The preview plays the PRs' trips
  * through CI and review meanwhile.
  */
-/** The import row's agent marks, the agents with the most chats first. */
-const MAX_IMPORT_MARKS = 3;
-/** Agents named in the import row's line; more are counted instead. */
-const MAX_NAMED_IMPORT_AGENTS = 2;
-
-/** A chat the folder import can bring in: not imported yet, and tied to a folder. */
-function importableFromFolder(chat: ImportCandidate): boolean {
-	return !chat.sessionId && Boolean(chat.projectId || chat.folder);
-}
-
-/** Earlier chats on this computer, from the agents the person already uses,
- * offered for import beside the defaults: the agents' logos, how many chats
- * were found, and Import, which opens the folder picker. Not shown at all
- * unless the scan has found chats that can be imported. */
-function ImportChatsRow({ onImport }: { onImport: () => void }) {
-	const { t, i18n } = useTranslation();
-	const importable = useImportableAgents(true);
-	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000, enabled: importable.length > 0 });
-	const chats = (preview.data?.candidates ?? []).filter(importableFromFolder);
-	// The agents with the most chats first, so the marks shown are the ones
-	// the person uses most.
-	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
-	// Only once the scan has found chats to bring in: never while it reads,
-	// so the row doesn't appear and then vanish on a computer with none.
-	const shown = importable.length > 0 && preview.isSuccess && chats.length > 0;
-	useImportOfferShown("onboarding", shown);
-	if (!shown) return null;
-	// "72 chats · Claude Code and Codex"; past two agents they are counted.
-	const who = agents.length > MAX_NAMED_IMPORT_AGENTS
-		? t("firstRun.importAgentCount", { count: agents.length })
-		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel));
-	const summary = `${t("sessionImport.chats", { count: chats.length })} · ${who}`;
-	const marks = agents.slice(0, MAX_IMPORT_MARKS);
-	return (
-		<ul className={ROW_LIST} data-testid="onboarding-import-chats">
-			<li>
-				{/* The same shape as the Tools page's "N more harnesses" row: the
-				    agents' marks, one line, the whole row opens the picker. */}
-				<Pressable
-					className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60"
-					aria-haspopup="dialog"
-					onClick={onImport}
-				>
-					<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-						{marks.map((id) => (
-							<AgentAvatar key={id} provider={id} className="size-icon-md" decorative />
-						))}
-					</span>
-					<span className="min-w-0 flex-1">
-						<span className="block truncate text-sm text-foreground">{t("sessionImport.offerTitle")}</span>
-						<span className="block truncate text-xs text-muted-foreground">{summary}</span>
-					</span>
-					<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-						{t("sessionImport.importShort")}
-						<ChevronRight className="size-icon-sm" aria-hidden="true" />
-					</span>
-				</Pressable>
-			</li>
-		</ul>
-	);
-}
-
-function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: () => void }) {
+function WorkDefaultsStep({ onNext }: { onNext: () => void }) {
 	const { t } = useTranslation();
 	const { settings } = useSettings();
 	const intakeAvailable = settings?.trackerIntakeEnabled === true;
@@ -1603,7 +1512,6 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 				{row("onboarding-archive-on-merge", "archiveOnMerge", <Archive className={iconClass} />, t("firstRun.defaultsArchive"), t("firstRun.defaultsArchiveDetail"))}
 				{intakeAvailable ? row("onboarding-assigned-issues", "assignedIssues", <CircleDot className={iconClass} />, t("firstRun.defaultsIssues"), t("firstRun.defaultsIssuesDetail")) : null}
 			</ul>
-			<ImportChatsRow onImport={onImport} />
 			<StepAction>
 				<NextButton onClick={finish}>{t("firstRun.continue")}</NextButton>
 			</StepAction>

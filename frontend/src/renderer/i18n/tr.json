@@ -755,8 +755,6 @@
 	"firstRun.importDescription": "İsteğe bağlı. Aracılarınızla daha önce yaptığınız sohbetleri içe aktarın. Bunu daha sonra Ayarlar'dan da yapabilirsiniz.",
 	"firstRun.importFound_one": "Bu bilgisayarda {{agents}} ile yapılmış {{count}} sohbet bulundu.",
 	"firstRun.importFound_other": "Bu bilgisayarda {{agents}} ile yapılmış {{count}} sohbet bulundu.",
-	"firstRun.importAgentCount_one": "{{count}} ajan",
-	"firstRun.importAgentCount_other": "{{count}} ajan",
 	"firstRun.importChoose": "Klasör seçin",
 	"firstRun.chooseRepo": "Bir depo seçin",
 	"firstRun.searchRepos": "Depolarınızı arayın veya bir URL yapıştırın",
