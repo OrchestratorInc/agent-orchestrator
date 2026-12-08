@@ -3808,6 +3808,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/public/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The paid plans this deployment sells, with their prices and limits, for a client that is not signed in yet, so it can show the plans before anyone signs in. Needs no sign-in and says nothing about any person or organization: which plan an organization is on, and whether it can start a free trial, is its billing summary once signed in, so no plan here carries trialDays. enabled is false, and plans empty, when the deployment sells no plans. Clients may cache the answer for five minutes. */
+        get: operations["getPublicPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/billing/credits": {
         parameters: {
             query?: never;
@@ -4469,6 +4486,13 @@ export interface components {
             minutesTotal: number;
             /** @description A client that is not signed in may suggest Orchestrator Cloud (offering.nudges on, with tryCloud). Absent when it may not, and from older control planes. */
             tryCloud?: boolean;
+        };
+        /** @description The deployment's paid plans, as a client that is not signed in sees them. */
+        PublicPlans: {
+            /** @description The deployment sells plans through self-serve billing. */
+            enabled: boolean;
+            /** @description The plans, cheapest first; empty when enabled is false. None carries trialDays. */
+            plans: components["schemas"]["PlanOffer"][];
         };
         PutPushDeviceInput: {
             /** @description The Expo push token the app minted. */
@@ -16732,6 +16756,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicFreeCloud"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's plans. */
+            200: {
+                headers: {
+                    /** @description public, max-age=300 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicPlans"];
                 };
             };
             default: components["responses"]["Error"];
