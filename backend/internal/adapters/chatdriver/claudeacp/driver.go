@@ -519,7 +519,10 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		}
 		standing += claudePlanGuidance
 	}
-	if standing != "" {
+	if standing != "" && cfg.DisableTools {
+		// A text-only background task needs only its own instructions.
+		meta["systemPrompt"] = standing
+	} else if standing != "" {
 		// Append AO's standing instructions to Claude Code's own prompt. Replacing
 		// the preset would discard Claude's native coding/tool instructions.
 		meta["systemPrompt"] = map[string]any{
@@ -540,10 +543,13 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	}
 	claudeCode := map[string]any{"emitRawSDKMessages": rawMessages}
 	meta["claudeCode"] = claudeCode
+	env := map[string]string{}
 	if window := cfg.Env[claudeAutoCompactWindowEnv]; window != "" {
-		options["env"] = map[string]string{claudeAutoCompactWindowEnv: window}
+		env[claudeAutoCompactWindowEnv] = window
 	}
 	if cfg.DisableTools {
+		// CLAUDE.md files and memory are 4K tokens or more of context a title or suggestion does not use.
+		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
@@ -552,6 +558,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// --disallowedTools; deny rules hold in every permission mode.
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
+	}
+	if len(env) > 0 {
+		options["env"] = env
 	}
 	if len(options) > 0 {
 		claudeCode["options"] = options
