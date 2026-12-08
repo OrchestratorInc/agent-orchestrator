@@ -734,8 +734,6 @@
 	"firstRun.orchPoint1Body": "メッセージは 1 つで十分。オーケストレーターがそれを個別のタスクに分けます。",
 	"firstRun.orchPoint2Title": "ワーカーが並行して作業",
 	"firstRun.orchPoint2Body": "タスクごとに専用のコーディングエージェントとコードのコピーがあるので、作業がぶつかりません。",
-	"firstRun.orchPointCiTitle": "レビューしてマージ",
-	"firstRun.orchPointCiBody": "ワーカーがプルリクエストを作成します。GitHub で CI とコードレビューが走り、準備ができたものがボードに表示されます。",
 	"firstRun.projectTitle": "プロジェクトを設定",
 	"firstRun.projectBody": "プロジェクトは、エージェントが作業するコードのフォルダーです。このコンピューターから開くか、GitHub から取り込みます。",
 	"firstRun.startTitle": "オーケストレーションを始める",

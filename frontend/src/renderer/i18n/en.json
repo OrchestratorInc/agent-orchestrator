@@ -696,8 +696,6 @@
 	"firstRun.orchPoint1Body": "One message is enough. The orchestrator turns it into separate tasks.",
 	"firstRun.orchPoint2Title": "Workers build in parallel",
 	"firstRun.orchPoint2Body": "Each task gets its own coding agent and its own copy of your code, so nothing collides.",
-	"firstRun.orchPointCiTitle": "You review and merge",
-	"firstRun.orchPointCiBody": "Workers open pull requests. CI and code review run on GitHub, and the board shows what's ready.",
 	"firstRun.projectTitle": "Set up a project",
 	"firstRun.projectBody": "A project is a folder of code your agents work in. Open one from this computer, or bring one in from GitHub.",
 	"firstRun.startTitle": "Start orchestrating",

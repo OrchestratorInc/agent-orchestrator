@@ -125,24 +125,21 @@ const FADE = { duration: MOTION_S.normal, ease: EASE_OUT } as const;
 /** The copy column's width beside the stage. */
 const COPY_WIDTH = 520;
 
-/** "How Orchestrator works": the three steps the welcome preview plays, in
- * order: the request, the workers at it, then CI and code review. */
+/** "How Orchestrator works": the two steps the welcome preview plays, in
+ * order, both on the orchestrator chat: the request, then the workers at it. */
 const ORCH_POINTS = [
 	{ title: "firstRun.orchPoint1Title", body: "firstRun.orchPoint1Body" },
 	{ title: "firstRun.orchPoint2Title", body: "firstRun.orchPoint2Body" },
-	{ title: "firstRun.orchPointCiTitle", body: "firstRun.orchPointCiBody" },
 ] as const;
 const STORY_POINTS = ORCH_POINTS.length;
-/** The part where pull requests go through CI and code review on GitHub. */
-const CI_POINT = 2;
 /** How far the welcome's other steps recede while one plays. */
 const INACTIVE_POINT_OPACITY = 0.35;
 /** The welcome's steps come up and recede on this curve. */
 const CAPTION_EASE = EASE_OUT;
 /** How long each part of the story holds before the next plays. */
-const POINT_HOLD_MS = [4200, 3800, 10200] as const;
-/** The order the example work settles (task indexes), a beat apart, in the CI
- * part: first the three with pull requests, each beat long enough for its
+const POINT_HOLD_MS = [2400, 3600] as const;
+/** The order the example work settles (task indexes), a beat apart, on the
+ * last page: first the three with pull requests, each beat long enough for its
  * round trip to GitHub (OnboardingSchematic), then the one waiting on you, the
  * board held a moment once it's all sorted. */
 const SORT_ORDER = [3, 2, 0, 1] as const;
@@ -423,19 +420,18 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		}, POINT_HOLD_MS[point]);
 		return () => window.clearTimeout(timer);
 	}, [step, point]);
-	// The CI point sorts the board one card at a time, a beat apart, so each
-	// trip to GitHub reads on its own.
-	// The beat is keyed to the loop and point it belongs to, so a new run starts
-	// from 0 on its first frame instead of flashing the previous run's board.
-	// The last page plays the same trips on a loop: how a worker's PR finishes.
+	// The last page sorts the board one card at a time, a beat apart, so each
+	// trip to GitHub reads on its own, on a loop: how a worker's PR finishes.
+	// The beat is keyed to the loop it belongs to, so a new run starts from 0
+	// on its first frame instead of flashing the previous run's board.
 	const [finishCycle, setFinishCycle] = useState(0);
 	useEffect(() => {
 		if (step !== "defaults") return;
 		const timer = window.setInterval(() => setFinishCycle((current) => current + 1), SORT_ORDER.length * SORT_BEAT_MS + FINISH_HOLD_MS);
 		return () => window.clearInterval(timer);
 	}, [step]);
-	const sorting = (step === "welcome" && point === CI_POINT) || step === "defaults";
-	const sortKey = step === "defaults" ? `defaults:${finishCycle}` : `${cycle}:${point}`;
+	const sorting = step === "defaults";
+	const sortKey = `defaults:${finishCycle}`;
 	const [sort, setSort] = useState({ key: "", beat: 0 });
 	useEffect(() => {
 		if (!sorting) return;
@@ -891,11 +887,13 @@ function OnboardingScene({
 	const tasks = useExampleTasks();
 	const project = t("firstRun.projectPlaceholder");
 	const welcome = step === "welcome";
-	const stage: WorkStage = welcome ? (point === 0 ? "none" : point === 1 ? "working" : "sorted") : "sorted";
+	// The welcome story stays on the orchestrator chat: the request, then the
+	// workers it starts. The board first shows on the later pages.
+	const stage: WorkStage = welcome ? "none" : "sorted";
 	const picking = step === "tools";
-	const page: ScenePage = welcome && point === 0 ? "chat" : picking ? "new" : "board";
+	const page: ScenePage = welcome ? "chat" : picking ? "new" : "board";
 	const finishing = step === "defaults";
-	const cards = exampleCards(tasks, stage, welcome || finishing ? sortBeat : undefined);
+	const cards = exampleCards(tasks, stage, finishing ? sortBeat : undefined);
 	// While the chat leads a new loop, the board (fading out behind it) keeps
 	// the last loop's work instead of flashing empty; the next loop's board
 	// mounts fresh so its cards arrive again.
@@ -924,9 +922,9 @@ function OnboardingScene({
 	);
 }
 
-/** What the camera frames through the welcome story: the request, the
- * workers at it, then the CI round trips. */
-const STORY_FOCUS: readonly SceneFocus[] = ["chat", "working", "ci"];
+/** What the camera frames through the welcome story: the request, then the
+ * workers it starts. */
+const STORY_FOCUS: readonly SceneFocus[] = ["chat", "working"];
 
 /** The same example work on the mobile app's Workers tab, as the story ends. */
 function ExamplePhone() {

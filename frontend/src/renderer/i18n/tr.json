@@ -696,8 +696,6 @@
 	"firstRun.orchPoint1Body": "Tek bir mesaj yeterli. Orchestrator bunu ayrı görevlere dönüştürür.",
 	"firstRun.orchPoint2Title": "Worker'lar paralel çalışır",
 	"firstRun.orchPoint2Body": "Her görevin kendi kodlama aracısı ve kodunuzun kendi kopyası vardır, böylece hiçbir şey çakışmaz.",
-	"firstRun.orchPointCiTitle": "Siz inceler ve birleştirirsiniz",
-	"firstRun.orchPointCiBody": "Worker'lar pull request açar. CI ve kod incelemesi GitHub'da çalışır, pano neyin hazır olduğunu gösterir.",
 	"firstRun.projectTitle": "Bir proje kurun",
 	"firstRun.projectBody": "Proje, ajanlarınızın üzerinde çalıştığı bir kod klasörüdür. Bu bilgisayardan birini açın veya GitHub'dan getirin.",
 	"firstRun.startTitle": "Orkestrasyona başlayın",

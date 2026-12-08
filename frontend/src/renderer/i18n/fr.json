@@ -747,8 +747,6 @@
 	"firstRun.orchPoint1Body": "Un seul message suffit. L'orchestrateur le transforme en tâches distinctes.",
 	"firstRun.orchPoint2Title": "Les exécutants travaillent en parallèle",
 	"firstRun.orchPoint2Body": "Chaque tâche a son propre agent de code et sa propre copie de votre code, donc rien ne se télescope.",
-	"firstRun.orchPointCiTitle": "Vous relisez et fusionnez",
-	"firstRun.orchPointCiBody": "Les exécutants ouvrent des pull requests. La CI et la revue de code tournent sur GitHub, et le tableau montre ce qui est prêt.",
 	"firstRun.projectTitle": "Configurer un projet",
 	"firstRun.projectBody": "Un projet est un dossier de code dans lequel vos agents travaillent. Ouvrez-en un sur cet ordinateur ou importez-en un depuis GitHub.",
 	"firstRun.startTitle": "Commencer à orchestrer",

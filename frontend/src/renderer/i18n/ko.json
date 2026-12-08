@@ -734,8 +734,6 @@
 	"firstRun.orchPoint1Body": "메시지 하나면 충분합니다. 오케스트레이터가 이를 개별 작업으로 나눕니다.",
 	"firstRun.orchPoint2Title": "워커가 동시에 작업합니다",
 	"firstRun.orchPoint2Body": "작업마다 전용 코딩 에이전트와 코드 사본이 있어 서로 부딪히지 않습니다.",
-	"firstRun.orchPointCiTitle": "검토하고 병합하세요",
-	"firstRun.orchPointCiBody": "워커가 풀 리퀘스트를 엽니다. GitHub에서 CI와 코드 리뷰가 실행되고, 준비된 작업은 보드에 표시됩니다.",
 	"firstRun.projectTitle": "프로젝트 설정",
 	"firstRun.projectBody": "프로젝트는 에이전트가 작업하는 코드 폴더입니다. 이 컴퓨터에서 열거나 GitHub에서 가져오세요.",
 	"firstRun.startTitle": "오케스트레이션 시작",

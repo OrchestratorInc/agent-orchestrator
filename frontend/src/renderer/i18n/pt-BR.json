@@ -747,8 +747,6 @@
 	"firstRun.orchPoint1Body": "Uma mensagem basta. O orquestrador transforma isso em tarefas separadas.",
 	"firstRun.orchPoint2Title": "Trabalhadores constroem em paralelo",
 	"firstRun.orchPoint2Body": "Cada tarefa tem seu próprio agente de código e sua própria cópia do seu código, então nada se choca.",
-	"firstRun.orchPointCiTitle": "Você revisa e faz o merge",
-	"firstRun.orchPointCiBody": "Os trabalhadores abrem pull requests. A CI e a revisão de código rodam no GitHub, e o quadro mostra o que está pronto.",
 	"firstRun.projectTitle": "Configure um projeto",
 	"firstRun.projectBody": "Um projeto é uma pasta de código em que seus agentes trabalham. Abra uma deste computador ou traga uma do GitHub.",
 	"firstRun.startTitle": "Comece a orquestrar",
