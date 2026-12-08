@@ -1,8 +1,10 @@
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { Duplex, PassThrough } from "node:stream";
 import { WebSocket } from "ws";
 import { remoteBrowserSessionId } from "./browser-host/utils";
 import { connectBrowserRuntime, type BrowserRuntimeCommand, type BrowserRuntimeLinkHandle } from "./browser-runtime-link";
 import { webSocketTunnelStream } from "./remote-proxy";
+import { readRemoteIdentity } from "./remote-request";
 import type { RemoteEntry } from "./remotes-store";
 
 type Kind = "browser" | "screen";
@@ -95,18 +97,29 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		target.searchParams.set("macName", me.name);
 		target.searchParams.set("takeover", link.takeover ? "1" : "0");
 		link.takeover = false;
-		const socket = new WebSocket(target, { headers, perMessageDeflate: false, handshakeTimeout: 10_000 });
-		socket.once("close", (code: number, reason: Buffer) => {
-			const text = reason.toString();
-			if (code !== MOVED || !text.startsWith("moved:") || links.get(link.hostId) !== link) return;
-			link.moved = true;
-			link.rows = [];
-			for (const kind of KINDS) abortKind(link, kind);
-			link.handle?.dispose();
-			link.handle = undefined;
-			deps.moved(link.hostId, { name: text.slice("moved:".length), at: new Date().toISOString() });
-		});
-		return webSocketTunnelStream(socket);
+		const toHost = new PassThrough();
+		const fromHost = new PassThrough();
+		const stream = Duplex.from({ readable: fromHost, writable: toHost });
+		readRemoteIdentity(link.host).then((actual) => {
+			if (actual !== link.hostId) throw new Error("remote host identity changed");
+			if (stream.destroyed) return;
+			const socket = new WebSocket(target, { headers, perMessageDeflate: false, handshakeTimeout: 10_000 });
+			socket.once("close", (code: number, reason: Buffer) => {
+				const text = reason.toString();
+				if (code !== MOVED || !text.startsWith("moved:") || links.get(link.hostId) !== link) return;
+				link.moved = true;
+				link.rows = [];
+				for (const kind of KINDS) abortKind(link, kind);
+				link.handle?.dispose();
+				link.handle = undefined;
+				deps.moved(link.hostId, { name: text.slice("moved:".length), at: new Date().toISOString() });
+			});
+			const tunnel = webSocketTunnelStream(socket);
+			toHost.pipe(tunnel).pipe(fromHost);
+			tunnel.once("close", () => stream.destroy());
+			stream.once("close", () => tunnel.destroy());
+		}).catch((error: Error) => stream.destroy(error));
+		return stream;
 	};
 
 	const start = (host: RemoteEntry & { hostId: string }, rows: Kind[], takeover: boolean) => {

@@ -14,8 +14,13 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function daemon(): Promise<{ url: string; peers: Peer[]; stop: () => Promise<void> }> {
-	const server = createServer();
+async function daemon(hostId = "h1"): Promise<{ url: string; peers: Peer[]; probes: Array<string | undefined>; stop: () => Promise<void> }> {
+	const probes: Array<string | undefined> = [];
+	const server = createServer((request, response) => {
+		probes.push(request.headers.authorization);
+		response.setHeader("content-type", "application/json");
+		response.end(request.url === "/api/v1/identity" ? JSON.stringify({ hostId, apiVersion: 1 }) : "{}");
+	});
 	const wss = new WebSocketServer({ server, path: "/api/v1/lend" });
 	const peers: Peer[] = [];
 	wss.on("connection", (ws, request) => {
@@ -39,7 +44,7 @@ async function daemon(): Promise<{ url: string; peers: Peer[]; stop: () => Promi
 		server.close(() => resolve());
 	});
 	cleanups.push(stop);
-	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, peers, stop };
+	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, peers, probes, stop };
 }
 
 function host(url: string, lend: RemoteEntry["lend"]): RemoteEntry {
@@ -144,6 +149,15 @@ describe("lent links", () => {
 		await vi.waitFor(() => expect(deps.moved).toHaveBeenCalledWith("h1", { name: "Studio Mac", at: expect.any(String) }));
 		await new Promise((resolve) => setTimeout(resolve, 600));
 		expect(peers).toHaveLength(1);
+	});
+
+	it("sends no credential to a computer that answers with another host ID", async () => {
+		const { url, peers, probes } = await daemon("someone-else");
+		const { deps } = links(() => [host(url, { browser: true })]);
+		await vi.waitFor(() => expect(deps.state).toHaveBeenCalledWith("h1", "unreachable"));
+		expect(peers).toHaveLength(0);
+		expect(probes.length).toBeGreaterThan(0);
+		expect(probes.every((authorization) => authorization === undefined)).toBe(true);
 	});
 
 	it("state reports connected and unreachable", async () => {
