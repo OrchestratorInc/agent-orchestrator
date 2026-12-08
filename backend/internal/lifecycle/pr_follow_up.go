@@ -236,30 +236,19 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		var inherited domain.BaseFailure
 		var baseFixed *conflictToRaise
 		if pr.CI == domain.CIFailing {
-			failure, base, ok := m.inheritedFailure(ctx, pr)
-			if ok {
+			verdict, failure := m.judgeAgainstBase(ctx, pr, all)
+			m.logBaseVerdict(pr, verdict, failure)
+			switch verdict {
+			case baseInherited, baseWaiting:
 				inherited = failure
-				if err := m.recordInherited(ctx, pr.URL, failure.Check); err != nil {
-					return err
+			case baseFixedNow:
+				// Told once per PR head.
+				if pr.AutoInjectCI {
+					if baseFixed = baseFixedRaise(pr, failure); m.seenSig(baseFixed.key) == baseFixed.sig {
+						baseFixed = nil
+					}
 				}
-			} else if pending, waiting := m.pendingOnBase(ctx, pr, base); waiting {
-				// The base it was pushed against failed it too and the base's
-				// head is still running it: nothing to do until that finishes.
-				inherited = pending
-				inherited.FixPR = mergedFixPR(all, pr, base.HeadSHA)
-			} else if pr.AutoInjectCI {
-				// A failure recorded as the base's, or one the base commit it
-				// was pushed against had too (so a fix that landed while AO was
-				// down still counts), that the base's head passes now.
-				check := m.inheritedCheck(pr.URL)
-				if check == "" {
-					check, _ = m.fixedOnBase(ctx, pr, base)
-				}
-				baseFixed = baseFixedRaise(pr, check, base)
-				// Told once per PR head and base head.
-				if baseFixed != nil && m.seenSig(baseFixed.key) == baseFixed.sig {
-					baseFixed = nil
-				}
+			case baseOwn:
 			}
 		}
 		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil)

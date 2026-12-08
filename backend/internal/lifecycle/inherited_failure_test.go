@@ -20,24 +20,31 @@ func (c checksStore) ListChecks(_ context.Context, prURL string) ([]domain.PullR
 	return c.checks[prURL], nil
 }
 
-// fakeBaseReader is a base branch's checks, earlier commits' checks, and
-// each run's failing tests.
+// fakeBaseReader is a base branch's first-parent history (head first), each
+// commit's checks, and each run's failing tests.
 type fakeBaseReader struct {
-	set     ports.SCMBranchCheckSet
+	history []string
 	commits map[string]ports.SCMBranchCheckSet
 	runs    map[string][]string
+}
+
+func (f *fakeBaseReader) BranchHistory(context.Context, ports.SCMObservation, string, int) ([]string, error) {
+	return f.history, nil
 }
 
 func (f *fakeBaseReader) CommitChecks(_ context.Context, _ ports.SCMObservation, sha string) (ports.SCMBranchCheckSet, error) {
 	return f.commits[sha], nil
 }
 
-func (f *fakeBaseReader) BranchChecks(context.Context, ports.SCMObservation, string) (ports.SCMBranchCheckSet, error) {
-	return f.set, nil
-}
-
 func (f *fakeBaseReader) CheckRunFailures(_ context.Context, _ ports.SCMObservation, runID string) ([]string, error) {
 	return f.runs[runID], nil
+}
+
+// land puts sha on top of the base branch with run's state of the check:
+// failed, passed, or neither (still running).
+func (f *fakeBaseReader) land(sha, run string, failed, passed bool) {
+	f.history = append([]string{sha}, f.history...)
+	f.commits[sha] = ports.SCMBranchCheckSet{HeadSHA: sha, Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: run, Failed: failed, Passed: passed}}}
 }
 
 const labsTest = "Immybot.Backend.Web.Common.UnitTests.Labs.LabsServiceTests.EverySwitchDeclaresItsLabsScopesOnItsFeatureOptionsMember"
@@ -68,10 +75,10 @@ func inheritedFixture(t *testing.T) (*sweepFixture, *fakeBaseReader, checksStore
 	}}
 	m.store = store
 	reader := &fakeBaseReader{
-		set:     ports.SCMBranchCheckSet{HeadSHA: "base-1", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base", Failed: true}}},
 		runs:    map[string][]string{"run-pr": {labsTest}, "run-base": {labsTest}},
 		commits: map[string]ports.SCMBranchCheckSet{},
 	}
+	reader.land("base-1", "run-base", true, false)
 	m.SetBaseCheckReader(reader)
 	baseChecksTTL = 0
 	t.Cleanup(func() { baseChecksTTL = 5 * time.Minute })
@@ -130,7 +137,7 @@ func TestCIReactionLeavesAFailureTheBaseBranchHasToo(t *testing.T) {
 		t.Fatalf("msgs = %v, want no nudge for master's failure", f.msg.msgs)
 	}
 	// The base passes it: the failure is the PR's, and the agent is told.
-	reader.set.Checks[0] = ports.SCMBranchCheck{Name: "Backend Tests (others)", RunID: "run-base-2", Passed: true}
+	reader.land("base-2", "run-base-2", false, true)
 	observe("https://ci/run/3")
 	if len(f.msg.msgs) != 1 {
 		t.Fatalf("msgs = %v, want the CI nudge once the base passes", f.msg.msgs)
@@ -144,10 +151,10 @@ func TestSweepPRFollowUpsTellsTheAgentToRebaseWhenTheBaseIsFixed(t *testing.T) {
 	for range domain.PRFollowUpLimit {
 		f.sweep(t)
 	}
-	if f.m.inheritedCheck("pr1") != "Backend Tests (others)" {
-		t.Fatalf("setup: inherited record = %q", f.m.inheritedCheck("pr1"))
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("setup: msgs = %v, want none while master fails too", f.msg.msgs)
 	}
-	reader.set = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2", Passed: true}}}
+	reader.land("base-2", "run-base-2", false, true)
 	f.sweep(t)
 	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master to pick up the fix") {
 		t.Fatalf("msgs = %v, want one rebase notice", f.msg.msgs)
@@ -176,8 +183,7 @@ func TestSweepPRFollowUpsTellsTheAgentToRebaseWhenTheBaseIsFixed(t *testing.T) {
 // not started again for a notice it already had.
 func TestSweepPRFollowUpsTellsTheAgentToRebaseOnAFixItNeverSawTheBaseNeed(t *testing.T) {
 	f, reader, _ := inheritedFixture(t)
-	reader.commits["base-1"] = reader.set
-	reader.set = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2", Passed: true}}}
+	reader.land("base-2", "run-base-2", false, true)
 	f.sweep(t)
 	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master to pick up the fix") {
 		t.Fatalf("msgs = %v, want one rebase notice", f.msg.msgs)
@@ -211,8 +217,7 @@ func TestSweepPRFollowUpsTellsAHeldAgentItsBaseIsFixed(t *testing.T) {
 	f, reader, store := inheritedFixture(t)
 	stuck := domain.ReportRecord{State: domain.ReportStuck, Note: "Cannot reach green until #11962 merges", CreatedAt: f.now.Add(-time.Hour)}
 	f.m.store = heldChecksStore{checksStore: store, claims: map[domain.SessionID]domain.ReportClaims{"mer-1": {Latest: stuck, Hold: stuck}}}
-	reader.commits["base-1"] = reader.set
-	reader.set = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2", Passed: true}}}
+	reader.land("base-2", "run-base-2", false, true)
 	f.sweep(t)
 	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master") {
 		t.Fatalf("msgs = %v, want the held agent told its base is fixed", f.msg.msgs)
@@ -234,8 +239,7 @@ func TestSweepPRFollowUpsWaitsOnTheBasesCIAfterAFixMerges(t *testing.T) {
 	fix := f.st.prs["mer-2"][0]
 	fix.Merged, fix.MergeCommitSHA = true, "base-2"
 	f.st.prs["mer-2"] = []domain.PullRequest{fix}
-	reader.commits["base-1"] = reader.set
-	reader.set = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2"}}}
+	reader.land("base-2", "run-base-2", false, false)
 	for range domain.PRFollowUpLimit + 1 {
 		f.sweep(t)
 		f.now = f.now.Add(followUpAfter)
@@ -252,9 +256,33 @@ func TestSweepPRFollowUpsWaitsOnTheBasesCIAfterAFixMerges(t *testing.T) {
 	if !ok || !plan.BaseFailure.Pending || plan.BaseFailure.FixPR != 11962 {
 		t.Fatalf("plan = %+v, want master's CI pending with #11962 merged", plan)
 	}
-	reader.set.Checks[0].Passed = true
+	reader.commits["base-2"] = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2", Passed: true}}}
 	f.sweep(t)
 	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master to pick up the fix") {
 		t.Fatalf("msgs = %v, want one rebase notice once master passes", f.msg.msgs)
+	}
+}
+
+// The live miss: four PRs pushed against a master that failed LabsServiceTests
+// got no notice. The daemon started with master's head still running the
+// check; the fix's run then passed, and the next merge landed on top before a
+// sweep read master, so its head was running again. The newest finished run
+// is what counts: the agent is told once to rebase.
+func TestSweepPRFollowUpsTellsTheAgentToRebaseWhenTheBasePassesAfterTheDaemonStarted(t *testing.T) {
+	f, reader, _ := inheritedFixture(t)
+	reader.land("base-2", "run-base-2", false, false)
+	f.sweep(t)
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("msgs = %v, want nothing while master's head runs the check", f.msg.msgs)
+	}
+	reader.commits["base-2"] = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2", Passed: true}}}
+	reader.land("base-3", "run-base-3", false, false)
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master to pick up the fix") {
+		t.Fatalf("msgs = %v, want one rebase notice though master's head is running again", f.msg.msgs)
+	}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("msgs = %v, want the notice once", f.msg.msgs)
 	}
 }
