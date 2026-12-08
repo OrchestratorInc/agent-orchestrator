@@ -606,7 +606,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 				copyFrom = nativeRoot
 			} else {
 				for _, repo := range repos {
-					repoPath := filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath))
+					repoPath := repo.SourcePathUnder(project.Path)
 					if sessionimport.SameRepository(ctx, nativeRoot, repoPath) {
 						overrides[filepath.FromSlash(repo.RelativePath)] = nativeRoot
 					}

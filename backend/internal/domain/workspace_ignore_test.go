@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"path/filepath"
 	"runtime"
 	"testing"
 )
@@ -22,5 +23,16 @@ func TestWorkspaceIgnorePatternEscapesGlobCharacters(t *testing.T) {
 		if got := WorkspaceIgnorePattern(rel); got != want {
 			t.Errorf("WorkspaceIgnorePattern(%q) = %q, want %q", rel, got, want)
 		}
+	}
+}
+
+func TestWorkspaceRepoSourcePathUnder(t *testing.T) {
+	scanned := WorkspaceRepoRecord{RelativePath: "apps/api"}
+	if got, want := scanned.SourcePathUnder("/code/web"), filepath.Join("/code/web", "apps", "api"); got != want {
+		t.Fatalf("scanned source = %q, want %q", got, want)
+	}
+	added := WorkspaceRepoRecord{RelativePath: "landing", SourcePath: "/elsewhere/landing"}
+	if got := added.SourcePathUnder("/code/web"); got != "/elsewhere/landing" {
+		t.Fatalf("added source = %q, want /elsewhere/landing", got)
 	}
 }
