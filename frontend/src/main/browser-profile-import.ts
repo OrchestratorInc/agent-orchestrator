@@ -892,7 +892,8 @@ function redactImportPaths(error: unknown, sourceRoots: string[], stagingRoot: s
 	for (const variant of new Set([stagingRoot, stagingRoot.replaceAll("\\", "/")])) {
 		message = message.replaceAll(variant, "<browser import staging>");
 	}
-	return new Error(message || "Browser data could not be imported.");
+	message ||= "Browser data could not be imported.";
+	return error instanceof AoError ? new AoError(error.code, message) : new Error(message);
 }
 
 function validateRequest(
