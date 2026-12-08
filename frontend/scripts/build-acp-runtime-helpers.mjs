@@ -1017,6 +1017,21 @@ export function patchClaudeSteerSettlement(adapterPath) {
 	return true;
 }
 
+const CLAUDE_MALLOC_ENV_LINE = "delete process.env.MallocSpaceEfficient;";
+
+// malloc reads MallocSpaceEfficient once at start. Drop it after that so Claude
+// Code and the commands it runs keep the default malloc.
+export function patchClaudeMallocEnv(entryPath) {
+	const source = readFileSync(entryPath, "utf8");
+	if (source.includes(CLAUDE_MALLOC_ENV_LINE)) return false;
+	const marker = 'import { join } from "node:path";\n';
+	const at = source.indexOf(marker);
+	if (at < 0) throw new Error("claude-agent-acp entry no longer matches AO's malloc env patch");
+	const end = at + marker.length;
+	writeFileSync(entryPath, `${source.slice(0, end)}${CLAUDE_MALLOC_ENV_LINE}\n${source.slice(end)}`);
+	return true;
+}
+
 export function pruneNodeDistribution(nodeRoot) {
 	// The Unix archives expose npm/corepack as bin/ symlinks into lib/. Remove
 	// the entry points before their targets so packagers never see dangling

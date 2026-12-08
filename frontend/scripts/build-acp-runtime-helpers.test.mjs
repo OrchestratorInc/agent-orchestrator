@@ -21,6 +21,7 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
+	patchClaudeMallocEnv,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
@@ -529,6 +530,18 @@ describe("patchClaudeBackgroundTasks output", () => {
 		execFileSync("mkfifo", [fifo]);
 		launch(h, { taskId: "fifo", toolUseId: "toolu_6", command: "make", file: fifo });
 		await expect(h.output("fifo")).rejects.toThrow("is gone");
+	});
+});
+
+describe("patchClaudeMallocEnv", () => {
+	it("drops MallocSpaceEfficient after the imports, once", () => {
+		const entryPath = join(temporaryDirectory(), "index.js");
+		writeFileSync(entryPath, 'import { join } from "node:path";\nrunAcp();\n');
+		expect(patchClaudeMallocEnv(entryPath)).toBe(true);
+		expect(patchClaudeMallocEnv(entryPath)).toBe(false);
+		expect(readFileSync(entryPath, "utf8")).toBe(
+			'import { join } from "node:path";\ndelete process.env.MallocSpaceEfficient;\nrunAcp();\n',
+		);
 	});
 });
 
