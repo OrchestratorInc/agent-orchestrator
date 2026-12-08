@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { MOBILE_REFLOW_CSS } from "./chat/renderFrameModel";
 import { describe, expect, it } from "vitest";
 import { BASE_PAGE_CSS, formatVersionTime, parseVersion, parseVersionSummaries, restoredNote, versionAuthor, versionPageHtml, type ArtifactVersionSummary } from "./artifactVersions";
 
@@ -72,7 +73,7 @@ describe("versionPageHtml", () => {
 
 	it("writes AO's theme, base style, and mobile reflow rules after the doctype", () => {
 		const page = versionPageHtml('<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body>b</body></html>', theme);
-		expect(page).toContain('<style id="ao-mobile-reflow">html,body,body *{min-width:0!important;max-width:100%!important;');
+		expect(page).toContain(`<style id="ao-mobile-reflow">${MOBILE_REFLOW_CSS}</style>`);
 		expect(page.startsWith('<!doctype html><style id="ao-theme">:root{color-scheme:dark;--background:#000;--foreground:#fff;}</style><style>html{')).toBe(true);
 		expect(page.endsWith('</style><html><head><meta name="viewport" content="width=device-width"></head><body>b</body></html>')).toBe(true);
 	});
