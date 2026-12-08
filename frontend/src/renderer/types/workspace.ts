@@ -380,9 +380,9 @@ export function trackerIssueLink(issueId?: string, repository?: string, provider
 			if (url.username || url.password) return undefined;
 			// Only a known forge, or the project's own forge, says whose issue this is.
 			const forge = knownForge(url.hostname) ?? (project && project.origin === url.origin ? project.forge : undefined);
-			const match = /^\/(.+?)\/(?:(-)\/)?issues\/([1-9]\d*)\/?$/.exec(url.pathname);
+			const match = /^\/(.+?)\/(?:(-)\/issues\/(incident\/)?|issues\/)([1-9]\d*)\/?$/.exec(url.pathname);
 			if (!forge || !match || (forge === "gitlab") !== Boolean(match[2])) return undefined;
-			return issueLink(forge, match[1], match[3], url.origin);
+			return issueLink(forge, match[1], match[4], url.origin, false, Boolean(match[3]));
 		}
 	} catch {
 		return undefined;
@@ -426,12 +426,12 @@ function projectForge(repository: string, provider?: "github" | "gitlab"): { for
 	return { forge, origin: url.protocol === "ssh:" ? `https://${url.hostname}` : url.origin };
 }
 
-function issueLink(provider: "github" | "gitlab", repo: string, rawNumber: string, origin: string, intake = false): BoardTrackerIssue | undefined {
+function issueLink(provider: "github" | "gitlab", repo: string, rawNumber: string, origin: string, intake = false, incident = false): BoardTrackerIssue | undefined {
 	const number = Number(rawNumber);
 	const parts = repo.split("/");
 	if (!Number.isSafeInteger(number) || number <= 0 || parts.length < 2 || (provider === "github" && parts.length !== 2) || parts.some((part) => !/^[\w.-]+$/.test(part) || part === "." || part === "..")) return undefined;
 	try {
-		const url = new URL(`/${repo}/${provider === "gitlab" ? "-/issues" : "issues"}/${number}`, origin);
+		const url = new URL(`/${repo}/${provider === "gitlab" ? "-/issues" : "issues"}/${incident ? "incident/" : ""}${number}`, origin);
 		return intake ? { number, repo, url: url.href, intake } : { number, repo, url: url.href };
 	} catch {
 		return undefined;

@@ -59,6 +59,35 @@ func TestCanonicalGitLabIssueURL(t *testing.T) {
 			wantOk:     true,
 		},
 		{
+			name:       "incident in nested namespace",
+			raw:        "https://gitlab.com/group/subgroup/project/-/issues/incident/42",
+			wantNative: "group/subgroup/project#42",
+			wantHost:   "",
+			wantOk:     true,
+		},
+		{
+			name:       "self-managed incident with port",
+			raw:        "https://gitlab.local:8443/group/project/-/issues/incident/7/",
+			wantNative: "group/project#7",
+			wantHost:   "gitlab.local:8443",
+			wantOk:     true,
+		},
+		{
+			name:   "incident without number",
+			raw:    "https://gitlab.com/group/project/-/issues/incident/",
+			wantOk: false,
+		},
+		{
+			name:   "incident with invalid number",
+			raw:    "https://gitlab.com/group/project/-/issues/incident/0",
+			wantOk: false,
+		},
+		{
+			name:   "repeated incident segment",
+			raw:    "https://gitlab.com/group/project/-/issues/incident/incident/42",
+			wantOk: false,
+		},
+		{
 			name:       "not a GitLab issue URL",
 			raw:        "https://github.com/owner/repo/issues/42",
 			wantNative: "",
