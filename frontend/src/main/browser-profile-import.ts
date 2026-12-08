@@ -682,6 +682,34 @@ export class BrowserProfileImportService {
 		return sources;
 	}
 
+	async readCookies(sourceId: unknown, profileIds: unknown): Promise<CookiesSetDetails[]> {
+		if (this.disposed) throw new Error("Browser profile import is unavailable.");
+		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new Error("Browser import source is invalid.");
+		const staging = path.join(this.stagingRoot(), randomUUID());
+		let sourceRoots: string[] = [];
+		try {
+			const sources = await this.discoverInternal(undefined, { sourceId, includeProtectedSource: true });
+			sourceRoots = sources.map((source) => source.root);
+			const source = sources.find((candidate) => candidate.public.id === sourceId);
+			if (!source) throw new Error("The selected browser source is no longer available.");
+			const selected = selectedProfiles(source, profileIds);
+			await mkdir(staging, { recursive: true, mode: 0o700 });
+			const budget = new SourceBudget();
+			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, new AbortController().signal);
+			const cookies: ImportedCookie[] = [];
+			for (const profile of selected) {
+				const data = await readProfileData(source, profile, { includeCookies: true, includeHistory: false }, staging, budget, decryptor, this.now());
+				cookies.push(...data.cookies);
+			}
+			return dedupeCookies(cookies).cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details);
+		} catch (error) {
+			throw redactImportPaths(error, sourceRoots, this.stagingBase());
+		} finally {
+			await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+			await removeEmptyDirectory(this.stagingRoot());
+		}
+	}
+
 	async import(
 		rawRequest: BrowserImportRequest,
 		onProgress: (progress: BrowserImportProgress) => void,
@@ -721,7 +749,7 @@ export class BrowserProfileImportService {
 			sourceRoots = sources.map((source) => source.root);
 			const request = validateRequest(rawRequest, sources, this.options.profileStore.profiles);
 			const source = sources.find((candidate) => candidate.public.id === request.sourceId)!;
-			const selected = request.profileIds.map((id) => source.profiles.find((profile) => profile.id === id)!);
+			const selected = selectedProfiles(source, request.profileIds);
 			onProgress({ requestId: request.requestId, phase: "preparing", completed: 0, total: selected.length });
 			await mkdir(staging, { recursive: true, mode: 0o700 });
 			const budget = new SourceBudget();
@@ -864,15 +892,7 @@ function validateRequest(
 	if (typeof request.sourceId !== "string" || !SOURCE_ID_PATTERN.test(request.sourceId)) throw new Error("Browser import source is invalid.");
 	const source = sources.find((candidate) => candidate.public.id === request.sourceId);
 	if (!source) throw new Error("The selected browser source is no longer available.");
-	if (
-		!Array.isArray(request.profileIds) ||
-		request.profileIds.length === 0 ||
-		request.profileIds.length > BROWSER_IMPORT_MAX_SOURCE_PROFILES ||
-		new Set(request.profileIds).size !== request.profileIds.length ||
-		request.profileIds.some((id) => typeof id !== "string" || !source.profiles.some((profile) => profile.id === id))
-	) {
-		throw new Error("Selected browser profiles are invalid.");
-	}
+	selectedProfiles(source, request.profileIds);
 	if (request.includeCookies !== true && request.includeHistory !== true) throw new Error("Select cookies, history, or both.");
 	const destination = request.destination;
 	if (!isRecord(destination) || (destination.mode !== "separate" && destination.mode !== "merge")) {
@@ -902,10 +922,23 @@ function validateRequest(
 	return request;
 }
 
+function selectedProfiles(source: InternalSource, profileIds: unknown): InternalSourceProfile[] {
+	if (
+		!Array.isArray(profileIds) ||
+		profileIds.length === 0 ||
+		profileIds.length > BROWSER_IMPORT_MAX_SOURCE_PROFILES ||
+		new Set(profileIds).size !== profileIds.length ||
+		profileIds.some((id) => typeof id !== "string" || !source.profiles.some((profile) => profile.id === id))
+	) {
+		throw new Error("Selected browser profiles are invalid.");
+	}
+	return profileIds.map((id) => source.profiles.find((profile) => profile.id === id)!);
+}
+
 async function readProfileData(
 	source: InternalSource,
 	profile: InternalSourceProfile,
-	request: BrowserImportRequest,
+	request: Pick<BrowserImportRequest, "includeCookies" | "includeHistory">,
 	staging: string,
 	budget: SourceBudget,
 	decryptor: ChromiumCookieDecryptor | null,

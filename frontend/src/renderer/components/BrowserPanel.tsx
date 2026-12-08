@@ -47,6 +47,8 @@ import {
 	ChevronDown,
 	ChevronRight,
 	ChevronUp,
+	CircleMinus,
+	Cookie,
 	Copy,
 	Download,
 	Eye,
@@ -102,6 +104,7 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
+import { bridgeErrorMessage, CloudSigninsDialog } from "./CloudSigninsDialog";
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -717,6 +720,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const canUseDevTools = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url || devtoolsState.open);
 	const canTakeScreenshot = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const signinsTarget = session?.cloud && !session.cloud.shared && session.workspaceId
+		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
+		: null;
+	const [signinsOpen, setSigninsOpen] = useState(false);
+	const clearSignins = useCallback(async () => {
+		if (!signinsTarget) return;
+		try {
+			await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			showGlobalToast(t("browser.signins.cleared"), undefined, "top-center");
+		} catch (reason) {
+			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
+		}
+	}, [showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
 	const browserDownloads = useBrowserDownloads();
 	const [downloadsOpen, setDownloadsOpen] = useState(false);
 	const knownDownloadIds = useRef<Set<string> | null>(null);
@@ -1743,6 +1759,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<Download aria-hidden="true" className="size-icon-base shrink-0" />
 									<span className="flex-1">{t("browser.downloads.title")}</span>
 								</DropdownMenuItem>
+								{signinsTarget ? (
+									<>
+										<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
+											<Cookie aria-hidden="true" className="size-icon-base shrink-0" />
+											<span className="flex-1">{t("browser.signins.menuSend")}</span>
+										</DropdownMenuItem>
+										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
+											<CircleMinus aria-hidden="true" className="size-icon-base shrink-0" />
+											<span className="flex-1">{t("browser.signins.menuClear")}</span>
+										</DropdownMenuItem>
+									</>
+								) : null}
 								{closedTabs.length > 0 ? (
 									<DropdownMenuItem className="gap-2" onSelect={() => void reopenClosedTab()}>
 										<RotateCcw aria-hidden="true" className="size-icon-base shrink-0" />
@@ -1753,6 +1781,15 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						)}
 					</DropdownMenuContent>
 				</DropdownMenu>
+				{signinsTarget ? (
+					<CloudSigninsDialog
+						onOpenChange={setSigninsOpen}
+						onSent={(sites) => showGlobalToast(t("browser.signins.sent", { count: sites }), undefined, "top-center")}
+						open={signinsOpen}
+						orgId={signinsTarget.orgId}
+						projectId={signinsTarget.projectId}
+					/>
+				) : null}
 				</div>
 			</div>
 			<BrowserSiteBlockRow siteBlock={navState.siteBlock} viewId={viewId} />

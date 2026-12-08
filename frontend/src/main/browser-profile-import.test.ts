@@ -673,6 +673,35 @@ describe("BrowserProfileImportService", () => {
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
 	});
 
+	it("reads cookies for Cloud sign-ins without creating a profile or leaving staging files", async () => {
+		const root = await fixtureRoot();
+		const { localAppData } = await createChromeFixture(root);
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const set = vi.fn();
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "win32",
+			homeDir: root,
+			env: { LOCALAPPDATA: localAppData },
+			fromPartition: () => ({ cookies: { set }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+		});
+		const source = (await service.discover()).sources[0]!;
+
+		const cookies = await service.readCookies(source.id, [source.profiles[0]!.id]);
+
+		expect(cookies.map((cookie) => cookie.name)).toContain("session");
+		expect(cookies.map((cookie) => cookie.name)).not.toContain("expired");
+		expect(cookies.every((cookie) => !("dedupeKey" in cookie))).toBe(true);
+		expect(set).not.toHaveBeenCalled();
+		expect(profileStore.profiles).toEqual([]);
+		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+		await expect(service.readCookies(source.id, ["missing"])).rejects.toThrow("Selected browser profiles are invalid.");
+	});
+
 	it("retries when a Chromium SQLite backup resolves without creating its snapshot", async () => {
 		const root = await fixtureRoot();
 		const { localAppData } = await createChromeFixture(root);
