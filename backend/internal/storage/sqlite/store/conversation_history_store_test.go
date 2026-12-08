@@ -33,7 +33,20 @@ var histClock = time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
 // conversationFixture seeds a project, a chat session and a conversation.
 func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string) {
 	t.Helper()
-	return conversationFixtureIn(t, newTestStore(t))
+	s, session, conversation, _ := guardedConversationFixture(t)
+	return s, session, conversation
+}
+
+// guardedConversationFixture is conversationFixture plus its database path. The database
+// refuses any conversation row change that keeps the row's revision (installRowRevisionGuard).
+func guardedConversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	dbPath := filepath.Join(dir, "ao.db")
+	installRowRevisionGuard(t, dbPath)
+	s, session, conversation := conversationFixtureIn(t, s)
+	return s, session, conversation, dbPath
 }
 
 func conversationFixtureIn(t *testing.T, s *sqlite.Store) (*sqlite.Store, domain.SessionID, string) {

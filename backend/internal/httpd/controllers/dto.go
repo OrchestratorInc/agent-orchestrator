@@ -4542,6 +4542,9 @@ type ConversationSnapshotResponse struct {
 	// page then holds only rows after it, and hasMoreBefore means rows between the
 	// floor and oldestSequence were left out. Absent means a whole page.
 	AfterSequence int64 `json:"afterSequence,omitempty"`
+	// SettledThrough echoes settledThrough when the rows after the floor up to it were left out
+	// because settledDigest matched. Absent means none were; hasMoreBefore still marks a cut tail.
+	SettledThrough int64 `json:"settledThrough,omitempty"`
 	// NativeForkAvailableAfterSequence is the first provider-backed human prompt
 	// in the active provider scope. It keeps edit gating exact across bounded pages.
 	NativeForkAvailableAfterSequence int64                             `json:"nativeForkAvailableAfterSequence"`
