@@ -1,8 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { type AppIcon, Folder, GitPullRequest, Settings, ShieldCheck } from "@/components/app-icons";
+import { type AppIcon, Folder, GitPullRequest, Settings, ShieldCheck, Star } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, type BotSettings, useUpdateBot } from "../../hooks/useBots";
+import { type Bot, type BotSettings, useSetBotObjective, useUpdateBot } from "../../hooks/useBots";
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
@@ -16,11 +16,23 @@ import { DialogHeader, settingsDialogBodyClass, settingsDialogHeaderClass, setti
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
 import { BotMascot } from "./BotMascot";
 import { BotReposSection } from "./BotPanel";
 import { DeleteBotDialog } from "./DeleteBotDialog";
 
-type SectionId = "general" | "repos" | "pullRequests" | "approvals";
+/**
+ * The one settings save the dialog's sections share. A save sends the whole
+ * settings object, so while one is in flight every settings control waits:
+ * the next save then starts from the settings that save stored, and cannot
+ * put back a value the first one changed.
+ */
+type SettingsSave = ReturnType<typeof useUpdateBot>;
+
+type SectionId = "general" | "objective" | "repos" | "pullRequests" | "approvals";
+
+/** The longest objective the bots API takes, in bytes; the field counts characters, so the API has the last word. */
+const MAX_OBJECTIVE_LENGTH = 8000;
 
 function SaveError({ error }: { error: unknown }) {
 	const { t } = useTranslation();
@@ -99,6 +111,85 @@ function GeneralSection({ bot, onDelete }: { bot: Bot; onDelete: () => void }) {
 	);
 }
 
+/**
+ * What the bot works toward across every conversation. The field shows the
+ * objective the bot follows (the default one until the user sets their own)
+ * and saves when it is left; its home session reads it from OBJECTIVE.md,
+ * which Orchestrator rewrites at once. The switch is the user's permission
+ * for the bot to change it; only the user can turn it on or off.
+ */
+function ObjectiveSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
+	const { t } = useTranslation();
+	// The text saves through the objective route alone, so it never writes
+	// back other settings read earlier, such as a permission revoked since.
+	const setObjective = useSetBotObjective();
+	const busy = update.isPending || setObjective.isPending;
+	const own = bot.settings.objective ?? "";
+	const [value, setValue] = useState(bot.objective);
+	// A draft the user has not saved yet. The bot can change its own objective
+	// and the dialog's bot refreshes on a poll; only an untouched field follows.
+	const [dirty, setDirty] = useState(false);
+	useEffect(() => {
+		if (!dirty) setValue(bot.objective);
+	}, [bot.objective, dirty]);
+	const saveObjective = (objective: string) => {
+		const next = objective.trim();
+		if (!next || next === bot.objective) {
+			setDirty(false);
+			setValue(bot.objective);
+			return;
+		}
+		// A failed save keeps the draft, so it can be saved again.
+		setObjective.mutate({ botId: bot.id, objective: next }, { onSuccess: () => setDirty(false) });
+	};
+	return (
+		<div className="flex flex-col gap-4.5">
+			<SettingsSection title={t("bots.settings.objective")} titleHidden grouped>
+				<div className="flex flex-col gap-2 px-3 py-3">
+					<p className="text-sm text-muted-foreground">{t("bots.settings.objectiveHint")}</p>
+					<Textarea
+						aria-label={t("bots.settings.objective")}
+						value={value}
+						maxLength={MAX_OBJECTIVE_LENGTH}
+						rows={6}
+						disabled={busy}
+						onChange={(event) => {
+							setDirty(true);
+							setValue(event.target.value);
+						}}
+						onBlur={() => saveObjective(value)}
+					/>
+					{own ? (
+						<div>
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={busy}
+								onClick={() => {
+									setDirty(false);
+									setObjective.mutate({ botId: bot.id, objective: "" });
+								}}
+							>
+								{t("bots.settings.objectiveReset")}
+							</Button>
+						</div>
+					) : null}
+				</div>
+				<SettingsRow label={t("bots.settings.objectiveEditable")} description={t("bots.settings.objectiveEditableHint")}>
+					<Switch
+						id={`bot-${bot.id}-objectiveEditable`}
+						aria-label={t("bots.settings.objectiveEditable")}
+						checked={bot.settings.objectiveEditable ?? false}
+						disabled={busy}
+						onCheckedChange={(checked) => update.mutate({ botId: bot.id, settings: { ...bot.settings, objectiveEditable: checked || undefined } })}
+					/>
+				</SettingsRow>
+			</SettingsSection>
+			<SaveError error={setObjective.error ?? update.error} />
+		</div>
+	);
+}
+
 type PRSwitch = "autoReview" | "workersRequestReview" | "autoInjectCI" | "autoInjectReview";
 
 /**
@@ -107,9 +198,8 @@ type PRSwitch = "autoReview" | "workersRequestReview" | "autoInjectCI" | "autoIn
  * A change applies to workers started after it; each worker keeps its own
  * switches in its session panel.
  */
-function PullRequestsSection({ bot }: { bot: Bot }) {
+function PullRequestsSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
 	const settings = bot.settings;
 	const save = (key: PRSwitch, checked: boolean) => {
 		const next: BotSettings = { ...settings, [key]: checked };
@@ -142,9 +232,8 @@ function PullRequestsSection({ bot }: { bot: Bot }) {
 }
 
 /** How many sessions the bot may start for one request before it asks; 0 never asks. */
-function ApprovalsSection({ bot }: { bot: Bot }) {
+function ApprovalsSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
 	const saved = bot.settings.askBeforeSessions ?? 0;
 	const [value, setValue] = useState(String(saved));
 	useEffect(() => setValue(String(saved)), [saved]);
@@ -188,7 +277,7 @@ function ApprovalsSection({ bot }: { bot: Bot }) {
 /**
  * A bot's settings, in the same dialog project settings use: its sections at
  * the left, the open one at the right. It holds what the bots API already
- * saves and the bot already follows: name, its repos, its workers' PR
+ * saves and the bot already follows: name, its objective, its repos, its workers' PR
  * settings, and how many sessions it starts before asking. The bot's look stays
  * in its side panel. Every change saves through the bots API.
  */
@@ -200,11 +289,13 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 	const { t } = useTranslation();
 	const [section, setSection] = useState<SectionId>("general");
 	const [deleting, setDeleting] = useState(false);
+	const settingsSave = useUpdateBot();
 	useEffect(() => {
 		if (open) setSection("general");
 	}, [open]);
 	const nav: { id: SectionId; label: string; icon: AppIcon }[] = [
 		{ id: "general", label: t("bots.settings.general"), icon: Settings },
+		{ id: "objective", label: t("bots.settings.objective"), icon: Star },
 		{ id: "repos", label: t("bots.repos.title"), icon: Folder },
 		{ id: "pullRequests", label: t("settings.project.pullRequests"), icon: GitPullRequest },
 		{ id: "approvals", label: t("bots.settings.approvals"), icon: ShieldCheck },
@@ -275,12 +366,14 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 												setDeleting(true);
 											}}
 										/>
+									) : section === "objective" ? (
+										<ObjectiveSection bot={bot} update={settingsSave} />
 									) : section === "repos" ? (
 										<BotReposSection bot={bot} hideTitle grouped />
 									) : section === "pullRequests" ? (
-										<PullRequestsSection bot={bot} />
+										<PullRequestsSection bot={bot} update={settingsSave} />
 									) : (
-										<ApprovalsSection bot={bot} />
+										<ApprovalsSection bot={bot} update={settingsSave} />
 									)}
 								</div>
 							</div>

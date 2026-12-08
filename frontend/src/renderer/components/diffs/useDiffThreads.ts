@@ -87,7 +87,13 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 		return next;
 	}), []);
 	const addedTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-	useEffect(() => () => { for (const timer of addedTimers.current.values()) clearTimeout(timer); }, []);
+	useEffect(() => () => {
+		for (const timer of addedTimers.current.values()) clearTimeout(timer);
+		addedTimers.current.clear();
+		// A hidden <Activity> runs effect cleanups while keeping state; clear pending
+		// confirmations too so returning never leaves "Added to chat" stuck.
+		setAdded((current) => (current.size > 0 ? new Set() : current));
+	}, []);
 	const markAdded = useCallback((key: string) => {
 		setAdded((current) => withKey(current, key));
 		clearTimeout(addedTimers.current.get(key));

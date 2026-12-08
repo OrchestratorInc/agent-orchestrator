@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/pr-tabs";
+import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
 import { appShortcutBus } from "../test/app-shortcut-bus";
@@ -859,6 +860,7 @@ vi.mock("./SessionInspector", async () => {
 	const InspectorPanelVisibleContext = createContext(true);
 	return {
 	InspectorPanelVisibleContext,
+	inspectorPanelDef: (id: string) => ({ icon: null, labelKey: id === "reviews" ? "inspector.reviewTab" : "inspector.summary" }),
 	SessionInspector: ({
 		artifactRequest,
 		filesView,
@@ -1256,7 +1258,7 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("shows a PR tab opened before in the classic layout, and hides it in the modular sidebar's without the PR view", () => {
+	it("keeps a PR tab open beside the chat when the modular sidebar is turned on", () => {
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
@@ -1266,17 +1268,27 @@ describe("SessionView", () => {
 			// Developer Mode off: the classic layout opens PRs beside the chat.
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 
-			// The modular sidebar keeps PRs in its own tab instead.
+			// The modular sidebar opens new PRs in its own tab, but a tab that is
+			// beside the chat (dragged there, or open already) stays.
 			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true, prView: false }));
-			expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
-			expect(screen.queryByRole("tab", { name: /^#7 Seven/ })).not.toBeInTheDocument();
-
-			// Turning the PR view on brings the tab back where it was.
-			act(() => useUiStore.setState({ prView: true }));
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 		} finally {
 			resetPRTabs();
 			worker.prs = [];
+		}
+	});
+
+	it("draws a docked sidebar panel's tab beside the chat only with the modular sidebar on", () => {
+		try {
+			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
+			openPRTab("sess-1", panelTabId("reviews"));
+			render(<SessionView sessionId="sess-1" />);
+			expect(document.querySelector('[data-docked-panel="reviews"]')).not.toBeNull();
+			// It is not a PR's tab: the session's PR list never closes it.
+			act(() => useUiStore.setState({ modularSidebar: false }));
+			expect(document.querySelector('[data-docked-panel="reviews"]')).toBeNull();
+		} finally {
+			resetPRTabs();
 		}
 	});
 
@@ -5761,16 +5773,16 @@ describe("SessionView", () => {
 		expect(openingRenders).not.toContain(false);
 	});
 
-	it("starts closing the inspector without re-rendering the session view or its content", () => {
+	it("closes the inspector immediately without re-rendering the memoized chat surface", () => {
 		render(<SessionView sessionId="sess-1" />);
-		const rendersBeforeToggle = inspectorVisibilityRenders.length;
+		const chatRendersBeforeToggle = chatSurfaceRenders.length;
 
 		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
 
-		// The rail's host and the top bar button follow the store; the inspector
-		// (not memoized in this mock) only re-renders once the slide settles.
-		expect(inspectorVisibilityRenders).toHaveLength(rendersBeforeToggle);
+		expect(chatSurfaceRenders).toHaveLength(chatRendersBeforeToggle);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("hidden");
 		expect(screen.getByRole("button", { name: "Open inspector panel" })).toHaveAttribute("aria-pressed", "false");
 	});
 
@@ -5823,16 +5835,17 @@ describe("SessionView", () => {
 		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: false });
 	});
 
-	it("starts collapsing the resize handle with the inspector panel", () => {
+	it("collapses the resize handle and hides the inspector panel immediately on close", () => {
 		render(<SessionView sessionId="sess-1" />);
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 
 		expect(screen.getByTestId("inspector-resize-handle")).toHaveClass("hidden");
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "false");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("hidden");
 	});
 
-	it("keeps the live browser active throughout the inspector close transition", () => {
+	it("deactivates the live browser immediately when the inspector closes", () => {
 		render(<SessionView sessionId="sess-1" />);
 		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
 		expect(browserViewOptions.current).toMatchObject({ active: true });
@@ -5840,8 +5853,8 @@ describe("SessionView", () => {
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "false");
-		expect(browserViewOptions.current).toMatchObject({ active: true });
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "true");
+		expect(browserViewOptions.current).toMatchObject({ active: false });
 	});
 
 	it("keeps StrictMode mount from collapsing, then collapses on the first user toggle", () => {
@@ -5859,73 +5872,19 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 	});
 
-	it("marks the split for live terminal fitting throughout the inspector transition", () => {
-		vi.useFakeTimers();
-		try {
-			render(<SessionView sessionId="sess-1" />);
+	it("toggles the inspector instantly without arming live-resize animation timers", () => {
+		render(<SessionView sessionId="sess-1" />);
 
-			act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-terminal-live-resize", "true");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "expanded");
+		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
+		const split = screen.getByTestId("panel-group");
+		expect(split).not.toHaveAttribute("data-terminal-live-resize");
+		expect(split).not.toHaveAttribute("data-inspector-animating");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
 
-			act(() => vi.advanceTimersByTime(299));
-			expect(split).toHaveAttribute("data-terminal-live-resize", "true");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "expanded");
-
-			act(() => vi.advanceTimersByTime(1));
-			expect(split).not.toHaveAttribute("data-terminal-live-resize");
-			expect(split).not.toHaveAttribute("data-topbar-secondary-label-mode");
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("keeps inspector labels expanded at the default width throughout the opening transition", () => {
-		vi.useFakeTimers();
-		try {
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-			render(<SessionView sessionId="sess-1" />);
-
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
-
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-terminal-live-resize", "true");
-			expect(split).toHaveAttribute("data-inspector-label-mode", "expanded");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "compact");
-
-			act(() => vi.advanceTimersByTime(299));
-			expect(split).toHaveAttribute("data-inspector-label-mode", "expanded");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "compact");
-
-			act(() => vi.advanceTimersByTime(1));
-			expect(split).not.toHaveAttribute("data-inspector-label-mode");
-			expect(split).not.toHaveAttribute("data-topbar-secondary-label-mode");
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("locks responsive inspector labels compact when the opening target is narrow", () => {
-		vi.useFakeTimers();
-		const clientWidth = vi
-			.spyOn(HTMLElement.prototype, "clientWidth", "get")
-			.mockImplementation(function (this: HTMLElement) {
-				return this.dataset.testid === "panel-group" ? 640 : 640;
-			});
-		try {
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-			render(<SessionView sessionId="sess-1" />);
-
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
-
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-inspector-label-mode", "compact");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "compact");
-		} finally {
-			clientWidth.mockRestore();
-			vi.useRealTimers();
-		}
+		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
+		expect(split).not.toHaveAttribute("data-terminal-live-resize");
+		expect(split).not.toHaveAttribute("data-inspector-animating");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
 	});
 
 	it("keeps StrictMode mount from expanding, then expands on the first user toggle", () => {

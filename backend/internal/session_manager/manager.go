@@ -7636,6 +7636,7 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	browserRemoteFile := filepath.ToSlash(filepath.Join(dir, "commands", "browser-remote.md"))
 	previewFile := filepath.ToSlash(filepath.Join(dir, "commands", "preview.md"))
 	renderFile := filepath.ToSlash(filepath.Join(dir, "commands", "render.md"))
+	mediaFile := filepath.ToSlash(filepath.Join(dir, "commands", "media.md"))
 	previewSection := "For frontend work, read `" + previewFile + "` before previewing or starting an app. Static file targets passed to `ao preview` are relative to the session workspace root, regardless of the shell's current directory: use `ao preview README.md`, not `../README.md`. Orchestrator serves workspace files through its existing confined loopback preview; do not use `file://` or start a server just to display static files. Never create or modify `package.json` or install dependencies solely to display static files. Do not create `.ao/launch.json` unless the user asks. Never open an artifact with `ao preview`, whatever its file type, unless the user asks: `ao artifact add` shows it in the session's Artifacts tab. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		previewSection +
@@ -7645,10 +7646,11 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	if chat && m.agentBrowserURL == "" {
 		browserSection = "## Orchestrator desktop Browser panel\n\n" +
 			previewSection +
-			"For page inspection or interaction, call Orchestrator's `ao` tool `browser_run` directly (with `display()` for screenshots) — its tool description is self-contained, so do not read `" + browserFile + "` first unless using Chrome mode (`--target chrome`) or shell `ao browser` fallback. " +
-			"Browser network capture is optional and off by default; never enable it for routine browser actions. " +
+			"For page inspection or interaction, call Orchestrator's `ao` tool `browser_run` directly (use `display()` for screenshots); its description is self-contained. " +
+			"Read `" + browserFile + "` only for Chrome mode (`--target chrome`) or the shell `ao browser` fallback. " +
+			"Network capture is off by default; never enable it for routine actions. " +
 			"Do not use Codex/host in-app browser connectors, `agent.browsers.get(\"iab\")`, or a browser MCP for the Orchestrator Browser panel: those are separate browser runtimes and cannot see or control Orchestrator's session-owned page. " +
-			"`browser_run` operates the same live page the user sees in that panel."
+			"`browser_run` drives the same live page the user sees."
 	}
 	if m.agentBrowserURL != "" {
 		browserSection = "## Remote Browser panel\n\n" +
@@ -7677,10 +7679,10 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	}
 	return pointer + "\n\n" +
 		"## Showing pages in chat\n\n" +
-		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. " +
-		"If you cannot see them, search your tools for them. " +
-		"If you find nothing, read `" + renderFile + "` and use `ao render`. " +
-		"Do not use a built-in visualize skill."
+		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
+		"call `html_preview` then `html_render` (search tools if hidden; else read `" + renderFile + "` and run `ao render`). " +
+		"Do not use a built-in visualize skill. " +
+		"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `" + mediaFile + "`)."
 }
 
 func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (string, error) {
