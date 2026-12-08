@@ -280,4 +280,30 @@ describe("buildMacDmg", () => {
 		writeFileSync(output, "");
 		await expect(buildMacDmg({ app, arch: "arm64", output }, { buildForge })).rejects.toThrow(/already exists/);
 	});
+
+	it("retries transient hdiutil detach resource-busy errors and fails fast on other errors", async () => {
+		const output = path.join(work, "out", "Orchestrator-darwin-x64.dmg");
+		const delays = [];
+		buildForge
+			.mockRejectedValueOnce(new Error('dmgbuild.core.DMGError: Unable to detach device cleanly: hdiutil: couldn\'t eject "disk2" - Resource busy'))
+			.mockResolvedValueOnce([output]);
+		expect(
+			await buildMacDmg(
+				{ app, arch: "x64", output },
+				{ buildForge, retry: { baseDelayMs: 10, sleep: async (ms) => { delays.push(ms); } } },
+			),
+		).toBe(output);
+		expect(buildForge).toHaveBeenCalledTimes(2);
+		expect(delays).toEqual([10]);
+
+		buildForge.mockReset();
+		buildForge.mockRejectedValueOnce(new Error("invalid background image"));
+		await expect(
+			buildMacDmg(
+				{ app, arch: "x64", output },
+				{ buildForge, retry: { baseDelayMs: 10, sleep: async () => {} } },
+			),
+		).rejects.toThrow(/invalid background image/);
+		expect(buildForge).toHaveBeenCalledTimes(1);
+	});
 });

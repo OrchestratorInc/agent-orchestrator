@@ -345,6 +345,7 @@ export function buildTelemetryContext(
 					...(install.installedAt ? { installed_at: install.installedAt } : {}),
 					is_ci: install.isCi,
 					is_container: install.isContainer,
+					...(install.machineIdHash ? { machine_id_hash: install.machineIdHash } : {}),
 				}
 			: {}),
 		// Classifies this install as the desktop app across every event, so a

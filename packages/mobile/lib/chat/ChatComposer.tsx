@@ -38,10 +38,12 @@ import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { EffortSliderHost } from "../effort-slider-host";
+import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
 import { usePullRequestPickerOpen } from "../usePullRequestPicker";
 import { useChatEffort } from "./useChatEffort";
+import { useChatPermissions } from "./useChatPermissions";
 import { compactCount } from "../files/model";
 import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent, type ComposerDeliveryIntent } from "./composerDeliveryModel";
 import { HardwareReturn } from "./HardwareReturn";
@@ -796,27 +798,33 @@ function Composer({
 	}, []);
 	const settingsProps = { snapshot, models, options: configOptions ?? NO_OPTIONS, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings, onOption: onConfigOption };
 	const effort = useChatEffort(settingsProps);
-	// The PR list floats where the effort slider does; one closes the other.
+	const permissions = useChatPermissions(settingsProps);
+	// The PR list floats where the effort slider and the permission picker do;
+	// each closes the others.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
 	// The pill's height for the PR list, read when it opens and as the pill
-	// changes while it is up (the effort slider reads it from its switch).
+	// changes while it is up (the slider and the picker read it from their switches).
 	const latestPillHeight = useRef(0);
 	const [pillHeight, setPillHeight] = useState<number>();
 	useEffect(() => { if (prList.open) setPillHeight(latestPillHeight.current); }, [prList.open]);
-	// Typing is a tap outside the slider that the keyboard, not the app, hears.
+	// Typing is a tap outside the slider, the picker and the list that the
+	// keyboard, not the app, hears.
 	const closeEffort = effort.close;
+	const closePermissions = permissions.close;
 	const closePRList = prList.close;
-	useEffect(() => { closeEffort(); }, [text, closeEffort]);
+	useEffect(() => { closeEffort(); closePermissions(); }, [text, closeEffort, closePermissions]);
 	useEffect(() => { closePRList(); }, [text, closePRList]);
 	const { show: showPRList } = prList;
-	// The slider opens through its switch (the effort gauge): the PR list goes as it does.
+	// The slider and the picker open through their switches: the PR list goes as either does.
 	useEffect(() => effort.slider.subscribe(() => { if (effort.slider.isOpen()) closePRList(); }), [effort.slider, closePRList]);
+	useEffect(() => permissions.slider.subscribe(() => { if (permissions.slider.isOpen()) closePRList(); }), [permissions.slider, closePRList]);
 	const openPullRequests = () => {
 		if (!pullRequests || !onOpenPullRequest) return;
 		if (pullRequests.rows.length < 2) return onOpenPullRequest(pullRequests.lead);
 		// The keyboard closing is not a tap outside: the list stays up as it goes.
 		Keyboard.dismiss();
 		closeEffort();
+		closePermissions();
 		showPRList();
 	};
 	// The screen's ⋯ menu asks for the list by bumping the request; the value it
@@ -827,8 +835,9 @@ function Composer({
 		if (pullRequestListRequest === undefined || pullRequestListRequest === handledListRequest.current) return;
 		handledListRequest.current = pullRequestListRequest;
 		closeEffort();
+		closePermissions();
 		showPRList();
-	}, [pullRequestListRequest, closeEffort, showPRList]);
+	}, [pullRequestListRequest, closeEffort, closePermissions, showPRList]);
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
@@ -1104,14 +1113,16 @@ function Composer({
 			/> : null}
 			{/* The field spans the pill between its two controls, so a touch on the
 			    pill focuses it and the pill opens. */}
-			{/* The pill's height goes to the effort slider floating over it, through
-			    its switch, so a change re-renders the slider, not the composer. A
+			{/* The pill's height goes to the effort slider and the permission picker
+			    floating over it, through their switches, so a change re-renders
+			    them, not the composer. A
 			    percentage `bottom` resolves against the pill's content box, which
 			    leaves out its padding, and sat the slider that far down over the
 			    pill's top edge. The PR list reads it too, while it is up. */}
 			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]} onLayout={(event) => {
 				const height = event.nativeEvent.layout.height;
 				effort.slider.setBottom(height);
+				permissions.slider.setBottom(height);
 				latestPillHeight.current = height;
 				if (prList.open) setPillHeight(height);
 			}}>
@@ -1170,7 +1181,7 @@ function Composer({
 				    drawn when the row opens rather than appearing partway through. */}
 				<Animated.View pointerEvents={expanded ? "box-none" : "none"} style={[styles.controlsRow, { paddingLeft: CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>
 					<View style={styles.settingsSlot}>
-						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider }} />
+						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider }} permissions={{ choices: permissions.choices, slider: permissions.slider }} />
 					</View>
 					{steerAction}
 				</Animated.View>
@@ -1183,6 +1194,7 @@ function Composer({
 				</View>
 				{/* The effort slider floats just above the pill, over the conversation. */}
 				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} />
+				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} />
 				{/* The session's PR list floats in the same place, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>

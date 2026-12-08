@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -1450,9 +1451,12 @@ func TestReorderQueuedTurnsRejectsInvalidOrder(t *testing.T) {
 		}
 	}
 
-	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"queued-1", "missing"}); !errors.Is(err, store.ErrInvalidQueuedTurnOrder) {
+	err := s.ReorderQueuedTurns(ctx, conversation, []string{"queued-1", "missing"})
+	if !errors.Is(err, store.ErrInvalidQueuedTurnOrder) {
 		t.Fatalf("invalid reorder error = %v, want ErrInvalidQueuedTurnOrder", err)
 	}
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+	errorstest.RequireStackless(t, store.ErrInvalidQueuedTurnOrder)
 }
 
 func TestUpdateQueuedTurnMessage(t *testing.T) {

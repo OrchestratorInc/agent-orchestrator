@@ -18,7 +18,10 @@ only reads from its own `NativeMessagingHosts` directory: written only by an
 explicit `ao browser chrome setup`, removed by `remove`, pointing at a wrapper
 under `~/.ao` and holding no AO state. Likewise `ao service install` writes
 one launchd/systemd user service file (removed by `ao service uninstall`)
-holding only the `ao serve --foreground` command line and environment.
+holding only the `ao serve --foreground` command line and environment. The CLI installer
+(`scripts/install.sh`) writes one `~/.local/bin/ao` launcher (or
+`$AO_INSTALL_BIN_DIR/ao`) that runs `~/.ao/host/current/resources/daemon/ao`
+and holds no AO state.
 `frontend/src/main.ts` pins Electron's `userData` to
 `~/.ao/electron`; do not remove that override. See the hard rule in `AGENTS.md`.
 

@@ -402,6 +402,23 @@ Orchestrator.inc sends structured events in a few broad categories:
   `is_container: true`; CI inside a container has both true. Only the booleans
   are sent, never the variables themselves. Automatic remote export is disabled
   in either environment; these properties remain useful during explicit testing
+- A machine key (`machine_id_hash`) on desktop and daemon events: the first
+  16 hex characters of a salted SHA-256 hash of the operating system's machine
+  identifier (the hardware UUID on macOS, `MachineGuid` on Windows,
+  `/etc/machine-id` on Linux). The identifier itself never leaves your
+  computer, and the hash cannot be turned back into it. Unlike the
+  installation identifier, it stays the same when you reinstall, delete
+  `~/.ao` or reset the installation identifier, and it is the same for every
+  AO Cloud account used on that computer, so those accounts can be linked to
+  one machine. It exists so that test and scripted runs, which create many
+  fresh installations on one computer, can be filtered out of install and
+  retention counts. It is not sent from containers (including LXC and
+  systemd-nspawn, detected by `/run/systemd/container`; WSL still sends it),
+  whose machine identifier usually comes from a shared image, nor when the
+  operating system provides no machine identifier, nor from builds that send
+  no telemetry (the desktop app only looks it up once telemetry is on). The
+  daemon looks it up in the background after it starts, so its first events
+  can go without it
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in
