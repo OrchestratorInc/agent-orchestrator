@@ -1169,6 +1169,7 @@
 	"createProject.githubRepoChecking": "Depo adı denetleniyor...",
 	"createProject.githubRepoReady": "Orchestrator depoyu oluşturmadan önce depo adı kontrol edilecek.",
 	"createProject.githubRepoUnavailable": "Depo adı kullanılamıyor.",
+	"createProject.githubRepoNameNoValidCharacters": "GitHub depo adları yalnızca A–Z, a–z, 0–9, \".\", \"-\" ve \"_\" içerebilir. En az bir A–Z veya a–z harfi ya da 0–9 rakamı ekleyin; ç, ğ, ı, ö, ş, ü gibi harfler geçerli değildir.",
 	"createProject.githubRepoWillCreate": "`{{repo}}` oluşturulacak",
 	"createProject.importFailedProject": "İçe aktarma başarısız · proje kaydedilmedi",
 	"createProject.importFailedWorkspace": "İçe aktarma başarısız · çalışma alanı kaydedilmedi",

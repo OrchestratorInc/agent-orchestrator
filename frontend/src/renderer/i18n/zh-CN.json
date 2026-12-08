@@ -1172,6 +1172,7 @@
 	"createProject.githubRepoChecking": "Checking repository name...",
 	"createProject.githubRepoReady": "Repository name will be checked before Orchestrator creates it.",
 	"createProject.githubRepoUnavailable": "Repository name is not available.",
+	"createProject.githubRepoNameNoValidCharacters": "GitHub 仓库名只能使用半角 A–Z、a–z、0–9、\".\"、\"-\" 和 \"_\"。请至少包含一个半角字母 A–Z / a–z 或数字 0–9（全角字符无效）。",
 	"createProject.githubRepoWillCreate": "Will create `{{repo}}`",
 	"createProject.importFailedProject": "导入失败 · 项目未注册",
 	"createProject.importFailedWorkspace": "导入失败 · 工作区未注册",

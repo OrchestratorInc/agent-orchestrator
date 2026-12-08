@@ -1201,6 +1201,7 @@
 	"createProject.githubRepoChecking": "Проверка названия репозитория...",
 	"createProject.githubRepoReady": "Название репозитория будет проверено перед его созданием в Orchestrator.",
 	"createProject.githubRepoUnavailable": "Название репозитория недоступно.",
+	"createProject.githubRepoNameNoValidCharacters": "Имя репозитория GitHub может содержать только A–Z, a–z, 0–9, \".\", \"-\" и \"_\". Добавьте хотя бы одну латинскую букву A–Z или a–z или цифру 0–9.",
 	"createProject.githubRepoWillCreate": "Будет создан `{{repo}}`",
 	"createProject.importFailedProject": "Ошибка импорта · проект не зарегистрирован",
 	"createProject.importFailedWorkspace": "Ошибка импорта · рабочее пространство не зарегистрировано",
