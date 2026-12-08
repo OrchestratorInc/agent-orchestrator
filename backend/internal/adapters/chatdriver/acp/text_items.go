@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -105,17 +106,29 @@ func (c *conversation) endTextLocked(s *textStream) []endedText {
 	return []endedText{ended}
 }
 
-func (c *conversation) completeEndedText(turnID string, ended []endedText, emit func(ports.ChatEvent)) {
+func (c *conversation) completeEndedText(turnID, sourceID string, ended []endedText) {
 	for _, item := range ended {
+		var event ports.ChatEvent
 		switch item.kind {
 		case itemMessage:
-			emit(messageCompletedEvent(turnID, item.id, item.text))
+			event = messageCompletedEvent(turnID, item.id, item.text)
 		case itemThought:
-			emit(reasoningCompletedEvent(turnID, item.id, item.text, item.parentID, domain.ActivityStatusCompleted))
+			event = reasoningCompletedEvent(turnID, item.id, item.text, item.parentID, domain.ActivityStatusCompleted)
 		case itemNested:
-			emit(nestedMessageCompletedEvent(turnID, item.id, item.text, item.parentID, domain.ActivityStatusCompleted))
+			event = nestedMessageCompletedEvent(turnID, item.id, item.text, item.parentID, domain.ActivityStatusCompleted)
 		}
+		c.emit(withTextEventID(event, sourceID, "end", item.textItem))
 	}
+}
+
+// withTextEventID names an ended or reopened item's event in a journaled frame
+// without taking one of the frame's indices. An item ends early at most once a
+// turn, so the name is unique in its frame.
+func withTextEventID(event ports.ChatEvent, sourceID, what string, item textItem) ports.ChatEvent {
+	if sourceID != "" {
+		event.ProviderEventID = fmt.Sprintf("%s:%s:%d:%s", sourceID, what, item.kind, item.id)
+	}
+	return event
 }
 
 // A child's reasoning keeps its launch in every event's detail: the latest detail replaces the row's.

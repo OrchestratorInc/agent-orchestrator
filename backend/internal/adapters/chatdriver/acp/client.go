@@ -967,7 +967,8 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			follows, opensAgain := c.followTextItem(inTurn, parent, textItem{itemNested, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
 			ended = append(ended, follows...)
 			if opensAgain {
-				reopened = append(reopened, nestedMessageStartedEvent(turnID, id, parentID))
+				reopened = append(reopened, withTextEventID(nestedMessageStartedEvent(turnID, id, parentID),
+					sourceID, "reopen", textItem{itemNested, id}))
 			}
 			existed, late := c.appendItemText(cycle, itemNested, id, parentID, delta)
 			defer c.emitSettledCycle(late)
@@ -1014,7 +1015,8 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		follows, opensAgain := c.followTextItem(inTurn, parent, textItem{itemThought, id}, agentNamedItem(update.AgentThoughtChunk.MessageId))
 		ended = append(ended, follows...)
 		if opensAgain {
-			reopened = append(reopened, reasoningStartedEvent(turnID, id, parentID))
+			reopened = append(reopened, withTextEventID(reasoningStartedEvent(turnID, id, parentID),
+				sourceID, "reopen", textItem{itemThought, id}))
 		}
 		// A child's reasoning files under its launch, also once settled.
 		existed, late := c.appendItemText(cycle, itemThought, id, parentID, delta)
@@ -1138,11 +1140,12 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		}
 		c.trackClaudeRateLimit(update.UsageUpdate.Meta, time.Now())
 	}
-	// After this update's own events, so a replayed frame keeps its journaled event indices.
+	// Named apart from the frame's numbered events, which keep the indices an
+	// earlier version journaled, a rewrite's later updates' included.
 	for _, event := range reopened {
-		emit(event)
+		c.emit(event)
 	}
-	c.completeEndedText(turnID, ended, emit)
+	c.completeEndedText(turnID, sourceID, ended)
 	return nil
 }
 

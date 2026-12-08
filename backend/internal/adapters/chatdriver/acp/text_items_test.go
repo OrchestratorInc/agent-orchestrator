@@ -413,8 +413,8 @@ func TestACPEndedItemsShareTheirFrameIdentity(t *testing.T) {
 	first := feed(t, c, false, journaled()...)
 	want := []string{
 		"frame-1:0 activity.started msg_1", "frame-1:1 reasoning.delta msg_1",
-		"frame-2:0 message.delta msg_1", "frame-2:1 activity.completed msg_1",
-		"frame-3:0 activity.started call-1", "frame-3:1 message.completed msg_1",
+		"frame-2:0 message.delta msg_1", "frame-2:end:1:msg_1 activity.completed msg_1",
+		"frame-3:0 activity.started call-1", "frame-3:end:0:msg_1 message.completed msg_1",
 	}
 	if got := identities(first); !slices.Equal(got, want) {
 		t.Fatalf("identities:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
@@ -432,8 +432,8 @@ func TestACPEndedItemsShareTheirFrameIdentity(t *testing.T) {
 	}
 }
 
-// An earlier version journaled a late chunk's delta at index 0; the reopen start must come
-// after it, or a replay after an upgrade projects the delta twice.
+// An earlier version journaled a late chunk's delta at index 0; the reopen start must not
+// take that index, or a replay after an upgrade projects the delta twice.
 func TestACPReopenedItemsKeepTheirDeltaIdentity(t *testing.T) {
 	updates := []acpsdk.SessionUpdate{
 		thoughtChunk("msg_1", "", "a"),
@@ -464,12 +464,12 @@ func TestACPReopenedItemsKeepTheirDeltaIdentity(t *testing.T) {
 	}
 	want := []string{
 		"frame-1:0 activity.started msg_1", "frame-1:1 reasoning.delta msg_1",
-		"frame-2:0 activity.started call-1", "frame-2:1 activity.completed msg_1",
-		"frame-3:0 reasoning.delta msg_1", "frame-3:1 activity.started msg_1",
+		"frame-2:0 activity.started call-1", "frame-2:end:1:msg_1 activity.completed msg_1",
+		"frame-3:0 reasoning.delta msg_1", "frame-3:reopen:1:msg_1 activity.started msg_1",
 		"frame-4:0 activity.started task-1",
 		"frame-5:0 activity.started sub_1", "frame-5:1 activity.text sub_1",
-		"frame-6:0 activity.started sub-call", "frame-6:1 activity.completed sub_1",
-		"frame-7:0 activity.text sub_1", "frame-7:1 activity.started sub_1",
+		"frame-6:0 activity.started sub-call", "frame-6:end:2:sub_1 activity.completed sub_1",
+		"frame-7:0 activity.text sub_1", "frame-7:reopen:2:sub_1 activity.started sub_1",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("identities:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
@@ -478,6 +478,37 @@ func TestACPReopenedItemsKeepTheirDeltaIdentity(t *testing.T) {
 		if !slices.Contains(got, identity) {
 			t.Fatalf("the earlier version's %q moved; replayed:\n  %s", identity, strings.Join(got, "\n  "))
 		}
+	}
+}
+
+// A rewrite turns one journaled notification into several updates that number
+// their events from one count. An item an update ends takes none of it, so the
+// next update's events keep the indices an earlier version journaled.
+func TestACPEndedItemsLeaveARewrittenFrameItsIndices(t *testing.T) {
+	journaled := func(id string, update acpsdk.SessionUpdate) acpsdk.SessionNotification {
+		return acpsdk.SessionNotification{Update: update, Meta: map[string]any{persistenthost.ACPEventIDMetaKey: id}}
+	}
+	c := liveConversation()
+	feed(t, c, false, journaled("frame-1", messageChunk("msg_1", "", "a")))
+	index := new(int)
+	for _, update := range []acpsdk.SessionUpdate{
+		toolCallChunk("call-1", "", acpsdk.ToolCallStatusInProgress),
+		messageChunk("msg_2", "", "b"),
+	} {
+		if err := c.processUpdateFrom(journaled("frame-2", update), index); err != nil {
+			t.Fatalf("processUpdateFrom: %v", err)
+		}
+	}
+	var got []string
+	for _, event := range feed(t, c, false) {
+		got = append(got, fmt.Sprintf("%s %s %s", event.ProviderEventID, event.Kind, event.ProviderItemID))
+	}
+	want := []string{
+		"frame-2:0 activity.started call-1", "frame-2:end:0:msg_1 message.completed msg_1",
+		"frame-2:1 message.delta msg_2",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("identities:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }
 
