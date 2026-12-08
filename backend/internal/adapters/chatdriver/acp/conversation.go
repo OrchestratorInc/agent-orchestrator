@@ -146,6 +146,11 @@ type conversation struct {
 	announcedChanged chan struct{}
 	restoredRuns     []string
 
+	// rollback is the binding's way to discard history, with the launch it
+	// needs to find the agent's copy of the conversation. See rollback.go.
+	rollback       *Rollback
+	rollbackLaunch LaunchConfig
+
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
 	handshake       acpsdk.InitializeResponse

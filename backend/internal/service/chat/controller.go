@@ -3475,8 +3475,7 @@ func (c *Controller) awaitTurnAcknowledged(ctx context.Context, turn string) boo
 // cannot start between the check and the provider call. That is the difference
 // between refusing a rollback and racing one.
 func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (int, error) {
-	rollbacker, ok := c.conv.(ports.ChatRollbacker)
-	if !ok {
+	if !ports.SupportsRollback(c.conv) {
 		return 0, ErrRollbackUnsupported
 	}
 
@@ -3529,7 +3528,7 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		}
 	}
 
-	if err := rollbacker.Rollback(ctx, turn.ProviderTurnID); err != nil {
+	if err := c.rollbackProvider(ctx, turn); err != nil {
 		return 0, c.undoFileRestore(ctx, restore, classify(errors.Errorf("roll back turn %s: %w", turnID, err)))
 	}
 

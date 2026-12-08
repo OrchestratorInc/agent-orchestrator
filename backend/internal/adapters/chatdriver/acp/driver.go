@@ -314,6 +314,9 @@ type Config struct {
 	// MCPToggle turns one of the provider's own tool servers on or off. Nil
 	// when the provider has no switch.
 	MCPToggle func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
+	// Rollback discards history for an agent whose server can be reached some
+	// way besides ACP; nil leaves rollback unsupported. See rollback.go.
+	Rollback *Rollback
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the
 	// raw value on the ACP wire.
@@ -709,7 +712,7 @@ func (d *Driver) openNewSession(
 	}
 	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
-		string(resp.SessionId), conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
+		string(resp.SessionId), d.sessionCapabilities(init),
 		modeFor, d.cfg.SessionOptions, permissionFor,
 		settings.Approval, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(resp.ConfigOptions),
 		conv.legacyWire.modelState(), d.sessionModes(resp.Modes),
@@ -862,7 +865,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.restoreAnnouncedSubagents(live.ClientState)
 		modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 		conv.start(
-			cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
+			cfg.ProviderConversationID, d.sessionCapabilities(init),
 			modeFor, d.cfg.SessionOptions, permissionFor,
 			cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(setup.ConfigOptions),
 			setup.Models, d.sessionModes(setup.Modes),
@@ -966,7 +969,7 @@ func (d *Driver) resumeSession(
 	conv.hasDurableTurns = cfg.HasPriorTurns
 	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
-		cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
+		cfg.ProviderConversationID, d.sessionCapabilities(init),
 		modeFor, d.cfg.SessionOptions, permissionFor,
 		cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(configOptions),
 		conv.legacyWire.modelState(), d.sessionModes(modes),
@@ -1123,6 +1126,7 @@ func (d *Driver) initialize(
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
+	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {
 		conv.rewriteUpdate = d.cfg.RewriteUpdates()
@@ -1354,6 +1358,14 @@ func (d *Driver) clientExtensionAliases() map[string]string {
 	}
 	aliases[drain.Method] = "_" + drain.Method
 	return aliases
+}
+
+// sessionCapabilities is what a session on the server that answered init can
+// do. Rollback is the binding's to grant, since ACP has no method for it.
+func (d *Driver) sessionCapabilities(init acpsdk.InitializeResponse) ports.ChatCapabilities {
+	caps := conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg))
+	caps[ports.ChatCapabilityRollback] = d.cfg.Rollback.supported(init)
+	return caps
 }
 
 func conversationCapabilities(

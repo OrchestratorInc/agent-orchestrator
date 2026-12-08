@@ -127,7 +127,7 @@ func (s *Service) Rollback(ctx context.Context, id domain.SessionID, turnID, fil
 		return 0, err
 	}
 	defer release()
-	if _, ok := controller.conv.(ports.ChatRollbacker); !ok {
+	if !ports.SupportsRollback(controller.conv) {
 		return 0, ErrRollbackUnsupported
 	}
 	return controller.Rollback(ctx, turnID, filePlanID)
