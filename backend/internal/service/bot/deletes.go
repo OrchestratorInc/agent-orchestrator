@@ -325,6 +325,14 @@ func (d *Deletes) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 	return d.svc.Update(ctx, id, in)
 }
 
+// SetObjective sets the objective of a bot that is not being deleted.
+func (d *Deletes) SetObjective(ctx context.Context, id domain.BotID, objective string, byAgent bool) (domain.Bot, error) {
+	if d.isDeleting(id) {
+		return domain.Bot{}, domain.ErrBotNotFound
+	}
+	return d.svc.SetObjective(ctx, id, objective, byAgent)
+}
+
 // ReplaceRepos sets the repos of a bot that is not being deleted.
 func (d *Deletes) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoInput) ([]domain.BotRepo, error) {
 	if d.isDeleting(id) {

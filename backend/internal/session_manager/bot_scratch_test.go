@@ -222,9 +222,10 @@ func TestBotWithoutReposWorksAndTakesARepoLater(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	// REPOS.md and the folder's record that Orchestrator wrote it; no copies.
-	if err != nil || !slices.Equal(names, []string{".ao-owned.json", domain.BotReposFileName}) {
-		t.Fatalf("repo-less home folder = %v, err %v; want only REPOS.md and its record", names, err)
+	// OBJECTIVE.md, REPOS.md and the folder's record that Orchestrator wrote
+	// them; no copies.
+	if err != nil || !slices.Equal(names, []string{".ao-owned.json", domain.BotObjectiveFileName, domain.BotReposFileName}) {
+		t.Fatalf("repo-less home folder = %v, err %v; want only OBJECTIVE.md, REPOS.md and their record", names, err)
 	}
 	if got := readReposFile(t, homeFolder); !strings.Contains(got, "None yet") {
 		t.Fatalf("repo-less REPOS.md = %q", got)

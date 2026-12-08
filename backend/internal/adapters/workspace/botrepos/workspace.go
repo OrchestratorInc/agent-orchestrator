@@ -357,45 +357,60 @@ func (w *Workspace) ownedWorktrees(ctx context.Context, folder string, entries [
 }
 
 // WriteReposFile writes content as folder's REPOS.md, replacing what is there
-// in one step: it is written to a temporary file beside it, then renamed over
-// it, so a reader never sees half a list. The folder is created if missing.
+// in one step. See writeHomeFile.
+func (w *Workspace) WriteReposFile(folder string, content []byte) error {
+	return w.writeHomeFile(folder, ReposFile, reposFileTemp, content,
+		func(o owned) bool { return o.ReposFile }, func(o *owned) { o.ReposFile = true })
+}
+
+// WriteObjectiveFile writes content as folder's OBJECTIVE.md, replacing what
+// is there in one step. See writeHomeFile.
+func (w *Workspace) WriteObjectiveFile(folder string, content []byte) error {
+	return w.writeHomeFile(folder, ObjectiveFile, objectiveFileTemp, content,
+		func(o owned) bool { return o.ObjectiveFile }, func(o *owned) { o.ObjectiveFile = true })
+}
+
+// writeHomeFile writes content as the file name in folder, replacing what is
+// there in one step: it is written to a temporary file beside it (its name
+// starting with temp), then renamed over it, so a reader never sees half a
+// file. The folder is created if missing.
 //
 // Once the new file is in place, the folder's record notes that Orchestrator
-// wrote it, which is what makes Destroy treat it as Orchestrator's. The note
-// is only ever set, after a write that succeeded, and never cleared: a write
-// that fails or is cut short leaves it as it was, and concurrent writes can
-// only add it. A stop between the rename and the note errs on the safe side:
-// Destroy keeps the folder until the next write records it.
-func (w *Workspace) WriteReposFile(folder string, content []byte) error {
+// wrote it (mark), which is what makes Destroy treat it as Orchestrator's.
+// The note is only ever set, after a write that succeeded, and never cleared:
+// a write that fails or is cut short leaves it as it was, and concurrent
+// writes can only add it. A stop between the rename and the note errs on the
+// safe side: Destroy keeps the folder until the next write records it.
+func (w *Workspace) writeHomeFile(folder, name, temp string, content []byte, marked func(owned) bool, mark func(*owned)) error {
 	if err := w.inside(folder); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(folder, 0o750); err != nil {
 		return fmt.Errorf("create session folder: %w", err)
 	}
-	tmp, err := os.CreateTemp(folder, reposFileTemp+"*")
+	tmp, err := os.CreateTemp(folder, temp+"*")
 	if err != nil {
-		return fmt.Errorf("write %s: %w", ReposFile, err)
+		return fmt.Errorf("write %s: %w", name, err)
 	}
 	tmpPath := tmp.Name()
 	_, writeErr := tmp.Write(content)
 	closeErr := tmp.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("write %s: %w", ReposFile, err)
+		return fmt.Errorf("write %s: %w", name, err)
 	}
-	if err := os.Rename(tmpPath, filepath.Join(folder, ReposFile)); err != nil {
+	if err := os.Rename(tmpPath, filepath.Join(folder, name)); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("write %s: %w", ReposFile, err)
+		return fmt.Errorf("write %s: %w", name, err)
 	}
 	ledger, err := readOwned(folder)
 	if err != nil {
 		return err
 	}
-	if ledger.ReposFile {
+	if marked(ledger) {
 		return nil
 	}
-	return updateOwned(folder, func(o *owned) { o.ReposFile = true })
+	return updateOwned(folder, mark)
 }
 
 // Kept is a session folder DestroyBot left in place, and why.

@@ -110,6 +110,34 @@ type BotSettings struct {
 	// Role is how the bot works. Orchestrator is the only role, and the
 	// default; only the bot's prompt reads it.
 	Role BotRole `json:"role,omitempty" enum:"orchestrator"`
+	// Objective is what the bot works toward across every conversation. It
+	// reaches the home session through its prompt and OBJECTIVE.md, which
+	// Orchestrator rewrites whenever it changes. Empty means
+	// DefaultBotObjective.
+	Objective string `json:"objective,omitempty" maxLength:"8000" description:"What the bot works toward, at most 8000 bytes of UTF-8 (not characters). Empty means the default objective."`
+	// ObjectiveEditable lets the bot's own sessions change Objective. Only
+	// the user can turn it on or off; off, the daemon refuses an objective
+	// change a bot session asks for.
+	ObjectiveEditable bool `json:"objectiveEditable,omitempty"`
+}
+
+// MaxBotObjectiveLength bounds a bot's objective, in bytes.
+const MaxBotObjectiveLength = 8000
+
+// DefaultBotObjective is the objective of a bot that has none of its own.
+const DefaultBotObjective = "Help the user get their work done on your repos. Take each request through to a finished result (a merged PR, an answer or a deliverable), keep the work you started moving, and raise anything that blocks it."
+
+// ErrBotObjectiveLocked reports a bot session asking to change its bot's
+// objective, or whether it may, when the user has not allowed it.
+var ErrBotObjectiveLocked = errors.New("the user has not allowed this bot to change its objective")
+
+// EffectiveObjective is the objective the bot works toward: its own, or the
+// default when it has none.
+func (s BotSettings) EffectiveObjective() string {
+	if objective := strings.TrimSpace(s.Objective); objective != "" {
+		return objective
+	}
+	return DefaultBotObjective
 }
 
 // BotRole is how a bot works.
@@ -143,6 +171,9 @@ func (s BotSettings) Validate() error {
 	if !s.Role.Valid() {
 		return errors.Errorf("%w: unknown role %q", ErrInvalidBotSettings, s.Role)
 	}
+	if len(s.Objective) > MaxBotObjectiveLength || !utf8.ValidString(s.Objective) {
+		return errors.Errorf("%w: objective must be at most %d bytes of text", ErrInvalidBotSettings, MaxBotObjectiveLength)
+	}
 	return nil
 }
 
@@ -158,10 +189,16 @@ func (s BotSettings) WithoutRetired() BotSettings {
 	return s
 }
 
-// Normalize stamps the current settings version, trims the role and fills in
-// the default orchestrator role.
+// Normalize stamps the current settings version, trims the role and the
+// objective and fills in the default orchestrator role. An objective equal to
+// the default is stored as empty, so the bot keeps following the default if
+// it changes.
 func (s BotSettings) Normalize() BotSettings {
 	s.Version = BotSettingsVersion
+	s.Objective = strings.TrimSpace(s.Objective)
+	if s.Objective == DefaultBotObjective {
+		s.Objective = ""
+	}
 	s.Role = BotRole(strings.TrimSpace(string(s.Role)))
 	if s.Role == "" {
 		s.Role = BotRoleOrchestrator
@@ -239,13 +276,24 @@ func (r BotRepo) Validate() error {
 // is a folder of that name beside it.
 const BotReposFileName = "REPOS.md"
 
+// BotObjectiveFileName is the file Orchestrator writes in a bot's home session
+// folder holding the bot's objective. No repo may take its name either.
+const BotObjectiveFileName = "OBJECTIVE.md"
+
+// IsReservedBotRepoName reports a name a repo may not take because a file
+// Orchestrator writes in the home folder has it. Case is ignored, for
+// case-insensitive disks.
+func IsReservedBotRepoName(name string) bool {
+	return strings.EqualFold(name, BotReposFileName) || strings.EqualFold(name, BotObjectiveFileName)
+}
+
 // ValidateBotRepoName checks a repo's name: the folder its worktree takes in
 // a bot session's folder.
 func ValidateBotRepoName(name string) error {
 	if name == "" || len(name) > MaxBotRepoNameLength || !botTokenPattern.MatchString(name) {
 		return errors.Errorf("%w: name %q must be 1-%d letters, digits, '.', '_' or '-'", ErrInvalidBotRepo, name, MaxBotRepoNameLength)
 	}
-	if strings.EqualFold(name, BotReposFileName) {
+	if IsReservedBotRepoName(name) {
 		return errors.Errorf("%w: name %q is reserved", ErrInvalidBotRepo, name)
 	}
 	return nil
