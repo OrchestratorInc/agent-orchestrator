@@ -17,7 +17,7 @@ export function NotFound() {
       </p>
       <Link
         href="/"
-        className="rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground no-underline transition-colors hover:bg-muted/45"
+        className="docs-button"
       >
         <Trans>Back to the docs home</Trans>
       </Link>

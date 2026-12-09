@@ -2,9 +2,10 @@ package report
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 

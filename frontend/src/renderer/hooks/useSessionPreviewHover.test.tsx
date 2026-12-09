@@ -155,4 +155,22 @@ describe("useSessionPreviewHover safe triangle", () => {
 		wait(1000);
 		expect(screen.getByTestId("card-a")).toBeInTheDocument();
 	});
+
+	it("cancels a pending hover open and stays closed when the row is pressed and clicked", () => {
+		render(<Row id="a" />);
+		const row = screen.getByTestId("row-a");
+		fireEvent.pointerEnter(row, { clientX: 100, clientY: 40 });
+		wait(40);
+		fireEvent.pointerDown(row, { button: 0 });
+		fireEvent.focus(row, { relatedTarget: document.body });
+		fireEvent.click(row);
+		wait(300);
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+
+		// Leaving and re-entering re-enables hover previews.
+		fireEvent.pointerLeave(row, { clientX: -10, clientY: 40 });
+		fireEvent.pointerEnter(row, { clientX: 100, clientY: 40 });
+		wait(200);
+		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+	});
 });

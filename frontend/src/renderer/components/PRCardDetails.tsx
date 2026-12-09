@@ -156,7 +156,7 @@ function PRChecksFold({ checks, checksUrl, defaultOpen, label, state }: { checks
 				onClick={() => setOpen((value) => !value)}
 			>
 				<span aria-hidden="true" className="flex size-icon-xs shrink-0 items-center justify-center">
-					{open ? <ChevronDown className="size-icon-2xs" /> : <ChevronRight className="size-icon-2xs" />}
+					{open ? <ChevronDown className="size-icon-xs" /> : <ChevronRight className="size-icon-xs" />}
 				</span>
 				<span className="tabular-nums">{label}</span>
 			</Pressable>

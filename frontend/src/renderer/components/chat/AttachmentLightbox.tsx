@@ -20,6 +20,7 @@ export function AttachmentLightbox({
 	details,
 	wrapMedia,
 	onError,
+	autoPlay = true,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -32,6 +33,8 @@ export function AttachmentLightbox({
 	wrapMedia?: (media: ReactNode) => ReactNode;
 	/** Told when the picture fails to load or play, so the caller can fall back to another source. */
 	onError?: () => void;
+	/** Whether an opened video starts playing automatically. Defaults to true. */
+	autoPlay?: boolean;
 }) {
 	const { t } = useTranslation();
 	// Nothing here is a Radix trigger, so focus goes back to whatever opened the preview.
@@ -42,7 +45,7 @@ export function AttachmentLightbox({
 		? (
 			// The player fills its box, so the box is sized to the window.
 			<div className="h-[calc(100svh-8rem)] w-[min(64rem,calc(100vw-8rem))] overflow-hidden rounded-xl bg-black shadow-[0_24px_64px_-16px_rgb(0_0_0/0.6)]">
-				<VideoPlayer crossOrigin={mediaCrossOrigin(src)} label={name} onError={onError} src={src} />
+				<VideoPlayer autoPlay={autoPlay} crossOrigin={mediaCrossOrigin(src)} label={name} onError={onError} src={src} />
 			</div>
 		)
 		: <img crossOrigin={mediaCrossOrigin(src)} src={src} alt={name} onError={onError} className={mediaClass} />;
@@ -67,14 +70,14 @@ export function AttachmentLightbox({
 					{/* Stops short of the close button, so a long name truncates before reaching it. */}
 					<div className="pointer-events-none fixed left-5 right-20 top-4 flex flex-col gap-0.5 leading-tight">
 						<DialogPrimitive.Title className="truncate text-control font-normal text-white/90">{name}</DialogPrimitive.Title>
-						{details ? <span className="truncate text-sm-md text-white/55 tabular-nums">{details}</span> : null}
+						{details ? <span className="truncate text-label text-white/75 tabular-nums">{details}</span> : null}
 					</div>
 					{wrapMedia ? wrapMedia(bare) : bare}
 					<DialogPrimitive.Close
 						aria-label={t("common.close")}
 						className="fixed right-4 top-4 flex size-9 items-center justify-center rounded-full bg-white/12 text-white outline-none transition-colors hover:bg-white/22 focus-visible:ring-2 focus-visible:ring-white/70"
 					>
-						<X aria-hidden="true" className="size-4" strokeWidth={2.25} />
+						<X aria-hidden="true" className="size-icon-md" strokeWidth={2.25} />
 					</DialogPrimitive.Close>
 				</DialogPrimitive.Content>
 			</DialogPrimitive.Portal>

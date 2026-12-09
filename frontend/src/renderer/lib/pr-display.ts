@@ -174,17 +174,23 @@ export function sessionPRDisplaySummaries(
 /**
  * The open PR the worktree's checked-out branch belongs to, which is where new
  * commits and pushes land. A session can list PRs from other branches, so it is
- * matched by the pushed branch name, then by the tip commit. The first open PR
- * stands in only while the daemon has not reported the branch.
+ * matched by the observed branch name when available, reserving the tip commit
+ * fallback for when branch identity is unavailable. The first open PR stands in
+ * only while the daemon has not reported the branch.
  */
 export function sessionBranchPR(session: WorkspaceSession, prs: SessionPRSummary[]): SessionPRSummary | undefined {
 	const open = prs.filter((pr) => pr.state === "open" || pr.state === "draft");
 	const state = session.branchState;
 	if (!state) return open[0];
 	// remoteBranch names the remote first: "origin/feat/x".
-	const pushed = state.remoteBranch?.slice(state.remoteBranch.indexOf("/") + 1);
-	return (pushed ? open.find((pr) => pr.sourceBranch === pushed) : undefined)
-		?? (state.head ? open.find((pr) => pr.headSha === state.head) : undefined);
+	const branchName = state.branch || (state.remoteBranch ? state.remoteBranch.slice(state.remoteBranch.indexOf("/") + 1) : undefined);
+	if (branchName) {
+		// A placeholder summary from sessionPRFactToSummary has an empty headSha and
+		// takes sourceBranch from session.branch, so it must not be name-matched: until
+		// provider details load it could attach another branch's open PR to this checkout.
+		return open.find((pr) => pr.headSha !== "" && pr.sourceBranch === branchName);
+	}
+	return state.head ? open.find((pr) => pr.headSha === state.head) : undefined;
 }
 
 // The view-only PR fields (labels, requested reviewers, commits) for a summary
@@ -682,6 +688,15 @@ export const PR_NO_CHECKS_SETTLE_MS = 2 * 60_000;
 export function prHasNoChecks(pr: SessionPRSummary, now = Date.now()): boolean {
 	const settlesAt = noChecksSettlesAt(pr);
 	return settlesAt !== undefined && now >= settlesAt;
+}
+
+/**
+ * Whether a PR's loaded details list no checks yet and it changed too recently
+ * to say nothing checks it: just opened or pushed to, its checks are starting.
+ */
+export function prAwaitingChecks(pr: SessionPRSummary, now = Date.now()): boolean {
+	const settlesAt = noChecksSettlesAt(pr);
+	return settlesAt !== undefined && now < settlesAt;
 }
 
 /** When a PR with an empty rollup counts as having no checks, if it has one. See usePRNoChecksClock. */
@@ -1307,8 +1322,35 @@ export type PRQuickStatus = {
 	label: string;
 	className: string;
 	dotClassName?: string;
-	checks?: { state: "failed" | "running" | "passed"; count: number; total: number };
+	checks?: { state: "failed" | "running" | "passed"; count: number; total: number; breakdown: PRChecksBreakdown };
+	/** Checks are expected and none has been reported yet: a PR just opened or pushed to. */
+	starting?: boolean;
 };
+
+/**
+ * Every listed check by where it stands, the way GitHub colours them: queued and
+ * unread checks wait with the running ones, cancelled ones sit with the skipped.
+ */
+export type PRChecksBreakdown = { passed: number; failed: number; running: number; skipped: number };
+
+export function prChecksBreakdown(checks: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[]): PRChecksBreakdown {
+	const breakdown: PRChecksBreakdown = { passed: 0, failed: 0, running: 0, skipped: 0 };
+	for (const check of checks) {
+		if (check.status === "passed") breakdown.passed++;
+		else if (check.status === "failed") breakdown.failed++;
+		else if (check.status === "skipped" || check.status === "cancelled") breakdown.skipped++;
+		else breakdown.running++;
+	}
+	return breakdown;
+}
+
+/** The breakdown in words, worst first, for the hover and screen readers: "1 failing · 4 running · 7 passed". */
+export function prChecksBreakdownLabel(breakdown: PRChecksBreakdown): string {
+	return (["failed", "running", "passed", "skipped"] as const)
+		.filter((state) => breakdown[state] > 0)
+		.map((state) => appI18n.t(`pr.checks.count.${state}`, { count: breakdown[state] }))
+		.join(" · ");
+}
 
 /**
  * A PR's one-line status, as Quick Details and the sidebar's PR tabs show it:
@@ -1316,7 +1358,7 @@ export type PRQuickStatus = {
  * conflict, failing checks, requested changes), else where it stands. A status
  * that asks for attention or says it can land also gets a dot colour.
  *
- * Given its checks, it says how many: "2/40 checks failing", "12/40 checks
+ * Given its checks, it says how many: "2 failing · 5 running", "12/40 checks
  * passed". Skipped and cancelled checks never count, so a run whose only red
  * marks are cancellations reads as passed, in green, and one where every check
  * was cancelled reads as cancelled rather than failing.
@@ -1324,6 +1366,14 @@ export type PRQuickStatus = {
 export function prQuickStatus(
 	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
 	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
+	/** The CI state the checks were listed with, which says whether they are this run's. */
+	checksCi?: SessionPRSummary["ci"]["state"],
+	/**
+	 * The PR's details have loaded and its checks are still to come (see
+	 * prAwaitingChecks). Left out, a PR with none reported reads as plain
+	 * "Open", since nothing may check it at all.
+	 */
+	awaitingChecks = false,
 ): PRQuickStatus {
 	const listed = checks ?? [];
 	const counted = listed.filter((check) => check.status !== "skipped" && check.status !== "cancelled");
@@ -1342,18 +1392,31 @@ export function prQuickStatus(
 	if (pr.state === "draft") return { label: appI18n.t("pr.tab.state.draft"), className: "text-passive" };
 	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
 	if (ci === "cancelled") return { label: appI18n.t("pr.card.checksCancelled"), className: "text-muted-foreground" };
-	if (ci === "failing") {
+	// A failed check fails the run even while others still go, as GitHub's merge
+	// box says "1 failing, 5 pending" for a run it still calls pending. Only when
+	// the checks were listed with that pending run too: just after a push the
+	// facts can say pending while the listed checks are still the last commit's.
+	const failedThisRun = ci === "pending" && failed > 0 && (checksCi === undefined || checksCi === "pending");
+	if (ci === "failing" || failedThisRun) {
 		if (failed === 0) return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
-		return { label: appI18n.t("pr.card.checksFailingCount", { failed, total }), className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total } };
+		const breakdown = prChecksBreakdown(listed);
+		const failing = appI18n.t("pr.checks.count.failed", { count: failed });
+		const label = breakdown.running > 0 ? `${failing} · ${appI18n.t("pr.checks.count.running", { count: breakdown.running })}` : failing;
+		return { label, className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total, breakdown } };
 	}
 	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
 	if (ci === "pending") {
 		if (total === 0 || failed > 0) return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
-		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total } };
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total, breakdown: prChecksBreakdown(listed) } };
 	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
 	if (ci === "passing" && total > 0 && passed === total) {
-		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total } };
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total, breakdown: prChecksBreakdown(listed) } };
+	}
+	// Just opened or pushed to: the provider has not listed a check yet. Saying so
+	// beats a bare "Open", which reads as if nothing were happening.
+	if (awaitingChecks && (ci ?? "unknown") === "unknown" && listed.length === 0) {
+		return { label: appI18n.t("pr.card.checksStarting"), className: "text-muted-foreground", starting: true };
 	}
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
 }

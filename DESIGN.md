@@ -17,6 +17,23 @@ Do **not** infer a visual rule from another AO screen merely because it exists t
 
 The guide is a future-state standard and a review tool. When current code conflicts with it, preserve functional behavior but move the surface toward this standard in the smallest safe change. Do not copy a legacy inconsistency into new work.
 
+### Hard rules, checked by CI
+
+Four rules are mechanical, apply to every file under `frontend/src/renderer` and `packages/product-ui/src` (not only the approved references above), and fail CI when broken. `frontend/src/renderer/design-system-guard.test.ts` scans the source for them and prints the file, the class and what to write instead.
+
+| Rule | Never write | Write |
+| --- | --- | --- |
+| Text strength | `text-muted-foreground/60`, `text-foreground/80` | `text-foreground`, `text-muted-foreground` or `text-passive` |
+| Type size | `text-[12.5px]`, `text-[length:11px]`, a retired name (`text-micro`, `text-2xs`, `text-sm-md`, `text-md-sm`) | `text-caption` (11), `text-xs` / `text-label` (12), `text-control` (13), `text-sm` / `text-body` (14), `text-subtitle` (16), `text-heading-sm` (18), `text-heading` (22) |
+| Icon size | `size-4`, `h-3 w-3` or `size={16}` on an icon, `[&_svg]:size-4`, a retired name (`size-icon-base`, `size-icon-xl`, `size-icon-2xs`) | `size-icon-xs` (12), `size-icon-sm` (14), `size-icon-md` (16), `size-icon-lg` (18) |
+| Corner radius | `rounded-[7px]` | `rounded-xs` (4), `rounded-sm` (6), `rounded-md` (8), `rounded-lg` (10), `rounded-full`, or a named token such as `rounded-(--radius-control)` |
+
+- Existing code is not precedent. Do not copy a class from a neighbouring component because it is there; take the size from the tables in sections 6 to 9.
+- If the guard fails, change the class. Do not add an exception to the guard, a new token, or a different spelling of the same literal (`h-[13px] w-[13px]`, an inline `style`) to get past it.
+- If a design really needs a size the scales lack, that is a change to this guide and to the guard, made on purpose in its own pull request.
+- The guard cannot see everything. It does not check an inline `style`, a size set in a `.css` file, an icon size that reaches the icon through a prop or a computed value, or `opacity-*` used to dim a label or icon; those are still wrong, and a reviewer still has to catch them.
+- The first-run illustrations (`components/onboarding/Onboarding{Schematic,Previews,Phone}.tsx`) are miniature drawings of the app, not interface, and are the only files the guard skips.
+
 ### Reference implementation map
 
 Use these files to inspect the approved references. They show current behavior and component boundaries; this guide decides which details are intentional future-state rules.
@@ -188,6 +205,13 @@ Do not introduce one-off hex values, arbitrary radius, or unreviewed spacing. Us
 - Code and links: `--color-text-markdown-code` and `--color-text-markdown-link`
 - Never reduce essential task information to passive contrast.
 
+Contrast rules (hard):
+
+- Text and icons have exactly three strengths: `text-foreground`, `text-muted-foreground`, `text-passive`. Pick one. Passive is the floor: it measures at least 4.5:1 on the canvas in every theme, and nothing a person reads may sit below it.
+- Never dim text or an icon with an opacity step: no `text-muted-foreground/60`, `text-foreground/70`, `opacity-60` on a label, chevron or mark, and no `color-mix(... transparent)` on text. If something should be quieter, move it one strength down; if it is already passive, it is as quiet as it gets.
+- `opacity-*` is for state only: disabled, unavailable, pending, or being dragged. A decorative separator dot or a resting chevron is not a state.
+- An icon takes the strength of the label it sits with. An icon-only control at rest is `text-muted-foreground` or stronger, and a tab's close or menu button is `text-foreground`.
+
 ### Accent rules
 
 - `--color-accent` is for the live edge: primary action, focus ring, meaningful selected state, or progress.
@@ -205,17 +229,25 @@ Use the font tokens. On macOS they resolve to the system faces (SF Pro / SF Mono
 
 ### Type scale
 
-| Role | Token | Intended use |
-| --- | --- | --- |
-| Nano | 8px | exceptional compact rail chrome only |
-| Micro | 10px / `--font-size-xs` | compact metadata and tight pills |
-| Caption | 11px / `--font-size-caption` | lane labels, secondary labels, compact metadata |
-| Secondary | 12px / `--font-size-sm` | helper copy and compact list detail |
-| Dense control | 13px / `--font-size-base` | buttons, board controls, project rows |
-| Body | 14px / `--font-size-md` | readable prose and normal UI content |
-| Dialog title | 15px / `--font-size-subtitle` | modal and section titles |
-| Empty state | 17px / `--font-size-heading-sm` | short guidance headings |
-| Page heading | 21–22px | route-level title only |
+| Role | Size | Class | Use |
+| --- | --- | --- | --- |
+| Caption | 11px | `text-caption` | the smallest label: badges, counts, timestamps, shortcuts, section labels |
+| Secondary | 12px | `text-xs` / `text-label` | metadata, helper copy, compact list detail |
+| Control | 13px | `text-control` | buttons, rows, tabs, menus, sidebar |
+| Body | 14px | `text-sm` / `text-body` | chat prose and normal UI content |
+| Title | 16px | `text-subtitle` | dialog and section titles |
+| Heading | 18px | `text-heading-sm` / `text-dialog-title` | empty-state and first-run headings |
+| Page heading | 22px | `text-heading` | route-level title only |
+| Display | 24 / 30px | `text-2xl` / `text-3xl` | the new-chat greeting and one headline number (a price, a usage total); never chrome |
+
+Type rules (hard):
+
+- Chrome text is one of the four sizes 11, 12, 13, 14. Titles are 16, 18 or 22. That is the whole scale; a screen should rarely show more than three of them at once.
+- No half-steps and no pixel literals: never `text-[12.5px]`, `text-[11px]` or a new `--font-size-*` token. If a size is missing, the design is asking for a size it should not have.
+- The first-run illustrations (`components/onboarding/Onboarding{Schematic,Previews,Phone}.tsx`) are miniature drawings of the app, not interface; their literal sizes and radii are the one exception to the type, icon and radius rules.
+- Nothing a person reads is below 11px. `text-glyph`, `text-glyph-xs` and `text-nano` (9, 7, 8px) exist only for a mark drawn inside an icon, avatar or count badge.
+- `text-xs` and `text-sm` also set a line height; `text-label` and `text-body` are the same sizes without one, for a line whose height the layout already fixes.
+- Make hierarchy with weight and strength before size. Reach for the next size only when the role changes (label to control, control to body, body to title).
 
 Use sentence case everywhere a user reads or acts: page titles, buttons, menu items, field labels, section labels, statuses, and compact metadata. Mono is for code-like values (branches, paths, repository URLs, commands, aligned numbers), not for making ordinary UI feel technical. Never use ALL CAPS labels.
 
@@ -231,6 +263,10 @@ The base unit is 4px. Use the token scale, with 4/6/8/10/12/14/16/18px as the no
 - Between distinct regions, use 20–32px.
 - Avoid gaps that only exist to make cards feel separate; let containment and dividers do the work.
 
+### The shell gap
+
+The shell has one gap, the window inset (`--size-center-panel-inset-mac`, 8px in Interface v2). Every gap to the window's frame equals it: a panel to the window edge, the top bar's controls to the panels below them, and the space above the top bar's controls. The one exception is between the session panel and the inspector panel (`--split-panel-gap`), which is half the inset: the two are halves of one surface, and a full inset between them reads as two windows. Where two gaps cross, they must read as one grid: a top-bar control that ends above a panel's edge ends on that edge, so the horizontal gap between the two top-bar groups is the same gap that separates the panels under them. Do not introduce any other fraction of the inset as a structural gap; inside a panel, use the spacing scale above.
+
 ### Fixed dimensions
 
 - Compact icon control: 20–24px.
@@ -245,7 +281,13 @@ The base unit is 4px. Use the token scale, with 4/6/8/10/12/14/16/18px as the no
 - Borders are exceptional structure, never default decoration. Start with spacing, alignment, type, and a restrained surface shift.
 - A hairline is 1px and may separate durable regions: shell panes, a modal from its backdrop, a shared list's adjacent rows, a board lane boundary, or an input's hit area when contrast needs it.
 - Do not give every card, row, input group, and nested region its own outline. Never add a border simply because a component is rectangular.
-- `--radius-xs` and `--radius-sm` suit tiny controls; `--radius-md` suits buttons and inputs; `--radius-lg` is the maximum routine component radius.
+- Radius rules (hard). Corners nest by one formula: **outer radius = inner radius + the gap between them** (equivalently, inner = outer - padding). It is the only relation that keeps the gap even round the curve, so a container's radius is always derived from what it holds, never chosen separately.
+  - `--radius-control` is the one corner for every control: buttons, icon buttons, inputs, select triggers, tabs and menu rows. Do not give a control any other radius. `shape="pill"` is only for chips.
+  - A menu, select or popover panel is `--radius-overlay`, which is `--radius-overlay-row` (the control radius) plus its 1px edge and 4px padding. Its rows are `--radius-overlay-row`. Never round a row and its panel by the same amount.
+  - The centre panel is the window radius minus the window inset (`--radius-center-panel`); a dialog is `--radius-dialog`; the composer's inner controls are the composer radius minus its inset.
+  - When the padding is larger than the outer radius the formula goes to zero or below; the inner element then takes `--radius-control`, not a square corner.
+  - No radius literals: never `rounded-[7px]`. Use `rounded-xs` (4), `rounded-sm` (6), `rounded-md` (8), `rounded-lg` (10) or a named radius token.
+- `--radius-xs` and `--radius-sm` suit tiny marks and chips; `--radius-lg` is the maximum routine component radius.
 - `--radius-panel` is reserved for route-level framed surfaces and larger dialogs.
 - `--radius-full` is only for avatars, dots, and intentional pills.
 - Shadows are elevation cues for transient layers only: dialogs, menus, and tooltips. Filled buttons use inset shading plus a barely-there 1% outer shadow (see Buttons), never a visible lift or glow. No permanent card shadows, glow, or decorative drop shadow.
@@ -271,8 +313,24 @@ The base unit is 4px. Use the token scale, with 4/6/8/10/12/14/16/18px as the no
 
 ### Tooltips and iconography
 
-- Use Lucide icons through the existing shared icon/button primitives. Icons are functional marks, never decoration or a substitute for a missing information hierarchy.
-- Default UI icons are 14–16px; use 12px only for dense metadata and 18–20px only for a high-level source choice or empty-state action. Do not enlarge an icon merely to fill empty space.
+- Import icons from `@/components/app-icons` (the set is specified in `ICONS.md`). Do not import an icon package directly in new code. Icons are functional marks, never decoration or a substitute for a missing information hierarchy.
+- Icon sizes (hard, checked by CI): every icon is one of four sizes, set with the `size-icon-*` classes. Never a Tailwind number (`size-4`, `h-3 w-3`), a pixel literal, a `size={n}` prop, or an in-between size such as 13 or 15px.
+
+  | Class | Size | Use |
+  | --- | --- | --- |
+  | `size-icon-xs` | 12px | dense metadata, chevrons and marks beside 11 to 12px text |
+  | `size-icon-sm` | 14px | the default: rows, menu rows, tabs, anything beside 12 to 13px text |
+  | `size-icon-md` | 16px | icon buttons, toolbars and the top bar |
+  | `size-icon-lg` | 18px | the icon of a large button or a section heading |
+
+  Two more sizes exist, each for one job, and neither belongs in chrome:
+
+  | Class | Size | Use |
+  | --- | --- | --- |
+  | `size-icon-glyph` | 10px | a mark inside a control or badge: the stop square in a stop button, a warning mark on an avatar |
+  | `size-icon-display` | 24px | the one icon that heads an empty state or a choice tile |
+
+  Pick by the text the icon sits with, so an icon and its label always read as one line. Icons in one row or one toolbar are all the same size. Do not enlarge an icon merely to fill empty space. A wrapper that only holds an icon takes the icon's `size-icon-*` class too. A descendant selector sizes icons the same way: `[&_svg]:size-icon-sm`, never `[&_svg]:size-4`.
 - Keep stroke weight, optical size, and alignment consistent with nearby controls. Do not mix filled, multicolor, emoji, or custom illustration styles into the working UI.
 - A tooltip names an icon-only action, disambiguates a truncated value, or reveals a compact metric. It must be a short phrase, not a paragraph, help article, or duplicate of visible text.
 - Tooltips appear after the existing deliberate hover delay, never block pointer interaction, and remain available to keyboard focus. They should use elevated surface contrast and at most a subtle transient elevation—no dramatic shadow, animation, or callout treatment.
@@ -297,7 +355,7 @@ Every modal is one composed, elevated surface: a restrained overlay, one clear t
 Cmd+K, the board's archive, the keyboard shortcuts list (Cmd+/), and the cloud New task dialog may use the shared `overlay-glass` surface to keep the underlying task visible. This exception is limited to those transient surfaces: use the shared background and blur tokens, preserve text contrast, and fall back to a solid surface in translucent windows or when reduced transparency is requested.
 
 - **Clone Repository:** compact back, title, and close controls establish its place in the Add Project sequence. Repository URL is code-like and uses mono; owner/provider identity may be an unobtrusive visual cue. Destination is one full-width chooser row with its action embedded at the trailing edge. Validate after intent to continue and place field errors directly below the field; do not turn errors into a large alarm card.
-- **Add Project:** present one decision at a time. With Cloud on, the first step is two tiles, On this computer and Cloud, with one line each saying where agents run; the local sources come only after On this computer. The sources (Import a repo, Open a local folder, Open a workspace, Start a standalone agent) are a 2×2 grid of the same tiles, matching the Home grid. A tile is borderless: a faint `interactive-hover` fill at rest, `interactive-active` on hover with no transition, a bare muted icon aligned with the title, and one short line saying why you would pick it, not restating the label. Steps cross-fade in place while the panel springs to the new height; nothing slides sideways. Cloud sign-in and project creation remain part of this same flow rather than a competing dashboard.
+- **Add Project:** present one decision at a time. With Cloud on, the first step is two tiles, On this computer and the cloud tile, with one line each saying where agents run; the local sources come only after On this computer. The cloud tile's copy is a per-install experiment: Cloud with where it runs, or Orchestrator Cloud with what it does for you and a price badge (the free hour, or Starter; never Pro) after the label in the outline `Badge`. The sources (Import a repo, Open a local folder, Open a workspace, Start a standalone agent) are a 2×2 grid of the same tiles, matching the Home grid. A tile is borderless: a faint `interactive-hover` fill at rest, `interactive-active` on hover with no transition, a bare muted icon aligned with the title, and one short line saying why you would pick it, not restating the label. Steps cross-fade in place while the panel springs to the new height; nothing slides sideways. Cloud sign-in and project creation remain part of this same flow rather than a competing dashboard.
 - **Settings:** use one modal split into a quiet navigation rail and a content pane. The rail is a list of compact icon-and-text rows with a restrained selected surface; it is not a collection of pills. The content pane gives the active section one sentence-case title, fields in logical groups, and no redundant introduction. Each group is one card with no outline: a filled background groups it and hairline dividers separate its items (rows fit their content with 10px vertical padding); the page title and section headings share the rows' 16px text inset. For project settings, keep the persistent save action anchored in the rail/footer position so it is predictable and does not float beside every field.
 - **Errors and status:** show error text close to the failed action or field. Reserve a full-width alert region for a blocking, form-level failure; it is a state treatment, not a permanently outlined component.
 
@@ -438,6 +496,8 @@ Approve only when the answer to every applicable check is yes. Otherwise classif
 
 ## Decisions log
 
+This log is history: it records why a rule was made, in the order decisions were taken, and older rows quote sizes, radii and class names that later rows replaced. Do not take a value from it. The numbered sections above are the current standard, and where a row disagrees with them the sections win.
+
 | Date | Decision | Rationale |
 | --- | --- | --- |
 | 2026-09-03 | Dark-first, token-led, compact operational UI | Matches AO's long-running desktop workflow and renderer source of truth. |
@@ -485,4 +545,11 @@ Approve only when the answer to every applicable check is yes. Otherwise classif
 | 2026-12-01 | Interface v2 dialogs share one frame (`styles.css`, end of the v2 block): a 14px corner, the menus' 5% edge, the menus' lift in translucent dark, one modal shadow, the blurred scrim, and the menus' 160ms 0.96-to-1 open. Text sits 20px from the edges (title 15px semibold, description 13px on a 20px line); the footer's buttons sit 12px in, all 32px with the control corner; Cancel is a flat 5% text tint with no edge that brightens to 12% under the pointer. Confirmations (`data-dialog-layout="confirm"`, 400px) drop the header and footer dividers. The ✕ is a 32px quiet icon button 12px in, drawn only when the dialog has no Cancel. Restart to update is a confirmation: its version and install-on-quit note are one line under the title, the release notes follow with no heading, and a build with no notes shows nothing there. Destructive buttons take the medium weight of primary, so a confirm that turns destructive does not change width | Dialogs drew five corners, three footer button sizes and both a ✕ and Cancel; the person asked for one pipeline that is compact, with less text and no all-caps labels. |
 | 2026-12-02 | The keyboard shortcuts list (Cmd+/) is the Cmd+K surface: a search field that finds a shortcut by name, group or keys ("cmd shift b" and "⇧⌘B" match alike), grouped rows with every binding at the row's end as Cmd+K glyphs (macOS chords as one run, ⌘1–9; elsewhere Ctrl+Shift+B), Customize and the close ✕ ending the search bar, and the footer's key hints. Tooltips and search fields for an action with a shortcut show its keys the same way: muted at the end, following custom bindings | The old three-column sheet could not be searched and hid alternative bindings behind a +N pill. Shortcuts are found more often when they look the same wherever an action is named. |
 | 2026-12-03 | Interface v2 is on by default in Developer mode: a missing `ao.newDesktopUi` preference counts as on, and only someone who switched it off in Settings > General keeps the current UI. Outside Developer mode nothing changes | Requested so everyone trying Developer mode sees the new look without finding the switch first. |
+| 2026-12-04 | In-app nudges (`components/nudges`) are inline and never block: a Cloud chat's plan usage is a strip in the composer's notice slot (neutral at 75% with See usage, the review amber at 90% with Upgrade plan, destructive once the limit is reached, which says when agents resume and cannot be dismissed); the Usage page and Settings > Plans take one filled row with no outline (the settings-card recipe) for the next plan, whose card is then the Recommended one; New chat takes one muted line at the bottom for Try Cloud that never moves the composer; Home takes one filled row under the actions for a paid org whose cloud went quiet. One way out (the ✕), one nudge per screen, and the promotional ones step aside while a cloud suggestion shows | Nudges that interrupt, stack or move the composer would cost the trust the operational UI depends on; reusing the composer notice slot and the settings-card row keeps them in shapes the app already has. |
+| 2026-12-05 | Bring-your-own compute follows the Coder flow: an account's own compute connections are choices in Settings > General > Cloud > Default cloud sandbox, beside the Orchestrator VM and Coder, labeled with the connection and its provider ("Team Daytona (Daytona)"); one that cannot run sessions yet is listed disabled. There is no compute picker in the New Task tray, no project compute row, no Create Project "Runs on" choice and no session compute badge. The Orchestrator VM is the name for AO's own cloud machines everywhere a person reads it (it was "Instant") | Decided by the human on 2026-12-05: where sessions run is chosen once per organization, as with Coder, so the New Task tray keeps its single project control. |
 | 2026-12-04 | Home and Add Project source labels replace "Clone a repo" with "Import a repo" and "Clone to the cloud" with "New cloud project" | Cloning describes a git implementation detail rather than the user's intent to create or bring in a project; "New cloud project" also aligns Home with the cloud project dialog. |
+| 2026-12-04 | After setup, new installs in the chat-first test land on a chat on Home in place of Add Project, drawn with the app's own chat: before anything is sent it is the New chat surface (`ChatWorkspace`), its heading the opening question, no welcome chips, and the chat box prefilled with "How can Orchestrator help me?". The first message starts the onboarding agent and the page becomes that session's real chat (`SessionChatSurface`). The chat has no action buttons of its own: the agent outlines the sidebar's add project (+) button with the `ao app highlight` ring and a one-line note, running the highlight before it writes its reply; the app writes no replies of its own; there is no Skip link. The Orchestrator mascot and name at the top of the sidebar (titlebar on macOS and Linux) open New session. `ao app highlight` draws a 2px accent ring 4px outside its target with a note on the popover surface beside it, pulsing on opacity only (none under reduced motion) | A second, hand-built chat surface read as a different product; the onboarding chat has to be the chat people will use. Pointing at the real add-project button, instead of copying it, teaches where it lives; Add Project then opens as for control, so both end in the same place (docs/onboarding.md) |
+| 2026-12-05 | A file or folder name the chat cannot open (not in the workspace, shared by two files, cut short, or a folder) keeps the plain inline-code surface and text but now shows its Files-tree icon. Only a name that opens takes the accent wash. A bare name with a code-like extension (`console.log`, `res.json`, `node.js`) stays plain code unless it reads as a file name, and step rows chip the files and folders a step names on the same plain surface | Refines the 2026-11-24 row: the icon tells a file from code at a glance, while the wash still means only "this opens" |
+| 2026-12-07 | Left sidebar v2, a preview behind Developer mode's "Left sidebar v2" switch (Settings > General, off by default; off, the app keeps the current left sidebar, and `components/SidebarV2.tsx` holds the new one). In it the Sessions and Projects sections merge into one Sessions list. Top to bottom: a brand row (mascot and name, Search at its right end; with the sidebar open, the titlebar's sidebar toggle sits above Search); an Orchestrators section; a Sessions section; one bottom row. Section labels are 14px medium in foreground, the session title size, on a 36px row, with their buttons at the right end; those buttons are the session row's action buttons (24px, 14px icon, 2px gap) in muted foreground. Orchestrators: "+" picks a project, opens its orchestrator (starting one when it has none) and adds a row; ⋯ holds Density (Compact, Detailed) and Sort by (Recent, Name). A row is the project's avatar (22px, 28px Detailed) and name with the time of the orchestrator's last message at the right end, a blue spinner while it works or its status mark when it needs something; Detailed adds a second line saying what it is doing. Hovered, the row's ⋯ (Remove from list, which does not stop the orchestrator) takes the time's place. Sessions: "+" opens "New session in" (Projectless, then each project); ⋯ is words only: New folder, New project; Density and Group by (None, Projects, Folders) as inline choices that keep the menu open; Mark all as read, Archived sessions. None is the default and lists every session by last activity, pins first; Projects puts a Projectless group and then each project under a muted label that folds its group, led by the project's avatar at 16px (a dashed tile for Projectless), with the session count and a chevron on hover and the project's actions at the right end; an open group is followed by 20px of space before the next label, so groups read as separate blocks; Folders lists unfiled sessions and then the person's folders. Detailed is the default row: a 48px two-line card, the title over the project's icon and name, then where the session runs when that is not this computer (the cloud mark, or a remote machine's name beside a monitor icon), and the agent's logo at the right end; a projectless session shows a dashed tile. The title is cut 6px before whatever ends its line, however wide that is. The title line ends in the time of the last message with a blue dot while unread, or, while there is something to say, the activity in words in its mark's colour (blue working, amber needs input, red CI failing, conflicts or changes requested, green ready, muted review); hovered, archive and the row menu take that place. Compact is one 32px line. The bottom row has the app menu at its left (the avatar when signed in, a person icon otherwise: account, Settings, Usage, Connect mobile, Stay Awake on macOS, Sign in or Sign out) and Automations, Artifacts, Threads when available and Projects at its right; its icons carry no counts (Threads shows a blue dot while unread; a paused Stay Awake badges the app menu). The Bots section, when on, takes the same small label above Orchestrators. View choices and folders are kept in this app only | The two stacked sections with separate collapse states were hard to scan, four full-width nav rows took about 200px before the first session, and a row that only named a session said too little: people wanted to see at a glance which project a session belongs to, where it runs, which agent runs it and what it needs. |
+| 2026-12-08 | One scale each for text strength (three), chrome type (11/12/13/14px), icons (12/14/16/18px) and control radius, written as hard rules above; retired names (`text-micro`, `size-icon-base`, `size-icon-xl`, half-step sizes, opacity-dimmed text) are gone. In dark, hover and press fills are 7% and 11% of the text colour. Every button and sidebar row shows a pressed fill while held (a section header that only expands does not), and a held control keeps its lit label when the pointer leaves it. A clicked sidebar session row takes the selected fill at once, before the route changes. A caret turns at once wherever its list opens without animation. In Interface v2 the session panel and inspector sit half the window inset apart, with no hover line in that gap. | Sizes, strengths and radii had drifted into dozens of near-duplicates, and controls answered a press inconsistently or a few frames late. |
+| 2026-12-08 | The text strength, type size, icon size and radius rules are checked in CI by `design-system-guard.test.ts`, with no allowlist; the leftovers it found were moved onto the scales. Two named icon sizes join the four for jobs the scale does not cover: `size-icon-glyph` (10px, a mark inside a control or badge) and `size-icon-display` (24px, the icon heading an empty state or choice tile). The icons that were 20px are now 18px and the two that were 32px are now 24px. | Code merged around the first pass used retired and literal sizes, and nothing but review stood in the way. |

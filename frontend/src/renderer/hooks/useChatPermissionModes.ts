@@ -2,6 +2,16 @@ import { useQuery } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { ApprovalMode } from "../types/conversation";
 
+/**
+ * The permission modes each asked chat agent runs in, strictest first, and why
+ * an agent whose Chat check failed has none, as the daemon reports them
+ * without starting anything.
+ */
+export type ChatPermissionModes = {
+	modes: Map<string, ApprovalMode[]>;
+	unavailable: Map<string, string>;
+};
+
 /** The permission modes the picked chat agent runs in, strictest first, as the daemon reports them without starting anything. */
 export function useChatPermissionModesQuery(hostId: string | undefined, pendingHarness: string | undefined) {
 	return useQuery({
@@ -11,13 +21,17 @@ export function useChatPermissionModesQuery(hostId: string | undefined, pendingH
 				params: { query: { agents: pendingHarness ?? "" } },
 			});
 			if (error) throw error;
-			return new Map(data.agents.map((entry) => [entry.agent, entry.modes as ApprovalMode[]]));
+			return {
+				modes: new Map(data.agents.map((entry) => [entry.agent, entry.modes as ApprovalMode[]])),
+				unavailable: new Map((data.unavailable ?? []).map((entry) => [entry.agent, entry.reason])),
+			} satisfies ChatPermissionModes;
 		},
 		enabled: Boolean(pendingHarness),
 		staleTime: 60_000,
-		// An agent whose check had not finished (just after daemon start) is left out; ask
-		// again for about half a minute to pick up a completed readiness check.
-		refetchInterval: (query) => pendingHarness && query.state.data && !query.state.data.has(pendingHarness) && query.state.dataUpdateCount < 10 ? 3_000 : false,
+		// An agent whose check failed is left out with its reason; ask again for about
+		// half a minute, since a check that failed while the agent was busy updating
+		// or signing in can pass on the next try.
+		refetchInterval: (query) => pendingHarness && query.state.data && !query.state.data.modes.has(pendingHarness) && query.state.dataUpdateCount < 10 ? 3_000 : false,
 	});
 }
 

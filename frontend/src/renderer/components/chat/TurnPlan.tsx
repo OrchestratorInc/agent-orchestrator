@@ -18,10 +18,11 @@
  * re-plans, unless the reader folded or opened it themselves: their choice sticks.
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronDown } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { Pressable } from "../ui/pressable";
 import type { ConversationPlan, PlanStepStatus } from "../../types/conversation";
 import { syncEdgeFade as syncViewportEdgeFade } from "../../hooks/useEdgeFade";
@@ -156,7 +157,7 @@ export const TurnPlan = memo(function TurnPlan({
 				<ChevronDown
 					aria-hidden="true"
 					className={cn(
-						"size-3.5 shrink-0 text-muted-foreground/60 transition-[transform,color] duration-moderate ease-out group-hover/plan:text-foreground motion-reduce:transition-none",
+						"size-icon-sm shrink-0 text-passive transition-[transform,color] duration-moderate ease-out group-hover/plan:text-foreground motion-reduce:transition-none",
 						expanded && "rotate-180",
 					)}
 				/>
@@ -178,10 +179,13 @@ export const TurnPlan = memo(function TurnPlan({
 					>
 						{plan.explanation ? (
 							// The same row as a step, with an empty mark slot, so the note lines up
-							// with the step text and the header label by construction.
+							// with the step text and the header label by construction. Markdown like
+							// the reply around it, so a path or link reads as its chip.
 							<div className="flex gap-2.5 px-3 pb-1.5">
 								<span aria-hidden="true" className="w-4 shrink-0" />
-								<p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{plan.explanation}</p>
+								<div className="min-w-0 flex-1" style={{ "--chat-readable-font-size": "var(--text-xs)" } as CSSProperties}>
+									<ChatMarkdown text={plan.explanation} muted className="chat-md-small text-xs leading-relaxed" />
+								</div>
 							</div>
 						) : null}
 
@@ -203,16 +207,18 @@ export const TurnPlan = memo(function TurnPlan({
 										<StepMark status={step.status} live={Boolean(live)} />
 										{/* Only the tone changes as a step moves on, so a row being ticked
 										    off never re-wraps or moves the rows under it. */}
-										<span
+										<div
 											className={cn(
 												"min-w-0 flex-1 text-sm leading-5 transition-colors duration-slow ease-out motion-reduce:transition-none",
-												step.status === "completed" && "text-muted-foreground/55",
+												step.status === "completed" && "text-passive",
 												step.status === "in_progress" && "text-foreground",
 												step.status === "pending" && "text-muted-foreground",
 											)}
+											style={{ "--chat-readable-font-size": "var(--text-sm)" } as CSSProperties}
 										>
-											{step.text}
-										</span>
+											{/* The step's colour carries into its markdown. */}
+											<ChatMarkdown text={step.text} className="leading-5 text-inherit" />
+										</div>
 									</li>
 								))}
 							</ol>
@@ -242,7 +248,7 @@ function PlanProgress({ done, total }: { done: number; total: number }) {
 					allDone ? "scale-75 opacity-0" : "scale-100 opacity-100",
 				)}
 			>
-				<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-muted-foreground/25" />
+				<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-passive" />
 				<circle
 					cx="8"
 					cy="8"
@@ -264,7 +270,7 @@ function PlanProgress({ done, total }: { done: number; total: number }) {
 				className={cn(
 					// A finished plan is completed work, not an actionable success, so the
 					// tick takes the success hue at reduced strength rather than full ready green.
-					"absolute size-4 text-success/70 transition-[opacity,scale] duration-moderate ease-out motion-reduce:transition-none",
+					"absolute size-4 text-success transition-[opacity,scale] duration-moderate ease-out motion-reduce:transition-none",
 					allDone ? "scale-100 opacity-100" : "scale-75 opacity-0",
 				)}
 			>
@@ -330,7 +336,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 	const turning = useTrailing(status === "in_progress" && live, ARC_FADE_MS);
 	return (
 		<span aria-hidden="true" className="flex h-5 w-4 shrink-0 items-center justify-center">
-			<svg viewBox="0 0 16 16" className="size-3.5 overflow-visible">
+			<svg viewBox="0 0 16 16" className="size-icon-sm overflow-visible">
 				{/* Not started: a thin ring, present but quiet. */}
 				<circle
 					cx="8"
@@ -339,7 +345,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 					fill="none"
 					stroke="currentColor"
 					strokeWidth="1.25"
-					className={cn("text-muted-foreground/40", shown("pending"))}
+					className={cn("text-passive", shown("pending"))}
 				/>
 				{/* In progress: a faint ring with an arc turning round it, neutral like the
 				    chat's own Working spinner. Unfinished once the turn settles: the ring alone. */}
@@ -364,7 +370,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 				</g>
 				{/* Done: a soft filled disc whose tick draws itself in as the step finishes. */}
 				<g className={shown("completed")}>
-					<circle cx="8" cy="8" r="7.5" fill="currentColor" className="text-muted-foreground/30" />
+					<circle cx="8" cy="8" r="7.5" fill="currentColor" className="text-passive" />
 					<path
 						d="M5 8.2 7.1 10.3 11 6.1"
 						pathLength={1}
@@ -375,7 +381,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 						strokeLinejoin="round"
 						strokeDasharray={1}
 						strokeDashoffset={status === "completed" ? 0 : 1}
-						className="text-foreground/80 transition-[stroke-dashoffset] delay-75 duration-slow ease-out motion-reduce:transition-none"
+						className="text-foreground transition-[stroke-dashoffset] delay-75 duration-slow ease-out motion-reduce:transition-none"
 					/>
 				</g>
 			</svg>

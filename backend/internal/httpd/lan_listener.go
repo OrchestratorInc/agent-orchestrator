@@ -2,7 +2,6 @@ package httpd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
@@ -299,7 +299,7 @@ func (m *LANManager) start(port int, host string) (int, error) {
 	if m.srv != nil {
 		defer m.mu.Unlock()
 		if m.bindHost != host {
-			return 0, fmt.Errorf("authenticated listener already bound to %s; disable it before changing modes", m.bindHost)
+			return 0, errors.Errorf("authenticated listener already bound to %s; disable it before changing modes", m.bindHost)
 		}
 		return m.bound, nil // idempotent
 	}
@@ -311,11 +311,11 @@ func (m *LANManager) start(port int, host string) (int, error) {
 	if err != nil {
 		if !isAddrInUse(err) {
 			m.mu.Unlock()
-			return 0, fmt.Errorf("bind authenticated listener %s: %w", addr, err)
+			return 0, errors.Errorf("bind authenticated listener %s: %w", addr, err)
 		}
 		if ln, err = net.Listen("tcp", fmt.Sprintf("%s:0", host)); err != nil {
 			m.mu.Unlock()
-			return 0, fmt.Errorf("bind authenticated listener ephemeral on %s: %w", host, err)
+			return 0, errors.Errorf("bind authenticated listener ephemeral on %s: %w", host, err)
 		}
 		m.log.Warn("LAN port in use; bound ephemeral", "wanted", port, "bound", ln.Addr())
 	}
@@ -323,7 +323,7 @@ func (m *LANManager) start(port int, host string) (int, error) {
 	if !ok {
 		m.mu.Unlock()
 		_ = ln.Close()
-		return 0, fmt.Errorf("bind LAN: unexpected listener address type %T", ln.Addr())
+		return 0, errors.Errorf("bind LAN: unexpected listener address type %T", ln.Addr())
 	}
 	streamCtx, cancel := context.WithCancel(context.Background())
 	tracked := &lanListener{Listener: ln, conns: make(map[*lanConn]struct{})}

@@ -79,3 +79,36 @@ func TestClaimPRFollowsGitHubRename(t *testing.T) {
 		})
 	}
 }
+
+func TestMoveRepoMatcherFollowsGitHubRename(t *testing.T) {
+	renamed := map[string]ports.GitHubRepository{
+		"untrivial-ai/agent-orchestrator":    {ID: 42, FullName: "OrchestratorInc/agent-orchestrator"},
+		"orchestratorinc/agent-orchestrator": {ID: 42, FullName: "OrchestratorInc/agent-orchestrator"},
+		"orchestratorinc/other":              {ID: 99, FullName: "OrchestratorInc/other"},
+	}
+	const cloudKey = "github.com/orchestratorinc/agent-orchestrator"
+	for _, tc := range []struct {
+		name, origin, repoKey string
+		repos                 *fakeGitHubRepos
+		want                  bool
+		wantLookups           int
+	}{
+		{"same key needs no lookup", "git@github.com:OrchestratorInc/agent-orchestrator.git", cloudKey, &fakeGitHubRepos{repos: renamed}, true, 0},
+		{"renamed origin, same repo id", "https://github.com/untrivial-ai/agent-orchestrator.git", cloudKey, &fakeGitHubRepos{repos: renamed}, true, 2},
+		{"different repo id", "https://github.com/untrivial-ai/agent-orchestrator.git", "github.com/orchestratorinc/other", &fakeGitHubRepos{repos: renamed}, false, 2},
+		{"lookup failure keeps mismatch", "https://github.com/untrivial-ai/agent-orchestrator.git", cloudKey, &fakeGitHubRepos{err: errors.New("offline")}, false, 1},
+		{"non-github origin is never looked up", "https://git.internal.example/acme/agent-orchestrator.git", cloudKey, &fakeGitHubRepos{repos: renamed}, false, 0},
+		{"no origin", "", cloudKey, &fakeGitHubRepos{repos: renamed}, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewWithDeps(Deps{Store: newFakeStore()})
+			svc.SetGitHubRepositoryResolver(tc.repos)
+			if got := svc.moveRepoMatcher(context.Background(), tc.repoKey)(tc.origin); got != tc.want {
+				t.Fatalf("moveRepoMatcher(%q)(%q) = %v, want %v", tc.repoKey, tc.origin, got, tc.want)
+			}
+			if len(tc.repos.lookups) != tc.wantLookups {
+				t.Fatalf("lookups = %v, want %d", tc.repos.lookups, tc.wantLookups)
+			}
+		})
+	}
+}

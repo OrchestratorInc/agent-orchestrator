@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +267,11 @@ func (f *fakeConversationService) ReloadMCPServers(
 func (f *fakeConversationService) SignInMCPServer(_ context.Context, _ domain.SessionID, name string) (chatsvc.MCPSignIn, error) {
 	f.signInCalls = append(f.signInCalls, "start "+name)
 	return f.signIn, f.signInErr
+}
+
+func (f *fakeConversationService) SetMCPServerEnabled(_ context.Context, _ domain.SessionID, name string, enabled bool) error {
+	f.signInCalls = append(f.signInCalls, "enabled "+name+" "+strconv.FormatBool(enabled))
+	return f.signInErr
 }
 
 func (f *fakeConversationService) FinishMCPSignIn(_ context.Context, _ domain.SessionID, name, address string) error {
@@ -1009,5 +1015,83 @@ func TestConversationFileAnnotationsRoundTripAndValidateOwnership(t *testing.T) 
 	defer rejected.Body.Close()
 	if rejected.StatusCode != http.StatusBadRequest {
 		t.Fatalf("cross-session status %d", rejected.StatusCode)
+	}
+}
+
+func TestSnapshotLeavesOutSettledRowsTheClientHolds(t *testing.T) {
+	now := time.Now().UTC()
+	tail := func(settledRevision int64) chatsvc.Snapshot {
+		return chatsvc.Snapshot{
+			SessionID:     domain.SessionID("p1-1"),
+			Mode:          domain.SessionModeChat,
+			Conversation:  domain.ConversationRecord{ID: "c1", LatestSequence: 7},
+			AfterSequence: 3,
+			Turns:         []domain.ConversationTurn{{ID: "t2", State: domain.TurnStateRunning, RequestedAt: now}},
+			Messages: []domain.ConversationMessage{
+				{ID: "m2", TurnID: "t2", Sequence: 4, Revision: 1, Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "go", CreatedAt: now},
+				{ID: "r2", TurnID: "t2", Sequence: 7, Revision: 2, Role: domain.MessageRoleAssistant, Origin: domain.MessageOriginProvider, Text: "partial and more", Streaming: true, CreatedAt: now},
+			},
+			Activities: []domain.ConversationActivity{
+				{ID: "a2", TurnID: "t2", Sequence: 5, Revision: settledRevision, Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CreatedAt: now},
+				{ID: "a3", TurnID: "t2", Sequence: 6, Revision: 2, Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CreatedAt: now},
+			},
+		}
+	}
+	rowIDs := func(body map[string]any) []string {
+		var ids []string
+		for _, key := range []string{"messages", "activities"} {
+			for _, row := range body[key].([]any) {
+				ids = append(ids, row.(map[string]any)["id"].(string))
+			}
+		}
+		return ids
+	}
+	// Must equal the renderer test's SETTLED_DIGEST for the same m2 and a2.
+	const named = "?afterSequence=3&settledThrough=5&settledDigest=2-27987ef6afad2e29"
+
+	body := conversationSnapshotBodyQuery(t, tail(2), named)
+	if body["settledThrough"] != float64(5) {
+		t.Fatalf("settledThrough = %#v, want 5", body["settledThrough"])
+	}
+	if got := strings.Join(rowIDs(body), ","); got != "r2,a3" {
+		t.Fatalf("rows = %s, want only the rows after settledThrough", got)
+	}
+	if turns := body["turns"].([]any); len(turns) != 1 || turns[0].(map[string]any)["id"] != "t2" {
+		t.Fatalf("turns = %#v, want the running turn still reported", body["turns"])
+	}
+
+	for name, tc := range map[string]struct {
+		snapshot chatsvc.Snapshot
+		query    string
+	}{
+		"a settled row changed":     {tail(3), named},
+		"floor not applied":         {func() chatsvc.Snapshot { s := tail(2); s.AfterSequence = 0; return s }(), named},
+		"tail did not reach floor":  {func() chatsvc.Snapshot { s := tail(2); s.HasMoreBefore = true; return s }(), named},
+		"settled range is empty":    {tail(2), "?afterSequence=3&settledThrough=3&settledDigest=0-cbf29ce484222325"},
+		"no digest":                 {tail(2), "?afterSequence=3&settledThrough=5"},
+		"no settled rows named":     {tail(2), "?afterSequence=3"},
+		"other rows than the named": {tail(2), "?afterSequence=3&settledThrough=6&settledDigest=2-27987ef6afad2e29"},
+	} {
+		body := conversationSnapshotBodyQuery(t, tc.snapshot, tc.query)
+		if _, ok := body["settledThrough"]; ok {
+			t.Errorf("%s: settledThrough = %#v, want absent", name, body["settledThrough"])
+		}
+		if got := strings.Join(rowIDs(body), ","); got != "m2,r2,a2,a3" {
+			t.Errorf("%s: rows = %s, want every row", name, got)
+		}
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+		Sessions: newFakeSessionService(), Conversations: &fakeConversationService{},
+	}, httpd.ControlDeps{}))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/v1/sessions/p1-1/conversation?afterSequence=3&settledThrough=0&settledDigest=x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("settledThrough=0 status = %d, want 400", resp.StatusCode)
 	}
 }

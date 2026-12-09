@@ -67,7 +67,9 @@ func (s *server) loadCuaTools(ctx context.Context) {
 		return
 	}
 	s.cuaLoaded = true
+	s.cuaNames = make(map[string]bool, len(response.Tools))
 	for _, tool := range response.Tools {
+		s.cuaNames[tool.Name] = true
 		readOnly := readOnlyCuaTools[tool.Name]
 		s.mcp.AddTool(&mcp.Tool{
 			Name:        tool.Name,

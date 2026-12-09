@@ -45,6 +45,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
+import { cloudOfferBadgeLabel, useCloudOfferBadge } from "../../lib/cloud-free";
 import type { OnboardingStep } from "../../lib/onboarding-steps";
 import {
 	apiErrorCode,
@@ -290,7 +291,12 @@ export function FirstRunOnboarding() {
 				// Setup done: Home (not whatever page was behind the onboarding),
 				// with Add Project open over it. A skipped setup has no harness to
 				// run a project's agents with, so it lands on Home without it.
-				void landAfterSetup(() => navigate({ to: "/" }), { skipped, replay: runKind.current === "replay" });
+				void landAfterSetup(() => navigate({ to: "/" }), {
+					skipped,
+					replay: runKind.current === "replay",
+					// Project lookups still loading (a sign-in during setup): not in the test.
+					hasProject: projectCount > 0 || !ready,
+				});
 			}}
 		/>
 	);
@@ -490,7 +496,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		    see _shell.tsx), except while Settings has it step aside. */}
 		<FocusScope asChild loop trapped={!settingsAside}>
 		<div
-			className={cn("first-run-onboarding onboarding-backdrop fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
+			className={cn("first-run-onboarding fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
 			data-testid="first-run-onboarding"
 			// Settings opened from here (a harness's installers): step aside, keeping the page.
 			data-aside={settingsAside ? "" : undefined}
@@ -665,7 +671,7 @@ const FADE_FOOT = "pb-10 [mask-image:linear-gradient(to_bottom,black_calc(100%-2
 function Waiting({ children }: { children: ReactNode }) {
 	return (
 		<p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-			<LoaderCircle className="size-icon-base animate-spin" aria-hidden="true" />
+			<LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />
 			{children}
 		</p>
 	);
@@ -694,14 +700,13 @@ function RowState({ children }: { children: ReactNode }) {
 }
 
 function RowSpinner() {
-	return <LoaderCircle className="size-icon-base animate-spin text-muted-foreground" aria-hidden="true" />;
+	return <LoaderCircle className="size-icon-md animate-spin text-muted-foreground" aria-hidden="true" />;
 }
 
 /** One row of a shared list (settings card: filled, no outline, hairline
  * dividers): optional leading glyph, label, and a trailing state or the single
  * action that fixes it. */
-/** The steps' row lists: an opaque surface with a hairline edge, so the
- * halftone wallpaper never shows through the rows. */
+/** The steps' row lists: an opaque surface with a hairline edge. */
 const ROW_LIST = "overflow-hidden rounded-xl border border-border bg-(--schematic-solid)";
 /** CheckRows as an open list, without the box or the lines between rows. */
 const OPEN_ROW_LIST = "[&>li]:!border-t-0 [&>li]:!px-0";
@@ -745,7 +750,7 @@ function MoreHarnessesRow({ ids, expanded, onShow }: { ids: string[]; expanded: 
 					{/* Each mark sits over the one after it. */}
 					{marks.map((id, index) => (
 						<span key={id} className="relative grid size-5 place-items-center rounded-full bg-(--schematic-solid) ring-2 ring-(--schematic-solid)" style={{ zIndex: marks.length - index }}>
-							<AgentAvatar provider={id} className="size-icon-base" decorative />
+							<AgentAvatar provider={id} className="size-icon-md" decorative />
 						</span>
 					))}
 				</span>
@@ -997,11 +1002,11 @@ function WelcomeStep({ point, onNext }: { point: number; onNext: () => void }) {
 // ── 1. Sign in (optional) ───────────────────────────────────────────────────
 
 /** Why an account is worth it: what only an account unlocks. */
-const SIGN_IN_PERKS: Array<{ icon: AppIcon; title: MessageKey; detail: MessageKey; pro?: boolean }> = [
+const SIGN_IN_PERKS: Array<{ icon: AppIcon; title: MessageKey; detail: MessageKey; priced?: boolean }> = [
 	{ icon: Smartphone, title: "firstRun.signInPerkMobile", detail: "firstRun.signInPerkMobileDetail" },
 	{ icon: Monitor, title: "firstRun.signInPerkRemote", detail: "firstRun.signInPerkRemoteDetail" },
-	// Cloud sandboxes come with a paid plan.
-	{ icon: Cloud, title: "firstRun.signInPerkCloud", detail: "firstRun.signInPerkCloudDetail", pro: true },
+	// Orchestrator Cloud names its price: the free first hour when it is offered, else Starter.
+	{ icon: Cloud, title: "firstRun.signInPerkCloud", detail: "firstRun.signInPerkCloudDetail", priced: true },
 ];
 
 function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void }) {
@@ -1014,6 +1019,7 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 	const account = cloud.status === "authenticated" ? cloud.session : null;
 	const accountName = account ? (account.user.displayName?.trim() || account.user.email) : "";
 	const browserWaiting = waiting && !localAuth.available;
+	const cloudBadge = useCloudOfferBadge();
 	// Signed in (the browser came back, or the email dialog closed signed in):
 	// nothing is left to do here, so the page moves on by itself. Only once.
 	const advanced = useRef(false);
@@ -1056,14 +1062,18 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 			) : (
 				<>
 				<ul className={OPEN_ROW_LIST}>
-					{SIGN_IN_PERKS.map(({ icon: Icon, title, detail, pro }) => (
+					{SIGN_IN_PERKS.map(({ icon: Icon, title, detail, priced }) => (
 						<CheckRow
 							key={title}
-							icon={<Icon className="size-icon-md text-muted-foreground" />}
+							icon={<Icon className="size-icon-sm text-muted-foreground" />}
 							label={
 								<span className="inline-flex items-center gap-1.5">
 									{t(title)}
-									{pro ? <Badge variant="outline" className="h-4 px-1.5 text-2xs">{t("firstRun.proBadge")}</Badge> : null}
+									{priced && cloudBadge ? (
+										<Badge variant="outline" className="h-4 px-1.5 text-caption" data-testid="cloud-offer-badge" data-offer={cloudBadge.kind}>
+											{cloudOfferBadgeLabel(cloudBadge, t)}
+										</Badge>
+									) : null}
 								</span>
 							}
 							detail={t(detail)}
@@ -1315,7 +1325,7 @@ function ToolsStep({ onNext, onSkip, login }: {
 		return (
 			<CheckRow
 				key={agent.id}
-				icon={<AgentAvatar provider={agent.id} className="size-icon-base" decorative />}
+				icon={<AgentAvatar provider={agent.id} className="size-icon-md" decorative />}
 				label={agent.label}
 				detail={manual && !view.ended ? plan?.reason : undefined}
 				trailing={view.busy ? <InstallProgress compact job={view.job} label={agent.label} />
@@ -1381,7 +1391,7 @@ function ToolsStep({ onNext, onSkip, login }: {
 					<RowGroup title={t("firstRun.toolsGithubHeading")} hint={t("firstRun.toolsGithubHint")}>
 						<ul className={ROW_LIST}>
 							<CheckRow
-								icon={<GitHubIcon className="size-icon-base text-muted-foreground" />}
+								icon={<GitHubIcon className="size-icon-md text-muted-foreground" />}
 								label={t("firstRun.githubTitle")}
 								trailing={ghView.busy ? <InstallProgress compact job={ghView.job} label={t("firstRun.githubTitle")} />
 									: !ghInstalled && ghView.job?.status === "unsupported" ? null
@@ -1415,7 +1425,7 @@ function ToolsStep({ onNext, onSkip, login }: {
 								onClick={() => void checkAgain()}
 								disabled={checking}
 							>
-								<RefreshCw className={cn("size-icon-md", checking && "animate-spin")} aria-hidden="true" />
+								<RefreshCw className={cn("size-icon-sm", checking && "animate-spin")} aria-hidden="true" />
 							</Button>
 						}
 					>
@@ -1505,7 +1515,7 @@ function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
 				    menu row, checkmark included, into the trigger. */}
 				<SelectValue>
 					<span className="flex min-w-0 items-center gap-2">
-						<AgentAvatar provider={value} className="size-icon-base" decorative />
+						<AgentAvatar provider={value} className="size-icon-md" decorative />
 						<span className="min-w-0 truncate">{labelFor(value)}</span>
 					</span>
 				</SelectValue>
@@ -1568,7 +1578,7 @@ function WorkDefaultsStep({ onNext }: { onNext: () => void }) {
 			trailing={<Switch id={id} checked={choices[key]} onCheckedChange={(checked) => change({ [key]: checked })} />}
 		/>
 	);
-	const iconClass = "size-icon-md text-muted-foreground";
+	const iconClass = "size-icon-sm text-muted-foreground";
 	return (
 		<StepSplit title={t("firstRun.defaultsTitle")} body={t("firstRun.defaultsBody")}>
 			<ul className={ROW_LIST}>

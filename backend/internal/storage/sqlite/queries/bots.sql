@@ -6,9 +6,9 @@
 -- A new bot has no home session yet: no session can belong to it before its
 -- row exists. SetBotHomeSession links one later.
 INSERT INTO bots (
-    id, owner_id, name, color, objective, settings, runtime,
+    id, owner_id, name, color, settings, runtime,
     created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetBot :one
 SELECT * FROM bots WHERE id = ?;
@@ -20,7 +20,7 @@ ORDER BY created_at, id;
 
 -- name: UpdateBotDefinition :execrows
 UPDATE bots
-SET name = ?, color = ?, objective = ?, settings = ?, updated_at = ?
+SET name = ?, color = ?, settings = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: SetBotHomeSession :execrows
@@ -41,9 +41,6 @@ WHERE id = ? AND bot_id = ?;
 
 -- name: ListBotRepos :many
 SELECT * FROM bot_repos WHERE bot_id = ? ORDER BY added_at, name;
-
--- name: GetBotRepoByName :one
-SELECT * FROM bot_repos WHERE bot_id = ? AND name = ?;
 
 -- name: DeleteBotRepo :execrows
 DELETE FROM bot_repos WHERE id = ? AND bot_id = ?;

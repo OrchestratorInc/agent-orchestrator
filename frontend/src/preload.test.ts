@@ -440,6 +440,15 @@ describe("preload uiSettings bridge", () => {
 	});
 });
 
+describe("preload system load bridge", () => {
+	it("reads this computer's load over IPC", async () => {
+		const reading = { memory: { usedPct: 86, source: "pressure" }, onBattery: true, readAt: 1 };
+		electronMocks.invoke.mockResolvedValueOnce(reading);
+		await expect(exposedBridge().systemLoad.read()).resolves.toEqual(reading);
+		expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, "systemLoad:read");
+	});
+});
+
 describe("preload browser profile bridge", () => {
 	it("sends revisioned bounds and forwards applied acknowledgements", () => {
 		const bridge = exposedBridge();

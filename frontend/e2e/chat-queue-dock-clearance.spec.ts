@@ -3,7 +3,7 @@ import { installFakeAgent } from "./support/fake-bridge";
 
 const sessionId = "chat-queue-dock-clearance";
 const now = "2026-11-30T09:00:00Z";
-const finalRow = "list_review_comments";
+const finalActivityName = /^List review comments #10\b/;
 
 /** Synthetic work: a running turn with a plan and enough rows to scroll, then the queued messages behind it. */
 async function openChat(page: Page, { queued, viewport }: { queued: number; viewport: { width: number; height: number } }) {
@@ -12,7 +12,7 @@ async function openChat(page: Page, { queued, viewport }: { queued: number; view
 	const rows = Array.from({ length: 10 }, (_, index) => ({
 		kind: "activity", id: `row-${index}`, turnId: "turn-1", sequence: index + 3, revision: 0,
 		activityKind: "mcp_tool", status: index === 9 ? "running" : "completed",
-		summary: `Called example-connector/${index === 9 ? finalRow : "get_pull_request"}`,
+		summary: `Called example-connector/${index === 9 ? "list_review_comments" : "get_pull_request"}`,
 		detail: { arguments: { pullNumber: index + 1 }, result: { content: [{ type: "text", text: "Synthetic result" }] } },
 		createdAt: now,
 	}));
@@ -66,7 +66,7 @@ async function openChat(page: Page, { queued, viewport }: { queued: number; view
 	await expect(page.getByRole("button", { name: "Collapse plan" })).toHaveAttribute("aria-expanded", "true");
 	await setQueue(page, false);
 	await page.getByRole("button", { name: "Ran 9 tool calls" }).click();
-	await expect(page.getByTestId("chat-timeline").getByText(finalRow, { exact: true })).toBeVisible();
+	await expect(page.getByTestId("chat-timeline").getByRole("button", { name: finalActivityName })).toBeVisible();
 }
 
 /** Scrolls the transcript to its very end, the way a reader does with the wheel. */
@@ -80,7 +80,7 @@ async function scrollToEnd(page: Page) {
 
 /** The last row is fully inside the transcript and nothing, the queue included, paints over it. */
 async function expectFinalRowClear(page: Page) {
-	const row = page.locator("[data-turn-live-row]", { hasText: finalRow });
+	const row = page.locator("[data-turn-live-row]", { has: page.getByRole("button", { name: finalActivityName }) });
 	const log = page.getByRole("log", { name: "Conversation" });
 	const dock = page.getByTestId("queued-composer-dock").locator(".queue-dock");
 	const layout = await row.evaluate((node, [logNode, dockNode]) => {
