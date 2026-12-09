@@ -2714,6 +2714,19 @@ describe("slash commands", () => {
 			await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe(""));
 		});
 
+		it("still opens the menu instead of steering when steer is the default", async () => {
+			useUiStore.getState().setChatFollowUpMode("steer");
+			const onSteer = vi.fn().mockResolvedValue(undefined);
+			const { field, onSend, opened } = renderWithModelMenu({ willQueue: true, canSteer: true, onSteer });
+			await typeInComposer(field, "/model");
+			await userEvent.keyboard("{Escape}");
+			await userEvent.keyboard("{Enter}");
+			await waitFor(() => expect(opened).toHaveBeenCalledOnce());
+			expect(onSteer).not.toHaveBeenCalled();
+			expect(onSend).not.toHaveBeenCalled();
+			expect(composerWireText(field)).toBe("");
+		});
+
 		it("leaves /model as text in a queued message being edited", async () => {
 			const onSend = vi.fn();
 			const opened = vi.fn();

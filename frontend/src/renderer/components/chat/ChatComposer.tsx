@@ -2092,7 +2092,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (typingLocked) return Promise.resolve();
 		// `/model` typed out with the menu dismissed still opens the model menu. With no
 		// usable menu it stays in the box: sent, the agent would only print its usage.
-		if (offersModelCommand && !forceSteer && textRef.current.trim() === `/${MODEL_COMMAND}`) {
+		if (offersModelCommand && textRef.current.trim() === `/${MODEL_COMMAND}`) {
 			if (!modelMenuUsable()) return Promise.resolve();
 			// The editor's programmatic clear publishes no change, so the composer
 			// state and the saved draft are cleared here, or /model would come back.
