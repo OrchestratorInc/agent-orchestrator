@@ -151,7 +151,7 @@ func TestConversationSnapshotLastRequestKeepsTheReplyItAnswers(t *testing.T) {
 	}
 
 	turn("turn-retries", "Add retries", domain.MessageOriginHuman, "Done. Would you like me to also cap the backoff?")
-	turn("turn-ci", "CI failed on #42: lint", domain.MessageOriginAutomation, "")
+	turn("turn-ci", "CI failed on #42: lint", domain.MessageOriginAutomation, "\n\t \n")
 	turn("turn-yes", "Yes", domain.MessageOriginHuman, "")
 	turn("turn-only", "But only for uploads", domain.MessageOriginHuman, "")
 	got := lastRequest()
