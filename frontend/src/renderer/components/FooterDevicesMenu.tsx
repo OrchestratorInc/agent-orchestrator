@@ -68,6 +68,8 @@ export function FooterDevicesMenu({
 		queryKey: mobileDevicesQueryKey,
 		queryFn: fetchDevices,
 		refetchInterval: pairing ? PAIR_POLL_MS : IDLE_POLL_MS,
+		// The poll and the Try again row already retry, so a failure shows at once.
+		retry: false,
 	});
 	const status = useQuery({
 		queryKey: mobileStatusQueryKey,
