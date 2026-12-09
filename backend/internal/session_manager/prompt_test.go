@@ -302,6 +302,25 @@ func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPrompt_WorkerStartedByAnotherSessionReportsToIt(t *testing.T) {
+	got := buildSystemPromptText(systemPromptConfig{
+		Role:            sessionPromptRoleWorker,
+		Project:         promptProject{ID: "mer", Name: "Mercury"},
+		ParentSessionID: "mer-7",
+	})
+	for _, want := range []string{
+		"Use `ao report` to persist meaningful progress for the session that started you (`mer-7`).",
+		"send your final report (`ao report --done`)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("worker prompt missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "for the active project orchestrator") {
+		t.Fatalf("worker started by another session still reports to the orchestrator:\n%s", got)
+	}
+}
+
 func TestBuildProjectRules_ReadsInlineAndFileRules(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("File rule.\n"), 0o644); err != nil {
