@@ -87,7 +87,8 @@ const (
 	// apart.
 	childSessionLoadAttempts   = 3
 	childSessionLoadRetryAfter = time.Second
-	// maxChildSessions caps the children one conversation follows.
+	// maxChildSessions caps the launches one conversation looks up and the
+	// children it follows mid-run, at once.
 	maxChildSessions = 64
 )
 
@@ -102,8 +103,9 @@ var childRunSettleGrace = providerCycleSettleGrace
 // outlives turns, as the children do, and is guarded by conversation.mu.
 type childSessionState struct {
 	// finding holds launches whose child is being looked for, or was found, by
-	// the launch's item id.
+	// the launch's item id, and looking counts the lookups under way.
 	finding map[string]struct{}
+	looking int
 	// launchOf maps a child session to its launch's item id, and parentOf to
 	// the session that made the launch: the conversation's, or another child's.
 	launchOf map[string]string
@@ -220,11 +222,12 @@ func (c *conversation) observeChildLaunch(tool *toolState, session string) {
 	c.mu.Lock()
 	s := c.childStateLocked()
 	item := c.launchItemLocked(session, tool.id)
-	if _, seen := s.finding[item]; seen || len(s.finding) >= maxChildSessions {
+	if _, seen := s.finding[item]; seen || s.busy() >= maxChildSessions {
 		c.mu.Unlock()
 		return
 	}
 	s.finding[item] = struct{}{}
+	s.looking++
 	s.titles[item] = launch.Title
 	c.mu.Unlock()
 	go c.findChildSession(session, tool.id, item)
@@ -233,6 +236,11 @@ func (c *conversation) observeChildLaunch(tool *toolState, session string) {
 // findChildSession waits for the agent to record the session launchID started,
 // then loads it so its work streams here. item is the launch's item id.
 func (c *conversation) findChildSession(session, launchID, item string) {
+	defer func() {
+		c.mu.Lock()
+		c.childStateLocked().looking--
+		c.mu.Unlock()
+	}()
 	deadline := time.NewTimer(childSessionFindTimeout)
 	defer deadline.Stop()
 	tick := time.NewTicker(childSessionFindEvery)
@@ -418,7 +426,7 @@ func (c *conversation) adoptChild(child string) (string, bool) {
 		_, parentElsewhere := s.notChild[parent]
 		ours := ok && (parent == c.sessionID || parentKnown)
 		// The cap also ends a chain the records loop.
-		if !ok || (!ours && parentElsewhere) || len(s.launchOf)+len(chain) > maxChildSessions {
+		if !ok || (!ours && parentElsewhere) || s.busy()+len(chain) > maxChildSessions {
 			for _, l := range chain {
 				s.notChild[l.session] = struct{}{}
 			}
@@ -444,6 +452,11 @@ func (c *conversation) adoptChild(child string) (string, bool) {
 		session = parent
 	}
 }
+
+// busy counts the launches being looked up and the children mid-run: a child
+// that has reported or gone idle leaves room for a new one, and keeps its
+// launch for when its parent sends it more work.
+func (s *childSessionState) busy() int { return s.looking + len(s.run) }
 
 func (s *childSessionState) doneAdopting(child string) {
 	s.adopting[child]--

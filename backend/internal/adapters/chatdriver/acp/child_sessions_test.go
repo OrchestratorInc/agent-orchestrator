@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -837,5 +838,70 @@ func TestChildSessionRunStaysOpenWhileTheChildWorks(t *testing.T) {
 	}
 	if canHibernate(t, conv) {
 		t.Fatal("conversation can hibernate while its child works")
+	}
+}
+
+// A child that has reported leaves room for a later launch, so a long
+// conversation that runs its subagents one at a time follows each of them,
+// and a child still working keeps its launch throughout.
+func TestChildSessionReportedChildrenMakeRoomForNewLaunches(t *testing.T) {
+	records := newChildSessionRecords()
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	var mu sync.Mutex
+	var seen []ports.ChatEvent
+	go func() {
+		for event := range conv.Events() {
+			mu.Lock()
+			seen = append(seen, event)
+			mu.Unlock()
+		}
+	}()
+	follow := func(call, child string) {
+		t.Helper()
+		records.record(childTestParent, call, child)
+		childSessionUpdate(t, agent, childTestParent, invokeSubagentCall(call, acpsdk.ToolCallStatusCompleted))
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			conv.mu.Lock()
+			_, found := conv.childStateLocked().launchOf[child]
+			conv.mu.Unlock()
+			if found {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s was never followed", child)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	follow("call-working", "working")
+	childSessionUpdate(t, agent, "working", childRead("call-read-1"))
+	for i := range maxChildSessions {
+		child := fmt.Sprintf("child-%d", i)
+		follow("call-"+child, child)
+		childSessionUpdate(t, agent, child, childSendsMessage("send-"+child, childTestParent, "done"))
+	}
+	childSessionUpdate(t, agent, "working", childRead("call-read-2"))
+	step := conv.childItemID("working", "call-read-2")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		var filed *ports.ChatEvent
+		for i := range seen {
+			if seen[i].ProviderItemID == step {
+				filed = &seen[i]
+			}
+		}
+		mu.Unlock()
+		if filed != nil {
+			if parent := childDetail(t, *filed)["parentProviderItemId"]; parent != conv.providerItemID("call-working") {
+				t.Fatalf("the working child's step files under %v", parent)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the working child's later step was not filed")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

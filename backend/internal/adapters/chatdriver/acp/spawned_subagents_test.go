@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -193,5 +194,41 @@ func TestSpawnedSubagentIgnoresAnotherSessionsChildren(t *testing.T) {
 	}
 	if conv.spawnedSubagentNotification(json.RawMessage(`{"sessionId":"parent","update":{"sessionUpdate":"agent_message_chunk"}}`)) {
 		t.Fatal("an ordinary update is not the extension's")
+	}
+}
+
+// A child that has ended leaves room for a later one. One still working keeps
+// its place, and so does a finished child whose own child is still working,
+// whose end arrives on its session.
+func TestSpawnedSubagentEndedChildrenMakeRoomForNewOnes(t *testing.T) {
+	conv, _ := recordTestConversation("turn-1", 4*maxSpawnedChildren, nil)
+	conv.sessionID = "parent"
+	conv.spawnedSubagents = &SpawnedSubagents{Launch: cursorLikeLaunch}
+	notify := func(session, kind, child, state string) {
+		encoded, _ := json.Marshal(subagentNotice(session, kind, child, state)["params"])
+		conv.spawnedSubagentNotification(encoded)
+	}
+	notify("parent", subagentSpawned, "working", "")
+	notify("parent", subagentSpawned, "lead", "")
+	notify("lead", subagentSpawned, "nested", "")
+	notify("parent", subagentStateUpdate, "lead", "completed")
+	for i := range maxSpawnedChildren {
+		child := fmt.Sprintf("child-%d", i)
+		notify("parent", subagentSpawned, child, "")
+		notify("parent", subagentStateUpdate, child, "completed")
+	}
+	last := fmt.Sprintf("child-%d", maxSpawnedChildren-1)
+	if !conv.routeSpawnedChild(acpsdk.SessionNotification{SessionId: acpsdk.SessionId(last), Update: acpsdk.UpdateAgentMessageText("Done.")}) {
+		t.Fatalf("%s, spawned after %d others ended, is not followed", last, maxSpawnedChildren)
+	}
+	if !conv.routeSpawnedChild(acpsdk.SessionNotification{SessionId: "working", Update: acpsdk.UpdateAgentMessageText("Still going.")}) {
+		t.Fatal("a child still working lost its place")
+	}
+	for len(conv.events) > 0 {
+		<-conv.events
+	}
+	notify("lead", subagentStateUpdate, "nested", "completed")
+	if len(conv.events) == 0 {
+		t.Fatal("the end of a child's child, announced on its finished parent's session, was dropped")
 	}
 }
