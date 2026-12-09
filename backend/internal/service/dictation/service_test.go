@@ -20,7 +20,7 @@ func installedModel(t *testing.T, s *Service, id string) {
 	if !ok {
 		t.Fatal("unknown fixture")
 	}
-	for _, path := range []string{s.python(), filepath.Join(filepath.Dir(filepath.Dir(s.python())), "ao-ready"), filepath.Join(s.modelPath(m), "config.json"), filepath.Join(s.modelPath(m), "packed_manifest.json"), filepath.Join(s.root, id+".ready")} {
+	for _, path := range []string{s.python(), filepath.Join(filepath.Dir(filepath.Dir(s.python())), fermionLock.marker), filepath.Join(s.modelPath(m), "config.json"), filepath.Join(s.modelPath(m), "packed_manifest.json"), filepath.Join(s.root, id+".ready")} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -52,11 +52,23 @@ func TestModelsSelectionAndDeletion(t *testing.T) {
 	if err := s.Delete(context.Background(), "phonon-2.5-en"); err == nil {
 		t.Fatal("deleted selected model")
 	}
+	for _, m := range models[:2] {
+		blobs := filepath.Join(s.hubCache(m), "blobs")
+		if err := os.MkdirAll(blobs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(blobs, "archive"), []byte("cached"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := s.Delete(context.Background(), "phonon-2.5"); err != nil {
 		t.Fatal(err)
 	}
 	if s.installed(models[0]) {
 		t.Fatal("deleted model still ready")
+	}
+	if fileExists(s.hubCache(models[0])) || !fileExists(filepath.Join(s.hubCache(models[1]), "blobs", "archive")) || !s.installed(models[1]) {
+		t.Fatal("deletion must remove only the requested model and its Hub repository cache")
 	}
 	s.recording = true
 	if err := s.Select(context.Background(), "phonon-2.5-en"); err == nil {
@@ -172,7 +184,7 @@ func statusForTest(t *testing.T, s *Service) Status {
 	return status
 }
 
-func TestSelectedModelPreloadsAndStaysWarmBetweenRecordings(t *testing.T) {
+func TestSelectedModelLoadsOnFirstRecordingAndStaysWarm(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX worker fixture")
 	}
@@ -209,30 +221,26 @@ done
 			t.Fatalf("waiting for %s", kind)
 		}
 	}
-	s.mu.Lock()
-	selected := s.worker
-	s.mu.Unlock()
-	if selected == nil {
-		t.Fatal("select did not prepare model")
+	if s.worker != nil || statusForTest(t, s).Preparing {
+		t.Fatal("selection loaded the model before recording")
 	}
-	awaitEvent(selected, "ready")
 	s.Close()
 	s = New(dir)
 	defer s.Close()
-	s.mu.Lock()
-	prepared := s.worker
-	s.mu.Unlock()
-	if prepared == nil {
-		t.Fatal("startup did not prepare saved model")
+	if s.worker != nil || statusForTest(t, s).Preparing {
+		t.Fatal("startup loaded the model before recording")
 	}
-	awaitEvent(prepared, "ready")
+	var prepared *worker
 	for attempt := range 4 {
 		session, err := s.Open(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if session.worker != prepared {
-			t.Fatal("reloaded prepared model")
+		if attempt == 0 {
+			prepared = session.worker
+			awaitEvent(prepared, "ready")
+		} else if session.worker != prepared {
+			t.Fatal("reloaded warm model")
 		}
 		awaitEvent(prepared, "listening")
 		if attempt < 2 {
@@ -295,7 +303,7 @@ func TestModelIsNotInstalledUntilItsRuntimeIsFullyBuilt(t *testing.T) {
 		t.Fatal("fixture should be installed")
 	}
 	// A rebuild in progress leaves the interpreter and old model files but no runtime marker.
-	if err := os.Remove(filepath.Join(filepath.Dir(filepath.Dir(s.python())), "ao-ready")); err != nil {
+	if err := os.Remove(filepath.Join(filepath.Dir(filepath.Dir(s.python())), fermionLock.marker)); err != nil {
 		t.Fatal(err)
 	}
 	if s.installed(m) {

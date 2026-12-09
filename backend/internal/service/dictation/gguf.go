@@ -27,20 +27,24 @@ func (s *Service) vadPath() string { return filepath.Join(s.root, "models", "sil
 
 func (s *Service) installGGUF(ctx context.Context, m modelSpec) error {
 	root := filepath.Dir(filepath.Dir(s.ggufPython()))
-	marker := filepath.Join(root, "ao-ready")
-	_, markerErr := os.Stat(marker)
+	marker := filepath.Join(root, ggufLock.marker)
+	needRuntime := !fileExists(marker) || !fileExists(s.ggufPython())
 	needVAD := !fileExists(s.vadPath())
 	weights := make([]int64, 0, 4)
 	if !fileExists(s.uvPath()) {
 		weights = append(weights, 4)
 	}
-	if markerErr != nil {
+	if needRuntime {
 		weights = append(weights, 26)
 	}
 	if needVAD {
 		weights = append(weights, 2)
 	}
-	step := s.planInstall(append(weights, 68)...)
+	download := !s.downloaded(m)
+	if download {
+		weights = append(weights, 68)
+	}
+	step := s.planInstall(weights...)
 	if !fileExists(s.uvPath()) {
 		step("Downloading installer")
 	}
@@ -48,7 +52,7 @@ func (s *Service) installGGUF(ctx context.Context, m modelSpec) error {
 	if err != nil {
 		return err
 	}
-	if markerErr != nil {
+	if needRuntime {
 		if err := os.RemoveAll(root); err != nil {
 			return err
 		}
@@ -56,7 +60,7 @@ func (s *Service) installGGUF(ctx context.Context, m modelSpec) error {
 		stopEasing := s.easeStep(25 * time.Second)
 		err := s.run(ctx, uv, "venv", "--python", "3.12.15", root)
 		if err == nil {
-			err = s.run(ctx, uv, "pip", "install", "--python", s.ggufPython(), "transcribe-cpp=="+ggufVersion, "transcribe-cpp-native=="+ggufVersion)
+			err = s.installPackages(ctx, uv, s.ggufPython(), ggufLock, false)
 		}
 		stopEasing()
 		if err != nil {
@@ -71,6 +75,9 @@ func (s *Service) installGGUF(ctx context.Context, m modelSpec) error {
 		if err := downloadVerified(ctx, "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/97bbd75179f535e4708bccdf61e9278b8b60dfc7/silero-vad-v6.2-F32.gguf", s.vadPath(), 1241056, "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6", nil); err != nil {
 			return err
 		}
+	}
+	if !download {
+		return nil
 	}
 	step("Downloading and verifying " + m.name)
 	url := "https://huggingface.co/" + m.id + "/resolve/" + m.revision + "/" + m.filename
@@ -100,7 +107,7 @@ func downloadVerified(ctx context.Context, url, dest string, size int64, checksu
 	if err != nil {
 		return err
 	}
-	response, err := (&http.Client{Timeout: 30 * time.Minute}).Do(request)
+	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		return err
 	}

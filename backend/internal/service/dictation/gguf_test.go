@@ -136,7 +136,7 @@ func TestGGUFDeletePreservesOtherModelsAndRuntime(t *testing.T) {
 	defer s.Close()
 	first, _ := findModel("handy-computer/whisper-small-gguf")
 	second, _ := findModel("handy-computer/parakeet-unified-en-0.6b-gguf")
-	for _, path := range []string{s.ggufPython(), filepath.Join(filepath.Dir(filepath.Dir(s.ggufPython())), "ao-ready"), s.vadPath(), s.modelPath(first), s.marker(first), s.modelPath(second), s.marker(second)} {
+	for _, path := range []string{s.ggufPython(), filepath.Join(filepath.Dir(filepath.Dir(s.ggufPython())), ggufLock.marker), s.vadPath(), s.modelPath(first), s.marker(first), s.modelPath(second), s.marker(second)} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}

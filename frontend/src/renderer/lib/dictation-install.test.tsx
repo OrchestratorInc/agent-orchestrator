@@ -75,15 +75,10 @@ it("tells a waiting caller it was cancelled, not that it failed", async () => {
 	await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(1));
 });
 
-it("does not report the model ready until the daemon says it has loaded, and shows that meanwhile", async () => {
-	api.GET.mockReset();
-	api.GET.mockResolvedValueOnce({ data: installed })
-		.mockResolvedValueOnce({ data: { ...installed, preparing: true } })
-		.mockResolvedValue({ data: installed });
+it("reports preparation only while the daemon is loading a worker", async () => {
+	api.GET.mockResolvedValue({ data: installed });
 	const { result } = renderHook(() => useDictationInstall());
-	const finished = installDictationModel("phonon-2.5", busy(100), texts);
-	await waitFor(() => expect(result.current.preparing).toBe(true));
-	await finished;
-	expect(result.current.preparing).toBe(false);
-	expect(api.GET.mock.calls.length).toBeGreaterThanOrEqual(3);
+	act(() => publishDictationStatus({ ...installed, preparing: true }));
+	expect(result.current.preparing).toBe(true);
+	await waitFor(() => expect(result.current.preparing).toBe(false));
 });

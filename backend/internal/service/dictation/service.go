@@ -123,21 +123,11 @@ type Service struct {
 	recording, closed                          bool
 }
 
-// selectedPreparing reports whether the selected local model is installed but its worker has not
-// finished loading it. The caller holds the service lock.
-func (s *Service) selectedPreparing() bool {
-	m, ok := findModel(s.selected)
-	if !ok || s.closed || s.installing != "" || !s.installed(m) {
-		return false
-	}
-	return s.worker == nil || !s.worker.ready
-}
-
 func (s *Service) marker(m modelSpec) string {
 	return filepath.Join(s.root, strings.ReplaceAll(m.id, "/", "--")+".ready")
 }
 
-// New restores and prepares the selected model without downloading anything.
+// New restores the selection. Open loads the model for the first recording.
 func New(dataDir string) *Service {
 	s := &Service{root: filepath.Join(dataDir, "dictation"), selected: "phonon-2.5"}
 	if runtime.GOOS == "darwin" {
@@ -149,8 +139,10 @@ func New(dataDir string) *Service {
 			s.selected = id
 		}
 	}
-	s.prepare()
 	return s
+}
+func (s *Service) hubCache(m modelSpec) string {
+	return filepath.Join(s.root, "models", "models--"+strings.ReplaceAll(m.repo, "__", "--"))
 }
 func (s *Service) modelPath(m modelSpec) string {
 	if m.gguf() {
@@ -164,21 +156,24 @@ func (s *Service) python() string {
 	}
 	return filepath.Join(s.root, "runtime-"+runtimeVersion, "bin", "python")
 }
-func (s *Service) installed(m modelSpec) bool {
-	py := s.python()
-	paths := []string{py, filepath.Join(s.modelPath(m), "config.json"), filepath.Join(s.modelPath(m), "packed_manifest.json"), s.marker(m)}
-	if m.gguf() {
-		py = s.ggufPython()
-		paths = []string{py, s.modelPath(m), s.marker(m), s.vadPath()}
+func (s *Service) downloaded(m modelSpec) bool {
+	if !fileExists(s.marker(m)) {
+		return false
 	}
-	for _, path := range paths {
-		if _, err := os.Stat(path); err != nil {
+	if m.gguf() {
+		return fileExists(s.modelPath(m))
+	}
+	return fileExists(filepath.Join(s.modelPath(m), "config.json")) && fileExists(filepath.Join(s.modelPath(m), "packed_manifest.json"))
+}
+func (s *Service) installed(m modelSpec) bool {
+	py, lock := s.python(), fermionLock
+	if m.gguf() {
+		py, lock = s.ggufPython(), ggufLock
+		if !fileExists(s.vadPath()) {
 			return false
 		}
 	}
-	// The runtime writes its own marker last, so a half-built environment never counts as installed.
-	_, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(py)), "ao-ready"))
-	return err == nil
+	return lock.marker != "" && s.downloaded(m) && fileExists(py) && fileExists(filepath.Join(filepath.Dir(filepath.Dir(py)), lock.marker))
 }
 
 // Status derives readiness from completed installations on disk.
@@ -189,7 +184,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := Status{Selected: s.selected, Models: []Model{}, Installing: s.installing, Stage: s.stage, ProgressDone: s.progressDone, ProgressTotal: s.progressTotal, Error: s.failure, Recording: s.recording}
-	result.Preparing = s.selectedPreparing()
+	result.Preparing = s.worker != nil && !s.worker.ready
 	if runtime.GOOS == "darwin" {
 		result.Models = append(result.Models, Model{ID: "native-macos", Name: "macOS · on-device", Installed: true, Available: true})
 	}
@@ -218,7 +213,6 @@ func (s *Service) Select(ctx context.Context, id string) error {
 		return err
 	}
 	if s.selected == id {
-		s.prepare()
 		return nil
 	}
 	path := filepath.Join(s.root, "selected")
@@ -230,7 +224,6 @@ func (s *Service) Select(ctx context.Context, id string) error {
 	}
 	s.stopWorker()
 	s.selected = id
-	s.prepare()
 	return nil
 }
 
@@ -250,6 +243,11 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	if err := os.RemoveAll(filepath.Dir(s.modelPath(m))); err != nil {
 		return err
+	}
+	if !m.gguf() {
+		if err := os.RemoveAll(s.hubCache(m)); err != nil {
+			return err
+		}
 	}
 	err := os.Remove(s.marker(m))
 	if errors.Is(err, os.ErrNotExist) {
@@ -311,14 +309,6 @@ type Session struct {
 	mu     sync.Mutex
 	ended  bool
 	bytes  int
-}
-
-// prepare starts loading without waiting for inference readiness. Caller holds mu.
-func (s *Service) prepare() {
-	m, ok := findModel(s.selected)
-	if !s.closed && !s.recording && s.installing == "" && ok && s.installed(m) {
-		_ = s.ensureWorker(m)
-	}
 }
 
 func (s *Service) ensureWorker(m modelSpec) error {
@@ -486,7 +476,6 @@ func (s *Session) reset(done chan struct{}) {
 		s.worker.resetting = nil
 		if !reset || !timely {
 			s.svc.stopWorker()
-			s.svc.prepare()
 		}
 	}
 	close(done)

@@ -757,7 +757,6 @@ export const ChatComposer = memo(function ChatComposer({
 		if (canDictate) void refreshDictationStatus();
 	}, [canDictate]);
 	const downloadingModel = canDictate && dictationInstall.model !== "" && !dictating;
-	// After the download the model still loads for a few seconds; dictating then works, its first result just waits.
 	const loadingModel = canDictate && !downloadingModel && dictationInstall.preparing && !dictating;
 	const downloadPercent = Math.round(dictationInstall.fraction * 100);
 	const filePicker = useRef<HTMLInputElement>(null);
@@ -2113,7 +2112,7 @@ export const ChatComposer = memo(function ChatComposer({
 		editorClearsAtSubmit.current = editorClears.current;
 		lastSubmitAt.current = Date.now();
 		// Sending waits for dictation to finish, so the message carries the final words.
-		const dictationCompletion = dictation.finish();
+		const dictationCompletion = dictation.finish("send");
 		// Sending a recalled message makes it the message, not a history position.
 		historyBrowse.current = null;
 		restoreFocusAfterSubmission.current =

@@ -54,8 +54,10 @@ func (s *Service) Install(requestCtx context.Context, id string) error {
 	}
 	s.stopWorker()
 	// A leftover marker must not claim the model is ready while it is being fetched again.
-	_ = os.Remove(s.marker(m))
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	if !s.downloaded(m) {
+		_ = os.Remove(s.marker(m))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
 	s.cancelInstall = cancel
 	s.installing = id
 	s.stage, s.progressDone, s.progressTotal, s.stepFrom, s.stepTo = "Preparing runtime", 0, progressScale, 0, 0
@@ -67,16 +69,18 @@ func (s *Service) Install(requestCtx context.Context, id string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err != nil {
-			if ctx.Err() != nil {
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+				s.failure = "Installation timed out. Check your connection and retry."
+			case errors.Is(ctx.Err(), context.Canceled):
 				s.failure = "Installation cancelled. You can retry."
-			} else {
+			default:
 				s.failure = err.Error()
 			}
 		}
 		s.installing = ""
 		s.stage, s.progressDone, s.progressTotal, s.stepFrom, s.stepTo = "", 0, 0, 0, 0
 		s.cancelInstall = nil
-		s.prepare()
 		close(s.installDone)
 	}()
 	return nil
@@ -89,18 +93,22 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 		return err
 	}
 	runtimePath := filepath.Dir(filepath.Dir(s.python()))
-	marker := filepath.Join(runtimePath, "ao-ready")
-	_, markerErr := os.Stat(marker)
+	marker := filepath.Join(runtimePath, fermionLock.marker)
+	needRuntime := !fileExists(marker) || !fileExists(s.python())
 	// Only the work still to do counts toward the bar, so a second model starts from zero
 	// and finishes at the end instead of skipping ahead.
 	weights := make([]int64, 0, 4)
 	if !fileExists(s.uvPath()) {
 		weights = append(weights, 4)
 	}
-	if markerErr != nil {
+	if needRuntime {
 		weights = append(weights, 8, 38)
 	}
-	step := s.planInstall(append(weights, 50)...)
+	download := !s.downloaded(m)
+	if download {
+		weights = append(weights, 50)
+	}
+	step := s.planInstall(weights...)
 	if !fileExists(s.uvPath()) {
 		step("Downloading installer")
 	}
@@ -108,7 +116,7 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 	if err != nil {
 		return err
 	}
-	if markerErr != nil {
+	if needRuntime {
 		// Interrupted dependency installs are rebuilt; no half-installed runtime is used.
 		if err := os.RemoveAll(runtimePath); err != nil {
 			return err
@@ -121,26 +129,8 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 			return err
 		}
 		step("Installing speech engine (first download may take several minutes)")
-		requirement := "fermion-research==" + runtimeVersion
-		if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-			requirement = "fermion-research[mlx]==" + runtimeVersion
-		}
-		args := []string{"pip", "install", "--python", s.python(), requirement}
-		if runtime.GOOS != "darwin" {
-			args = append(args, "--torch-backend", "cpu")
-		}
-		if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-			// Phonon runs on MLX here and never loads PyTorch, which is more than half of the
-			// engine's download and disk size. The requirement is dropped with an override whose
-			// marker can never match. Other platforms have no MLX backend and need it.
-			override := filepath.Join(s.root, "uv-overrides.txt")
-			if err := os.WriteFile(override, []byte("torch ; sys_platform == \"never\"\n"), 0o600); err != nil {
-				return err
-			}
-			args = append(args, "--override", override)
-		}
 		stopEasing = s.easeStep(60 * time.Second)
-		err = s.run(ctx, uv, args...)
+		err = s.installPackages(ctx, uv, s.python(), fermionLock, runtime.GOOS != "darwin")
 		stopEasing()
 		if err != nil {
 			return err
@@ -149,9 +139,12 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 			return err
 		}
 	}
+	if !download {
+		return nil
+	}
 	step("Downloading and verifying " + m.name)
 	// Fermion 0.2.15 pins each model's SHA-256 and verifies unpacked members.
-	stopWatching := s.watchBlobs(filepath.Join(s.root, "models", "blobs"), m.bytes)
+	stopWatching := s.watchBlobs(s.hubCache(m), m.bytes)
 	err = s.run(ctx, s.python(), "-c", "from fermion.cli import main; main()", "transcribe", m.id, "--download-only")
 	stopWatching()
 	if err != nil {

@@ -18,7 +18,7 @@ let owner: Owner | null = null;
 type DictationTarget = {
 	ownerKey?: string;
 	onSubmit?(event: KeyboardEvent): boolean;
-	/** Shows the finished transcript; interim words are never shown. */
+	/** Inserts the final transcript or the last available words after an interruption. */
 	onText(text: string): void;
 	/** Ends the dictated run: kept as typed text, or removed. */
 	onEnd(keep: boolean): void;
@@ -44,13 +44,23 @@ export function useDictation(target: DictationTarget) {
 	const waiting = useRef(new Set<(completed: boolean) => void>());
 	const stopRequested = useRef(false);
 	const generation = useRef(0);
+	const interim = useRef("");
+	const awaitingSend = useRef(false);
 
-	const end = useCallback((keep: boolean, completed = false) => {
+	const end = useCallback((keep: boolean, completed = false, failure?: string) => {
 		generation.current += 1;
 		if (owner === self.current) owner = null;
 		unsubscribe.current?.();
 		unsubscribe.current = null;
 		setPhase("idle");
+		if (awaitingSend.current && keep && !completed) {
+			setError(`${failure ?? "Dictation stopped before it finished."} Your message wasn’t sent. Your draft is still here.`);
+		} else if (failure) {
+			setError(failure);
+		}
+		awaitingSend.current = false;
+		if (keep && !completed && interim.current) targetRef.current.onText(interim.current);
+		interim.current = "";
 		targetRef.current.onEnd(keep);
 		for (const resolve of waiting.current) resolve(completed);
 		waiting.current.clear();
@@ -67,22 +77,20 @@ export function useDictation(target: DictationTarget) {
 					setPhase("finishing");
 					break;
 				case "text":
-					// Interim words are not shown: the finished text arrives once, with "end".
+					interim.current = event.text;
 					break;
 				case "end":
 					targetRef.current.onText(event.text);
 					end(true, true);
 					break;
 				case "error":
-					setError(event.message);
-					end(true);
+					end(true, false, event.message);
 					break;
 				case "superseded":
 					end(true);
 					break;
 				case "exit":
-					setError("Dictation stopped unexpectedly.");
-					end(true);
+					end(true, false, "Dictation stopped unexpectedly.");
 					break;
 			}
 		},
@@ -135,6 +143,8 @@ export function useDictation(target: DictationTarget) {
 
 	const begin = useCallback(() => {
 		owner = self.current;
+		interim.current = "";
+		awaitingSend.current = false;
 		stopRequested.current = false;
 		const started = ++generation.current;
 		unsubscribe.current = dictationClient.onEvent((event) => {
@@ -146,8 +156,7 @@ export function useDictation(target: DictationTarget) {
 		playDictationSound("on");
 		void dictationClient.start().catch((error: unknown) => {
 			if (generation.current !== started) return;
-			setError(error instanceof Error ? error.message : "Could not start dictation.");
-			end(true);
+			end(true, false, error instanceof Error ? error.message : "Could not start dictation.");
 		});
 	}, [onEvent, end]);
 
@@ -193,15 +202,15 @@ export function useDictation(target: DictationTarget) {
 			},
 			() => {
 				if (generation.current !== stopped) return;
-				setError("Could not finish dictation.");
-				end(true);
+				end(true, false, "Could not finish dictation.");
 				void dictationClient.cancel();
 			},
 		);
 	}, [end]);
 
-	const finish = useCallback((): Promise<boolean> | null => {
+	const finish = useCallback((purpose?: "send"): Promise<boolean> | null => {
 		if (!owns()) return null;
+		if (purpose === "send") awaitingSend.current = true;
 		const completion = new Promise<boolean>((resolve) => waiting.current.add(resolve));
 		stop();
 		return completion;

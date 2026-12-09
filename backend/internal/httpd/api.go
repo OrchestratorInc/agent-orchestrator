@@ -129,8 +129,8 @@ type APIDeps struct {
 	Endpoints  controllers.EndpointSource
 	HostUpdate controllers.HostUpdater
 	Installer  controllers.Installer
-	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
 	Dictation   *dictation.Service
+	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
 	AgentMCP    controllers.AgentMCPService

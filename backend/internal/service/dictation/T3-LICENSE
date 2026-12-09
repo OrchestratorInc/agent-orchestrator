@@ -1,3 +1,7 @@
+The following license covers gguf-catalog.json, adapted from
+apps/server/src/speech/catalog.json in pingdotgg/t3code at
+ade473018d32003658b7d38693e083ee2e314bd8.
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.

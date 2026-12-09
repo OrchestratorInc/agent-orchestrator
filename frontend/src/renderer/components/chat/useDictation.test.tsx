@@ -100,13 +100,19 @@ describe("dictation completion before submission", () => {
 		await expect(Promise.all(completions)).resolves.toEqual([true, true]);
 	});
 
-	it.each<DictationEvent>([{ type: "error", message: "Microphone disconnected." }, { type: "exit" }])(
+	it.each<DictationEvent>([{ type: "error", message: "Microphone disconnected." }, { type: "exit" }, { type: "superseded" }])(
 		"preserves draft text but cancels send after $type",
 		async (event) => {
 			const { result, target } = record();
-			const completion = finish(result.current);
+			emit({ type: "text", text: "first" });
+			emit({ type: "text", text: "latest words" });
+			let completion: Promise<boolean> | null = null;
+			act(() => { completion = result.current.finish("send"); });
 			emit(event);
+			emit({ type: "end", text: "stale final" });
 			await expect(completion).resolves.toBe(false);
+			expect(target.onText).toHaveBeenCalledExactlyOnceWith("latest words");
+			expect(result.current.error).toContain("Your message wasn’t sent");
 			expect(target.onEnd).toHaveBeenCalledWith(true);
 		},
 	);
