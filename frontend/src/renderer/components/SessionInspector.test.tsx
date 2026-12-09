@@ -1656,11 +1656,11 @@ describe("SessionInspector PR section", () => {
     it("marks the provider link with the GitHub logo only on a GitHub PR", async () => {
       const { unmount } = serveStack({});
       const github = await screen.findByRole("link", { name: "Open on GitHub" });
-      expect(github.querySelector(".lucide-arrow-up-right")).toBeNull();
+      expect(github.querySelector(".icon-arrow-up-right")).toBeNull();
       unmount();
 
       serveStack({}, { provider: "gitlab" });
-      expect((await screen.findByRole("link", { name: "Open on GitHub" })).querySelector(".lucide-arrow-up-right")).not.toBeNull();
+      expect((await screen.findByRole("link", { name: "Open on GitHub" })).querySelector(".icon-arrow-up-right")).not.toBeNull();
     });
 
     it("shows no stack for a GitLab PR, or ask for one", async () => {
@@ -1831,55 +1831,48 @@ describe("SessionInspector PR section", () => {
     expect(side.getByText("linus")).toBeInTheDocument();
     expect(side.getByText("grace")).toBeInTheDocument();
     expect(side.queryByText("ada")).not.toBeInTheDocument();
-    // Each check by name, failures first.
-    expect(within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["lintfailed"]);
+    // The failing check by name, under the checks bar.
+    expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["lintfailed"]);
     expect(side.getByText("Merge conflict")).toBeInTheDocument();
   });
 
-  it("names a PR's checks in the side column, failures first, and opens the rest in place", async () => {
+  it("draws a PR's checks as one bar and names only the failing ones", async () => {
     const names = ["a", "b", "c", "d", "e", "f", "g"];
-    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [...names.map((name) => ({ name, status: "passed" as const })), { name: "z", status: "failed" as const }] } });
+    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [...names.map((name) => ({ name, status: "passed" as const })), { name: "z", status: "failed" as const }, { name: "y", status: "in_progress" as const }, { name: "docs", status: "skipped" as const }] } });
     const side = within(await screen.findByTestId("pr-tab-side"));
-    const rows = () => within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem");
-    expect(rows()[0]).toHaveTextContent("z");
-    expect(rows()).toHaveLength(6);
-    // The rest open here, not on the provider's site.
-    const more = side.getByRole("button", { name: "+2 more" });
-    expect(more).toHaveAttribute("aria-expanded", "false");
-    expect(side.queryByRole("link", { name: /more/ })).not.toBeInTheDocument();
-    await userEvent.click(more);
-    expect(rows().map((row) => row.textContent?.replace(/(passed|failed)$/, ""))).toEqual(["z", ...names]);
-    const fewer = side.getByRole("button", { name: "Show fewer" });
-    expect(fewer).toHaveAttribute("aria-expanded", "true");
-    expect(fewer).toHaveAttribute("aria-controls", side.getByRole("list", { name: "Checks" }).id);
-    await userEvent.click(fewer);
-    expect(rows()).toHaveLength(6);
-    // A failing PR's figure still counts every check, shown or not.
-    expect(side.getByRole("img", { name: "7 of 8 passed" })).toHaveTextContent("7/8");
+    // Skipped checks have no say in the bar.
+    const bar = side.getByRole("progressbar", { name: "Checks" });
+    expect(bar).toHaveAttribute("aria-valuenow", "7");
+    expect(bar).toHaveAttribute("aria-valuemax", "9");
+    expect(bar).toHaveAttribute("aria-valuetext", "7 of 9 passed");
+    expect(side.getByTestId("pr-tab-checks-progress")).toHaveTextContent("1 failing · 1 running · 7 passed");
+    expect(side.getByRole("img", { name: "7 of 9 passed" })).toHaveTextContent("7/9");
+    // Passing and running checks are counted, not listed; there is nothing to expand.
+    expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["zfailed"]);
+    expect(side.queryByText("a")).not.toBeInTheDocument();
+    expect(side.queryByRole("button", { name: /more/ })).not.toBeInTheDocument();
   });
 
-  it("lists all thirty checks of a long run once opened", async () => {
-    const checks = Array.from({ length: 30 }, (_, index) => ({ name: `job-${String(index).padStart(2, "0")}`, status: index === 4 ? "failed" as const : "passed" as const }));
-    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks } });
+  it("draws a green run with no list under it", async () => {
+    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "lint", status: "passed" }, { name: "unit", status: "passed" }] } });
     const side = within(await screen.findByTestId("pr-tab-side"));
-    await userEvent.click(side.getByRole("button", { name: "+24 more" }));
-    const rows = within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem");
-    expect(rows).toHaveLength(30);
-    expect(rows[0]).toHaveTextContent("job-04");
+    expect(side.getByRole("progressbar", { name: "Checks" })).toHaveAttribute("aria-valuenow", "2");
+    expect(side.getByTestId("pr-tab-checks-progress")).toHaveTextContent("2 passed");
+    expect(side.queryByRole("list", { name: "Failing" })).not.toBeInTheDocument();
   });
 
   it("keeps two checks that share a name, each with its own run", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [
-        { name: "build", status: "passed", url: "https://github.com/acme/repo/runs/2" },
+        { name: "build", status: "failed", url: "https://github.com/acme/repo/runs/2" },
         { name: "build", status: "failed", url: "https://github.com/acme/repo/runs/1" },
         { name: "lint", status: "passed" },
       ] } });
-      const list = within(within(await screen.findByTestId("pr-tab-side")).getByRole("list", { name: "Checks" }));
+      const list = within(within(await screen.findByTestId("pr-tab-side")).getByRole("list", { name: "Failing" }));
       const builds = list.getAllByRole("link", { name: "build" });
       expect(builds.map((link) => link.getAttribute("href"))).toEqual(["https://github.com/acme/repo/runs/1", "https://github.com/acme/repo/runs/2"]);
-      expect(list.getAllByRole("listitem")).toHaveLength(3);
+      expect(list.getAllByRole("listitem")).toHaveLength(2);
       expect(errors.mock.calls.flat().join("\n")).not.toMatch(/same key/);
     } finally {
       errors.mockRestore();
@@ -1894,23 +1887,24 @@ describe("SessionInspector PR section", () => {
     })], { cloud: { orgId: "org-1" } });
     renderWithQuery(<PRTabPane session={cloud} url="https://example.com/pr/7" />);
     const side = within(await screen.findByTestId("pr-tab-side"));
-    expect(within(side.getByRole("list", { name: "Checks" })).getByRole("link", { name: "lint" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/1");
+    expect(within(side.getByRole("list", { name: "Failing" })).getByRole("link", { name: "lint" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/1");
     expect(side.getByTestId("pr-tab-checks-failing-only")).toHaveTextContent("Only failing checks are listed for this PR.");
-    // A pass count from the failures alone would be wrong.
+    // A pass count or bar from the failures alone would be wrong.
     expect(side.queryByRole("img", { name: /passed/ })).not.toBeInTheDocument();
+    expect(side.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it("keeps a focused check link focused when a refresh reorders the checks", async () => {
     const run = (name: string, status: "passed" | "failed" | "in_progress") => ({ name, status, url: `https://github.com/acme/repo/runs/${name}` });
-    const before = { ...conversationPR(), ci: { autoInjectCI: true, state: "pending" as const, failingChecks: [], checks: [run("build", "in_progress"), run("lint", "passed"), run("unit", "passed")] } };
+    const before = { ...conversationPR(), ci: { autoInjectCI: true, state: "failing" as const, failingChecks: [], checks: [run("build", "in_progress"), run("lint", "failed"), run("unit", "passed")] } };
     const { queryClient } = servePRTab(before);
     const side = within(await screen.findByTestId("pr-tab-side"));
     const lint = side.getByRole("link", { name: "lint" });
     lint.focus();
     expect(lint).toHaveFocus();
-    // build finishes and fails: it stays first, and a new failure ahead of lint shifts it down a row.
-    act(() => seedPRSummaries(queryClient, [{ ...before, ci: { ...before.ci, state: "failing", checks: [run("build", "failed"), run("e2e", "failed"), run("lint", "passed"), run("unit", "passed")] } }]));
-    await waitFor(() => expect(within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem")[1]).toHaveTextContent("e2e"));
+    // build finishes and fails, and a new failure joins it: both land ahead of lint.
+    act(() => seedPRSummaries(queryClient, [{ ...before, ci: { ...before.ci, state: "failing", checks: [run("build", "failed"), run("e2e", "failed"), run("lint", "failed"), run("unit", "passed")] } }]));
+    await waitFor(() => expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem")[1]).toHaveTextContent("e2e"));
     // The same link element is still there and still focused, not remounted.
     expect(side.getByRole("link", { name: "lint" })).toBe(lint);
     expect(lint).toHaveFocus();
@@ -1920,7 +1914,7 @@ describe("SessionInspector PR section", () => {
   it("names a cancelled run when CI is unknown and only the failures are listed", async () => {
     servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "unknown", failingChecks: [{ name: "e2e", status: "cancelled", conclusion: "cancelled", url: "https://github.com/acme/repo/runs/9" }], checks: [] } });
     const side = within(await screen.findByTestId("pr-tab-side"));
-    expect(within(side.getByRole("list", { name: "Checks" })).getByRole("link", { name: "e2e" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/9");
+    expect(within(side.getByRole("list", { name: "Failing" })).getByRole("link", { name: "e2e" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/9");
     expect(side.getByTestId("pr-tab-checks-failing-only")).toBeInTheDocument();
     expect(side.queryByText("No checks reported")).not.toBeInTheDocument();
   });

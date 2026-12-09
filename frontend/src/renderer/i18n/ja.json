@@ -1508,7 +1508,6 @@
 	"pr.labels": "ラベル",
 	"pr.checks.more": "他 {{count}} 件",
 	"pr.checks.failingOnly": "この PR では失敗したチェックのみ表示されます。",
-	"pr.checks.showFewer": "表示を減らす",
 	"pr.checks.status.failed": "失敗",
 	"pr.checks.status.running": "実行中",
 	"pr.checks.status.passed": "成功",
