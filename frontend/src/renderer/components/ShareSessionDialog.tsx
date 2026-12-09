@@ -750,7 +750,8 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 				}}
 				data-share-session-dialog
 			>
-				<div className={cn(settingsDialogHeaderClass, "border-b-0 px-4 pt-3 pb-2")}>
+				{/* `!` beats Interface v2's 18px dialog-header padding, which left a gap under the title. */}
+				<div className={cn(settingsDialogHeaderClass, "border-b-0 px-4 pt-3 pb-3!")}>
 					<div className="flex items-center gap-1">
 						{view === "settings" ? (
 							<Button ref={share.backButtonRef} type="button" variant="quiet" size="icon-sm" className="-ml-1.5" aria-label={t("share.back")} onClick={share.closeSettings} data-share-back="">
@@ -1126,7 +1127,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 
 	return (
 		<ShareViewerOnlyContext.Provider value={controller.viewerOnly}>
-			<div className={cn(settingsDialogBodyClass, "gap-(--size-settings-section-gap) px-4 pt-1 pb-4")} data-share-panel={scope} data-share-layout="dialog">
+			<div className={cn(settingsDialogBodyClass, "gap-5 px-4 pt-1 pb-4")} data-share-panel={scope} data-share-layout="dialog">
 				{controller.viewerOnly && view === "main" ? <p className="px-(--settings-row-inset) text-control leading-5 text-settings-muted" data-share-view-only="">{t("share.automationViewOnly.notice")}</p> : null}
 				{view === "settings" ? (
 					<>
