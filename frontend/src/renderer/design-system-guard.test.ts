@@ -156,14 +156,16 @@ function iconViolations(source: string): { match: string; index: number }[] {
 }
 
 /**
- * DESIGN.md "Modal composition", pinned at the source. Interface v2 gives a
- * dialog its frame, ✕ and title type through data-slot attributes, so a raw
- * Radix part without its slot renders as an old dialog and nobody notices
- * until they open it. The shared parts in components/ui set the slots; these
- * rules hold everything built around them.
+ * DESIGN.md "Modal composition", pinned at the source. Every modal is the
+ * shared DialogContent (components/ui/dialog.tsx), which owns the one frame:
+ * background, edge, corner, shadow and text colour. A raw Radix dialog, or a
+ * frame class handed to DialogContent, is a second system, and nobody sees it
+ * until they open that dialog.
  */
-const DIALOG_OPEN = /<((?:Alert)?Dialog(?:Primitive)?\.Content|(?:Alert)?DialogContent)(?=[\s/>])/g;
-const RAW_DIALOG_TEXT = /<((?:Alert)?Dialog(?:Primitive)?)\.(Title|Description)(?=[\s/>])/g;
+const DIALOG_OPEN = /<((?:Alert)?DialogContent)(?=[\s/>])/g;
+const RAW_DIALOG_IMPORT = /import\s+(?:\*\s+as\s+\w+|\{[^}]*\b(?:Alert)?Dialog\b[^}]*\})\s+from\s+["'](?:@radix-ui\/react-(?:alert-)?dialog|radix-ui)["']/g;
+/** A class that draws a frame: background, corner, shadow, edge colour, the glass or the popover text colour. */
+const FRAME_CLASS = /(?<![\w-])(?:[\w-]+:)*(?:bg-(?!clip-)[^\s"'`]+|rounded(?:-[^\s"'`]+)?|shadow(?:-[^\s"'`]+)?|border-[([][^\s"'`]+|text-popover-foreground|overlay-glass)(?![\w-])/g;
 const CANCEL_LABEL = /\bt\(\s*["'][\w.]*[cC]ancel\w*["']|>\s*Cancel\s*</g;
 const SHARED_UI = /[\\/]ui[\\/]/;
 
@@ -208,6 +210,9 @@ function cancelButtons(source: string, from: number, to: number): { index: numbe
 
 function modalViolations(source: string, fileName = ""): ModalViolation[] {
 	const found: ModalViolation[] = [];
+	for (const raw of source.matchAll(RAW_DIALOG_IMPORT)) {
+		found.push({ name: "raw dialog", match: raw[0].replace(/\s+/g, " "), index: raw.index ?? 0, fix: "Build the modal from components/ui/dialog (Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose). DialogContent draws the one frame; a different look is a surface prop (glass, bare), not a second dialog." });
+	}
 	for (const opening of source.matchAll(DIALOG_OPEN)) {
 		const kind = opening[1]!;
 		const start = opening.index ?? 0;
@@ -215,18 +220,17 @@ function modalViolations(source: string, fileName = ""): ModalViolation[] {
 		const tag = source.slice(start, tagClose + 1);
 		const closing = source.indexOf(`</${kind}>`, tagClose);
 		const end = closing < 0 ? source.length : closing;
-		const raw = kind.includes(".");
-		if (raw && !/\bdata-slot="dialog-content"|\bdata-dialog-frame="(?:own|inner)"/.test(tag)) {
-			found.push({ name: "dialog without the v2 frame", match: `<${kind}>`, index: start, fix: 'Add data-slot="dialog-content" so Interface v2 draws the dialog frame. A full-window viewer or a surface with its own material takes data-dialog-frame="own"; a transparent wrapper around an .onboarding-panel takes data-dialog-frame="inner".' });
+		for (const frame of new Set([...(tag.match(/\bclassName=[\s\S]*/)?.[0] ?? "").matchAll(FRAME_CLASS)].map((match) => match[0]))) {
+			found.push({ name: "frame class on a dialog", match: frame, index: start, fix: "DialogContent owns the background, corner, edge and shadow. Pass only size and layout (width, height, padding, gap); pick glass or bare with the surface prop." });
 		}
-		if (/Confirm/.test(path.basename(fileName)) && !raw && !/\bdata-dialog-layout=/.test(tag)) {
+		if (/Confirm/.test(path.basename(fileName)) && !/\bdata-dialog-layout=/.test(tag)) {
 			found.push({ name: "confirmation without the confirm layout", match: `<${kind}>`, index: start, fix: 'Use ConfirmDialog, or give DialogContent data-dialog-layout="confirm" with header, body and footer slots.' });
 		}
 		const cancels = cancelButtons(source, tagClose, end);
 		for (const cancel of cancels) {
 			if (!/\bvariant="secondary"/.test(cancel.tag)) found.push({ name: "cancel that is not secondary", match: cancel.tag.split(/\s/)[0]!, index: cancel.index, fix: 'A dialog\'s Cancel is <Button variant="secondary">, the flat tint beside the primary action.' });
 		}
-		const defaultX = !raw && !/\bshowCloseButton=/.test(tag);
+		const defaultX = !/\bshowCloseButton=/.test(tag);
 		// A ✕ inside a {…} expression is conditional, shown at a step that has no Cancel.
 		const alwaysX = [...source.slice(tagClose, end).matchAll(/<CloseButton(?=[\s/>])/g)].some((close) => {
 			const at = tagClose + (close.index ?? 0);
@@ -237,14 +241,6 @@ function modalViolations(source: string, fileName = ""): ModalViolation[] {
 		}
 		for (const button of source.slice(tagClose, end).matchAll(/<button(?=[\s>])/g)) {
 			found.push({ name: "raw button in a dialog", match: "<button>", index: tagClose + (button.index ?? 0), fix: "Use Button (actions, icon buttons) or Pressable (a whole tile or row) so the dialog's controls share one recipe." });
-		}
-	}
-	for (const text of source.matchAll(RAW_DIALOG_TEXT)) {
-		const start = text.index ?? 0;
-		const tag = source.slice(start, tagEnd(source, start + text[0].length) + 1);
-		const slot = text[2] === "Title" ? "dialog-title" : "dialog-description";
-		if (!tag.includes(`data-slot="${slot}"`)) {
-			found.push({ name: "dialog text without its slot", match: `<${text[1]}.${text[2]}>`, index: start, fix: `Add data-slot="${slot}" so Interface v2's dialog ${text[2] === "Title" ? "title" : "description"} type reaches it, or use the shared Dialog${text[2]}.` });
 		}
 	}
 	return found;
@@ -270,12 +266,13 @@ describe("design system guard", () => {
 
 	it("holds dialogs to DESIGN.md's modal composition", () => {
 		const flagged = (source: string, file = "Example.tsx") => modalViolations(source, file).map(({ name }) => name);
-		// A raw dialog needs its slot or a declared own frame.
-		expect(flagged(`<Dialog.Content className="fixed">x</Dialog.Content>`)).toEqual(["dialog without the v2 frame"]);
-		expect(flagged(`<Dialog.Content data-slot="dialog-content">x</Dialog.Content>`)).toEqual([]);
-		expect(flagged(`<DialogPrimitive.Content data-dialog-frame="own">x</DialogPrimitive.Content>`)).toEqual([]);
-		expect(flagged(`<Dialog.Title className="a">T</Dialog.Title><Dialog.Description>D</Dialog.Description>`)).toEqual(["dialog text without its slot", "dialog text without its slot"]);
-		expect(flagged(`<Dialog.Title data-slot="dialog-title">T</Dialog.Title>`)).toEqual([]);
+		// One system: modals are the shared DialogContent, which owns the frame.
+		expect(flagged(`import * as Dialog from "@radix-ui/react-dialog";`)).toEqual(["raw dialog"]);
+		expect(flagged(`import { Dialog as DialogPrimitive } from "radix-ui";`)).toEqual(["raw dialog"]);
+		expect(flagged(`import { Slot } from "radix-ui";\nimport { Dialog, DialogContent } from "./ui/dialog";`)).toEqual([]);
+		expect(flagged(`<DialogContent showCloseButton={false} className="w-dialog-md bg-popover rounded-panel">x</DialogContent>`)).toEqual(["frame class on a dialog", "frame class on a dialog"]);
+		expect(flagged(`<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "shadow-none border-(--x)")}>x</DialogContent>`)).toEqual(["frame class on a dialog", "frame class on a dialog"]);
+		expect(flagged(`<DialogContent showCloseButton={false} surface="glass" className="w-dialog-xl max-w-none gap-0 overflow-hidden p-0 border-b">x</DialogContent>`)).toEqual([]);
 		// Cancel is secondary, and never sits beside a ✕.
 		const cancel = (variant: string) => `<Button ${variant} onClick={() => close()}>{t("common.cancel")}</Button>`;
 		expect(flagged(`<DialogContent showCloseButton={false}>${cancel('variant="ghost"')}</DialogContent>`)).toEqual(["cancel that is not secondary"]);

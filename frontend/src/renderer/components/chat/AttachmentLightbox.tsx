@@ -1,5 +1,5 @@
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "../ui/dialog";
 import { useRef, type ReactNode } from "react";
-import { Dialog as DialogPrimitive } from "radix-ui";
 import { useTranslation } from "react-i18next";
 import { X } from "@/components/app-icons";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
@@ -50,37 +50,34 @@ export function AttachmentLightbox({
 		)
 		: <img crossOrigin={mediaCrossOrigin(src)} src={src} alt={name} onError={onError} className={mediaClass} />;
 	return (
-		<DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-			<DialogPrimitive.Portal>
-				<DialogPrimitive.Overlay className="fixed inset-0 z-overlay bg-black/75 backdrop-blur-sm data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out motion-reduce:animate-none" />
-				<DialogPrimitive.Content data-dialog-frame="own"
-					aria-describedby={undefined}
-					onCloseAutoFocus={restoreFocusOnClose}
-					// The content fills the window, so a press on its empty part is outside the picture.
-					// Only a press that starts and ends there closes: dragging off the video's scrubber doesn't.
-					onMouseDown={(event) => {
-						pressStartedOutside.current = event.target === event.currentTarget;
-					}}
-					onClick={(event) => {
-						if (pressStartedOutside.current && event.target === event.currentTarget) onOpenChange(false);
-						pressStartedOutside.current = false;
-					}}
-					className="fixed inset-0 z-overlay flex items-center justify-center outline-none data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none"
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent showCloseButton={false} surface="bare"
+				aria-describedby={undefined}
+				onCloseAutoFocus={restoreFocusOnClose}
+				// The content fills the window, so a press on its empty part is outside the picture.
+				// Only a press that starts and ends there closes: dragging off the video's scrubber doesn't.
+				onMouseDown={(event) => {
+					pressStartedOutside.current = event.target === event.currentTarget;
+				}}
+				onClick={(event) => {
+					if (pressStartedOutside.current && event.target === event.currentTarget) onOpenChange(false);
+					pressStartedOutside.current = false;
+				}}
+				className="flex items-center justify-center p-0 gap-0 max-w-none"
+			>
+				{/* Stops short of the close button, so a long name truncates before reaching it. */}
+				<div className="pointer-events-none fixed left-5 right-20 top-4 flex flex-col gap-0.5 leading-tight">
+					<DialogTitle className="truncate text-control font-normal text-white/90">{name}</DialogTitle>
+					{details ? <span className="truncate text-label text-white/75 tabular-nums">{details}</span> : null}
+				</div>
+				{wrapMedia ? wrapMedia(bare) : bare}
+				<DialogClose
+					aria-label={t("common.close")}
+					className="fixed right-4 top-4 flex size-9 items-center justify-center rounded-full bg-white/12 text-white outline-none transition-colors hover:bg-white/22 focus-visible:ring-2 focus-visible:ring-white/70"
 				>
-					{/* Stops short of the close button, so a long name truncates before reaching it. */}
-					<div className="pointer-events-none fixed left-5 right-20 top-4 flex flex-col gap-0.5 leading-tight">
-						<DialogPrimitive.Title data-slot="dialog-title" className="truncate text-control font-normal text-white/90">{name}</DialogPrimitive.Title>
-						{details ? <span className="truncate text-label text-white/75 tabular-nums">{details}</span> : null}
-					</div>
-					{wrapMedia ? wrapMedia(bare) : bare}
-					<DialogPrimitive.Close
-						aria-label={t("common.close")}
-						className="fixed right-4 top-4 flex size-9 items-center justify-center rounded-full bg-white/12 text-white outline-none transition-colors hover:bg-white/22 focus-visible:ring-2 focus-visible:ring-white/70"
-					>
-						<X aria-hidden="true" className="size-icon-md" strokeWidth={2.25} />
-					</DialogPrimitive.Close>
-				</DialogPrimitive.Content>
-			</DialogPrimitive.Portal>
-		</DialogPrimitive.Root>
+					<X aria-hidden="true" className="size-icon-md" strokeWidth={2.25} />
+				</DialogClose>
+			</DialogContent>
+		</Dialog>
 	);
 }
