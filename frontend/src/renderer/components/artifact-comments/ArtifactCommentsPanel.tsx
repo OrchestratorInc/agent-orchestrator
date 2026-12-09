@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, Plus, RotateCcw, Send, X } from "@/components/app-icons";
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, LoaderCircle, MoreHorizontal, Plus, RotateCcw, Send, X } from "@/components/app-icons";
 import { formatTimeTerse } from "../../lib/format-time";
 import { cn } from "../../lib/utils";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -21,7 +21,7 @@ import {
 } from "../../../shared/artifact-comments";
 import { useArtifactCommentAuthorLabel } from "./author-label";
 import { artifactCommentAnchorText } from "./anchor-label";
-import { SendThreadToAgentDialog, type ArtifactCommentsSendTarget } from "./SendThreadToAgentDialog";
+import { useSendArtifactCommentThreads, type ArtifactCommentsSendTarget } from "./send-to-agent";
 import { isPendingId, type ArtifactCommentsState } from "./useArtifactComments";
 
 export type Viewer = { userId: string; isOwner: boolean };
@@ -212,11 +212,11 @@ function ReplyBox({ onSubmit }: { onSubmit: (body: string, clientId: string) => 
 }
 
 /** A small icon action on a thread's first row (Resolve, Send to agent, Reopen), named by its tooltip. */
-function ThreadAction({ children, label, onClick }: { children: ReactNode; label: string; onClick: () => void }) {
+function ThreadAction({ children, disabled, label, onClick }: { children: ReactNode; disabled?: boolean; label: string; onClick: () => void }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<Button aria-label={label} className="-my-1" onClick={onClick} size="icon-xs" type="button" variant="quiet">{children}</Button>
+				<Button aria-label={label} className="-my-1" disabled={disabled} onClick={onClick} size="icon-xs" type="button" variant="quiet">{children}</Button>
 			</TooltipTrigger>
 			<TooltipContent side="top">{label}</TooltipContent>
 		</Tooltip>
@@ -378,6 +378,35 @@ function ThreadLine({ onExpand, thread, viewer }: { onExpand: () => void; thread
 	);
 }
 
+/** Send to agent on a thread: sends it straight away, as an unpublished comment's does. */
+function SendThreadAction({ comments, onError, target, thread, version }: {
+	comments: ArtifactCommentsState;
+	onError: (message: string | null) => void;
+	target: ArtifactCommentsSendTarget;
+	thread: ArtifactCommentThread;
+	version: number;
+}) {
+	const { t } = useTranslation();
+	const sendThreads = useSendArtifactCommentThreads(target, comments.markSent);
+	const [sending, setSending] = useState(false);
+	const send = async () => {
+		setSending(true);
+		onError(null);
+		try {
+			await sendThreads([thread], version);
+		} catch (cause) {
+			onError(cause instanceof Error && cause.message ? cause.message : t("artifactComments.sendError"));
+		} finally {
+			setSending(false);
+		}
+	};
+	return (
+		<ThreadAction disabled={sending} label={thread.sentToAgentAt ? t("artifactComments.sendAgain") : t("artifactComments.sendToAgent")} onClick={() => void send()}>
+			{sending ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Send aria-hidden="true" className="size-icon-sm" />}
+		</ThreadAction>
+	);
+}
+
 function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, version }: {
 	comments: ArtifactCommentsState;
 	/** Only its comments: no reply, resolve, send or ⋯ menu. */
@@ -389,7 +418,7 @@ function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, ve
 }) {
 	const { t, i18n } = useTranslation();
 	const authorLabel = useArtifactCommentAuthorLabel();
-	const [sendOpen, setSendOpen] = useState(false);
+	const [sendError, setSendError] = useState<string | null>(null);
 	const [statusError, setStatusError] = useState(false);
 	const pending = isPendingId(thread.id);
 	const resolved = thread.status === "resolved";
@@ -423,10 +452,8 @@ function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, ve
 			{actions && !resolved ? (
 				<ThreadAction label={t("artifactComments.resolve")} onClick={() => setStatus("resolved")}><Check aria-hidden="true" className="size-icon-sm" /></ThreadAction>
 			) : null}
-			{canSend ? (
-				<ThreadAction label={thread.sentToAgentAt ? t("artifactComments.sendAgain") : t("artifactComments.sendToAgent")} onClick={() => setSendOpen(true)}>
-					<Send aria-hidden="true" className="size-icon-sm" />
-				</ThreadAction>
+			{canSend && sendTarget ? (
+				<SendThreadAction comments={comments} onError={setSendError} target={sendTarget} thread={thread} version={version} />
 			) : null}
 		</>
 	);
@@ -437,9 +464,7 @@ function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, ve
 			))}
 			{actions && !resolved ? <ReplyBox onSubmit={(body, clientId) => comments.reply(thread.id, body, clientId)} /> : null}
 			{statusError ? <p className="text-caption text-destructive" role="alert">{t("artifactComments.actionFailed")}</p> : null}
-			{canSend && sendTarget ? (
-				<SendThreadToAgentDialog markSent={comments.markSent} onOpenChange={setSendOpen} open={sendOpen} target={sendTarget} thread={thread} version={version} />
-			) : null}
+			{sendError ? <p className="text-caption text-destructive" role="alert">{sendError}</p> : null}
 		</div>
 	);
 }

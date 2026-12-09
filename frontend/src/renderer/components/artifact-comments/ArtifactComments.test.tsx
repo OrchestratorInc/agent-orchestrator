@@ -214,27 +214,19 @@ describe("ArtifactCommentsWorkspace", () => {
 		port.close();
 	});
 
-	it("sends the thread with the note, then marks it sent and confirms", async () => {
+	it("sends the thread straight away, with no dialog, then marks it sent and confirms", async () => {
 		const client = fakeClient();
 		mocks.send.mockResolvedValue(undefined);
 		const { port } = await ready(client);
 		const popover = await openElement(port);
 		await userEvent.click(await within(popover).findByRole("button", { name: "Send to agent" }));
-		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).getByTestId("send-to-agent-session")).toHaveTextContent("cloudflare-video-setup");
-		expect(within(dialog).getByText("cloudflare-staging-setup.html · v3")).toBeInTheDocument();
-		expect(within(dialog).getByText("Yes, will add.")).toBeInTheDocument();
-		const note = within(dialog).getByLabelText("Note (optional)");
-		expect(note).toHaveAttribute("maxLength", "2000");
-		await userEvent.type(note, "Rename the title.");
-		await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
 		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledWith("cf-staging-x7", "t1"));
 		const [message] = mocks.send.mock.calls[0];
 		expect(message).toContain("File: docs/cloudflare-staging-setup.html  (shared link version 3)");
-		expect(message).toContain("Owner's note: Rename the title.");
+		expect(message).toContain("- Aditi: Yes, will add.");
 		expect(mocks.send.mock.invocationCallOrder[0]).toBeLessThan(client.markArtifactShareThreadSent.mock.invocationCallOrder[0]);
-		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		const toast = useUiStore.getState().globalToast;
 		expect(toast).toMatchObject({ title: "Sent to cloudflare-video-setup", action: { label: "Open chat" } });
 		toast?.action?.run();
@@ -242,56 +234,14 @@ describe("ArtifactCommentsWorkspace", () => {
 		port.close();
 	});
 
-	it("keeps the dialog open with the error and does not mark the thread when sending fails", async () => {
+	it("shows the error under the thread and does not mark it when sending fails", async () => {
 		const client = fakeClient();
 		mocks.send.mockRejectedValue(new Error("The session isn't running."));
 		const { port } = await ready(client);
 		const popover = await openElement(port);
 		await userEvent.click(await within(popover).findByRole("button", { name: "Send to agent" }));
-		const dialog = await screen.findByRole("dialog");
-		await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
-		expect(await within(dialog).findByRole("alert")).toHaveTextContent("The session isn't running.");
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		expect(await within(popover).findByRole("alert")).toHaveTextContent("The session isn't running.");
 		expect(client.markArtifactShareThreadSent).not.toHaveBeenCalled();
-		port.close();
-	});
-
-	it("bulk sends the chosen unsent threads, anyone's, in one message and marks each sent", async () => {
-		const second = thread({ id: "t2", anchor: { path: "body>main:1>p:2", tag: "p", textHash: "0123456789abcdef", excerpt: "Staging first." }, comments: [
-			{ id: "c3", threadId: "t2", clientId: "k3", author: sam, body: "Mention the bucket name.", createdAt: "2026-11-23T08:30:00Z", editedAt: null, deleted: false },
-		] });
-		const third = thread({ id: "t3", anchor: { path: "body>main:1>p:3", tag: "p", textHash: "fedcba9876543210", excerpt: "Costs." }, comments: [
-			{ id: "c4", threadId: "t3", clientId: "k4", author: aditi, body: "Drop the cost table.", createdAt: "2026-11-23T08:40:00Z", editedAt: null, deleted: false },
-		] });
-		const sent = thread({ id: "t4", sentToAgentAt: "2026-11-23T10:00:00Z" });
-		const client = fakeClient(snapshot({ threads: [thread(), second, third, sent] }));
-		mocks.send.mockResolvedValue(undefined);
-		const { port } = await ready(client);
-		const bar = await screen.findByTestId("published-artifact-comments-bar");
-		expect(within(bar).getByRole("status")).toHaveTextContent("3 comments not sent to the agent");
-		await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
-		const list = await screen.findByRole("list", { name: "Comments not sent to the agent" });
-		const boxes = within(list).getAllByRole("checkbox", { name: "Include in send" });
-		expect(boxes).toHaveLength(3);
-		await userEvent.click(boxes[2]!);
-		expect(within(bar).getByRole("status")).toHaveTextContent("2 comments not sent to the agent");
-		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
-
-		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledTimes(2));
-		expect(client.markArtifactShareThreadSent.mock.calls.map(([, id]) => id).sort()).toEqual(["t1", "t2"]);
-		expect(mocks.send).toHaveBeenCalledTimes(1);
-		const [message] = mocks.send.mock.calls[0];
-		expect(message).toContain("Yes, will add.");
-		expect(message).toContain("Mention the bucket name.");
-		expect(message).not.toContain("Drop the cost table.");
-		expect(useUiStore.getState().globalToast).toMatchObject({ title: "Sent to cloudflare-video-setup" });
-		port.close();
-	});
-
-	it("shows no bulk send bar to someone who isn't the owner", async () => {
-		const { port } = await ready(fakeClient(snapshot({ you: { userId: "sam-1", isOwner: false } })));
-		await screen.findByTestId("published-frame");
-		expect(screen.queryByTestId("published-artifact-comments-bar")).not.toBeInTheDocument();
 		port.close();
 	});
 

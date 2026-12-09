@@ -18,7 +18,7 @@ import {
 	videoCommentAnchor,
 } from "../../../shared/artifact-comments";
 import { PublishedArtifactCommentsBar } from "./PublishedArtifactCommentsBar";
-import type { ArtifactCommentsSendTarget } from "./SendThreadToAgentDialog";
+import type { ArtifactCommentsSendTarget } from "./send-to-agent";
 import { useArtifactComments } from "./useArtifactComments";
 import { useCommentBridge } from "./useCommentBridge";
 import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";

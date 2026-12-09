@@ -1,9 +1,9 @@
 // The message the desktop app sends to the artifact's session when its owner
-// uses "Send to agent" on a comment thread (design §10). It is capped at the
-// file-annotation limit with the same truncation rules: each field is
-// whitespace-collapsed and cut with " [truncated]", and the whole message
-// with "\n[truncated]". The frame (file, element, note, closing request)
-// always fits; when the thread does not, its first comment and as many of the
+// uses "Send to agent" on one comment thread or several (design §10). Each
+// message is capped at the file-annotation limit with the same truncation
+// rules: each field is whitespace-collapsed and cut with " [truncated]", and
+// the whole message with "\n[truncated]". The frame (file, closing request)
+// always fits; when a thread does not, its first comment and as many of the
 // latest as fit are kept and the middle ones are counted instead.
 
 import { compactText, limitMessage, MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "../files/file-annotations";
@@ -22,8 +22,6 @@ import {
 } from "./types";
 
 export const MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH = MAX_FILE_ANNOTATION_MESSAGE_LENGTH;
-/** The Send to agent dialog's note limit; a note this long reaches the agent whole. */
-export const MAX_ARTIFACT_COMMENT_NOTE_LENGTH = 2000;
 
 const MAX_PATH_LENGTH = 500;
 const MAX_EXCERPT_LENGTH = 120;
@@ -129,33 +127,6 @@ export function artifactCommentWhere(anchor: ArtifactCommentAnchor): string {
 	}
 	const selector = compactText(anchor.path, MAX_PATH_LENGTH);
 	return `Where: <${anchor.tag}>${quoted}  [selector: ${selector}]`;
-}
-
-export function formatArtifactCommentMessage(
-	thread: ArtifactCommentThread,
-	artifact: ArtifactCommentMessageArtifact,
-	note?: string,
-): string {
-	const path = compactText(artifact.path, MAX_PATH_LENGTH);
-	const where = artifactCommentWhere(thread.anchor);
-	const ownerNote = note === undefined ? "" : compactText(note, MAX_ARTIFACT_COMMENT_NOTE_LENGTH);
-
-	const before = [
-		"The owner forwarded a review comment on a shared artifact they published from this session.",
-		"",
-		`File: ${path}  (shared link version ${artifact.version})`,
-		where,
-		"",
-		"Thread:",
-	];
-	const after = [
-		...(ownerNote ? ["", `Owner's note: ${ownerNote}`] : []),
-		"",
-		"Update the file to address this, then tell the owner what changed. They will republish it.",
-	];
-	const frameLength = [...before, ...after].reduce((sum, line) => sum + line.length + 1, 0);
-	const threadBody = threadLines(thread.comments, MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH - frameLength);
-	return limitMessage([...before, ...threadBody, ...after].join("\n"), MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
 }
 
 /** One message of a multi-thread send, with the threads it carries. */

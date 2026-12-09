@@ -1,18 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, LoaderCircle } from "@/components/app-icons";
-import { useSendToSessionWorker } from "../../hooks/useSendToSessionWorker";
-import { useNavigateToSession } from "../../lib/navigate-to-session";
 import { cn } from "../../lib/utils";
-import { useUiStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
-import { formatArtifactCommentThreadsMessages, type ArtifactCommentThread } from "../../../shared/artifact-comments";
+import type { ArtifactCommentThread } from "../../../shared/artifact-comments";
 import { artifactCommentAnchorText } from "./anchor-label";
 import { useAuthorName, type Viewer } from "./ArtifactCommentsPanel";
-import type { ArtifactCommentsSendTarget } from "./SendThreadToAgentDialog";
+import { useSendArtifactCommentThreads, type ArtifactCommentsSendTarget } from "./send-to-agent";
 import { isPendingId, type ArtifactCommentsState } from "./useArtifactComments";
 
 /** Open threads the agent has not seen in full: never sent, or with a comment since. */
@@ -46,9 +43,7 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 }) {
 	const { t } = useTranslation();
 	const authorName = useAuthorName();
-	const send = useSendToSessionWorker(target.session, target.hostId);
-	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const navigateToSession = useNavigateToSession();
+	const sendThreads = useSendArtifactCommentThreads(target, comments.markSent);
 	const snapshot = comments.snapshot;
 	const viewer: Viewer = snapshot?.you ?? { userId: "", isOwner: false };
 	const threads = snapshot?.threads;
@@ -70,7 +65,6 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 	if (!viewer.isOwner) return null;
 	if (count === 0 && status !== "sent" && status !== "error") return null;
 	const sending = status === "sending";
-	const sessionName = target.session.title || target.session.id;
 
 	const sendChosen = async () => {
 		if (chosen.length === 0 || sending) return;
@@ -78,19 +72,12 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 		setOpen(false);
 		setStatus("sending");
 		setError("");
-		const fallback = t("artifactComments.sendError");
-		const messages = formatArtifactCommentThreadsMessages(chosen, { path: target.path, version: snapshot?.version ?? 0 });
 		let sent = 0;
 		try {
-			for (const { message, threadIds } of messages) {
-				await send(message, fallback);
-				sent += threadIds.length;
-				// The message is out; a failed mark only leaves the thread without its label.
-				await Promise.all(threadIds.map((id) => comments.markSent(id).catch(() => undefined)));
-			}
+			sent = await sendThreads(chosen, snapshot?.version ?? 0);
 		} catch (cause) {
 			setStatus("error");
-			setError(cause instanceof Error && cause.message ? cause.message : fallback);
+			setError(cause instanceof Error && cause.message ? cause.message : t("artifactComments.sendError"));
 			return;
 		}
 		setExcluded(new Set());
@@ -100,13 +87,6 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 			sentTimer.current = null;
 			setStatus("idle");
 		}, 5000);
-		showGlobalToast(t("artifactComments.sentToast", { session: sessionName }), undefined, {
-			tone: "success",
-			action: {
-				label: t("artifactComments.openChat"),
-				run: () => navigateToSession(target.session.workspaceId, target.session.id, target.hostId),
-			},
-		});
 	};
 	const toggle = (id: string, include: boolean) => setExcluded((current) => {
 		const next = new Set(current);
