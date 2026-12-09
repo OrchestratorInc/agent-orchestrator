@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // SetNativeHistoryLoadAttemptLimit shortens the per-attempt provider load bound
@@ -19,6 +21,12 @@ func SetRenderMeasureTimeout(timeout time.Duration) (restore func()) {
 	previous := renderMeasureTimeout
 	renderMeasureTimeout = timeout
 	return func() { renderMeasureTimeout = previous }
+}
+
+// TakeOverScheduledResume is the provider switch's takeover of a scheduled
+// usage-limit resume.
+func (s *Service) TakeOverScheduledResume(ctx context.Context, id domain.SessionID, turnID string) (func(restore bool), error) {
+	return s.takeOverScheduledResume(ctx, id, turnID)
 }
 
 // SettleEvents waits until the projector finished every provider event it

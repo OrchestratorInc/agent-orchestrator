@@ -130,6 +130,11 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 	if source.ConversationID != conversation.ID {
 		return domain.ErrNoConversationTurn
 	}
+	// A person's choice ends a switch's hold on the schedule, before it is
+	// written: a switch that fails afterwards must not put back what they changed.
+	s.autoResumeMu.Lock()
+	delete(s.autoResumeTakenOver, turnID)
+	s.autoResumeMu.Unlock()
 	if !enabled {
 		err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, nil, false, "")
 		if err == nil {
@@ -203,18 +208,28 @@ func usageLimitResumeEligible(ctx context.Context, turns Store, store usageLimit
 		}
 		return false, err
 	}
+	return true, nil
+}
+
+// errUsageLimitTriesSpent refuses a scheduled resume the usage limit already
+// refused usageLimitAutoResumeTries times in a row: a person takes it from here.
+var errUsageLimitTriesSpent = errors.Errorf("%w: the usage limit refused %d resumes in a row", ErrUsageLimitAutoResumeInvalid, usageLimitAutoResumeTries)
+
+// limitedResumesInARow counts the resumes behind source that the usage limit
+// refused: the earlier attempts in its retry chain that failed on it.
+func limitedResumesInARow(ctx context.Context, turns Store, source domain.ConversationTurn) (int, error) {
 	resumes := 0
 	for id := source.RetryOfTurnID; id != "" && resumes < usageLimitAutoResumeTries; resumes++ {
 		previous, err := turns.TurnByID(ctx, id)
 		if err != nil {
-			return false, err
+			return 0, err
 		}
 		if previous.UsageLimit == nil {
 			break
 		}
 		id = previous.RetryOfTurnID
 	}
-	return resumes < usageLimitAutoResumeTries, nil
+	return resumes, nil
 }
 
 // armUsageLimitResume schedules an eligible prompt a usage limit refused to
@@ -422,6 +437,11 @@ func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimit
 	}
 	if source.UsageLimit.ResetsAt == nil {
 		return ErrUsageLimitResetUnknown
+	}
+	if resumes, err := limitedResumesInARow(ctx, turns, source); err != nil {
+		return err
+	} else if resumes >= usageLimitAutoResumeTries {
+		return errUsageLimitTriesSpent
 	}
 	return validateUsageLimitRetry(ctx, turns, store, source, true)
 }

@@ -103,6 +103,7 @@ LEFT JOIN conversation_turns AS armed ON armed.id = (
     SELECT scheduled.id FROM conversation_turns AS scheduled
     WHERE scheduled.conversation_id = session_conversation.conversation_id
       AND scheduled.usage_limit_auto_resume = 1
+      AND scheduled.rolled_back_at IS NULL
     ORDER BY scheduled.usage_limit_resets_at, scheduled.id
     LIMIT 1
 )

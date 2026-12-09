@@ -4468,8 +4468,10 @@ func TestExitAgentPreservesSessionAndMapsExitedReadModel(t *testing.T) {
 		t.Fatalf("exit calls = %v", fc.exited)
 	}
 	// A person stopped the agent, so a usage-limit resume must not start it again.
-	if len(st.disarmed) != 1 || st.disarmed[0] != "mer-1" {
-		t.Fatalf("scheduled resumes cancelled for %v, want mer-1", st.disarmed)
+	// Before the stop, and again once the agent is down for a turn that
+	// failed on its limit meanwhile.
+	if len(st.disarmed) != 2 || st.disarmed[0] != "mer-1" || st.disarmed[1] != "mer-1" {
+		t.Fatalf("scheduled resumes cancelled for %v, want mer-1 twice", st.disarmed)
 	}
 }
 

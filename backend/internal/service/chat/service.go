@@ -118,9 +118,12 @@ type Service struct {
 	autoResumeMu      sync.Mutex
 	autoResumeRetryAt map[string]time.Time
 	// autoResumeLimited counts resumes a usage limit still refused, per armed turn.
-	autoResumeLimited  map[string]int
-	autoResumeInFlight map[string]bool
-	autoResumeScanning bool
+	// autoResumeTakenOver holds the turns whose schedule a provider switch took
+	// over and may put back; a person's own choice removes the turn.
+	autoResumeTakenOver map[string]bool
+	autoResumeLimited   map[string]int
+	autoResumeInFlight  map[string]bool
+	autoResumeScanning  bool
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's
 	// resume loop then waits longer, and arming a turn wakes it (autoResumeWake).
 	autoResumeIdle bool
