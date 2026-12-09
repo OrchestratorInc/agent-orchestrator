@@ -701,6 +701,7 @@ function SessionRow({
 				aria-expanded={canExpand ? isExpanded : undefined}
 				className={cn("group/row memory-row", canExpand && "hover:bg-interactive-hover")}
 				data-chip-tone={chip}
+				data-pointer-control={canExpand ? "" : undefined}
 				data-testid="session-memory-row"
 				onClick={canExpand ? onToggle : undefined}
 				onKeyDown={canExpand ? toggleOnKeyDown(onToggle) : undefined}
@@ -931,6 +932,7 @@ function FixedRow({ isExpanded, label, maxBytes, onToggle, own = false, reading,
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
 				className={cn("memory-row", canExpand && "hover:bg-interactive-hover")}
+				data-pointer-control={canExpand ? "" : undefined}
 				data-testid={testId}
 				onClick={canExpand ? onToggle : undefined}
 				onKeyDown={canExpand ? toggleOnKeyDown(onToggle) : undefined}
@@ -1008,6 +1010,7 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 				<tr
 					aria-expanded={showAll}
 					className="text-xs hover:bg-interactive-hover"
+					data-pointer-control=""
 					data-testid="session-memory-process-other"
 					onClick={toggle}
 					onKeyDown={toggleOnKeyDown(toggle)}

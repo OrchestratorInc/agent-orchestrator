@@ -339,6 +339,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const overlay = box ? (
 		<div
 			className={cn("absolute touch-none", onPick && "cursor-crosshair")}
+			data-pointer-control={onPick ? undefined : ""}
 			data-testid="artifact-comments-media-overlay"
 			onPointerCancel={() => setDrag(null)}
 			onPointerDown={(event) => {

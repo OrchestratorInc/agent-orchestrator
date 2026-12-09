@@ -223,6 +223,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 				autoPlay={visible && autoplay}
 				className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", videoClassName)}
 				crossOrigin={crossOrigin}
+				data-pointer-control=""
 				key={src}
 				loop={loop}
 				onClick={(event) => {

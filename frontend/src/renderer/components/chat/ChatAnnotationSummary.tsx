@@ -389,6 +389,7 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate, bare = fa
 	};
 	return <div
 		ref={card}
+		data-pointer-control={disabled ? undefined : ""}
 		className={disabled ? undefined : "text-popover-foreground hover:text-foreground"}
 		onPointerDownCapture={event => {
 			pointerStart.current = { x: event.clientX, y: event.clientY };

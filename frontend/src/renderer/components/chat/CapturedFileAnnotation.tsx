@@ -43,6 +43,7 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 	};
 	return <div
 		ref={cardRef}
+		data-pointer-control={onOpen ? "" : undefined}
 		className={onOpen ? `rounded bg-transparent text-left text-popover-foreground hover:text-foreground ${opening ? "opacity-50" : ""}` : undefined}
 		onPointerDownCapture={event => {
 			pointerStart.current = { x: event.clientX, y: event.clientY };
