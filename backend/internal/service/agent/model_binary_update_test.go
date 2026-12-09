@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
@@ -88,6 +89,12 @@ func TestFailedUpdateAfterAgentSelfUpdateKeepsSavedModels(t *testing.T) {
 	}
 	if record.RetryCount != 1 {
 		t.Fatalf("retry count = %d, want one retry spent", record.RetryCount)
+	}
+	// A transient failure of an automatic update after a self-update is not
+	// shown beside the still-valid models.
+	if got.Warning != "" || got.RefreshError != "" || record.RefreshError != "" || record.RefreshState != "error" {
+		t.Fatalf("catalog warning=%q refreshError=%q, record state=%q error=%q; want a quiet error state",
+			got.Warning, got.RefreshError, record.RefreshState, record.RefreshError)
 	}
 }
 
@@ -297,5 +304,60 @@ func TestPartialRetryAfterColdFailureRecordsConfigFingerprint(t *testing.T) {
 	}
 	if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
 		t.Fatalf("catalog = %#v, want the partial catalog kept across the self-update", got)
+	}
+}
+
+func selfUpdatedFailingCursor(t *testing.T, failure error) (*Service, *binaryAwareDiscoverer) {
+	t.Helper()
+	svc, _, discoverer := newBinaryAwareService(t)
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = failure
+	discoverer.catalog.Models = nil
+	return svc, discoverer
+}
+
+func TestQuietSelfUpdateFailureStaysQuietOnAutomaticRetries(t *testing.T) {
+	svc, discoverer := selfUpdatedFailingCursor(t, errors.New("cursor model discovery timed out after 20s"))
+	if _, err := svc.RevalidateModels(context.Background(), "cursor", ""); err != nil {
+		t.Fatal(err)
+	}
+	// The retry runs once its backoff has passed. The adopted fingerprint makes
+	// it a same-input failure, which must stay quiet as well.
+	svc.now = func() time.Time { return time.Now().Add(time.Hour) }
+	calls := discoverer.discoverCalls.Load()
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discoverer.discoverCalls.Load() != calls+1 {
+		t.Fatal("automatic retry did not run discovery")
+	}
+	if len(got.Models) != 1 || got.Warning != "" || got.RefreshError != "" {
+		t.Fatalf("catalog = %#v, want saved models and no error on the retry", got)
+	}
+}
+
+func TestExplicitRefreshReportsSelfUpdateFailure(t *testing.T) {
+	svc, _ := selfUpdatedFailingCursor(t, errors.New("cursor model discovery timed out after 20s"))
+	if _, err := svc.RevalidateModels(context.Background(), "cursor", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Models(context.Background(), "cursor", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.RefreshError == "" {
+		t.Fatalf("catalog = %#v, want saved models with the refresh error reported", got)
+	}
+}
+
+func TestSelfUpdateSignInFailureStillShown(t *testing.T) {
+	svc, _ := selfUpdatedFailingCursor(t, ports.ErrAgentModelDiscoveryCredentialExpired)
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Warning == "" || got.WarningCode == "" {
+		t.Fatalf("catalog = %#v, want saved models with the sign-in problem shown", got)
 	}
 }

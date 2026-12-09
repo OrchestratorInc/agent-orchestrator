@@ -1073,6 +1073,12 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			stale.Warning = discoverErr.Error()
 			stale.WarningCode = warningCode
 			stale.RefreshRecommended = true
+			if quietBackgroundFailure(mode, cached, binaryOnlyChange, warningCode, settledFailure) {
+				// Saved without text, the failure still counts against the retry
+				// budget (RefreshState "error") but the picker shows no error
+				// beside models that are still valid.
+				stale.Warning = ""
+			}
 			if err := s.saveFailedCatalog(persistCtx, cached, stale, generation, settledFailure); err != nil {
 				stale.Warning = appendCacheWarning(stale.Warning)
 			} else if updated, ok, _ := s.cachedCatalog(persistCtx, agentID, projectID); ok {
@@ -1375,6 +1381,23 @@ func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.Ag
 // gain it on their next discovery that returns models. Paths that save no
 // models (the manual fallback, a first-load sign-in placeholder) do not record
 // it, as there is nothing to keep.
+// quietBackgroundFailure reports whether a failed discovery that keeps saved
+// models should be stored without its error text. That applies to transient
+// failures (a timeout, being offline, a non-zero exit) of automatic updates
+// after an agent CLI updated itself: the saved models are still valid, so an
+// error beside them would only alarm. Later automatic retries of a failure
+// stored that way stay quiet too, since adopting the new fingerprint makes
+// them same-input failures. Sign-in failures (a warning code) and settled
+// failures are setup problems the person must see, and an explicit Refresh
+// always reports why it failed.
+func quietBackgroundFailure(mode modelLoadMode, cached decodedCatalog, binaryOnlyChange bool, warningCode string, settled bool) bool {
+	if mode == modelLoadRefresh || warningCode != "" || settled {
+		return false
+	}
+	previouslyQuiet := cached.RefreshState == "error" && cached.RefreshError == ""
+	return binaryOnlyChange || previouslyQuiet
+}
+
 func onlyBinaryChanged(cached ports.AgentModelCatalog, configVersion string, hasConfigVersion bool) bool {
 	stored, recorded := cached.Metadata[catalogConfigFingerprintKey]
 	return recorded && hasConfigVersion && stored == configVersion
