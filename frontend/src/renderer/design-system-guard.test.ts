@@ -175,11 +175,15 @@ function iconViolations(source: string): { match: string; index: number }[] {
  * until they open that dialog.
  */
 const DIALOG_OPEN = /<((?:Alert)?DialogContent)(?=[\s/>])/g;
-const RAW_DIALOG_IMPORT = /import\s+(?:\*\s+as\s+\w+|\{[^}]*\b(?:Alert)?Dialog\b[^}]*\})\s+from\s+["'](?:@radix-ui\/react-(?:alert-)?dialog|radix-ui)["']/g;
+/** Anything from the dialog packages themselves, or the Dialog / AlertDialog namespaces of radix-ui. */
+const RAW_DIALOG_IMPORT = /import\s+[^;]*?\bfrom\s+["']@radix-ui\/react-(?:alert-)?dialog["']|import\s+\{[^}]*\b(?:Alert)?Dialog\b[^}]*\}\s+from\s+["']radix-ui["']/g;
+/** Border width, side and style (border, border-b, border-x-2, border-dashed) are layout; any other border- is an edge colour. */
+const BORDER_LAYOUT = String.raw`(?:[xytblrse](?:-\d+)?|\d+|solid|dashed|dotted|double|none|hidden|collapse|separate|spacing(?:-[^\s"'\x60]+)?)(?![\w-])`;
 /** A class that draws a frame: background, corner, shadow, edge colour, the glass or the popover text colour. */
-const FRAME_CLASS = /(?<![\w-])(?:[\w-]+:)*(?:bg-(?!clip-)[^\s"'`]+|rounded(?:-[^\s"'`]+)?|shadow(?:-[^\s"'`]+)?|border-[([][^\s"'`]+|text-popover-foreground|overlay-glass)(?![\w-])/g;
+const FRAME_CLASS = new RegExp(String.raw`(?<![\w-])(?:[\w-]+:)*(?:bg-(?!clip-)[^\s"'\x60]+|rounded(?:-[^\s"'\x60]+)?|shadow(?:-[^\s"'\x60]+)?|border-(?!${BORDER_LAYOUT})[^\s"'\x60]+|text-popover-foreground|overlay-glass)(?![\w-])`, "g");
 const CANCEL_LABEL = /\bt\(\s*["'][\w.]*[cC]ancel\w*["']|>\s*Cancel\s*</g;
-const SHARED_UI = /[\\/]ui[\\/]/;
+/** The shared components themselves, matched below the scan root so the checkout's own path never counts. */
+const SHARED_UI = /^components[\\/]ui[\\/]/;
 
 interface ModalViolation {
 	name: string;
@@ -242,7 +246,8 @@ function modalViolations(source: string, fileName = ""): ModalViolation[] {
 		for (const cancel of cancels) {
 			if (!/\bvariant="secondary"/.test(cancel.tag)) found.push({ name: "cancel that is not secondary", match: cancel.tag.split(/\s/)[0]!, index: cancel.index, fix: 'A dialog\'s Cancel is <Button variant="secondary">, the flat tint beside the primary action.' });
 		}
-		const defaultX = !/\bshowCloseButton=/.test(tag);
+		// The shared ✕ shows unless the tag turns it off; showCloseButton or ={true} keeps it.
+		const defaultX = !/\bshowCloseButton=/.test(tag) || /\bshowCloseButton(?:=\{\s*true\s*\})?(?=[\s/>])/.test(tag);
 		// A ✕ inside a {…} expression is conditional, shown at a step that has no Cancel.
 		const alwaysX = [...source.slice(tagClose, end).matchAll(/<CloseButton(?=[\s/>])/g)].some((close) => {
 			const at = tagClose + (close.index ?? 0);
@@ -266,7 +271,7 @@ function scan(): string[] {
 		return [
 			...classViolations(source).map(({ rule, match, index }) => `${where(index)}  ${match}  (${rule.name}) ${rule.fix}`),
 			...iconViolations(source).map(({ match, index }) => `${where(index)}  ${match}  (icon size) ${ICON_FIX}`),
-			...(SHARED_UI.test(file) ? [] : modalViolations(source, file)).map(({ name, match, index, fix }) => `${where(index)}  ${match}  (${name}) ${fix}`),
+			...(ROOTS.some((scanRoot) => SHARED_UI.test(path.relative(scanRoot, file))) ? [] : modalViolations(source, file)).map(({ name, match, index, fix }) => `${where(index)}  ${match}  (${name}) ${fix}`),
 		];
 	});
 }
@@ -281,10 +286,13 @@ describe("design system guard", () => {
 		// One system: modals are the shared DialogContent, which owns the frame.
 		expect(flagged(`import * as Dialog from "@radix-ui/react-dialog";`)).toEqual(["raw dialog"]);
 		expect(flagged(`import { Dialog as DialogPrimitive } from "radix-ui";`)).toEqual(["raw dialog"]);
+		expect(flagged(`import { Root, Content } from "@radix-ui/react-dialog";`)).toEqual(["raw dialog"]);
 		expect(flagged(`import { Slot } from "radix-ui";\nimport { Dialog, DialogContent } from "./ui/dialog";`)).toEqual([]);
 		expect(flagged(`<DialogContent showCloseButton={false} className="w-dialog-md bg-popover rounded-panel">x</DialogContent>`)).toEqual(["frame class on a dialog", "frame class on a dialog"]);
 		expect(flagged(`<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "shadow-none border-(--x)")}>x</DialogContent>`)).toEqual(["frame class on a dialog", "frame class on a dialog"]);
 		expect(flagged(`<DialogContent showCloseButton={false} surface="glass" className="w-dialog-xl max-w-none gap-0 overflow-hidden p-0 border-b">x</DialogContent>`)).toEqual([]);
+		expect(flagged(`<DialogContent showCloseButton={false} className="border-destructive">x</DialogContent>`)).toEqual(["frame class on a dialog"]);
+		expect(flagged(`<DialogContent showCloseButton={false} className="border border-x-2 border-t border-dashed">x</DialogContent>`)).toEqual([]);
 		// A comment between props, apostrophe and all, ends no earlier than the tag; the children's classes are theirs.
 		expect(flagged(`<DialogContent showCloseButton={false} className="w-dialog-md"\n\t// the field's own handler\n\tonEscapeKeyDown={() => {\n\t\t/* the input method's text */\n\t}}\n><aside className="rounded-lg bg-card">x</aside></DialogContent>`)).toEqual([]);
 		// Cancel is secondary, and never sits beside a ✕.
@@ -293,6 +301,7 @@ describe("design system guard", () => {
 		expect(flagged(`<DialogContent showCloseButton={false}>${cancel("")}</DialogContent>`)).toEqual(["cancel that is not secondary"]);
 		expect(flagged(`<DialogContent showCloseButton={false}>${cancel('variant="secondary"')}</DialogContent>`)).toEqual([]);
 		expect(flagged(`<DialogContent>${cancel('variant="secondary"')}</DialogContent>`)).toEqual(["close ✕ beside a Cancel"]);
+		expect(flagged(`<DialogContent showCloseButton={true}>${cancel('variant="secondary"')}</DialogContent>`)).toEqual(["close ✕ beside a Cancel"]);
 		expect(flagged(`<DialogContent showCloseButton={false}><DialogClose asChild><CloseButton floating /></DialogClose>${cancel('variant="secondary"')}</DialogContent>`)).toEqual(["close ✕ beside a Cancel"]);
 		expect(flagged(`<DialogContent showCloseButton={false}>{running ? (<CloseButton floating />) : null}${cancel('variant="secondary"')}</DialogContent>`)).toEqual([]);
 		expect(flagged(`<DialogContent><Button variant="outline">{t("common.cancel")}</Button></DialogContent>`)).toEqual(["cancel that is not secondary", "close ✕ beside a Cancel"]);

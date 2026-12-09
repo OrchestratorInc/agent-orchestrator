@@ -39,9 +39,10 @@ export function NewTaskDialog({ open, projectId, hostId, onProjectChange, onCrea
 	const projectOptions = projects.map((project) => ({ value: project.id, label: project.name }));
 	return (
 		<Dialog open={open && !settingsOpen} onOpenChange={onOpenChange}>
-			<DialogContent showCloseButton={false} surface="glass" className="w-dialog-xl max-w-none gap-0 overflow-hidden p-0">
-				{/* The selected project is the dialog title; the composer remains the main surface. */}
-				<DialogTitle className="settings-dialog-title flex flex-wrap items-center gap-x-1.5 px-3 pt-3">
+			<DialogContent surface="glass" className="w-dialog-xl max-w-none gap-0 overflow-hidden p-0">
+				{/* The selected project is the dialog title; the composer remains the main surface. The ✕ is the
+				    dialog's visible way out (the composer has no Cancel), so the title stops short of it. */}
+				<DialogTitle className="settings-dialog-title flex flex-wrap items-center gap-x-1.5 ps-3 pe-12 pt-3">
 					<SettingsOptionMenu
 						triggerVariant="ghost"
 						aria-label={t("newTask.project")}

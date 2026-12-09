@@ -1338,7 +1338,7 @@ function CreateProjectSourceDialog({
 	const { t } = useTranslation();
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent showCloseButton={false}
+			<DialogContent overlay={false} showCloseButton={false}
 				hidden={childOpen}
 				className={cn("w-[min(560px,calc(100vw-24px))] max-w-none gap-0 overflow-hidden p-0", childOpen && "pointer-events-none opacity-0 animate-modal-out")}
 			>
@@ -1349,7 +1349,7 @@ function CreateProjectSourceDialog({
 						cloudAvailable ? (
 							<CloudCreateCard dialog onAuthRequired={onSignIn} onBack={onCloudBack} onClose={() => onOpenChange(false)} onCreated={onCloudCreated} onBusyChange={onCloudBusyChange} />
 						) : (
-							<CloudSignInPanel dialog disabled={disabled} onBack={onCloudBack} onSignIn={onSignIn} />
+							<CloudSignInPanel dialog disabled={disabled} onBack={onCloudBack} closeDisabled={closeDisabled} onClose={() => onOpenChange(false)} onSignIn={onSignIn} />
 						)
 					) : (
 						<ImportSourcePicker cloudEnabled={cloudEnabled} cloudGateLoading={cloudGateLoading} localChosen={localChosen} onLocalChosenChange={onLocalChosenChange} closeDisabled={closeDisabled} disabled={disabled} hostId={hostId} hostLabel={hostLabel} remoteHosts={remoteHosts} onSelectHost={onSelectHost} onCloudSelect={onCloudSelect} onClose={() => onOpenChange(false)} onSelect={onSelect} onCreateStandaloneAgent={onCreateStandaloneAgent} dialog />
@@ -1366,14 +1366,19 @@ function CreateProjectSourceDialog({
  * silently hiding it: a single button starts the WorkOS sign-in.
  */
 function CloudSignInPanel({
+	closeDisabled = false,
 	dialog = false,
 	disabled,
 	onBack,
+	onClose,
 	onSignIn,
 }: {
+	closeDisabled?: boolean;
 	dialog?: boolean;
 	disabled: boolean;
 	onBack: () => void;
+	/** In the dialog, the ✕: this step has no Cancel, and Back only returns to the source picker. */
+	onClose?: () => void;
 	onSignIn: () => void;
 }) {
 	const { t } = useTranslation();
@@ -1382,6 +1387,9 @@ function CloudSignInPanel({
 			<Button type="button" variant="secondary" size="icon" className="absolute left-3 top-3" aria-label={t("createProject.backToSource")} onClick={onBack}>
 				<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 			</Button>
+			{dialog && onClose ? (
+				<CloseButton className="absolute right-3 top-3" aria-label={t("createProject.closeDialog")} disabled={closeDisabled} onClick={onClose} />
+			) : null}
 			<Cloud className="size-icon-display text-foreground" aria-hidden="true" />
 			<p className="text-control leading-5 text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
 			<Button disabled={disabled} onClick={onSignIn} type="button" variant="primary">
@@ -2157,7 +2165,7 @@ function ProjectImportDialog({
 	const continueDisabled = disabled || missingApprovals.length > 0 || (needsRemote && (!githubOwner || !githubName || (!remote && availability.state !== "available")));
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent showCloseButton={false}
+			<DialogContent overlay={false} showCloseButton={false}
 				className={cn("flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] flex-col overflow-hidden p-0 gap-0 max-w-none", shake && "modal-shake")}
 				onInteractOutside={(event) => event.preventDefault()}
 				onPointerDownOutside={(event) => event.preventDefault()}
@@ -2512,7 +2520,7 @@ function CreateProjectFolderDialog({
 	const hasScan = scan !== null;
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent showCloseButton={false} className={cn("flex max-h-[min(640px,calc(100svh-24px))] w-[min(640px,calc(100vw-24px))] flex-col overflow-hidden p-0 gap-0 max-w-none", shake && "modal-shake")}>
+			<DialogContent overlay={false} showCloseButton={false} className={cn("flex max-h-[min(640px,calc(100svh-24px))] w-[min(640px,calc(100vw-24px))] flex-col overflow-hidden p-0 gap-0 max-w-none", shake && "modal-shake")}>
 				<div className="relative flex shrink-0 items-start gap-3 px-4 pt-3">
 					<Button
 						type="button"
