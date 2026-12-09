@@ -160,7 +160,6 @@ import { menuFocusReturnTarget } from "./ui/menu-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
-import { AgentAvatar } from "./AgentAvatar";
 import { ProjectIcon } from "./ProjectIcon";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
@@ -4043,17 +4042,14 @@ function SessionRowDetail({
 	cloud,
 	hostLabel,
 	trailing,
-	menuOpen = false,
 	className,
 }: {
 	session: WorkspaceSession;
 	project?: SessionRowProject;
 	cloud: boolean;
 	hostLabel?: string;
-	/** The time or the activity in words, before the agent's logo. */
+	/** The time or the activity in words, at the line's right end. */
 	trailing?: ReactNode;
-	/** The row menu is open: its buttons hold this end of the line. */
-	menuOpen?: boolean;
 	className?: string;
 }) {
 	const { t } = useTranslation();
@@ -4078,13 +4074,6 @@ function SessionRowDetail({
 			) : null}
 			<span className="min-w-1 flex-1" />
 			{trailing}
-			{/* Hovered, focused or with its menu open, the row's buttons take this end. */}
-			<span
-				className={cn("inline-flex shrink-0 group-hover/session-row:hidden focus-visible-in-session-row:hidden", menuOpen && "hidden")}
-				data-session-agent={session.provider}
-			>
-				<AgentAvatar className="size-icon-sm! shrink-0 opacity-70" decorative provider={session.provider} />
-			</span>
 		</span>
 	);
 }
@@ -4679,9 +4668,9 @@ const SessionRow = memo(function SessionRow({
 							{detailed ? (
 								// Detailed is a card: the title has the first line to itself, so
 								// no time, status or button ever cuts it short. The second line is
-								// the project, then the time (or the activity in words) and the
-								// agent's logo at its right end. Hovered, archive and the menu
-								// take that end, so the project name ends before them.
+								// the project, then the time (or the activity in words) at its
+								// right end. Hovered, archive and the menu take that end, so the
+								// project name ends before them.
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 									<span className="flex h-5 min-w-0 items-center gap-1.5">{titleLine}</span>
 									<SessionRowDetail
@@ -4694,7 +4683,6 @@ const SessionRow = memo(function SessionRow({
 										)}
 										cloud={cloud}
 										hostLabel={hostLabel}
-										menuOpen={actionsMenuOpen}
 										project={project}
 										session={session}
 										trailing={actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel session={session} />}

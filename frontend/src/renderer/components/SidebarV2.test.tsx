@@ -607,13 +607,14 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(within(folder).getByRole("button", { name: "Open baby" })).toBeInTheDocument();
 	});
 
-	it("adds the project and agent on a second line in the Detailed density", () => {
+	it("adds the project, not the agent, on a second line in the Detailed density", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const row = screen.getByRole("button", { name: "Open fix login" });
 		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
-		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
+		// The agent is not named on the row: its time or activity ends the line.
+		expect(row.querySelector("[data-session-agent]")).toBeNull();
 		// The title has the first line to itself; the time or activity ends the second.
 		expect(row.querySelector("[data-session-detail] [data-session-activity]")).not.toBeNull();
 		expect(row.querySelectorAll("[data-session-activity]")).toHaveLength(1);
