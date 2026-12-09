@@ -1005,6 +1005,7 @@
 	"command.group.attention": "Benötigt Aufmerksamkeit",
 	"command.group.current": "Aktionen",
 	"command.group.files": "Files",
+	"command.group.artifacts": "Artefakte",
 	"command.group.projects": "Projekte",
 	"command.group.prs": "Pull Requests",
 	"command.group.sessions": "Sitzungen",
