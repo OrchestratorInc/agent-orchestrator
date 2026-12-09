@@ -840,6 +840,9 @@ describe("Antigravity subagents", () => {
 		// A message still being written, or a tool call, is the child at work again.
 		expect(readSubagent(agyLaunch, [...reported, said("more", 4, "running")], false).state).toBe("working");
 		expect(readSubagent(agyLaunch, [...reported, said("bye", 4), step("ls", "tool-agy", { sequence: 5 })], false).state).toBe("unknown");
+		// Other children can start a run with a message alone, so theirs still resumes.
+		const other = { ...agyLaunch, detail: { ...agyLaunch.detail, providerToolName: "subagent" } };
+		expect(readSubagent(other, [...reported, said("next", 4)], true).state).toBe("working");
 	});
 });
 
