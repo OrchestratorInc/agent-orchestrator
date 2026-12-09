@@ -17,16 +17,18 @@ ALTER TABLE session_worktrees ADD COLUMN repo_path TEXT NOT NULL DEFAULT '';
 
 -- +goose Down
 -- +goose StatementBegin
--- Refuse while an added repo or an owned root exists, so a downgrade never
--- drops one silently.
+-- Refuse while an added repo, an owned root or a saved repo setup exists, so
+-- a downgrade never drops one silently. Untouched scanned rows hold '{}'.
 CREATE TEMP TABLE project_repos_down_guard (
     added_repos INTEGER CHECK (added_repos = 0),
-    owned_roots INTEGER CHECK (owned_roots = 0)
+    owned_roots INTEGER CHECK (owned_roots = 0),
+    saved_setups INTEGER CHECK (saved_setups = 0)
 );
 INSERT INTO project_repos_down_guard
 SELECT
     (SELECT COUNT(*) FROM workspace_repos WHERE origin = 'added'),
-    (SELECT COUNT(*) FROM projects WHERE root_managed = 1);
+    (SELECT COUNT(*) FROM projects WHERE root_managed = 1),
+    (SELECT COUNT(*) FROM workspace_repos WHERE json(setup) <> '{}');
 DROP TABLE project_repos_down_guard;
 -- +goose StatementEnd
 ALTER TABLE session_worktrees DROP COLUMN repo_path;

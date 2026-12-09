@@ -840,3 +840,36 @@ func TestProjectsAPI_V2ProjectsReadAsV1Workspaces(t *testing.T) {
 		}
 	}
 }
+
+type updateRepoManager struct {
+	projectsvc.Manager
+	calls []projectsvc.UpdateRepoInput
+}
+
+func (m *updateRepoManager) UpdateRepo(_ context.Context, _ domain.ProjectID, _ string, in projectsvc.UpdateRepoInput) (projectsvc.Project, error) {
+	m.calls = append(m.calls, in)
+	return projectsvc.Project{ID: "ao"}, nil
+}
+
+// setup replaces the stored setup, so leaving it out must not clear a saved
+// command; {"setup":{}} stays an explicit reset.
+func TestProjectsAPI_UpdateRepoRequiresSetup(t *testing.T) {
+	mgr := &updateRepoManager{}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Projects: mgr}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	for _, body := range []string{`{}`, `{"setup":null}`} {
+		got, status, _ := doRequest(t, srv, "PATCH", "/api/v1/projects/ao/repos/web", body)
+		assertErrorCode(t, got, status, http.StatusBadRequest, "REPO_SETUP_REQUIRED")
+	}
+	if len(mgr.calls) != 0 {
+		t.Fatalf("UpdateRepo ran %d times for a body without setup", len(mgr.calls))
+	}
+	if _, status, _ := doRequest(t, srv, "PATCH", "/api/v1/projects/ao/repos/web", `{"setup":{}}`); status != http.StatusOK {
+		t.Fatalf("PATCH with empty setup = %d, want 200", status)
+	}
+	if len(mgr.calls) != 1 || !mgr.calls[0].Setup.IsZero() {
+		t.Fatalf("calls = %+v, want one reset", mgr.calls)
+	}
+}

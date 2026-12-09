@@ -62,10 +62,14 @@ func (c *ensureChatCommander) RetireIdleForReplacement(ctx context.Context, id d
 
 type settingsSavingStore struct {
 	*fakeStore
-	saved domain.ProjectConfig
+	saved   domain.ProjectConfig
+	saveErr error
 }
 
 func (s *settingsSavingStore) SetProjectOrchestratorAgent(_ context.Context, id string, harness domain.AgentHarness) (bool, error) {
+	if s.saveErr != nil {
+		return false, s.saveErr
+	}
 	p := s.projects[id]
 	p.Config.Orchestrator.Harness = harness
 	p.Config.Orchestrator.AgentConfig = domain.AgentConfig{}
@@ -124,8 +128,8 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			if (len(fc.started) > 0) != tc.wantStart {
 				t.Fatalf("switch started = %v, want %v", fc.started, tc.wantStart)
 			}
-			if tc.wantStart && (fc.policy != domain.SessionInterfaceTransitionDrain || fc.history != domain.SessionInterfaceTransitionHistoryProvider) {
-				t.Fatalf("switch policy %q history %q; a switch must drain the turn and keep history", fc.policy, fc.history)
+			if tc.wantStart && (fc.policy != domain.SessionInterfaceTransitionDrain || fc.history != domain.SessionInterfaceTransitionHistoryStrict) {
+				t.Fatalf("switch policy %q history %q; a first switch must drain the turn and use strict history", fc.policy, fc.history)
 			}
 			if fc.spawned != tc.wantSpawn {
 				t.Fatalf("spawned = %v, want %v", fc.spawned, tc.wantSpawn)
@@ -216,5 +220,56 @@ func TestEnsureChatPicksARunnableAgentAndWaitsForTheTurn(t *testing.T) {
 	got, err = svc.EnsureChatOrchestrator(ctx, "mer")
 	if err != nil || got.State != EnsureChatReady || store.saved.Orchestrator.Harness != domain.HarnessCodex || fc.spawnedCfg.RequestedMode != domain.SessionModeChat {
 		t.Fatalf("first start: %+v, %v, saved %q; want a Chat orchestrator on codex", got, err, store.saved.Orchestrator.Harness)
+	}
+}
+
+// A saved agent that runs Chat but cannot hand a live session over (Pi) is
+// kept: the orchestrator is replaced on the same agent, nothing is saved, and
+// an operate token may do it.
+func TestEnsureChatKeepsARunnableSavedAgent(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
+		Orchestrator: domain.RoleOverride{Harness: "pi"}, Worker: domain.RoleOverride{Harness: "aider"}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "pi"}
+	store := &settingsSavingStore{fakeStore: st}
+	fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
+		chatAgents: map[domain.AgentHarness]bool{"pi": true}}
+	fc.store = st
+	fc.spawnFunc = func(c ports.SpawnConfig) domain.SessionRecord {
+		return domain.SessionRecord{ID: "mer-9", ProjectID: c.ProjectID, Kind: c.Kind, Harness: "pi", Mode: c.RequestedMode}
+	}
+	svc := &Service{manager: fc, store: store}
+	grant, err := access.NewGrant(access.LevelOperate, []string{"mer"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := access.WithCaller(context.Background(), access.Caller{Kind: access.CallerToken, Grant: &grant})
+	got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+	if err != nil || got.State != EnsureChatReady || !got.Replaced || len(fc.retired) != 1 || store.saved.Orchestrator.Harness != "" {
+		t.Fatalf("result %+v, err %v, retired %v, saved %q; want a replacement on pi with nothing saved", got, err, fc.retired, store.saved.Orchestrator.Harness)
+	}
+}
+
+// Once the old orchestrator is gone, a failed save of the new agent still
+// starts the replacement on that agent, so the project never ends up with no
+// orchestrator.
+func TestEnsureChatStartsTheReplacementWhenTheSaveFails(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: "aider"}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
+	store := &settingsSavingStore{fakeStore: st, saveErr: context.DeadlineExceeded}
+	fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"},
+		chatAgents: map[domain.AgentHarness]bool{domain.HarnessCodex: true}}
+	fc.store = st
+	fc.spawnFunc = func(c ports.SpawnConfig) domain.SessionRecord {
+		return domain.SessionRecord{ID: "mer-9", ProjectID: c.ProjectID, Kind: c.Kind, Harness: c.Harness, Mode: c.RequestedMode}
+	}
+	svc := &Service{manager: fc, store: store}
+	got, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+	if err != nil || got.State != EnsureChatReady || len(fc.retired) != 1 || !fc.spawned {
+		t.Fatalf("result %+v, err %v, retired %v, spawned %v; want the replacement started", got, err, fc.retired, fc.spawned)
+	}
+	if fc.spawnedCfg.Harness != domain.HarnessCodex {
+		t.Fatalf("replacement harness = %q, want codex", fc.spawnedCfg.Harness)
 	}
 }
