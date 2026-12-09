@@ -6793,7 +6793,6 @@
 	"artifactComments.resolvedSection": "해결됨 ({{n}})",
 	"artifactComments.publishedVersion": "게시된 버전 표시 중 (v{{version}})",
 	"artifactComments.newPlaceholder": "댓글 추가…",
-	"artifactComments.comment": "댓글",
 	"artifactComments.cancel": "취소",
 	"artifactComments.replyPlaceholder": "답글…",
 	"artifactComments.sendReply": "답글 보내기",

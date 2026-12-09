@@ -7229,7 +7229,6 @@
 	"artifactComments.resolvedSection": "Решённые ({{n}})",
 	"artifactComments.publishedVersion": "Показана опубликованная версия (v{{version}})",
 	"artifactComments.newPlaceholder": "Добавить комментарий…",
-	"artifactComments.comment": "Комментировать",
 	"artifactComments.cancel": "Отмена",
 	"artifactComments.replyPlaceholder": "Ответить…",
 	"artifactComments.sendReply": "Отправить ответ",

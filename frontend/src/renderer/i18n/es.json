@@ -7010,7 +7010,6 @@
 	"artifactComments.resolvedSection": "Resueltos ({{n}})",
 	"artifactComments.publishedVersion": "Mostrando la versión publicada (v{{version}})",
 	"artifactComments.newPlaceholder": "Añadir un comentario…",
-	"artifactComments.comment": "Comentar",
 	"artifactComments.cancel": "Cancelar",
 	"artifactComments.replyPlaceholder": "Responder…",
 	"artifactComments.sendReply": "Enviar respuesta",

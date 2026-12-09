@@ -159,8 +159,8 @@ describe("comments on an image", () => {
 		// No words for where on an image: the pin shows it.
 		expect(within(popover).queryByTestId("artifact-comments-where")).toBeNull();
 		expect(screen.getByTestId("artifact-comments-media-draft")).toBeInTheDocument();
-		await userEvent.type(within(popover).getByRole("textbox", { name: "Add a comment…" }), "Crop this");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.type(within(popover).getByRole("textbox", { name: "Comment" }), "Crop this");
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(client.createArtifactShareThread).toHaveBeenCalled());
 		expect(client.createArtifactShareThread.mock.calls[0]![1]).toMatchObject({
 			anchor: { kind: "image", path: "body>img:1", tag: "img", region: { x: 0.25, y: 0.25, w: 0, h: 0 } },
@@ -185,8 +185,8 @@ describe("comments on an image", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Region near bottom-right: 1 open" }));
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
 		await userEvent.click(within(popover).getByTestId("artifact-comments-add"));
-		await userEvent.type(await within(popover).findByRole("textbox", { name: "Add a comment…" }), "And too dark");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.type(await within(popover).findByRole("textbox", { name: "Comment" }), "And too dark");
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(client.createArtifactShareThread).toHaveBeenCalled());
 		expect(client.createArtifactShareThread.mock.calls[0]![1]).toMatchObject({ anchor, body: "And too dark" });
 	});
@@ -299,8 +299,8 @@ describe("comments on a video", () => {
 		fireEvent.pointerUp(overlay, { button: 0, clientX: 360, clientY: 260 });
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
 		expect(within(popover).getByTestId("artifact-comments-where")).toHaveTextContent("Frame at 02:05");
-		await userEvent.type(within(popover).getByRole("textbox", { name: "Add a comment…" }), "Cut here");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.type(within(popover).getByRole("textbox", { name: "Comment" }), "Cut here");
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(client.createArtifactShareThread).toHaveBeenCalled());
 		expect(client.createArtifactShareThread.mock.calls[0]![1].anchor).toMatchObject({ kind: "video", time: 125.25, region: { x: 0.5, y: 0.5, w: 0.4, h: 0.3 } });
 	});
@@ -315,8 +315,8 @@ describe("comments on a video", () => {
 		await userEvent.click(badges()[0]!);
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
 		await userEvent.click(within(popover).getByTestId("artifact-comments-add"));
-		await userEvent.type(await within(popover).findByRole("textbox", { name: "Add a comment…" }), "Also the colour");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.type(await within(popover).findByRole("textbox", { name: "Comment" }), "Also the colour");
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(client.createArtifactShareThread).toHaveBeenCalled());
 		expect(client.createArtifactShareThread.mock.calls[0]![1].anchor).toEqual(videoCommentAnchor(83.5));
 	});
@@ -338,8 +338,8 @@ describe("comments on a text page", () => {
 		port.postMessage({ type: "pick", anchor: lines });
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
 		expect(within(popover).getByTestId("artifact-comments-where")).toHaveTextContent("Lines 12–14");
-		await userEvent.type(within(popover).getByRole("textbox", { name: "Add a comment…" }), "Retry loop");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.type(within(popover).getByRole("textbox", { name: "Comment" }), "Retry loop");
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(client.createArtifactShareThread.mock.calls[0]![1]).toMatchObject({ anchor: lines }));
 		port.close();
 	});

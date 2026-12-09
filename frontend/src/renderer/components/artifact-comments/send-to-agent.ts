@@ -89,6 +89,11 @@ export function unsentArtifactCommentThreads(threads: readonly ArtifactCommentTh
 	});
 }
 
+type SendThreads = (threads: readonly ArtifactCommentThread[], version: number) => Promise<number>;
+
+/** Only fills the hook's slot while there is nowhere to send: nothing is sent then. */
+const NO_SESSION = { id: "", title: "", workspaceId: "" } as WorkspaceSession;
+
 /**
  * Sends published threads straight to the session that made the file, one
  * thread or many, in as few messages as fit. Each thread is recorded and
@@ -96,12 +101,15 @@ export function unsentArtifactCommentThreads(threads: readonly ArtifactCommentTh
  * Threads already on their way are skipped. Resolves how many threads went;
  * throws the send's error, with the threads before it marked.
  */
-export function useSendArtifactCommentThreads(target: ArtifactCommentsSendTarget, markSent: (threadId: string) => Promise<unknown>) {
+export function useSendArtifactCommentThreads(target: ArtifactCommentsSendTarget, markSent: (threadId: string) => Promise<unknown>): SendThreads;
+export function useSendArtifactCommentThreads(target: ArtifactCommentsSendTarget | undefined, markSent: (threadId: string) => Promise<unknown>): SendThreads | null;
+export function useSendArtifactCommentThreads(target: ArtifactCommentsSendTarget | undefined, markSent: (threadId: string) => Promise<unknown>): SendThreads | null {
 	const { t } = useTranslation();
-	const send = useSendToSessionWorker(target.session, target.hostId);
+	const send = useSendToSessionWorker(target?.session ?? NO_SESSION, target?.hostId);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const navigateToSession = useNavigateToSession();
-	return async (threads: readonly ArtifactCommentThread[], version: number): Promise<number> => {
+	if (!target) return null;
+	return async (threads, version) => {
 		const store = useArtifactCommentSendStore.getState();
 		const claimed = store.claim(threads.map((thread) => thread.id));
 		if (claimed.length === 0) return 0;

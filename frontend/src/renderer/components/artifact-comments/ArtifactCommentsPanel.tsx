@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, LoaderCircle, MoreHorizontal, Plus, RotateCcw, Send, X } from "@/components/app-icons";
 import { formatTimeTerse } from "../../lib/format-time";
+import { primaryModifierPrefix } from "../../lib/platform";
 import { cn } from "../../lib/utils";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -99,35 +100,41 @@ function repliesOf(thread: ArtifactCommentThread): number {
 export type NewCommentDraft = { text: string; failed: boolean; sending: boolean; clientId: string };
 
 /**
- * The new-comment box: one bordered box holding the text, the post error and
- * Cancel / Comment. A failed post keeps the text with Retry, under the same
- * client id, so a retry never saves the comment twice.
+ * The new-comment box, as an unpublished file's: the text, then the keys and
+ * Add comment, with Send to agent before it where the owner can send. Enter
+ * adds the comment; Cmd/Ctrl+Enter adds it and sends it to the agent now; Esc
+ * or the popover's cross closes it. A failed post keeps the text with Retry,
+ * under the same client id, so a retry never saves the comment twice.
  */
-function NewCommentBox({ draft, onCancel, onChange, onSubmit }: {
+function NewCommentBox({ draft, onCancel, onChange, onSend, onSubmit }: {
 	draft: NewCommentDraft;
 	onCancel: () => void;
 	onChange: (text: string) => void;
+	/** Adds the comment and sends it to the agent: only where the owner can send. */
+	onSend?: () => void;
 	onSubmit: () => void;
 }) {
 	const { t } = useTranslation();
+	const disabled = !draft.text.trim() || draft.sending;
 	return (
-		<div className="flex flex-col gap-1.5 rounded-md border border-logo-accent bg-background p-2" data-testid="artifact-comments-new">
+		<div className="rounded-lg border border-ring bg-background px-2.5 py-2" data-testid="artifact-comments-new">
 			<textarea
-				aria-label={t("artifactComments.newPlaceholder")}
+				aria-label={t("artifactComments.local.cardTitle")}
 				autoFocus
-				className="board-scrollbar max-h-40 min-h-10 w-full resize-none border-0 bg-transparent text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+				className="board-scrollbar block max-h-40 min-h-10 w-full resize-none border-0 bg-transparent text-control leading-5 text-foreground outline-none placeholder:text-muted-foreground"
 				maxLength={ARTIFACT_COMMENT_MAX_BODY_LENGTH}
 				onChange={(event) => onChange(event.target.value)}
 				onKeyDown={(event) => {
-					if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+					if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
 						event.preventDefault();
-						onSubmit();
+						if ((event.metaKey || event.ctrlKey) && onSend) onSend();
+						else onSubmit();
 					} else if (event.key === "Escape") {
 						event.stopPropagation();
 						onCancel();
 					}
 				}}
-				placeholder={t("artifactComments.newPlaceholder")}
+				placeholder={t("files.feedbackPlaceholder")}
 				rows={2}
 				value={draft.text}
 			/>
@@ -137,9 +144,10 @@ function NewCommentBox({ draft, onCancel, onChange, onSubmit }: {
 					<Button className="text-destructive" onClick={onSubmit} size="none" type="button" variant="link">{t("artifactComments.retry")}</Button>
 				</p>
 			) : null}
-			<div className="flex justify-end gap-1">
-				<Button onClick={onCancel} size="xs" type="button" variant="quiet">{t("artifactComments.cancel")}</Button>
-				<Button disabled={!draft.text.trim() || draft.sending} onClick={onSubmit} size="xs" type="button" variant="primary">{t("artifactComments.comment")}</Button>
+			<div className="mt-1 flex items-center justify-end gap-1">
+				{onSend ? <span className="mr-auto min-w-0 truncate text-caption text-passive">{t("artifactComments.local.shortcut", { mod: primaryModifierPrefix() })}</span> : null}
+				{onSend ? <Button className="px-2" disabled={disabled} onClick={onSend} size="sm" type="button" variant="quiet">{t("artifactComments.local.send")}</Button> : null}
+				<Button className="px-2" disabled={disabled} onClick={onSubmit} size="sm" type="button" variant="primary">{t("artifactComments.local.add")}</Button>
 			</div>
 		</div>
 	);
@@ -595,18 +603,30 @@ export function ArtifactCommentsPanel({
 		const { [path]: _dropped, ...rest } = current;
 		return rest;
 	});
-	const post = async () => {
+	const canSend = viewer.isOwner && Boolean(sendTarget);
+	const sendThreads = useSendArtifactCommentThreads(sendTarget, comments.markSent);
+	const [sendError, setSendError] = useState<string | null>(null);
+	const post = async (thenSend = false) => {
 		const text = draft.text.trim();
 		if (!anchor || !text || draft.sending) return;
 		const { path } = element;
 		updateDraft(path, { sending: true, failed: false });
+		setSendError(null);
+		let thread: ArtifactCommentThread;
 		try {
-			await comments.createThread(anchor, text, draft.clientId);
-			dropDraft(path);
-			setOpenThreadId(null);
-			onPosted();
+			thread = await comments.createThread(anchor, text, draft.clientId);
 		} catch {
 			updateDraft(path, { sending: false, failed: true });
+			return;
+		}
+		dropDraft(path);
+		setOpenThreadId(null);
+		onPosted();
+		if (!thenSend || !sendThreads) return;
+		try {
+			await sendThreads([thread], version);
+		} catch (cause) {
+			setSendError(cause instanceof Error && cause.message ? cause.message : t("artifactComments.sendError"));
 		}
 	};
 	const cancel = () => {
@@ -636,8 +656,8 @@ export function ArtifactCommentsPanel({
 			style={style}
 		>
 			<div className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-3">
-				<h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-					{t("artifactComments.title")}
+				<h2 className={cn("min-w-0 flex-1 truncate text-sm text-foreground", anchor ? "font-medium" : "font-semibold")}>
+					{anchor ? t("artifactComments.local.cardTitle") : t("artifactComments.title")}
 					{!anchor && threads.length > 0 ? <span className="font-normal text-muted-foreground">{" · "}{t("artifactComments.openCount", { n: threads.length })}</span> : null}
 				</h2>
 				<Button aria-label={t("artifactComments.close")} onClick={onClose} size="icon-sm" type="button" variant="quiet">
@@ -647,6 +667,7 @@ export function ArtifactCommentsPanel({
 			<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto" ref={scrollRef}>
 				<div className="flex flex-col gap-2.5 p-2.5" ref={contentRef}>
 					{where ? <p className="text-caption font-medium text-muted-foreground tabular-nums" data-testid="artifact-comments-where">{where}</p> : null}
+					{sendError ? <p className="text-caption text-destructive" role="alert">{sendError}</p> : null}
 					{!snapshot && comments.error ? (
 						<div className="flex flex-col items-center gap-2 p-4 text-center text-xs text-muted-foreground" role="alert">
 							{t("artifactComments.loadError")}
@@ -681,6 +702,7 @@ export function ArtifactCommentsPanel({
 							draft={draft}
 							onCancel={cancel}
 							onChange={(text) => updateDraft(element.path, draft.failed ? { text, clientId: crypto.randomUUID() } : { text })}
+							onSend={canSend ? () => void post(true) : undefined}
 							onSubmit={() => void post()}
 						/>
 					) : null}

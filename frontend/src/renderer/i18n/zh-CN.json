@@ -6775,7 +6775,6 @@
 	"artifactComments.resolvedSection": "已解决 ({{n}})",
 	"artifactComments.publishedVersion": "正在显示已发布的版本 (v{{version}})",
 	"artifactComments.newPlaceholder": "添加评论…",
-	"artifactComments.comment": "评论",
 	"artifactComments.cancel": "取消",
 	"artifactComments.replyPlaceholder": "回复…",
 	"artifactComments.sendReply": "发送回复",

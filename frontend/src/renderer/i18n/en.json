@@ -6773,7 +6773,6 @@
 	"artifactComments.resolvedSection": "Resolved ({{n}})",
 	"artifactComments.publishedVersion": "Showing the published version (v{{version}})",
 	"artifactComments.newPlaceholder": "Add a comment…",
-	"artifactComments.comment": "Comment",
 	"artifactComments.cancel": "Cancel",
 	"artifactComments.replyPlaceholder": "Reply…",
 	"artifactComments.sendReply": "Send reply",
