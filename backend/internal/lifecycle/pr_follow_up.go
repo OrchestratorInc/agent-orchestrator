@@ -169,15 +169,20 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		listedBy[rec.ID] = listed
 		all = append(all, listed...)
 	}
+	deps, err := m.prDependencies(ctx, all, claims)
+	if err != nil {
+		errs = append(errs, err)
+	}
 	for _, rec := range recs {
 		listed, ok := listedBy[rec.ID]
 		if !ok {
 			continue
 		}
-		if err := m.followUpSession(ctx, rec, listed, all, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume); err != nil {
+		if err := m.followUpSession(ctx, rec, listed, all, deps, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume); err != nil {
 			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
 	}
+	planDependencies(plans, deps)
 	m.followUpPlans.Lock()
 	m.followUpPlans.byPR = plans
 	m.followUpPlans.Unlock()
@@ -195,7 +200,7 @@ func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
 	return plan, ok
 }
 
-func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, deps map[string]prDeps, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
 	// A working agent, and one waiting on its person (asking on screen, or
 	// in a question or stuck report it has not moved past), is left alone,
 	// and so is a session whose move to AO Cloud is still pending (a person's
@@ -232,6 +237,21 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		}
 		if err := m.loadPRNudges(ctx, pr.URL); err != nil {
 			return err
+		}
+		// A PR waiting on another to merge is not followed up meanwhile; once
+		// one it waited on merges, its agent is told once to rebase. That news
+		// reaches an idle agent held for a person's answer too, like the
+		// base-fixed notice below.
+		waits := deps[pr.URL]
+		news, err := m.dependencyNews(ctx, pr, waits)
+		if err != nil {
+			return err
+		}
+		if !leftAlone || heldForPerson && rec.Activity.State == domain.ActivityIdle {
+			conflicts = append(conflicts, news...)
+		}
+		if len(waits.open) > 0 {
+			continue
 		}
 		// Failing CI its base branch fails too is not the PR's to fix: no
 		// follow-ups. One recorded earlier that the base passes again is told
@@ -272,7 +292,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if inherited.Check != "" && !inherited.Pending {
 			plan.BaseFailure.FixPR = m.fixingPR(ctx, all, pr, inherited)
 		}
-		dueNow := conflict != nil || baseFixed != nil
+		dueNow := conflict != nil || baseFixed != nil || len(news) > 0
 		if conflict != nil {
 			conflicts = append(conflicts, *conflict)
 		}

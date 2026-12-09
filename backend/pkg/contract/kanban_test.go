@@ -1,6 +1,7 @@
 package contract_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1403,7 +1404,7 @@ func TestDeriveKanbanPresentationTerminatedArchives(t *testing.T) {
 		Column:        contract.KanbanArchive,
 		DisplayStatus: contract.DisplayTerminated,
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("presentation = %+v, want %+v", got, want)
 	}
 }
@@ -1447,7 +1448,7 @@ func TestDeriveKanbanPresentationSpeaksForTheChosenPR(t *testing.T) {
 			Column:        contract.KanbanBuilding,
 			DisplayStatus: contract.DisplayFixingCI,
 		}
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("presentation = %+v, want %+v", got, want)
 		}
 	})
@@ -1466,7 +1467,7 @@ func TestDeriveKanbanPresentationSpeaksForTheChosenPR(t *testing.T) {
 			Column:        contract.KanbanFinished,
 			DisplayStatus: contract.DisplayMerged,
 		}
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("presentation = %+v, want %+v", got, want)
 		}
 	})
@@ -1479,7 +1480,7 @@ func TestDeriveKanbanPresentationSpeaksForTheChosenPR(t *testing.T) {
 			time.Unix(3600, 0), testGrace,
 		)
 		want := contract.KanbanPresentation{Column: contract.KanbanBuilding, DisplayStatus: contract.DisplayWorking}
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("presentation = %+v, want %+v", got, want)
 		}
 	})
@@ -1783,6 +1784,16 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 		{"a clean draft", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Draft: true}, "Draft, mark it ready when it is done"},
 		{"only a person's approval left", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeBlocked}, "Waiting on a human approval"},
 		{"a clean pr stacked on an open one", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, StackParent: 11484}, "Waiting on #11484 to land"},
+		// immybot-467's draft #11960 waits on immybot-459's #11855, which only
+		// needs a person's approval: that, not the draft's own state, is why
+		// it sits there.
+		{"a pr waiting on another to merge", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
+			p.Draft, p.UnresolvedThreads = true, true
+			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, URL: "pr/11855", Session: "immybot-459", Blocker: "needs your approval"}}
+		}), "Waiting on #11855 (immybot-459), which needs your approval"},
+		{"a pr waiting on two, one untracked", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
+			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, Session: "immybot-459", Blocker: "fails CI"}, {Number: 11800}}
+		}), "Waiting on #11855 (immybot-459), which fails CI; #11800 to merge"},
 		{"an agent waiting on its person", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityWaitingInput }), conflicting, "Waiting on your answer to the agent"},
 		{"a working agent says nothing more", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityActive }), conflicting, ""},
 	}
@@ -1794,6 +1805,29 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 				t.Fatalf("next step = %q, want %q (column %s)", got.NextStep, tc.want, got.Column)
 			}
 		})
+	}
+}
+
+// The PR others wait on says so, and the card links each PR it names, so a
+// person sees what approving it unblocks.
+func TestDeriveKanbanPresentationSaysWhatAPRBlocks(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.Local)
+	session := sessionAt(contract.ActivityIdle)
+	session.AutoInjectCI, session.AutoInjectReview = true, true
+	blocking := contract.KanbanPRFacts{URL: "pr/11855", CI: contract.CIPassing, Mergeability: contract.MergeBlocked,
+		Blocks: []contract.KanbanPRRef{{Number: 11960, URL: "pr/11960"}, {Number: 11970, URL: "pr/11970"}}}
+	got := contract.DeriveKanbanPresentation(session, []contract.KanbanPRFacts{blocking}, now, testGrace)
+	wantLinks := []contract.KanbanLink{{Text: "#11960", URL: "pr/11960"}, {Text: "#11970", URL: "pr/11970"}}
+	if got.NextStep != "Waiting on a human approval · blocks #11960, #11970" || !reflect.DeepEqual(got.NextStepLinks, wantLinks) {
+		t.Fatalf("presentation = %+v, want the approval step, what it blocks, and links", got)
+	}
+
+	waiting := contract.KanbanPRFacts{URL: "pr/11960", CI: contract.CIPassing,
+		WaitingOn: []contract.KanbanDependency{{Number: 11855, URL: "pr/11855", Session: "immybot-459", Blocker: "needs your approval"}}}
+	got = contract.DeriveKanbanPresentation(session, []contract.KanbanPRFacts{waiting}, now, testGrace)
+	if !reflect.DeepEqual(got.NextStepLinks, []contract.KanbanLink{{Text: "#11855", URL: "pr/11855"}}) {
+		t.Fatalf("links = %+v, want #11855 linked", got.NextStepLinks)
 	}
 }
 
