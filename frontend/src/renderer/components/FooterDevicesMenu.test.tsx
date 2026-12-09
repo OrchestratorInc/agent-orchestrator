@@ -163,6 +163,9 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		const error = await screen.findByText("Couldn't load your devices");
 		expect(document.querySelector("img[data-devices-empty]")).toBeNull();
+		// Connect and Stay Awake do not depend on the list.
+		expect(screen.getByTestId("devices-connect")).toBeInTheDocument();
+		expect(screen.getByTestId("awake-menu-item")).toBeInTheDocument();
 		await user.click(error);
 		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
 	});

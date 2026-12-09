@@ -280,19 +280,26 @@ export function FooterDevicesMenu({
 					</>
 				) : devices.data === undefined && devices.isError ? (
 					// A failed read is not "nothing paired": say so, and offer the full page.
-					<DropdownMenuItem data-devices-error="" onSelect={onOpenDevicesPage}>
-						<TriangleAlert aria-hidden="true" className="text-error" />
-						<span className="min-w-0 flex-1 whitespace-normal">
-							{(devices.error as { code?: string } | null)?.code === "DEVICE_REGISTRY_UNAVAILABLE"
-								? t("mobile.devices.registryUnavailable")
-								: t("devices.loadFailed")}
-						</span>
-					</DropdownMenuItem>
+					// Connect and Stay Awake stay under it, so neither depends on the list.
+					<>
+						<DropdownMenuItem data-devices-error="" onSelect={onOpenDevicesPage}>
+							<TriangleAlert aria-hidden="true" className="text-error" />
+							<span className="min-w-0 flex-1 whitespace-normal">
+								{(devices.error as { code?: string } | null)?.code === "DEVICE_REGISTRY_UNAVAILABLE"
+									? t("mobile.devices.registryUnavailable")
+									: t("devices.loadFailed")}
+							</span>
+						</DropdownMenuItem>
+						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
+					</>
 				) : devices.data === undefined ? (
-					<div className="flex h-8 items-center gap-2 px-2 text-sm text-muted-foreground" data-devices-loading="" role="status">
-						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-						{t("mobile.devices.loading")}
-					</div>
+					<>
+						<div className="flex h-8 items-center gap-2 px-2 text-sm text-muted-foreground" data-devices-loading="" role="status">
+							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
+							{t("mobile.devices.loading")}
+						</div>
+						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
+					</>
 				) : listed.length === 0 ? (
 					<>
 						{/* A rendered phone, edge to edge across the top of the menu (its
