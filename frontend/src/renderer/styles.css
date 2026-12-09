@@ -363,6 +363,8 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--animate-overlay-in: overlay-in var(--duration-quick) var(--ease-out);
 	--animate-modal-in: modal-in var(--duration-fast) var(--ease-out);
 	--animate-popover-in: popover-in var(--duration-normal) var(--ease-out);
+	/* The media viewer settles in from just under full size: scale only, the scrim carries the fade. */
+	--animate-lightbox-in: lightbox-in var(--duration-fast) var(--ease-out);
 	/* Exits are shorter than entries: the system is responding, not deciding.
 	   They ease out too, so they start moving at once instead of lagging. */
 	--animate-overlay-out: overlay-out var(--duration-quick) var(--ease-out);
@@ -1356,7 +1358,6 @@ button.settings-row-bar {
 	padding: 0;
 	color: var(--color-text-settings-muted);
 	outline: none;
-	cursor: pointer;
 	transition-property: color;
 	transition-duration: var(--duration-fast);
 
@@ -1571,7 +1572,7 @@ button.settings-row-bar {
 	   until pointed at. */
 	&::-webkit-search-cancel-button {
 		opacity: 0.4;
-		cursor: pointer;
+		cursor: default;
 		transition: opacity var(--duration-fast) var(--ease-out);
 	}
 
@@ -1608,7 +1609,6 @@ button.settings-row-bar {
 @utility settings-segment-item {
 	display: inline-flex;
 	height: var(--size-control-form);
-	cursor: default;
 	align-items: center;
 	gap: calc(var(--spacing) * 1.5);
 	border-radius: var(--radius-lg);
@@ -1750,42 +1750,79 @@ textarea,
 	user-select: text;
 }
 
-:is(
+@layer base {
+	body {
+		cursor: default;
+	}
+
+	input,
+	textarea,
+	[contenteditable="true"],
+	[role="alert"],
+	.select-text {
+		cursor: auto;
+	}
+
+	input:disabled,
+	textarea:disabled {
+		cursor: default;
+	}
+
+	:is(
 		button,
-		a[href],
 		summary,
 		select,
 		[role="button"],
+		[role="tab"],
+		[role="switch"],
+		[role="checkbox"],
+		[role="radio"],
+		[role="menuitem"],
+		[role="menuitemcheckbox"],
+		[role="menuitemradio"],
+		[role="option"],
+		[role="combobox"]:not(input, textarea, [contenteditable="true"]),
+		[role="slider"],
 		[data-slot="select-trigger"],
 		[data-slot="select-item"],
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
 		[data-sidebar="menu-sub-button"]
-	):not(:disabled):not([aria-disabled="true"]) {
-	cursor: pointer;
-}
+	) {
+		cursor: default;
+	}
 
-:is(
-	button,
-	select,
-	[role="button"],
-	[data-slot="select-trigger"],
-	[data-slot="select-item"],
-	[data-slot="dropdown-menu-item"],
-	[data-sidebar="menu-button"],
-	[data-sidebar="menu-sub-button"]
-):disabled,
-:is(
-	button,
-	select,
-	[role="button"],
-	[data-slot="select-trigger"],
-	[data-slot="select-item"],
-	[data-slot="dropdown-menu-item"],
-	[data-sidebar="menu-button"],
-	[data-sidebar="menu-sub-button"]
-)[aria-disabled="true"] {
-	cursor: not-allowed;
+	html[data-pointer-cursor="true"] :is(
+		button,
+		summary,
+		select,
+		input[type="checkbox"],
+		input[type="radio"],
+		input[type="range"],
+		[role="button"],
+		[role="tab"],
+		[role="switch"],
+		[role="checkbox"],
+		[role="radio"],
+		[role="menuitem"],
+		[role="menuitemcheckbox"],
+		[role="menuitemradio"],
+		[role="option"],
+		[role="combobox"]:not(input, textarea, [contenteditable="true"]),
+		[role="slider"],
+		[data-slot="select-trigger"],
+		[data-slot="select-item"],
+		[data-slot="dropdown-menu-item"],
+		[data-sidebar="menu-button"],
+		[data-sidebar="menu-sub-button"],
+		[data-pointer-control]
+	):not(:disabled):not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"]) {
+		cursor: pointer;
+	}
+
+	a[href]:not([aria-disabled="true"]) {
+		cursor: pointer;
+	}
 }
 
 .xterm {
@@ -2274,6 +2311,58 @@ textarea,
 	/* Tinted toward the working blue at low strength, like the row's spinner, so a
 	   working title reads apart from an idle one without a row fill. */
 	color: color-mix(in oklab, var(--color-status-working) 40%, var(--color-foreground));
+}
+
+.sidebar-working-shimmer--validating > span > span {
+	color: color-mix(in oklab, var(--color-status-validating) 40%, var(--color-foreground));
+}
+
+.session-spinner {
+	position: relative;
+	display: inline-block;
+	flex-shrink: 0;
+	vertical-align: middle;
+}
+
+.session-spinner > span {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: 12.5%;
+	height: 29%;
+	margin-left: -6.25%;
+	margin-top: -14.5%;
+	border-radius: 9999px;
+	background-color: currentColor;
+	animation: session-spinner-fade 0.8s linear infinite;
+}
+
+.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); animation-delay: -0.8s; }
+.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); animation-delay: -0.7s; }
+.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); animation-delay: -0.6s; }
+.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); animation-delay: -0.5s; }
+.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); animation-delay: -0.4s; }
+.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); animation-delay: -0.3s; }
+.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); animation-delay: -0.2s; }
+.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); animation-delay: -0.1s; }
+
+@keyframes session-spinner-fade {
+	0% { opacity: 1; }
+	85%, 100% { opacity: 0.18; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.session-spinner > span {
+		animation: none;
+	}
+	.session-spinner > span:nth-child(1) { opacity: 1; }
+	.session-spinner > span:nth-child(2) { opacity: 0.28; }
+	.session-spinner > span:nth-child(3) { opacity: 0.38; }
+	.session-spinner > span:nth-child(4) { opacity: 0.48; }
+	.session-spinner > span:nth-child(5) { opacity: 0.58; }
+	.session-spinner > span:nth-child(6) { opacity: 0.68; }
+	.session-spinner > span:nth-child(7) { opacity: 0.78; }
+	.session-spinner > span:nth-child(8) { opacity: 0.88; }
 }
 
 @keyframes sidebar-working-shimmer {
@@ -3172,6 +3261,15 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 	to {
 		opacity: 0;
 		scale: 0.95;
+	}
+}
+
+@keyframes lightbox-in {
+	from {
+		scale: 0.98;
+	}
+	to {
+		scale: 1;
 	}
 }
 
@@ -4880,7 +4978,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .workspace-topbar-actions .group\/button:disabled {
 	pointer-events: auto;
-	cursor: not-allowed;
 	opacity: var(--opacity-control-disabled);
 }
 
@@ -5063,7 +5160,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* Windows custom title bar (WindowTitlebar): the app paints the sidebar toggle,
- * menus, drag region, and window controls. Interactive children opt out of the
+ * menus and drag region. Electron owns the caption buttons. Interactive children opt out of the
  * drag region with -webkit-app-region: no-drag. */
 .window-titlebar {
 	position: relative;
@@ -5098,7 +5195,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .window-titlebar__toggle:disabled {
-	cursor: not-allowed;
 	opacity: 0.45;
 }
 
@@ -5141,58 +5237,11 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	min-width: 200px;
 }
 
-.platform-windows .window-titlebar__spacer {
-	min-width: 0;
-	flex: 1 1 auto;
-	align-self: stretch;
-}
-
-.platform-windows .window-titlebar__controls {
-	display: flex;
-	height: 100%;
-	flex: 0 0 auto;
-	align-items: stretch;
-	-webkit-app-region: no-drag;
-}
-
-.platform-windows .window-titlebar__control {
-	display: grid;
-	width: 46px;
-	height: 100%;
-	place-items: center;
-	color: var(--fg-muted);
-	transition:
-		background-color var(--duration-fast) var(--ease-out),
-		color var(--duration-fast) var(--ease-out);
-}
-
-.platform-windows .window-titlebar__control:hover {
-	background: color-mix(in srgb, var(--fg) 8%, transparent);
-	color: var(--fg);
-}
-
-.platform-windows .window-titlebar__control:active {
-	background: color-mix(in srgb, var(--fg) 12%, transparent);
-}
-
-.platform-windows .window-titlebar__control--close:hover {
-	background: #c42b1c;
-	color: white;
-}
-
-.platform-windows .window-titlebar__control--close:active {
-	background: #a92015;
-	color: white;
-}
-
-.platform-windows .window-titlebar__control-icon {
-	width: 14px;
-	height: 14px;
-}
-
-.platform-windows .window-titlebar__control-icon--maximize {
-	width: 12px;
-	height: 12px;
+.platform-windows .window-titlebar {
+	/* BaseWindow shells without overlay geometry still reserve the three native buttons. */
+	margin-left: env(titlebar-area-x, 0px);
+	margin-right: auto;
+	width: env(titlebar-area-width, calc(100% - 138px / var(--ao-window-zoom, 1)));
 }
 
 .topbar-project-pills-group {
@@ -5278,7 +5327,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	font-size: var(--font-size-sm);
 	font-weight: 600;
 	color: var(--fg-passive);
-	cursor: pointer;
 	transition:
 		background var(--duration-fast) var(--ease-out),
 		color var(--duration-fast) var(--ease-out);
@@ -5910,7 +5958,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .reviewer-card__action:disabled {
-	cursor: not-allowed;
 	opacity: 0.45;
 }
 
@@ -8340,6 +8387,17 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shel
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shell--bare > .center-panel-surface {
 	--floating-panel-top: var(--size-center-panel-inset-mac);
+	-webkit-mask:
+		linear-gradient(#000 0 0) 0 calc(var(--floating-panel-edge) + var(--floating-panel-radius)) / 100% calc(100% - var(--floating-panel-edge) - 2 * var(--floating-panel-radius)) no-repeat,
+		linear-gradient(#000 0 0) var(--floating-panel-radius) var(--floating-panel-edge) / calc(100% - 2 * var(--floating-panel-radius)) calc(100% - var(--floating-panel-edge)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 0 var(--floating-panel-edge) / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 100% var(--floating-panel-edge) / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 0 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 100% 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shell--bare > .center-panel-surface .cursor-chat-surface {
+	background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -9799,6 +9857,7 @@ html[data-window-inactive="true"] :is(
 	.chat-working-sweep > span,
 	.sidebar-working-shimmer,
 	.sidebar-working-shimmer > span,
+	.session-spinner > span,
 	.chat-lattice-dot[data-trail-step],
 	.link-favicon-shimmer,
 	.ao-startup-logo,

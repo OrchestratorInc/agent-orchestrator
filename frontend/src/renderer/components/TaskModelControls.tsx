@@ -76,7 +76,7 @@ export function TaskModelPicker({
 	if (agentId === "") {
 		return (
 			<span
-				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit cursor-not-allowed justify-start opacity-50`}
+				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit justify-start opacity-50`}
 				aria-disabled="true"
 				aria-label={t("newTask.model")}
 			>

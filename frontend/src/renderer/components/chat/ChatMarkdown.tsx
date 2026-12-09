@@ -1145,7 +1145,7 @@ const COMPONENTS: Components = {
 	del: ({ children, node: _node, ...props }) => <del {...props} className="text-muted-foreground">{children}</del>,
 	details: ({ children, node: _node, ...props }) => <details {...props} className="my-2 first:mt-0 last:mb-0">{children}</details>,
 	summary: ({ children, node: _node, ...props }) => (
-		<summary {...props} className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground">{children}</summary>
+		<summary {...props} className="text-muted-foreground transition-colors hover:text-foreground">{children}</summary>
 	),
 
 	// Match terminal links: a plain HTTP(S) click uses the session's AO Browser;

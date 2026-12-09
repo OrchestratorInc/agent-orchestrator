@@ -316,7 +316,7 @@ function ImportRow({
 	);
 	const sessionId = c.sessionId || (result?.status !== "failed" ? result?.sessionId : undefined);
 	return (
-		<label className="flex cursor-pointer items-start gap-3 border-b border-border px-3 py-3 last:border-0">
+		<label className="flex items-start gap-3 border-b border-border px-3 py-3 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectConversation", { title: c.title })}
 				className="mt-0.5"

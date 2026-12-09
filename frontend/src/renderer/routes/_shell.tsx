@@ -87,6 +87,7 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
+import { applyPointerCursor } from "../lib/pointer-cursor";
 import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
 import { handleModifierLinkClick } from "../lib/external-link-policy";
@@ -422,6 +423,7 @@ function ShellLayout() {
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
 	const newDesktopUi = useUiStore(newDesktopUiEnabled);
+	const pointerCursor = useUiStore((state) => state.pointerCursor);
 	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
 	// show, so the shell's frame changes in the same commit as the page inside it.
 	// The resolved location lands a commit later, which painted a session's tabs
@@ -1398,19 +1400,29 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const windowTranslucencyRestartRequired = useWindowTranslucencyRestartRequired();
 	const activeWindowTranslucent = windowTranslucent && !windowTranslucencyRestartRequired;
 
-	// Match the native window background to the sidebar fill, following both the
+	const nativeBackgroundToken = isWindows && onboardingCoversShell ? "--background" : "--sidebar";
+	// Match the native window background to the visible surface, following both the
 	// mode and the color theme. Deferred a frame so data-theme and
 	// data-style-theme have been applied before the token is read. A translucent
 	// window paints no background, and the read forces a whole-document style
 	// recalc mid-switch, so it is skipped there.
 	useEffect(() => {
 		if (activeWindowTranslucent) return;
-		const frame = requestAnimationFrame(() => {
-			const color = resolveCssColorToHex("--sidebar");
-			if (color) void aoBridge.theme?.setWindowBackground(color);
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi]);
+		const syncColors = () => {
+			const color = resolveCssColorToHex(nativeBackgroundToken);
+			if (color) {
+				const symbolColor = isWindows ? resolveCssColorToHex("--fg-muted") : null;
+				void aoBridge.theme?.setWindowBackground(color, symbolColor ?? undefined);
+			}
+		};
+		const frame = requestAnimationFrame(syncColors);
+		const observer = isWindows ? new MutationObserver(syncColors) : null;
+		observer?.observe(document.documentElement, { attributeFilter: ["data-style-theme"] });
+		return () => {
+			cancelAnimationFrame(frame);
+			observer?.disconnect();
+		};
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
@@ -1418,6 +1430,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(() => {
 		applyNewDesktopUi(newDesktopUi);
 	}, [newDesktopUi]);
+	useEffect(() => {
+		applyPointerCursor(pointerCursor);
+	}, [pointerCursor]);
 
 	useFollowSystemTheme();
 
