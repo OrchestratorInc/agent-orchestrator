@@ -4910,12 +4910,15 @@ export function ApprovalCard({
 			) : null}
 
 			{allowOnceDecision ? (
-				<div className="flex overflow-hidden rounded-full">
+				<div className="flex">
+					{/* Each half rounds its own outer end, so its raised bevel follows the shape it is
+					    drawn in. Two square halves clipped to a pill showed their bevels as a square
+					    behind it. */}
 					<Button
 						type="button"
 						variant="accent"
 						size="sm"
-						className="rounded-none"
+						className={alternateAllowDecisions.length > 0 ? "rounded-s-full rounded-e-none" : "rounded-full"}
 						disabled={busy}
 						onClick={() => onDecide?.(requestId, allowOnceDecision.id)}
 					>
@@ -4932,7 +4935,7 @@ export function ApprovalCard({
 									variant="accent"
 									size="icon-sm"
 									aria-label="More approval options"
-									className="rounded-none border-l border-l-logo-accent-foreground/20"
+									className="rounded-s-none rounded-e-full"
 									disabled={busy}
 								>
 									<ChevronDown aria-hidden="true" className="size-icon-sm" />
