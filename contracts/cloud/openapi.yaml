@@ -3050,6 +3050,110 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/fork-options:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionForkOptions
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        Whether the session can be forked now, and from which of its finished
+        turns (turnIds), with the reason when it cannot; the session it was
+        forked from; the forks made from it; and, for a fork, its original's
+        pull requests. Offered when offering.features lists session-fork.
+      responses:
+        "200":
+          description: The session's fork options.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionForkOptions"
+        "404":
+          description: not_found. No such session, or one the caller cannot see.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/forks:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: forkSession
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Start a new session from this one at one of its finished turns, the
+        latest when turnId is omitted. The fork runs in the same project, on
+        the same compute, with the same agent, model, mode and interface, and
+        is named "Fork of <title>" ("Fork N of <title>" after the first, and a
+        fork of a fork counts against the first original). It starts with the
+        conversation up to that turn and the session's branch, commits and
+        uncommitted files; its own branch is new. The agent resumes its own
+        copy of the conversation when it can (the latest turn of a Claude Code
+        or Codex session) and is given it as text otherwise (textHandoff).
+        The fork's chat holds that turn and the one before it at once; the
+        older messages follow within moments, and a page read before they do
+        (listSessionChatEvents with before) waits for them. An older turn can
+        be forked only when no later turn changed files (Cloud keeps the
+        session's latest files only). 409 with a FORK_* code when the session
+        cannot be forked; getSessionForkOptions says why first. Reusing the
+        Idempotency-Key returns the fork the first request made. Offered when
+        offering.features lists session-fork.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForkSessionInput"
+      responses:
+        "201":
+          description: The fork was created; its sandbox is being provisioned.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [session, textHandoff]
+                properties:
+                  session:
+                    $ref: "#/components/schemas/Session"
+                  textHandoff:
+                    type: boolean
+                    description: >-
+                      The fork's agent is given the conversation as text
+                      instead of resuming its own copy.
+        "402":
+          description: >-
+            CREDITS_REQUIRED, as for createSession: the fork would run on the
+            organization's own compute, or past the plan's usage limit on
+            credits, and its usage credits cannot cover it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: not_found. No such session, or one the caller cannot see.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            The session cannot be forked now; code is one of
+            SessionForkRefusal's and message says why.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pin:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -9927,7 +10031,9 @@ components:
             usage credits (the credit operations under Billing,
             BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
             operations answer 404 CREDITS_DISABLED and a client shows no
-            credits. Empty when none apply.
+            credits. session-fork when sessions can be forked
+            (getSessionForkOptions, forkSession); without it a client offers
+            no Fork. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -15060,6 +15166,115 @@ components:
         updatedAt:
           type: string
           format: date-time
+    ForkSessionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        turnId:
+          type: string
+          format: uuid
+          description: >-
+            The finished turn the fork starts after, one of
+            SessionForkOptions.turnIds. Omitted forks the latest finished turn.
+    SessionForkRefusal:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      description: Why a session cannot be forked; message is worded for people.
+      properties:
+        code:
+          type: string
+          description: >-
+            FORK_ORCHESTRATOR, FORK_SOURCE_TERMINATED, FORK_SOURCE_BUSY,
+            FORK_SOURCE_PREPARING, FORK_TURN_NOT_FINISHED,
+            FORK_TURN_FILES_MISSING, FORK_WORKSPACE_PROJECT, FORK_NOT_GIT or
+            FORK_NOT_ALLOWED. A client shows message and treats an unknown
+            code the same way.
+        message:
+          type: string
+    SessionForkOrigin:
+      type: object
+      additionalProperties: false
+      required: [sessionId, title, turnId, sourceExists, textHandoff]
+      description: The session a fork was made from.
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          description: The original's name when the fork was made.
+        turnId:
+          type: string
+          description: The original's turn the fork started after.
+        sourceExists:
+          type: boolean
+          description: False once the original was deleted.
+        textHandoff:
+          type: boolean
+          description: The fork's agent was given the conversation as text.
+    SessionForkSummary:
+      type: object
+      additionalProperties: false
+      required: [sessionId, title, exists]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        exists:
+          type: boolean
+          description: False once the fork was deleted.
+    SessionForkSourcePR:
+      type: object
+      additionalProperties: false
+      required: [url, number, merged, closed]
+      properties:
+        url:
+          type: string
+        number:
+          type: integer
+        merged:
+          type: boolean
+        closed:
+          type: boolean
+    SessionForkOptions:
+      type: object
+      additionalProperties: false
+      required: [allowed, anyTurn, turnIds, forks, sourcePRs]
+      properties:
+        allowed:
+          type: boolean
+          description: The latest finished turn can be forked now.
+        refusal:
+          $ref: "#/components/schemas/SessionForkRefusal"
+        suggestedName:
+          type: string
+          description: The name the next fork gets.
+        anyTurn:
+          type: boolean
+          description: Turns before the latest finished one can be forked too (turnIds lists them).
+        turnIds:
+          type: array
+          description: >-
+            The finished turns a fork can start after, newest first; empty
+            when the session cannot be forked. An older turn is listed only
+            when no later turn changed files.
+          items:
+            type: string
+        forkedFrom:
+          $ref: "#/components/schemas/SessionForkOrigin"
+        forks:
+          type: array
+          description: The forks made from this session, oldest first.
+          items:
+            $ref: "#/components/schemas/SessionForkSummary"
+        sourcePRs:
+          type: array
+          description: For a fork, its original's pull requests, which belong to the original.
+          items:
+            $ref: "#/components/schemas/SessionForkSourcePR"
     RequestedOutput:
       type: string
       enum: [artifact]
