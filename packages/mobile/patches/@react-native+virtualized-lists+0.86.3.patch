@@ -121,7 +121,7 @@ index 2264507c3a..f1a0a652d5 100644
  
    return result;
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
-index df53cc7ddb..b4fa6bdf41 100644
+index df53cc7ddb..188da632d8 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 @@ -627,7 +627,11 @@ class VirtualizedList extends StateSafePureComponent<
@@ -145,7 +145,29 @@ index df53cc7ddb..b4fa6bdf41 100644
      this._viewabilityTuples.forEach(tuple => {
        tuple.viewabilityHelper.dispose();
      });
-@@ -743,12 +748,27 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -709,7 +714,20 @@ class VirtualizedList extends StateSafePureComponent<
+     // sure we're rendering a reasonable range here.
+     const itemCount = newProps.getItemCount(newProps.data);
+     if (itemCount === prevState.renderMask.numCells()) {
+-      return prevState;
++      // Rows can change without their count changing (a fresher copy of
++      // what is loaded replacing a cached one). The held key must follow, or
++      // the next rows put in above are looked up by a key that is gone: no
++      // adjustment, and the window stays on the new rows instead of the
++      // ones being read.
++      const sameCountMinIndex =
++        newProps.maintainVisibleContentPosition?.minIndexForVisible ?? 0;
++      const sameCountKey =
++        itemCount > sameCountMinIndex
++          ? VirtualizedList._getItemKey(newProps, sameCountMinIndex)
++          : null;
++      return sameCountKey === prevState.firstVisibleItemKey
++        ? prevState
++        : {...prevState, firstVisibleItemKey: sameCountKey};
+     }
+ 
+     let maintainVisibleContentPositionAdjustment: ?number = null;
+@@ -743,12 +761,27 @@ class VirtualizedList extends StateSafePureComponent<
        }
      }
  
@@ -174,7 +196,7 @@ index df53cc7ddb..b4fa6bdf41 100644
              last:
                prevState.cellsAroundViewport.last +
                maintainVisibleContentPositionAdjustment,
-@@ -990,6 +1010,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -990,6 +1023,7 @@ class VirtualizedList extends StateSafePureComponent<
      }
  
      // 2b. Add cells and spacers for each item
@@ -182,7 +204,7 @@ index df53cc7ddb..b4fa6bdf41 100644
      if (itemCount > 0) {
        _usedIndexForKey = false;
        _keylessItemComponentName = '';
-@@ -1059,6 +1080,16 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1059,6 +1093,16 @@ class VirtualizedList extends StateSafePureComponent<
        }
      }
  
@@ -199,7 +221,7 @@ index df53cc7ddb..b4fa6bdf41 100644
      // 3. Add cell for ListFooterComponent
      if (ListFooterComponent) {
        const element = isValidElement(ListFooterComponent) ? (
-@@ -1116,7 +1147,8 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1116,7 +1160,8 @@ class VirtualizedList extends StateSafePureComponent<
                // Adjust index to account for ListHeaderComponent.
                minIndexForVisible:
                  this.props.maintainVisibleContentPosition.minIndexForVisible +
@@ -209,7 +231,7 @@ index df53cc7ddb..b4fa6bdf41 100644
              }
            : undefined,
      };
-@@ -1185,7 +1217,41 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1185,7 +1230,41 @@ class VirtualizedList extends StateSafePureComponent<
      }
    }
  
@@ -252,7 +274,7 @@ index df53cc7ddb..b4fa6bdf41 100644
      const {data, extraData, getItemLayout} = this.props;
      if (data !== prevProps.data || extraData !== prevProps.extraData) {
        // clear the viewableIndices cache to also trigger
-@@ -1228,6 +1294,10 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1228,6 +1307,10 @@ class VirtualizedList extends StateSafePureComponent<
    _hasWarned: {[string]: boolean} = {};
    _headerLength = 0;
    _hiPriInProgress: boolean = false; // flag to prevent infinite hiPri cell limit update
@@ -263,7 +285,7 @@ index df53cc7ddb..b4fa6bdf41 100644
    _indicesToKeys: Map<number, string> = new Map();
    _lastFocusedCellKey: ?string = null;
    _nestedChildLists: ChildListCollection<VirtualizedList> =
-@@ -1613,11 +1683,40 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1613,11 +1696,40 @@ class VirtualizedList extends StateSafePureComponent<
      }
    }
  
@@ -304,7 +326,7 @@ index df53cc7ddb..b4fa6bdf41 100644
  
      this._maybeScrollToInitialScrollIndex(width, height);
  
-@@ -1745,10 +1844,31 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1745,10 +1857,31 @@ class VirtualizedList extends StateSafePureComponent<
        visibleLength,
        zoomScale,
      };
@@ -339,7 +361,7 @@ index df53cc7ddb..b4fa6bdf41 100644
      }
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
      if (!this.props) {
-@@ -1907,6 +2027,14 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1907,6 +2040,14 @@ class VirtualizedList extends StateSafePureComponent<
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
  
      this.setState<'cellsAroundViewport' | 'renderMask'>((state, props) => {
