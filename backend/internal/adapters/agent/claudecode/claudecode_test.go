@@ -651,49 +651,6 @@ func TestUninstallHooksNoSettingsFile(t *testing.T) {
 	}
 }
 
-func TestSessionInfoReadsHookMetadata(t *testing.T) {
-	info, ok, err := (&Plugin{resolvedBinary: "claude"}).SessionInfo(context.Background(), ports.SessionRef{
-		WorkspacePath: "/some/path",
-		Metadata: map[string]string{
-			ports.MetadataKeyAgentSessionID: "claude-native-1",
-			ports.MetadataKeyTitle:          "Fix login redirect",
-			ports.MetadataKeySummary:        "Updated the auth callback and tests.",
-			"ignored":                       "not returned",
-		},
-	})
-	if err != nil || !ok {
-		t.Fatalf("SessionInfo = (ok=%v, err=%v), want ok", ok, err)
-	}
-	if info.AgentSessionID != "claude-native-1" {
-		t.Fatalf("AgentSessionID = %q", info.AgentSessionID)
-	}
-	if info.Title != "Fix login redirect" {
-		t.Fatalf("Title = %q", info.Title)
-	}
-	if info.Summary != "Updated the auth callback and tests." {
-		t.Fatalf("Summary = %q", info.Summary)
-	}
-	if info.Metadata != nil {
-		t.Fatalf("Metadata = %#v, want nil for Claude", info.Metadata)
-	}
-}
-
-func TestSessionInfoFalseWhenNoHookMetadata(t *testing.T) {
-	info, ok, err := (&Plugin{resolvedBinary: "claude"}).SessionInfo(context.Background(), ports.SessionRef{
-		WorkspacePath: "/some/path",
-		Metadata:      map[string]string{},
-	})
-	if err != nil {
-		t.Fatalf("err = %v", err)
-	}
-	if ok {
-		t.Fatalf("ok = true, want false")
-	}
-	if !reflect.DeepEqual(info, ports.SessionInfo{}) {
-		t.Fatalf("info = %#v, want zero", info)
-	}
-}
-
 // countClaudeHookCommand counts how many hook entries under one event register
 // the given command — used to prove no duplicate AO hooks.
 func countClaudeHookCommand(groups []hooksjson.MatcherGroup, command string) int {

@@ -68,3 +68,27 @@ func TestModelEffortConfigSpecAndFlag(t *testing.T) {
 		t.Fatalf("blank effort changed cmd: %q", cmd)
 	}
 }
+
+// TestStandardSessionInfo covers the helper every hook-metadata harness's
+// SessionInfo delegates to, so the per-harness copies of this check are gone.
+func TestStandardSessionInfo(t *testing.T) {
+	info, ok := StandardSessionInfo(ports.SessionRef{Metadata: map[string]string{
+		ports.MetadataKeyAgentSessionID: "ses-1",
+		ports.MetadataKeyTitle:          "Fix login redirect",
+		ports.MetadataKeySummary:        "Updated the auth callback.",
+	}})
+	want := ports.SessionInfo{AgentSessionID: "ses-1", Title: "Fix login redirect", Summary: "Updated the auth callback."}
+	if !ok || !reflect.DeepEqual(info, want) {
+		t.Fatalf("StandardSessionInfo = %#v, %v; want %#v, true", info, ok, want)
+	}
+
+	if info, ok := StandardSessionInfo(ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyTitle: "only a title"}}); !ok || info.Title != "only a title" {
+		t.Fatalf("title-only metadata = %#v, %v; want title and ok", info, ok)
+	}
+
+	for name, metadata := range map[string]map[string]string{"nil": nil, "empty": {}, "unrelated": {"other": "x"}} {
+		if info, ok := StandardSessionInfo(ports.SessionRef{Metadata: metadata}); ok || !reflect.DeepEqual(info, ports.SessionInfo{}) {
+			t.Fatalf("%s metadata = %#v, %v; want zero, false", name, info, ok)
+		}
+	}
+}

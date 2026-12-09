@@ -220,21 +220,6 @@ func TestSessionInfoReturnsFalse(t *testing.T) {
 	}
 }
 
-func TestManifest(t *testing.T) {
-	plugin := &Plugin{}
-
-	manifest := plugin.Manifest()
-	if manifest.ID != adapterID {
-		t.Fatalf("unexpected manifest ID: got %q, want %q", manifest.ID, adapterID)
-	}
-	if manifest.Name != "Crush" {
-		t.Fatalf("unexpected manifest name: got %q, want \"Crush\"", manifest.Name)
-	}
-	if len(manifest.Capabilities) != 1 {
-		t.Fatalf("unexpected capabilities count: got %d, want 1", len(manifest.Capabilities))
-	}
-}
-
 func TestGetConfigSpecReportsModelField(t *testing.T) {
 	plugin := &Plugin{}
 

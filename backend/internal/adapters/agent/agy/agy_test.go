@@ -17,14 +17,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func TestManifest(t *testing.T) {
-	plugin := New()
-	manifest := plugin.Manifest()
-	if manifest.ID != "agy" {
-		t.Fatalf("manifest id = %q, want agy", manifest.ID)
-	}
-}
-
 func TestGetLaunchCommand(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

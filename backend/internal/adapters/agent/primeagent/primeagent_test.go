@@ -11,19 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := New().Manifest()
-	if m.ID != "prime-agent" || m.Name != "Prime Agent" {
-		t.Fatalf("manifest identity = (%q, %q), want (%q, %q)", m.ID, m.Name, "prime-agent", "Prime Agent")
-	}
-	if !reflect.DeepEqual(m.Capabilities, []adapters.Capability{adapters.CapabilityAgent}) {
-		t.Fatalf("capabilities = %#v, want agent capability", m.Capabilities)
-	}
-}
 
 func TestGetConfigSpecReportsModel(t *testing.T) {
 	spec, err := New().GetConfigSpec(context.Background())

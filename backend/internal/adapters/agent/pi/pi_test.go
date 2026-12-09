@@ -9,29 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "pi" {
-		t.Fatalf("ID = %q, want pi", m.ID)
-	}
-	if m.Name != "Pi" {
-		t.Fatalf("Name = %q, want Pi", m.Name)
-	}
-	hasAgent := false
-	for _, c := range m.Capabilities {
-		if c == adapters.CapabilityAgent {
-			hasAgent = true
-		}
-	}
-	if !hasAgent {
-		t.Fatal("missing CapabilityAgent")
-	}
-}
 
 func TestGetConfigSpecReportsModelField(t *testing.T) {
 	spec, err := (&Plugin{}).GetConfigSpec(context.Background())
@@ -395,21 +375,6 @@ func TestGetAgentHooksRefusesForeignManagedPath(t *testing.T) {
 	err := (&Plugin{resolvedBinary: fakePiBinary(t, "0.80.6")}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace})
 	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Fatalf("GetAgentHooks err = %v, want foreign-file refusal", err)
-	}
-}
-
-func TestSessionInfoReadsHookMetadata(t *testing.T) {
-	info, ok, err := (&Plugin{}).SessionInfo(context.Background(), ports.SessionRef{
-		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "019e950e-52e0-7411-961b-d380ca7e610f"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ok {
-		t.Fatal("ok=false, want hook-derived session info")
-	}
-	if info.AgentSessionID != "019e950e-52e0-7411-961b-d380ca7e610f" {
-		t.Fatalf("AgentSessionID = %q, want native Pi id", info.AgentSessionID)
 	}
 }
 

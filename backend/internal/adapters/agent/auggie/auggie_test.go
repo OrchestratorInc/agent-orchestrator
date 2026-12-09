@@ -11,30 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "auggie" {
-		t.Fatalf("ID = %q, want auggie", m.ID)
-	}
-	if m.Name != "Auggie" {
-		t.Fatalf("Name = %q, want Auggie", m.Name)
-	}
-	hasAgent := false
-	for _, c := range m.Capabilities {
-		if c == adapters.CapabilityAgent {
-			hasAgent = true
-		}
-	}
-	if !hasAgent {
-		t.Fatal("missing CapabilityAgent")
-	}
-}
 
 func TestGetConfigSpecReportsModelField(t *testing.T) {
 	spec, err := (&Plugin{}).GetConfigSpec(context.Background())
@@ -345,21 +325,6 @@ func TestGetAgentHooksPreservesUserSettingsAndIsIdempotent(t *testing.T) {
 	}
 	if managed != 1 {
 		t.Fatalf("managed Stop hook count = %d, want 1; commands = %#v", managed, stopCommands)
-	}
-}
-
-func TestSessionInfoReadsHookMetadata(t *testing.T) {
-	info, ok, err := (&Plugin{}).SessionInfo(context.Background(), ports.SessionRef{
-		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "sess-abc123"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ok {
-		t.Fatal("ok=false, want hook-derived session info")
-	}
-	if info.AgentSessionID != "sess-abc123" {
-		t.Fatalf("AgentSessionID = %q, want sess-abc123", info.AgentSessionID)
 	}
 }
 

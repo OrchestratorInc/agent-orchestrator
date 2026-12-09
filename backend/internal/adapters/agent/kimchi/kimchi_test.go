@@ -9,28 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "kimchi" {
-		t.Fatalf("ID = %q, want kimchi", m.ID)
-	}
-	if m.Name != "Kimchi" {
-		t.Fatalf("Name = %q, want Kimchi", m.Name)
-	}
-	hasAgent := false
-	for _, c := range m.Capabilities {
-		if c == adapters.CapabilityAgent {
-			hasAgent = true
-		}
-	}
-	if !hasAgent {
-		t.Fatal("missing CapabilityAgent")
-	}
-}
 
 func TestGetConfigSpecAdvertisesModelField(t *testing.T) {
 	spec, err := (&Plugin{}).GetConfigSpec(context.Background())

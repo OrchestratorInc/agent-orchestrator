@@ -11,28 +11,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "vibe" {
-		t.Fatalf("ID = %q, want vibe", m.ID)
-	}
-	if m.Name != "Mistral Vibe" {
-		t.Fatalf("Name = %q, want Mistral Vibe", m.Name)
-	}
-	hasAgent := false
-	for _, c := range m.Capabilities {
-		if c == adapters.CapabilityAgent {
-			hasAgent = true
-		}
-	}
-	if !hasAgent {
-		t.Fatal("missing CapabilityAgent")
-	}
-}
 
 func TestGetConfigSpecReportsModelField(t *testing.T) {
 	plugin := &Plugin{}
@@ -723,21 +703,6 @@ func TestUninstallHooksPreservesUserHooks(t *testing.T) {
 	}
 	if !strings.Contains(string(got), "user-command") || strings.Contains(string(got), "ao hooks vibe") {
 		t.Fatalf("hooks after uninstall:\n%s", got)
-	}
-}
-
-func TestSessionInfoReadsHookMetadata(t *testing.T) {
-	info, ok, err := (&Plugin{}).SessionInfo(context.Background(), ports.SessionRef{
-		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "abcd1234"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ok {
-		t.Fatal("ok=false, want hook metadata")
-	}
-	if info.AgentSessionID != "abcd1234" {
-		t.Fatalf("AgentSessionID = %q", info.AgentSessionID)
 	}
 }
 

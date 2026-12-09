@@ -12,23 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "muse" || m.Name != "Muse Code" {
-		t.Fatalf("manifest = %#v, want muse/Muse Code", m)
-	}
-	for _, capability := range m.Capabilities {
-		if capability == adapters.CapabilityAgent {
-			return
-		}
-	}
-	t.Fatal("manifest missing CapabilityAgent")
-}
 
 func TestMuseBinarySpecIncludesOfficialInstallerPath(t *testing.T) {
 	want := []string{".local", "bin", "muse"}

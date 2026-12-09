@@ -609,56 +609,6 @@ func TestGetRestoreCommandUsesSavedHistoryWithoutGlobalScan(t *testing.T) {
 	}
 }
 
-func TestSessionInfoReadsHookMetadata(t *testing.T) {
-	plugin := &Plugin{resolvedBinary: "cline"}
-
-	info, ok, err := plugin.SessionInfo(context.Background(), ports.SessionRef{
-		WorkspacePath: "/some/path",
-		Metadata: map[string]string{
-			ports.MetadataKeyAgentSessionID: "session-123",
-			ports.MetadataKeyTitle:          "Fix login redirect",
-			ports.MetadataKeySummary:        "Updated the auth callback and tests.",
-			"ignored":                       "not returned",
-		},
-	})
-	if err != nil {
-		t.Fatalf("err = %v, want nil", err)
-	}
-	if !ok {
-		t.Fatalf("ok = false, want true")
-	}
-	if info.AgentSessionID != "session-123" {
-		t.Fatalf("AgentSessionID = %q, want native id", info.AgentSessionID)
-	}
-	if info.Title != "Fix login redirect" {
-		t.Fatalf("Title = %q, want hook title", info.Title)
-	}
-	if info.Summary != "Updated the auth callback and tests." {
-		t.Fatalf("Summary = %q, want hook summary", info.Summary)
-	}
-	if info.Metadata != nil {
-		t.Fatalf("Metadata = %#v, want nil for Cline", info.Metadata)
-	}
-}
-
-func TestSessionInfoFalseWhenNoHookMetadata(t *testing.T) {
-	plugin := &Plugin{resolvedBinary: "cline"}
-
-	info, ok, err := plugin.SessionInfo(context.Background(), ports.SessionRef{
-		WorkspacePath: "/some/path",
-		Metadata:      map[string]string{},
-	})
-	if err != nil {
-		t.Fatalf("err = %v, want nil", err)
-	}
-	if ok {
-		t.Fatalf("ok = true, want false")
-	}
-	if !reflect.DeepEqual(info, ports.SessionInfo{}) {
-		t.Fatalf("info = %#v, want zero value", info)
-	}
-}
-
 func TestContextCancellationIsHonored(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "cline"}
 	ctx, cancel := context.WithCancel(context.Background())

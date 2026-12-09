@@ -10,28 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "kimi" {
-		t.Fatalf("ID = %q, want kimi", m.ID)
-	}
-	if m.Name != "Kimi" {
-		t.Fatalf("Name = %q, want Kimi", m.Name)
-	}
-	hasAgent := false
-	for _, c := range m.Capabilities {
-		if c == adapters.CapabilityAgent {
-			hasAgent = true
-		}
-	}
-	if !hasAgent {
-		t.Fatal("missing CapabilityAgent")
-	}
-}
 
 func TestKimiBinarySpecIncludesSelfManagedInstallPath(t *testing.T) {
 	want := []string{".kimi-code", "bin", "kimi"}

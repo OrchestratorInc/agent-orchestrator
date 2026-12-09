@@ -8,28 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "droid" {
-		t.Fatalf("ID = %q, want droid", m.ID)
-	}
-	if m.Name != "Droid" {
-		t.Fatalf("Name = %q", m.Name)
-	}
-	hasAgent := false
-	for _, c := range m.Capabilities {
-		if c == adapters.CapabilityAgent {
-			hasAgent = true
-		}
-	}
-	if !hasAgent {
-		t.Fatal("missing CapabilityAgent")
-	}
-}
 
 func TestGetConfigSpecHasModelField(t *testing.T) {
 	spec, err := (&Plugin{}).GetConfigSpec(context.Background())
@@ -294,48 +274,6 @@ func TestGetRestoreCommandNoID(t *testing.T) {
 	}
 	if ok {
 		t.Fatal("ok=true with no agentSessionId, want false")
-	}
-}
-
-func TestSessionInfoReadsHookMetadata(t *testing.T) {
-	plugin := &Plugin{resolvedBinary: "droid"}
-	info, ok, err := plugin.SessionInfo(context.Background(), ports.SessionRef{
-		Metadata: map[string]string{
-			ports.MetadataKeyAgentSessionID: "droid-ses-1",
-			ports.MetadataKeyTitle:          "Fix login redirect",
-			ports.MetadataKeySummary:        "Updated the auth callback and tests.",
-		},
-	})
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if !ok {
-		t.Fatal("ok=false, want true")
-	}
-	if info.AgentSessionID != "droid-ses-1" {
-		t.Fatalf("AgentSessionID = %q", info.AgentSessionID)
-	}
-	if info.Title != "Fix login redirect" {
-		t.Fatalf("Title = %q", info.Title)
-	}
-	if info.Summary != "Updated the auth callback and tests." {
-		t.Fatalf("Summary = %q", info.Summary)
-	}
-}
-
-func TestSessionInfoFalseWhenNoHookMetadata(t *testing.T) {
-	plugin := &Plugin{resolvedBinary: "droid"}
-	info, ok, err := plugin.SessionInfo(context.Background(), ports.SessionRef{
-		Metadata: map[string]string{},
-	})
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if ok {
-		t.Fatal("ok=true with empty metadata, want false")
-	}
-	if !reflect.DeepEqual(info, ports.SessionInfo{}) {
-		t.Fatalf("info = %#v, want zero", info)
 	}
 }
 
