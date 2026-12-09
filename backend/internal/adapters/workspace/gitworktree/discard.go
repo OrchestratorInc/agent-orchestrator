@@ -187,7 +187,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 		submodules, err := w.populatedSubmodules(ctx, discarded)
 		if err != nil {
 			w.undiscard(discarded, path)
-			return false, nil
+			return false, nil //nolint:nilerr // inconclusive submodule discovery falls back to git worktree remove
 		}
 		dirty, conclusive := w.worktreeDirty(ctx, discarded, submodules)
 		if !conclusive {
