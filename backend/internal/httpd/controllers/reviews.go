@@ -47,7 +47,7 @@ type AutoReviewDecision struct {
 	Code        string `json:"code" description:"Machine-readable auto-review decision code."`
 	Reason      string `json:"reason" description:"Human-readable explanation of the latest auto-review decision."`
 	IsError     bool   `json:"isError" description:"True when the latest evaluation failed to start an automatic review."`
-	EvaluatedAt string `json:"evaluatedAt" description:"RFC3339 timestamp of the latest auto-review decision."`
+	EvaluatedAt string `json:"evaluatedAt" description:"RFC3339Nano timestamp of the latest auto-review decision."`
 }
 
 // ReviewRunResponse is the body of submit (200). It carries the run plus the
@@ -211,7 +211,7 @@ func (c *ReviewsController) list(w http.ResponseWriter, r *http.Request) {
 				Code:        d.Code,
 				Reason:      d.Reason,
 				IsError:     d.IsError,
-				EvaluatedAt: d.EvaluatedAt.UTC().Format(time.RFC3339),
+				EvaluatedAt: d.EvaluatedAt.UTC().Format(time.RFC3339Nano),
 			}
 		}
 	}

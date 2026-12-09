@@ -306,7 +306,7 @@ func (f fakeAutoReviewInspector) InspectSession(context.Context, domain.SessionI
 }
 
 func TestReviewsListIncludesAutoReviewDecision(t *testing.T) {
-	evaluatedAt := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	evaluatedAt := time.Date(2026, 8, 5, 12, 0, 0, 123456789, time.UTC)
 	for _, tc := range []struct {
 		name     string
 		decision autoreview.Decision
@@ -353,7 +353,7 @@ func TestReviewsListIncludesAutoReviewDecision(t *testing.T) {
 				got.AutoReviewDecision.Code != tc.decision.Code ||
 				got.AutoReviewDecision.Reason != tc.decision.Reason ||
 				got.AutoReviewDecision.IsError != tc.decision.IsError ||
-				got.AutoReviewDecision.EvaluatedAt != "2026-08-05T12:00:00Z" {
+				got.AutoReviewDecision.EvaluatedAt != "2026-08-05T12:00:00.123456789Z" {
 				t.Fatalf("autoReviewDecision = %+v, want %+v", got.AutoReviewDecision, tc.decision)
 			}
 		})
