@@ -1529,8 +1529,15 @@ function ChatWorkspaceContent({
 	}, [pendingSteerEchoes, queuedMessages, snapshot, steerInQueue, steerStartedAt, turn]);
 	// The dock omits queued turns that are not the user's own; the daemon needs
 	// the whole queue, with those turns left where they were.
+	const [pendingQueueReorders, setPendingQueueReorders] = useState(0);
 	const reorderQueuedTurns = useCallback(
-		(dockOrder: string[]) => onReorderQueuedTurns?.(fullQueuedTurnOrder(snapshot, dockOrder)) ?? Promise.resolve(),
+		(dockOrder: string[]) => {
+			if (!onReorderQueuedTurns) return Promise.resolve();
+			setPendingQueueReorders((count) => count + 1);
+			return onReorderQueuedTurns(fullQueuedTurnOrder(snapshot, dockOrder)).finally(() =>
+				setPendingQueueReorders((count) => count - 1),
+			);
+		},
 		[onReorderQueuedTurns, snapshot],
 	);
 	const stablePromoteQueuedTurn = useStableCallback(onPromoteQueuedTurn);
@@ -2240,13 +2247,14 @@ function ChatWorkspaceContent({
 	const canSteerQueuedMessage =
 		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";
 	// Starting the queue sends its earliest turn, which may be one the dock does not
-	// show. Offer Send now only on that turn, and not while a promotion is on its way.
+	// show. Offer Send now only on that turn, and not while a promotion or reorder is on its way.
 	const queueHeadTurnId = fullQueuedTurnOrder(snapshot, [])[0];
 	const canSendQueuedMessageNow =
 		Boolean(onPromoteQueuedTurn) &&
 		can(snapshot, "steer") &&
 		queueWaiting &&
 		!promoteQueuedTurnPendingTurnId &&
+		pendingQueueReorders === 0 &&
 		visibleQueuedMessages.find((message) => !message.pending)?.turnId === queueHeadTurnId;
 	// A failure the host recorded shows until the person retries; one this view saw first
 	// (a refused request) shows over it.

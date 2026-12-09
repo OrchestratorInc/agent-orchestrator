@@ -308,6 +308,46 @@ describe("ChatWorkspace queue reorder", () => {
 			expect(onReorderQueuedTurns).toHaveBeenCalledWith(["queued-last", "queued-automation", "queued-first"]);
 		});
 	});
+
+	it("offers no Send now until a reorder of an idle queue is saved", async () => {
+		let saveReorder: () => void = () => {};
+		const onReorderQueuedTurns = vi.fn(
+			() => new Promise<void>((resolve) => {
+				saveReorder = resolve;
+			}),
+		);
+		renderChat(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					controller: { state: "ready" as const },
+					turns: [
+						...chatFixture.turns.map((turn) => (turn.state === "running" ? { ...turn, state: "failed" as const } : turn)),
+						{ id: "queued-first", state: "queued" as const, requestedAt: "2026-08-11T10:01:00Z" },
+						{ id: "queued-second", state: "queued" as const, requestedAt: "2026-08-11T10:02:00Z" },
+					],
+					items: [
+						...chatFixture.items,
+						queuedPrompt("queued-first", 100, "human", "first prompt"),
+						queuedPrompt("queued-second", 101, "human", "second prompt"),
+					],
+				}}
+				onSteer={vi.fn()}
+				onPromoteQueuedTurn={vi.fn()}
+				onReorderQueuedTurns={onReorderQueuedTurns}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Send this queued message now" })).toBeInTheDocument();
+
+		simulateDrag("queued-second", "queued-first");
+
+		await waitFor(() => expect(onReorderQueuedTurns).toHaveBeenCalled());
+		expect(screen.queryByRole("button", { name: "Send this queued message now" })).not.toBeInTheDocument();
+
+		await act(async () => saveReorder());
+
+		expect(screen.getByRole("button", { name: "Send this queued message now" })).toBeInTheDocument();
+	});
 });
 
 describe("QueuedMessageDock action errors", () => {
