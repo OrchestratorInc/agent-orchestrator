@@ -132,6 +132,22 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
 	}, 10_000);
 
+	it("hands keyboard focus to the next view when Connect or Back swaps it", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		(await screen.findByTestId("devices-connect")).focus();
+		await user.keyboard("{Enter}");
+
+		const back = await screen.findByRole("menuitem", { name: "Back to devices" });
+		await waitFor(() => expect(back).toHaveFocus());
+
+		await user.keyboard("{Enter}");
+		await screen.findByTestId("devices-connect");
+		await waitFor(() => expect(document.querySelector("[data-footer-devices-menu]")).toHaveFocus());
+	});
+
 	it("hands off to the Connect mobile page while the connection is off", async () => {
 		mocks.devices.mockResolvedValue([]);
 		mocks.status.mockResolvedValue({ ...onStatus, enabled: false });

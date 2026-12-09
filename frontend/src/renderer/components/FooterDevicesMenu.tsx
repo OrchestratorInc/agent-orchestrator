@@ -113,6 +113,15 @@ export function FooterDevicesMenu({
 	// they are known, so nothing can be scanned before the baseline exists.
 	const knownIds = useRef<Set<string> | null>(null);
 	const pairStartedAt = useRef(0);
+	// Switching views unmounts the focused row, and the open menu does not take
+	// focus back by itself, so the next view is handed focus for the arrow keys.
+	const focusAfterViewChange = useRef(false);
+	useEffect(() => {
+		if (!focusAfterViewChange.current) return;
+		focusAfterViewChange.current = false;
+		const menu = document.querySelector<HTMLElement>("[data-footer-devices-menu]");
+		(view === "pair" ? menu?.querySelector<HTMLElement>("[data-devices-back]") : menu)?.focus();
+	}, [view]);
 	const [baselineReady, setBaselineReady] = useState(false);
 	useEffect(() => {
 		if (!pairing) {
@@ -176,6 +185,7 @@ export function FooterDevicesMenu({
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
 		pairStartedAt.current = Date.now();
 		void devices.refetch();
+		focusAfterViewChange.current = true;
 		setView("pair");
 	};
 
@@ -277,7 +287,14 @@ export function FooterDevicesMenu({
 								{listFailed ? t("devices.retry") : t("mobile.generate")}
 							</DropdownMenuItem>
 						) : null}
-						<DropdownMenuItem onSelect={(event) => { event.preventDefault(); setView("list"); }}>
+						<DropdownMenuItem
+							data-devices-back=""
+							onSelect={(event) => {
+								event.preventDefault();
+								focusAfterViewChange.current = true;
+								setView("list");
+							}}
+						>
 							<ChevronLeft aria-hidden="true" />
 							{t("devices.back")}
 						</DropdownMenuItem>
