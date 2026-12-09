@@ -271,7 +271,7 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const providerControls = usesProviderControls(snapshot, options);
 	const rows: TurnSettingRow[] = [];
 
-	const variants = (!providerControls || !providerModel) && snapshot.harness === "agy" ? foldModelList(models, selectedModel) : undefined;
+	const variants = (!providerControls || !providerModel) && snapshot.harness === "agy" ? foldModelList(models, selectedModel, snapshot.settings.model) : undefined;
 	if (variants) rows.push(...variants);
 	else if ((!providerControls || !providerModel) && models.length) {
 		rows.push({
@@ -331,7 +331,7 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 }
 
 // A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.
-function foldModelList(models: ChatModel[], selected: ChatModel | undefined): TurnSettingRow[] | undefined {
+function foldModelList(models: ChatModel[], selected: ChatModel | undefined, savedModel: string | undefined): TurnSettingRow[] | undefined {
 	const families = groupModelsByVendor(collapseModelVariants(models.map((model) => ({ id: model.id, label: model.displayName }))));
 	if (families.length === models.length) return undefined;
 	const running = selected ? findModelVariant(families, selected.id) : undefined;
@@ -339,7 +339,7 @@ function foldModelList(models: ChatModel[], selected: ChatModel | undefined): Tu
 	const rows: TurnSettingRow[] = [{
 		id: "model",
 		label: "Model",
-		value: running?.family.label ?? NOT_REPORTED,
+		value: running?.family.label ?? nativeModelLabel(selected, savedModel),
 		kind: "select",
 		choices: families.map((family) => {
 			const variant = family === running?.family ? running.variant

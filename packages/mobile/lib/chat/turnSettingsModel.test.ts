@@ -649,5 +649,6 @@ describe("AGY model variants", () => {
 		expect(rows.indexOf(effort)).toBe(rows.indexOf(model) + 1);
 		expect(turnSettingWrite(cloud.settings, effort, "gemini-4-carbon-low")).toEqual({ kind: "settings", settings: { model: "gemini-4-carbon-low", reasoningEffort: undefined } });
 		expect(turnSettingsParts(cloud, catalog, [])).toMatchObject({ model: "Gemini 4 Carbon", effort: "High" });
+		expect(turnSettingsParts({ ...cloud, settings: { model: "retired-agy-model" } }, catalog, []).model).toBe("retired-agy-model");
 	});
 });
