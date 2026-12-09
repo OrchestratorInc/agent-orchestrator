@@ -149,6 +149,13 @@ type PullRequest struct {
 	Details *PullRequestDetails
 }
 
+// StackableHead reports a PR whose head is a private branch of its base
+// repository, so another PR targeting that branch is stacked on it. A fork's
+// head lives in the fork, and a default-branch head is no private parent.
+func (p PullRequest) StackableHead() bool {
+	return p.SourceBranch != "" && !p.HeadFromFork && !p.HeadIsDefaultBranch
+}
+
 // MergeQueueState is where a queued pull request stands, in GitHub's
 // MergeQueueEntryState values lower-cased.
 type MergeQueueState string

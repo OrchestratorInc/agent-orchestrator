@@ -22,7 +22,7 @@ type parentHead struct {
 func stackParents(all []domain.PullRequest) map[string]domain.PullRequest {
 	branches := map[string]domain.PullRequest{}
 	for _, pr := range all {
-		if !pr.Merged && !pr.Closed && pr.SourceBranch != "" {
+		if !pr.Merged && !pr.Closed && pr.StackableHead() {
 			branches[pr.Host+"/"+pr.Repo+":"+pr.SourceBranch] = pr
 		}
 	}
