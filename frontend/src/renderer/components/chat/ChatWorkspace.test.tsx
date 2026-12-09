@@ -1979,6 +1979,8 @@ describe("ChatWorkspace timeline", () => {
 		const copies = document.querySelectorAll("[data-bubble-copy]");
 		expect(copies).toHaveLength(1);
 		expect(copies[0].previousElementSibling).toHaveTextContent("Both are up.");
+		// Its time comes with it, as it does on the row under an answer that is not a bubble.
+		expect(copies[0].querySelector('[aria-label^="Sent "]')).not.toBeNull();
 		expect(document.querySelector("[data-turn-actions]")).toBeNull();
 		unmount();
 

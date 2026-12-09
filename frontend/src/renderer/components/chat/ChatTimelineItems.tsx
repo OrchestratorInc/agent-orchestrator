@@ -1962,8 +1962,12 @@ export const AssistantMessage = memo(function AssistantMessage({
 				<ChatMarkdown text={visibleText} streaming={renderingStreaming} />
 			</div>
 			{bubble && copyReady ? (
-				<div className="size-7 shrink-0 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
-					<CopyButton text={message.text} label="Copy message as markdown" compact />
+				// Its time comes with it, as the row below shows it under an answer that is not a bubble.
+				<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+					<div className="size-7 shrink-0">
+						<CopyButton text={message.text} label="Copy message as markdown" compact />
+					</div>
+					<MessageTimestamp createdAt={message.createdAt} />
 				</div>
 			) : null}
 			</div>
@@ -1979,7 +1983,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 					copyText={rowCopy ? message.text : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
-					timestamp={message.createdAt}
+					// A bubble's time is beside its Copy, so the row does not repeat it.
+					timestamp={bubble && copyReady ? undefined : message.createdAt}
 				/>
 			) : null}
 			</div>
