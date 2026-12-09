@@ -55,7 +55,7 @@ const project: WorkspaceSummary = {
 	bot: { name: "Shipper", color: "amber.singer", nameSet: true, setUp: true },
 };
 
-function renderSidebar() {
+function renderSidebar(workspaces: WorkspaceSummary[] = [project]) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	client.setQueryData(agentReadinessQueryKey, { agents: [agentReadiness("claude-code", "Claude Code")] });
 	const noop = vi.fn().mockResolvedValue(undefined);
@@ -64,7 +64,7 @@ function renderSidebar() {
 			<TooltipProvider>
 				<SidebarProvider defaultOpen>
 					<Sidebar
-						workspaces={[project]}
+						workspaces={workspaces}
 						onCloneProject={noop}
 						onCreateProject={noop}
 						onInitializeProject={noop}
@@ -104,6 +104,14 @@ describe("Sidebar in Orchestrator V2", () => {
 		expect(await screen.findByRole("menuitem", { name: /Orchestrator settings/ })).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: /Remove orchestrator/ })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: /project/i })).not.toBeInTheDocument();
+	});
+
+	it("keeps a project whose orchestrator agent has no Chat as a project in V2", () => {
+		state.mode = "v2";
+		renderSidebar([{ ...project, bot: { ...project.bot!, chatUnsupported: true } }]);
+		expect(document.querySelector("[data-project-label]")).toHaveTextContent("web-app");
+		expect(document.querySelector('svg[data-bot-color="amber"]')).toBeNull();
+		expect(screen.getByRole("button", { name: "Project actions for web-app" })).toBeInTheDocument();
 	});
 
 	it("keeps V1's project list as it was", () => {

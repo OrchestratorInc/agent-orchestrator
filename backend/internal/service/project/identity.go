@@ -34,6 +34,10 @@ type IdentityView struct {
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
 	NameSet bool `json:"nameSet"`
+	// ChatUnsupported is set when the orchestrator's agent has no Chat
+	// driver. Orchestrator V2 shows such a project as a project, not as an
+	// orchestrator: its orchestrator view is a chat, and the agent cannot run in one.
+	ChatUnsupported bool `json:"chatUnsupported,omitempty"`
 }
 
 // SetIdentity edits a project's orchestrator identity. Names are unique on this
@@ -147,6 +151,23 @@ func defaultIdentityColors(ordered []domain.ProjectRecord) map[string]string {
 			out[row.ID] = domain.OrchestratorDefaultColors[(next-len(free))%len(domain.OrchestratorDefaultColors)]
 		}
 		next++
+	}
+	return out
+}
+
+// identities is the package's identities, with each one marked when its
+// orchestrator's agent cannot run in Chat.
+func (m *Service) identities(rows []domain.ProjectRecord) map[string]IdentityView {
+	out := identities(rows)
+	if m.supportsChat == nil {
+		return out
+	}
+	for _, row := range rows {
+		harness := row.Config.Orchestrator.Harness
+		if view, ok := out[row.ID]; ok && harness != "" && !m.supportsChat(harness) {
+			view.ChatUnsupported = true
+			out[row.ID] = view
+		}
 	}
 	return out
 }

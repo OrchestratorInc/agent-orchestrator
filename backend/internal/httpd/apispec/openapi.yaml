@@ -32904,6 +32904,8 @@ components:
       type: object
     OrchestratorIdentityView:
       properties:
+        chatUnsupported:
+          type: boolean
         color:
           type: string
         name:

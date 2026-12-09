@@ -11410,6 +11410,7 @@ export interface components {
             v2Marked?: boolean;
         };
         OrchestratorIdentityView: {
+            chatUnsupported?: boolean;
             color: string;
             name: string;
             nameSet: boolean;

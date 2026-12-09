@@ -22,8 +22,11 @@ type ensureChatCommander struct {
 	policy     domain.SessionInterfaceTransitionPolicy
 	history    domain.SessionInterfaceTransitionHistoryPolicy
 	chatAgents map[domain.AgentHarness]bool
-	busy       bool
-	store      *fakeStore
+	// noDriver lists agents with no Chat driver at all; the rest have one,
+	// though only chatAgents can run in Chat here.
+	noDriver map[domain.AgentHarness]bool
+	busy     bool
+	store    *fakeStore
 }
 
 func (c *ensureChatCommander) InterfaceTransitionStatus(context.Context, domain.SessionID) (sessionmanager.InterfaceTransitionStatus, error) {
@@ -44,6 +47,10 @@ func (c *ensureChatCommander) CancelInterfaceTransition(context.Context, domain.
 
 func (c *ensureChatCommander) AcknowledgeInterfaceTransitionNotice(context.Context, domain.SessionID, string) (domain.SessionInterfaceTransition, error) {
 	return domain.SessionInterfaceTransition{}, nil
+}
+
+func (c *ensureChatCommander) SupportsChat(h domain.AgentHarness) bool {
+	return !c.noDriver[h]
 }
 
 func (c *ensureChatCommander) CanRunInChat(_ context.Context, h domain.AgentHarness) bool {
@@ -105,8 +112,10 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			want:   EnsureChatSwitching},
 		{name: "a busy orchestrator waits", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{Supported: true},
 			startErr: apierr.Conflict("SESSION_AWAITING_DECISION", "waiting on a decision", nil), want: EnsureChatWaiting, wantStart: true},
-		{name: "an agent with no chat is replaced", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"},
+		{name: "an agent that cannot hand over is replaced", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
 			want: EnsureChatReady, wantSpawn: true, replaced: true},
+		{name: "an agent with no chat is left as it is", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"},
+			want: EnsureChatFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
@@ -209,7 +218,7 @@ func TestEnsureChatReplacementNeedsManage(t *testing.T) {
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
 			store := &settingsSavingStore{fakeStore: st}
-			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"}, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"}, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
 			fc.store = st
 			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
 				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: cfg.RequestedMode}
@@ -243,7 +252,7 @@ func TestEnsureChatPicksARunnableAgentAndWaitsForTheTurn(t *testing.T) {
 		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: cfg}
 		seed(st)
 		store := &settingsSavingStore{fakeStore: st}
-		fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"}, chatAgents: agents, busy: busy}
+		fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"}, chatAgents: agents, busy: busy}
 		fc.store = st
 		fc.spawnFunc = func(c ports.SpawnConfig) domain.SessionRecord {
 			return domain.SessionRecord{ID: "mer-9", ProjectID: c.ProjectID, Kind: c.Kind, Harness: store.projects["mer"].Config.Orchestrator.Harness, Mode: c.RequestedMode}
@@ -302,6 +311,37 @@ func TestEnsureChatKeepsARunnableSavedAgent(t *testing.T) {
 	}
 }
 
+// An orchestrator whose agent has no Chat driver at all is left as it is: no
+// replacement, no new orchestrator and no change to the project's agent.
+func TestEnsureChatLeavesAnAgentWithNoChatAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		seed func(*fakeStore)
+	}{
+		{name: "a running terminal orchestrator", seed: func(st *fakeStore) {
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
+		}},
+		{name: "a first start", seed: func(*fakeStore) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: "aider"}}}
+			tc.seed(st)
+			store := &settingsSavingStore{fakeStore: st}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"},
+				chatAgents: map[domain.AgentHarness]bool{domain.HarnessCodex: true}, noDriver: map[domain.AgentHarness]bool{"aider": true}, store: st}
+			svc := &Service{manager: fc, store: store}
+			got, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+			if err != nil || got.State != EnsureChatFailed || got.ReasonCode != "CHAT_UNSUPPORTED" {
+				t.Fatalf("result %+v, err %v; want CHAT_UNSUPPORTED", got, err)
+			}
+			if fc.spawned || len(fc.retired) != 0 || store.saved.Orchestrator.Harness != "" {
+				t.Fatalf("spawned %v, retired %v, saved %q; want nothing changed", fc.spawned, fc.retired, store.saved.Orchestrator.Harness)
+			}
+		})
+	}
+}
+
 // Once the old orchestrator is gone, a failed save of the new agent still
 // starts the replacement on that agent, so the project never ends up with no
 // orchestrator.
@@ -310,7 +350,7 @@ func TestEnsureChatStartsTheReplacementWhenTheSaveFails(t *testing.T) {
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: "aider"}}}
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
 	store := &settingsSavingStore{fakeStore: st, saveErr: context.DeadlineExceeded}
-	fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"},
+	fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
 		chatAgents: map[domain.AgentHarness]bool{domain.HarnessCodex: true}}
 	fc.store = st
 	fc.spawnFunc = func(c ports.SpawnConfig) domain.SessionRecord {

@@ -47,6 +47,26 @@ type chatHarnessChecker interface {
 	CanRunInChat(ctx context.Context, harness domain.AgentHarness) bool
 }
 
+// chatDriverChecker reports whether an agent has a Chat driver at all.
+type chatDriverChecker interface {
+	SupportsChat(harness domain.AgentHarness) bool
+}
+
+// hasChatDriver reports whether harness has a Chat driver; a manager that
+// cannot tell counts every agent as having one.
+func (s *Service) hasChatDriver(harness domain.AgentHarness) bool {
+	checker, ok := s.manager.(chatDriverChecker)
+	return !ok || checker.SupportsChat(harness)
+}
+
+// chatUnsupported is ensure-chat's answer for an orchestrator whose agent has
+// no Chat driver: Orchestrator V2 shows that project as a project, so nothing
+// is replaced and the project's agent is never changed for it.
+func chatUnsupported(old *domain.Session, harness domain.AgentHarness) EnsureChatResult {
+	return EnsureChatResult{State: EnsureChatFailed, Session: old, ReasonCode: "CHAT_UNSUPPORTED",
+		Reason: string(harness) + " does not support Chat UI, so this project stays a project in Orchestrator V2."}
+}
+
 // idleRetirer retires an orchestrator only while no turn runs in it.
 type idleRetirer interface {
 	RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error
@@ -182,7 +202,9 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	}
 	if !status.Supported {
 		switch {
-		case status.ReasonCode == "CHAT_UNSUPPORTED" || status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED":
+		case status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED":
+			// Its agent runs Chat but cannot take a live session over: a new
+			// orchestrator replaces it on the same agent.
 			return s.startChatOrchestrator(ctx, project, &home)
 		case busyReasonCodes[status.ReasonCode]:
 			result.State = EnsureChatWaiting
@@ -259,6 +281,9 @@ func (s *Service) startChatOrchestrator(ctx context.Context, project domain.Proj
 	current := harness
 	if current == "" && old != nil {
 		current = old.Harness
+	}
+	if current != "" && !s.hasChatDriver(current) {
+		return chatUnsupported(old, current), nil
 	}
 	switchAgent := current != "" && !s.canRunInChat(ctx, current)
 	if switchAgent {
