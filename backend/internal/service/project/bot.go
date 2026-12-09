@@ -30,6 +30,10 @@ type BotIdentity struct {
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
 	NameSet bool `json:"nameSet"`
+	// ChatUnsupported is set when the project's orchestrator agent has no Chat
+	// driver. Orchestrator V2 shows such a project as a project, not as an
+	// orchestrator: its orchestrator view is a chat, and the agent cannot run in one.
+	ChatUnsupported bool `json:"chatUnsupported,omitempty"`
 }
 
 // SetBot edits a project's bot. Names are unique on this host, ignoring case,
@@ -123,6 +127,23 @@ func defaultBotColors(ordered []domain.ProjectRecord) map[string]string {
 			out[row.ID] = domain.ProjectBotDefaultColors[(next-len(free))%len(domain.ProjectBotDefaultColors)]
 		}
 		next++
+	}
+	return out
+}
+
+// botIdentities is the package's botIdentities, with each bot marked when its
+// project's orchestrator agent cannot run in Chat.
+func (m *Service) botIdentities(rows []domain.ProjectRecord) map[string]BotIdentity {
+	out := botIdentities(rows)
+	if m.supportsChat == nil {
+		return out
+	}
+	for _, row := range rows {
+		harness := row.Config.Orchestrator.Harness
+		if identity, ok := out[row.ID]; ok && harness != "" && !m.supportsChat(harness) {
+			identity.ChatUnsupported = true
+			out[row.ID] = identity
+		}
 	}
 	return out
 }

@@ -5,9 +5,13 @@ import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { isScratchpadWorkspace, type WorkspaceSummary } from "../../types/workspace";
 
-/** A project V2 shows as a bot: a local or self-hosted one whose daemon knows bots. Cloud projects stay projects. */
+/**
+ * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
+ * bots and whose orchestrator agent can run in Chat. Cloud projects, and
+ * projects on an agent with no Chat UI, stay projects.
+ */
 export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
-	return Boolean(workspace.bot) && !isScratchpadWorkspace(workspace) && workspace.kind !== "cloud";
+	return Boolean(workspace.bot) && workspace.bot?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && workspace.kind !== "cloud";
 }
 
 /** The orchestrator a project shows as in V2, or undefined in V1 and for projects V2 leaves as they are. */

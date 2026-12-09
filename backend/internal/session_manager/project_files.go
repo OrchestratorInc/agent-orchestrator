@@ -225,6 +225,12 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 	return path
 }
 
+// SupportsChat reports whether an agent has a Chat driver at all, whether or
+// not it is installed or signed in here.
+func (m *Manager) SupportsChat(harness domain.AgentHarness) bool {
+	return m.chat != nil && m.chat.SupportsChat(harness)
+}
+
 // CanRunInChat reports whether an agent can run in Chat here: it has a Chat
 // driver, and readiness does not say it is missing or signed out.
 func (m *Manager) CanRunInChat(ctx context.Context, harness domain.AgentHarness) bool {

@@ -25,3 +25,22 @@ func TestBotIdentitiesHandOutDistinctDefaultColors(t *testing.T) {
 		}
 	}
 }
+
+// A project whose orchestrator agent has no Chat driver is marked, so V2
+// shows it as a project; one with no saved agent is not.
+func TestBotIdentitiesMarkAgentsWithNoChat(t *testing.T) {
+	at := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	rows := []domain.ProjectRecord{
+		{ID: "web", DisplayName: "web", RegisteredAt: at, Config: domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: domain.HarnessClaudeCode}}},
+		{ID: "old", DisplayName: "old", RegisteredAt: at, Config: domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: "aider"}}},
+		{ID: "new", DisplayName: "new", RegisteredAt: at},
+	}
+	svc := &Service{supportsChat: func(h domain.AgentHarness) bool { return h == domain.HarnessClaudeCode }}
+	got := svc.botIdentities(rows)
+	if got["web"].ChatUnsupported || !got["old"].ChatUnsupported || got["new"].ChatUnsupported {
+		t.Fatalf("chat marks = web %v, old %v, new %v; want only old", got["web"].ChatUnsupported, got["old"].ChatUnsupported, got["new"].ChatUnsupported)
+	}
+	if (&Service{}).botIdentities(rows)["old"].ChatUnsupported {
+		t.Fatal("with no Chat check, every agent counts as supported")
+	}
+}

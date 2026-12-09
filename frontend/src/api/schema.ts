@@ -11499,6 +11499,7 @@ export interface components {
             v2Marked?: boolean;
         };
         ProjectBotIdentity: {
+            chatUnsupported?: boolean;
             color: string;
             name: string;
             nameSet: boolean;

@@ -32981,6 +32981,8 @@ components:
       type: object
     ProjectBotIdentity:
       properties:
+        chatUnsupported:
+          type: boolean
         color:
           type: string
         name:
