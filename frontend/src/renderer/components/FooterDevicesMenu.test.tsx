@@ -193,6 +193,8 @@ describe("FooterDevicesMenu", () => {
 		mocks.devices.mockRejectedValue(new Error("boom"));
 		await user.click(screen.getByTestId("devices-connect"));
 		const retry = await screen.findByTestId("devices-list-retry");
+		// A menu row, so arrow keys reach it.
+		expect(retry).toHaveAttribute("role", "menuitem");
 		expect(screen.getByText("Couldn't load your devices")).toBeInTheDocument();
 		expect(screen.queryByTestId("pairing-qr")).toBeNull();
 
@@ -209,6 +211,7 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		const retry = await screen.findByTestId("devices-code-retry");
+		expect(retry).toHaveAttribute("role", "menuitem");
 		mocks.code.mockResolvedValue({ code: "one-time", expiresAt: Date.now() + 600_000 });
 		await user.click(retry);
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();

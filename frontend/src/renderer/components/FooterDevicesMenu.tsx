@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Check, ChevronLeft, Laptop, Loader2, QrCode, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
+import { Check, ChevronLeft, Laptop, Loader2, QrCode, RotateCw, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
 import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { cn } from "../lib/utils";
@@ -243,15 +243,9 @@ export function FooterDevicesMenu({
 						<div className="relative grid aspect-square w-full place-items-center overflow-hidden border-b border-border bg-white" data-devices-pairing="">
 							{codeValue ? (
 								<PairingQr size={QR_SIZE} value={codeValue} />
-							) : listFailed ? (
-								<Button data-testid="devices-list-retry" onClick={() => void devices.refetch()} type="button" variant="secondary">
-									{t("devices.retry")}
-								</Button>
-							) : codeFailed ? (
-								// As on the Connect mobile page: the code request failed, so offer it again.
-								<Button data-testid="devices-code-retry" onClick={() => void code.refetch()} type="button" variant="secondary">
-									{t("mobile.generate")}
-								</Button>
+							) : listFailed || codeFailed ? (
+								// The way to try again is a menu row below, so the keyboard reaches it.
+								<TriangleAlert aria-hidden="true" className="size-icon-md text-passive" />
 							) : (
 								<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
 							)}
@@ -265,6 +259,20 @@ export function FooterDevicesMenu({
 						) : (
 							<MenuCopy body={t("devices.scanBody")} data-devices-scan-copy="" title={t("devices.scanTitle")} />
 						)}
+						{listFailed || codeFailed ? (
+							// A menu row, not a button: menu content keeps Tab, and arrow keys only move between rows.
+							// As on the Connect mobile page, a failed code is offered again with Generate.
+							<DropdownMenuItem
+								data-testid={listFailed ? "devices-list-retry" : "devices-code-retry"}
+								onSelect={(event) => {
+									event.preventDefault();
+									void (listFailed ? devices.refetch() : code.refetch());
+								}}
+							>
+								<RotateCw aria-hidden="true" />
+								{listFailed ? t("devices.retry") : t("mobile.generate")}
+							</DropdownMenuItem>
+						) : null}
 						<DropdownMenuItem onSelect={(event) => { event.preventDefault(); setView("list"); }}>
 							<ChevronLeft aria-hidden="true" />
 							{t("devices.back")}
