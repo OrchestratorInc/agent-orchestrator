@@ -149,9 +149,11 @@ type conversation struct {
 	// under, and announcedWatching is set while children it may end run.
 	announcedEnv      map[string]string
 	announcedWatching bool
-	// resends are the children whose ends a reattached controller sends again
-	// (resendRestoredEnds).
-	resends []string
+	// announcedEnds are the ends of runs Ended reported that the persistent
+	// host keeps, and resends those a reattached controller is still to send
+	// again (resendRestoredEnds).
+	announcedEnds []announcedEnd
+	resends       []announcedEnd
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
@@ -2230,6 +2232,9 @@ const staleBackgroundTask = 30 * time.Minute
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.providerCycleActive(time.Now()) {
 		// The agent is working on its own; hibernating would kill that work.
+		return false, nil
+	}
+	if c.resendPending(time.Now()) {
 		return false, nil
 	}
 	if c.hibernationCheck == nil {
