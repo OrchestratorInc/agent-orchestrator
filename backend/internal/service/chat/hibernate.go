@@ -840,6 +840,17 @@ func (s *Service) sleepExitedForWake(ctx context.Context, rec domain.SessionReco
 	return true, nil
 }
 
+// SetStartupGate holds background wakes until ready closes: the daemon closes
+// it once it listens and its startup reconcile ends. A wake resumes an agent,
+// and a Codex agent's resume holds the operation gate startup takes
+// exclusively, so a wake begun during startup kept the daemon from binding
+// its port. A queued message waits durably meanwhile.
+func (s *Service) SetStartupGate(ready <-chan struct{}) {
+	s.wakeMu.Lock()
+	s.startupReady = ready
+	s.wakeMu.Unlock()
+}
+
 // startBackgroundWake accepts a hibernated send before provider startup. The
 // durable queue is the acknowledgement boundary; wake and drain happen after
 // the HTTP request returns so the composer never exposes startup latency.
@@ -850,6 +861,7 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		return
 	}
 	s.backgroundWakes[id] = true
+	ready := s.startupReady
 	s.wakeMu.Unlock()
 	go func() {
 		defer func() {
@@ -857,6 +869,9 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 			delete(s.backgroundWakes, id)
 			s.wakeMu.Unlock()
 		}()
+		if ready != nil {
+			<-ready
+		}
 		ctx := context.Background()
 		if err := s.wakeHibernated(ctx, id); err != nil {
 			if s.stoppedForUpdate(id) {
