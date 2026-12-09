@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -504,8 +505,30 @@ func (s *Store) OwnProjectRoot(ctx context.Context, change domain.OwnedRootChang
 		if n == 0 {
 			return errors.Errorf("own project root %s: project not found", change.ProjectID)
 		}
-		if change.Config != nil {
-			config, err := marshalProjectConfig(*change.Config)
+		repos := change.Repos
+		if change.SetupRepo != "" {
+			// Read the config here, not before the git work that preceded this
+			// call, so an edit made meanwhile is neither lost nor left behind.
+			stored, err := q.GetProject(ctx, projectID)
+			if err != nil {
+				return err
+			}
+			current, err := unmarshalProjectConfigStrict(stored.Config)
+			if err != nil {
+				return err
+			}
+			cfg, setup, branch := current.WithoutRootSetup()
+			repos = slices.Clone(repos)
+			moved := false
+			for i := range repos {
+				if repos[i].Name == change.SetupRepo {
+					repos[i].Setup, repos[i].DefaultBranch, moved = setup, branch, true
+				}
+			}
+			if !moved {
+				return errors.Errorf("own project root %s: setup repo %q is not in the repo list", change.ProjectID, change.SetupRepo)
+			}
+			config, err := marshalProjectConfig(cfg)
 			if err != nil {
 				return err
 			}
@@ -513,13 +536,13 @@ func (s *Store) OwnProjectRoot(ctx context.Context, change domain.OwnedRootChang
 				return err
 			}
 		}
-		if change.Repos == nil {
+		if repos == nil {
 			return nil
 		}
 		if err := q.DeleteWorkspaceReposByProject(ctx, projectID); err != nil {
 			return err
 		}
-		for _, repo := range change.Repos {
+		for _, repo := range repos {
 			if err := upsertWorkspaceRepo(ctx, q, projectID, repo); err != nil {
 				return err
 			}

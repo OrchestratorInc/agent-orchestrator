@@ -368,7 +368,7 @@ func (m *Service) checkAddedRepoFits(ctx context.Context, row domain.ProjectReco
 	inPlace := ownsRootInPlace(row)
 	current := existing
 	if !row.RootManaged && !inPlace && row.Path != "" {
-		current, _ = convertedRepos(row, existing)
+		current = convertedRepos(row, existing)
 	}
 	for _, repo := range added {
 		for _, other := range current {
@@ -442,8 +442,8 @@ func (m *Service) addRepos(ctx context.Context, row domain.ProjectRecord, existi
 		if exists, _ := folderExists(row.Path); !exists {
 			return row, apierr.Invalid("PROJECT_PATH_MISSING", "The project folder is missing on disk", map[string]any{"path": row.Path})
 		}
-		converted, cfg := convertedRepos(row, existing)
-		repos := append(converted, added...)
+		converted := convertedRepos(row, existing)
+		repos := slices.Concat(converted, added)
 		root, err := m.buildOwnedRoot(ctx, domain.ProjectID(row.ID), repos)
 		if err != nil {
 			return row, err
@@ -452,54 +452,48 @@ func (m *Service) addRepos(ctx context.Context, row domain.ProjectRecord, existi
 			ProjectID:   row.ID,
 			Path:        root,
 			PriorLayout: row.Kind.WorkspaceLayout(),
-			Config:      &cfg,
+			SetupRepo:   converted[0].Name,
 			Repos:       repos,
 		}); err != nil {
 			m.logger.Warn("project: move onto owned root", "projectID", row.ID, "error", err)
 			_ = os.RemoveAll(root)
 			return row, apierr.Internal("PROJECT_REPO_ADD_FAILED", "Failed to move the project onto its own root")
 		}
-		row.Path, row.Kind, row.RootManaged, row.Config = root, domain.ProjectKindWorkspace, true, cfg
+		if fresh, err := m.activeProject(ctx, domain.ProjectID(row.ID)); err == nil {
+			row = fresh
+		} else {
+			row.Path, row.Kind, row.RootManaged = root, domain.ProjectKindWorkspace, true
+		}
 	}
 	m.refreshProjectFiles(ctx, row)
 	return row, nil
 }
 
 // convertedRepos is the repo list a project has once its own folder becomes a
-// child of an owned root: the old root as an added repo carrying the setup
-// that used to run in it, and its scanned children one level down. It also
-// returns the config with that setup moved off it.
-func convertedRepos(row domain.ProjectRecord, existing []domain.WorkspaceRepoRecord) ([]domain.WorkspaceRepoRecord, domain.ProjectConfig) {
-	cfg := row.Config
-	branch := strings.TrimSpace(cfg.DefaultBranch)
-	if branch == domain.DefaultBranchAuto {
-		branch = ""
-	}
+// child of an owned root: the old root as an added repo, which the setup that
+// used to run in it moves onto, and its scanned children one level down.
+func convertedRepos(row domain.ProjectRecord, existing []domain.WorkspaceRepoRecord) []domain.WorkspaceRepoRecord {
 	rootName := convertedRepoName(row.Path, existing)
+	// Setup and default branch are filled in by the store from the config
+	// current when the change is written (OwnedRootChange.SetupRepo).
 	original := domain.WorkspaceRepoRecord{
 		ProjectID:     domain.ProjectID(row.ID),
 		Name:          rootName,
 		RelativePath:  rootName,
 		SourcePath:    row.Path,
 		RepoOriginURL: row.RepoOriginURL,
-		DefaultBranch: branch,
 		RegisteredAt:  row.RegisteredAt,
 		GitStatus:     domain.GitStatusReady,
 		Origin:        domain.WorkspaceRepoOriginAdded,
-		Setup: domain.WorkspaceRepoSetup{
-			Symlinks:   cfg.Symlinks,
-			PostCreate: cfg.PostCreate,
-			PreRemove:  cfg.PreRemove,
-		},
 	}
-	cfg.DefaultBranch, cfg.Symlinks, cfg.PostCreate, cfg.PreRemove = "", nil, nil, nil
-	repos := []domain.WorkspaceRepoRecord{original}
+	repos := make([]domain.WorkspaceRepoRecord, 0, 1+len(existing))
+	repos = append(repos, original)
 	for _, child := range existing {
 		child.SourcePath = child.SourcePathUnder(row.Path)
 		child.RelativePath = rootName + "/" + child.RelativePath
 		repos = append(repos, child)
 	}
-	return repos, cfg
+	return repos
 }
 
 // ownsRootInPlace reports a workspace whose root V1 git-inited itself (it has
@@ -556,17 +550,77 @@ func (m *Service) buildOwnedRootAt(ctx context.Context, root string, names []str
 		_ = os.RemoveAll(tmp)
 		return "", err
 	}
-	// A folder left by an earlier attempt or an archived project only ever
-	// holds Orchestrator's own files.
-	if err := os.RemoveAll(root); err != nil {
+	// Only a folder an earlier attempt or an archived project left, holding
+	// nothing but Orchestrator's own files, is replaced. Anything else there,
+	// such as another project's checkout, is refused untouched.
+	if err := m.clearLeftoverOwnedRoot(ctx, root); err != nil {
 		_ = os.RemoveAll(tmp)
-		return "", apierr.Internal("PROJECT_ROOT_CREATE_FAILED", "Failed to replace the old project root")
+		return "", err
 	}
+	// Rename never replaces a folder with something in it, so one that appears
+	// after the check above makes this fail instead of being overwritten.
 	if err := os.Rename(tmp, root); err != nil {
 		_ = os.RemoveAll(tmp)
+		if exists, _ := folderExists(root); exists {
+			return "", ownedRootTaken(root)
+		}
 		return "", apierr.Internal("PROJECT_ROOT_CREATE_FAILED", "Failed to create the project root")
 	}
 	return root, nil
+}
+
+// ownedRootFiles are the only entries Orchestrator puts in an owned root.
+var ownedRootFiles = map[string]bool{
+	".git": true, ".gitignore": true,
+	domain.ProjectReposFileName: true, domain.ProjectObjectiveFileName: true,
+}
+
+// clearLeftoverOwnedRoot removes root when it is a leftover owned root: no
+// active project uses it and it holds only Orchestrator's own files. It
+// refuses any other folder there.
+func (m *Service) clearLeftoverOwnedRoot(ctx context.Context, root string) error {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return apierr.Internal("PROJECT_ROOT_CREATE_FAILED", "Failed to inspect the project root's folder")
+	}
+	for _, entry := range entries {
+		if !ownedRootFiles[entry.Name()] {
+			return ownedRootTaken(root)
+		}
+	}
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
+	}
+	for _, project := range projects {
+		if project.Path != "" && samePathOnDisk(project.Path, root) {
+			return ownedRootTaken(root)
+		}
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return apierr.Internal("PROJECT_ROOT_CREATE_FAILED", "Failed to replace the old project root")
+	}
+	return nil
+}
+
+func ownedRootTaken(root string) error {
+	return apierr.Conflict("PROJECT_ROOT_TAKEN", "Something else is already in the folder this project's root would use", map[string]any{
+		"path":         root,
+		"suggestedFix": "Choose another project id, or move that folder.",
+	})
+}
+
+func samePathOnDisk(a, b string) bool {
+	clean := func(p string) string {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Clean(resolved)
+		}
+		return filepath.Clean(p)
+	}
+	return clean(a) == clean(b)
 }
 
 func (m *Service) ensureOwnedRootOnDisk(ctx context.Context, row domain.ProjectRecord, repos []domain.WorkspaceRepoRecord) error {
@@ -597,7 +651,16 @@ func (m *Service) commitRootIgnores(ctx context.Context, root string, add, remov
 		return apierr.Invalid("WORKSPACE_PARENT_GITIGNORE_FAILED", "Failed to update workspace parent .gitignore", map[string]any{"error": err.Error()})
 	}
 	if !changed && !removed {
-		return nil
+		// The file may already say what is asked because an earlier attempt
+		// wrote it and then failed to commit; finish that commit. A file that
+		// matches HEAD needs nothing.
+		pending, err := gitOutput(ctx, root, "status", "--porcelain", "--", ".gitignore")
+		if err != nil {
+			return apierr.Invalid("WORKSPACE_PARENT_GITIGNORE_FAILED", "Failed to read workspace parent .gitignore status", map[string]any{"error": err.Error()})
+		}
+		if strings.TrimSpace(pending) == "" {
+			return nil
+		}
 	}
 	if _, err := gitOutput(ctx, root, "add", ".gitignore"); err != nil {
 		return apierr.Invalid("WORKSPACE_PARENT_GITIGNORE_FAILED", "Failed to stage workspace parent .gitignore", map[string]any{"error": err.Error()})

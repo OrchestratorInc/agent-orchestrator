@@ -2,6 +2,7 @@ package project_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -366,5 +368,79 @@ func TestConvertedRootNameDoesNotTakeAScannedRepoName(t *testing.T) {
 	}
 	if len(p.WorkspaceRepos) != 3 || !names["web-app"] || !names["web-app-2"] || !names["landing"] {
 		t.Fatalf("repos = %+v, want web-app (scanned), web-app-2 (the old root) and landing", p.WorkspaceRepos)
+	}
+}
+
+// An owned root's folder is replaced only when it is a leftover holding
+// nothing but Orchestrator's files. Another project's checkout there is
+// refused and left exactly as it was.
+func TestOwnedRootNeverReplacesAnOccupiedFolder(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	taken := domain.OwnedProjectRoot(f.dataDir, "web")
+	gitRepoWithCommit(t, taken)
+	if err := os.WriteFile(filepath.Join(taken, "draft.txt"), []byte("unsaved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: taken, ProjectID: ptr("site")}); err != nil {
+		t.Fatalf("register the checkout: %v", err)
+	}
+	if _, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Web"), ProjectID: ptr("web")}); !hasAPICode(err, "PROJECT_ROOT_TAKEN") {
+		t.Fatalf("owned project over a checkout err = %v, want PROJECT_ROOT_TAKEN", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(taken, "draft.txt")); err != nil || string(data) != "unsaved" {
+		t.Fatalf("checkout file after refusal = %q, %v", data, err)
+	}
+
+	leftover := domain.OwnedProjectRoot(f.dataDir, "docs")
+	if err := os.MkdirAll(filepath.Join(leftover, ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leftover, domain.ProjectReposFileName), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs"), ProjectID: ptr("docs")})
+	if err != nil || docs.Path != leftover {
+		t.Fatalf("owned project over a leftover root = %+v, %v", docs, err)
+	}
+}
+
+func hasAPICode(err error, code string) bool {
+	var apiErr *apierr.Error
+	return errors.As(err, &apiErr) && apiErr.Code == code
+}
+
+// A repo add whose ignore commit failed leaves .gitignore written but not
+// committed; adding it again finishes that commit, so new sessions branch
+// from a root that ignores the repo.
+func TestAddRepoRetryFinishesAFailedIgnoreCommit(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	owned, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs")})
+	if err != nil {
+		t.Fatalf("create owned project: %v", err)
+	}
+	hook := filepath.Join(owned.Path, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	site := f.repo(t, "site")
+	if _, err := f.mgr.AddRepo(ctx, domain.ProjectID(owned.ID), project.AddRepoInput{Path: site}); err == nil {
+		t.Fatal("AddRepo succeeded although the ignore commit failed")
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.mgr.AddRepo(ctx, domain.ProjectID(owned.ID), project.AddRepoInput{Path: site}); err != nil {
+		t.Fatalf("retry AddRepo: %v", err)
+	}
+	if status := gitIn(t, owned.Path, "status", "--porcelain", "--", ".gitignore"); status != "" {
+		t.Fatalf(".gitignore after retry = %q, want committed", status)
+	}
+	if committed := gitIn(t, owned.Path, "show", "HEAD:.gitignore"); !strings.Contains(committed, "site") {
+		t.Fatalf("committed .gitignore = %q, want the site entry", committed)
 	}
 }
