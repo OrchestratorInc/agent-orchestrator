@@ -66,6 +66,11 @@ export const MENTIONS_FEATURE = "mentions";
  * compute badge. Without it none of them show.
  */
 export const BYO_COMPUTE_FEATURE = "byo_compute";
+/**
+ * Offering feature the control plane sends when its sessions can be forked:
+ * Fork on a Cloud chat's turns, the session menu and the inspector's Forks.
+ */
+export const SESSION_FORK_FEATURE = "session-fork";
 /** The largest Cloud attachment when the control plane takes files but names no limit. */
 export const CLOUD_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 

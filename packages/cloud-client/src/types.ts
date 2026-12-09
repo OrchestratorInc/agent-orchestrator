@@ -96,6 +96,8 @@ export type CreateGitHubScratchProjectResponse =
   Schemas["CreateGitHubScratchProjectResponse"];
 
 export type Session = Schemas["Session"];
+export type SessionForkOptions = Schemas["SessionForkOptions"];
+export type ForkSessionInput = Schemas["ForkSessionInput"];
 export type SessionArtifact = Schemas["SessionArtifact"];
 export type SessionArtifactList = Schemas["SessionArtifactList"];
 export type SessionArtifactAccess = Schemas["SessionArtifactAccess"];

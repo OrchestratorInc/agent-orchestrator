@@ -15187,8 +15187,8 @@ components:
           description: >-
             FORK_ORCHESTRATOR, FORK_SOURCE_TERMINATED, FORK_SOURCE_BUSY,
             FORK_SOURCE_PREPARING, FORK_TURN_NOT_FINISHED,
-            FORK_TURN_FILES_MISSING, FORK_WORKSPACE_PROJECT, FORK_NOT_GIT or
-            FORK_NOT_ALLOWED. A client shows message and treats an unknown
+            FORK_TURN_FILES_MISSING, FORK_OLDER_TURN_UNSUPPORTED,
+            FORK_WORKSPACE_PROJECT, FORK_NOT_GIT or FORK_NOT_ALLOWED. A client shows message and treats an unknown
             code the same way.
         message:
           type: string
