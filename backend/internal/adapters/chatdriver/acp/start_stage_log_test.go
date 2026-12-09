@@ -101,6 +101,12 @@ func TestLogStartStageClassifiesAndRedactsErrors(t *testing.T) {
 			unwant: []string{startStageBrowserToken},
 		},
 		{
+			name:   "short env flags leave versions and opaque tokens intact",
+			err:    errors.New("opencode 1.18.18: HTTP 401 from provider; blob 0123456789abcdef0123456789abcdef01"),
+			want:   []string{"level=WARN", "opencode 1.18.18", "HTTP 401 from provider", "blob [opaque]"},
+			unwant: []string{"[REDACTED]", "0123456789abcdef"},
+		},
+		{
 			name:   "long cause is truncated",
 			err:    errors.New(long),
 			want:   []string{"level=WARN", "outcome=error", "…"},
@@ -114,7 +120,7 @@ func TestLogStartStageClassifiesAndRedactsErrors(t *testing.T) {
 			driver.logStartStage(LaunchConfig{
 				SessionID: "ao-1", Env: map[string]string{
 					"ANTHROPIC_API_KEY": startStageEnvSecret, "AO_AGENT_BROWSER_TOKEN": startStageBrowserToken,
-					"AO_SESSION_ID": "ao-1", "AO_PROJECT_ID": "ao", "ao_issue_id": "1",
+					"AO_SESSION_ID": "ao-1", "AO_PROJECT_ID": "ao", "ao_issue_id": "1", "AO_DESKTOP_APP": "1",
 				},
 			}, "process_open", time.Now(), tt.err)
 			line := startStageLine(t, logs.String(), "process_open")
