@@ -8807,7 +8807,8 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-composer {
 html[data-new-desktop-ui]:not([data-theme="light"]) :is([data-composer-tray], .chat-composer-tray) {
 	--composer-merge-fillet: 6px;
 	--composer-merge-edge: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
-	--composer-merge-fill: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
+	/* The composer's own fill, so the tray continues it instead of stepping darker. */
+	--composer-merge-fill: var(--color-bg-secondary);
 }
 
 html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor-chat-composer {
@@ -8854,12 +8855,16 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
 	background-clip: padding-box;
 }
 
-/* Translucent dark: the pane is darker than the theme's canvas, so the strip
- * on the composer's top edge (background work, restore) built on that canvas
- * read as a lighter, bluer slab. It takes the tray's tint over the pane
- * itself, blurred so text scrolling behind it stays unreadable. */
+/* Dark: the strip on the composer's top edge (background work, restore)
+ * takes the composer's own fill, so the two read as one surface split by the
+ * composer's hairline rather than a darker slab stacked on a lighter one.
+ * Translucent, that fill is see-through, so it is blurred to keep text
+ * scrolling behind it unreadable. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tasks {
+	background: var(--color-bg-secondary);
+}
+
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .chat-composer-tasks {
-	background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
 	backdrop-filter: blur(20px);
 }
 
