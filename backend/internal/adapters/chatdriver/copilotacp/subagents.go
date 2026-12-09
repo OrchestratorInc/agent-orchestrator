@@ -35,9 +35,10 @@ const (
 )
 
 var (
-	startedAgentID = regexp.MustCompile(`agent_id:\s*([A-Za-z0-9_-]+)`)
+	startedAgentID = regexp.MustCompile(`^Agent started in background with agent_id:\s*([A-Za-z0-9_-]+)`)
 	readAgentState = regexp.MustCompile(`status:\s*([a-z]+)`)
 	readAgentTurns = regexp.MustCompile(`total_turns:\s*(\d+)`)
+	turnHeader     = regexp.MustCompile(`(?m)^\[Turn [0-9]+\]\r?$`)
 )
 
 type copilotLaunch struct {
@@ -101,9 +102,15 @@ func (r *subagentRewriter) rewrite(update acpsdk.SessionUpdate) []acpsdk.Session
 			if call.Status != nil && (*call.Status == acpsdk.ToolCallStatusCompleted || *call.Status == acpsdk.ToolCallStatusFailed) {
 				launch.done = true
 			}
-			if match := startedAgentID.FindStringSubmatch(updateText(call)); match != nil && launch.agent == "" && r.byAgent[match[1]] == nil {
-				launch.agent = match[1]
-				r.byAgent[match[1]] = launch
+			if match := startedAgentID.FindStringSubmatch(strings.TrimSpace(updateText(call))); match != nil {
+				agent := match[1]
+				delete(r.byAgent, launch.agent)
+				if previous := r.byAgent[agent]; previous != nil {
+					previous.agent = ""
+				}
+				launch.agent, launch.background = agent, true
+				r.byAgent[agent] = launch
+				call.Meta = withClaude(call.Meta, map[string]any{"background": true})
 			}
 		}
 		if agent, ok := r.reads[id]; ok && call.Status != nil && *call.Status == acpsdk.ToolCallStatusCompleted {
@@ -227,6 +234,11 @@ func (r *subagentRewriter) readBack(agent, text string) (acpsdk.SessionUpdate, b
 	}
 	r.reported[agent][turns] = true
 	report := strings.TrimSpace(r.said[agent])
+	if headers := turnHeader.FindAllStringIndex(text, -1); len(headers) > 0 {
+		if latest := strings.TrimSpace(text[headers[len(headers)-1][1]:]); latest != "" {
+			report = latest
+		}
+	}
 	if report == "" && status != acpsdk.ToolCallStatusCompleted {
 		report = "The subagent " + state + "."
 	}

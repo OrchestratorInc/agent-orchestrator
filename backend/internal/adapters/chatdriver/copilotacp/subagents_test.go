@@ -129,6 +129,53 @@ func TestReadBackOfARunningChildReportsNothing(t *testing.T) {
 	}
 }
 
+func TestModelessTaskReports(t *testing.T) {
+	rewrite := config(&fakePlugin{}).RewriteUpdates()
+	start := func(id string) {
+		call := taskCall(id, "")
+		input := call.ToolCall.RawInput.(map[string]any)
+		delete(input, "mode")
+		input["timeout"] = 30.0
+		rewrite(call)
+	}
+	result := func(id, text string) []acpsdk.SessionUpdate {
+		return rewrite(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted),
+			acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(text))})))
+	}
+	start("first")
+	start("second")
+	rewrite(childSays("agent-b", "m1", "Still working."))
+	for _, child := range []struct{ launch, agent, report string }{
+		{"second", "agent-b", "Blue."},
+		{"first", "agent-a", "Green."},
+	} {
+		notice := one(t, result(child.launch, "Agent started in background with agent_id: "+child.agent+". You'll be notified when it completes."))
+		if claudeOf(notice.ToolCallUpdate.Meta)["background"] != true {
+			t.Errorf("%s launch notice lacks background metadata", child.launch)
+		}
+		read := acpsdk.StartToolCall("read", "read_agent", acpsdk.WithStartRawInput(map[string]any{"agent_id": child.agent}))
+		rewrite(read)
+		text := "agent_id: " + child.agent + ", status: idle, total_turns: 1\n\n[Turn 0]\n" + child.report
+		out := result("read", text)
+		if len(out) != 2 || out[1].ToolCall == nil {
+			t.Errorf("%s idle read emitted %d updates, want a read and a handback", child.agent, len(out))
+			continue
+		}
+		report := out[1].ToolCall
+		if claudeOf(report.Meta)["parentToolUseId"] != child.launch || report.RawInput.(map[string]any)["message"] != child.report {
+			t.Errorf("%s handback = %+v", child.agent, report)
+		}
+		rewrite(read)
+		one(t, result("read", text))
+	}
+	start("foreground")
+	final := "Looked up agent_id: sample."
+	done := one(t, result("foreground", final))
+	if claudeOf(done.ToolCallUpdate.Meta)["background"] != nil || updateText(done.ToolCallUpdate) != final {
+		t.Errorf("foreground result = %+v", done)
+	}
+}
+
 func TestOtherToolsAreNotLaunches(t *testing.T) {
 	rewrite := newSubagentRewriter()
 	bash := one(t, rewrite(acpsdk.StartToolCall("b1", "ls", acpsdk.WithStartRawInput(map[string]any{"command": "ls"}))))
