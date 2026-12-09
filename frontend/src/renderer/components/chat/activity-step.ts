@@ -2024,8 +2024,12 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 /** One physical line without its comment, and the quote still open at its end. */
 function scanLine(text: string, open: string | undefined): { text: string; quote: string | undefined } {
 	let quote = open;
+	// A comment starts a word: `#` after an unescaped, unquoted space or tab.
+	let blank = true;
 	for (let i = 0; i < text.length; i += 1) {
 		const char = text[i]!;
+		const afterBlank = blank;
+		blank = false;
 		if (quote === "'") {
 			if (char === "'") quote = undefined;
 		} else if (char === "\\") {
@@ -2034,8 +2038,10 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 			if (char === '"') quote = undefined;
 		} else if (char === '"' || char === "'") {
 			quote = char;
-		} else if (char === "#" && (i === 0 || /[ \t]/.test(text[i - 1]!))) {
+		} else if (char === "#" && afterBlank) {
 			return { text: text.slice(0, i), quote };
+		} else if (char === " " || char === "\t") {
+			blank = true;
 		}
 	}
 	return { text, quote };
@@ -2227,8 +2233,9 @@ function looksLikeFile(value: string): boolean {
 		value.startsWith("~/") ||
 		value.includes("/") ||
 		/^[A-Za-z]:\\/.test(value) ||
-		// Any script's letters: `ファイル.md` is as much a file name as `notes.md`.
-		/^[\p{L}\p{N}_@.+-]+\.[A-Za-z][\w-]*$/u.test(value) ||
+		// Any script's letters: `ファイル.md` is as much a file name as `notes.md`. A word is
+		// one argument, so a space inside it (`"my notes.md"`) is part of the name.
+		/^[\p{L}\p{N}_@.+-]+(?:\p{Zs}+[\p{L}\p{N}_@.+-]+)*\.[A-Za-z][\w-]*$/u.test(value) ||
 		/^[A-Z][\w-]*$/.test(value)
 	);
 }

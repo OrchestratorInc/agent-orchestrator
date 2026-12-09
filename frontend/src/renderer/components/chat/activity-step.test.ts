@@ -191,6 +191,8 @@ describe("describeCommandStep", () => {
 		expect(done("cat src/one two.txt")).toBe("Read 2 files one, two.txt");
 		expect(done("cat src/one\\\u00a0two.txt src/my\\ file.txt")).toBe("Read 2 files one\u00a0two.txt, my file.txt");
 		expect(done("cat C:\\Users\\me\\a.txt")).toBe("Read a.txt");
+		expect(done("cat one\u00a0two.txt")).toBe("Read one\u00a0two.txt");
+		expect(done("cat src/one\\ #two.txt # note")).toBe("Read one #two.txt");
 	});
 
 	it("reads `&>` as a redirect and `$(...)` as part of its word", () => {
