@@ -249,7 +249,7 @@ const SIDEBAR_ROW_CLASS = "h-8 gap-2 [&_svg]:size-icon-sm";
 /** A project tree row's pill starts after the rail's arm; this keeps the
  *  indent left of the pill pressable, so the row's hit target never shrinks. */
 const TREE_ROW_HIT_CLASS = "before:absolute before:inset-y-0 before:right-full before:w-(--tree-indent) before:content-['']";
-// Rows are spaced apart (1-2px compact, 6px detailed) but the pointer never
+// Rows are spaced apart (1-2px compact, 5-6px detailed) but the pointer never
 // lands on nothing: the button's hit area reaches halfway into the gap above
 // and below, so the space between two rows belongs to one of them.
 const rowGapHitClass = (detailed: boolean) =>
