@@ -13,11 +13,11 @@ const mocks = vi.hoisted(() => {
 	// A local midday, so "an hour ago" is always today, whatever time the suite runs.
 	vi.useFakeTimers({ toFake: ["Date"] });
 	vi.setSystemTime(new Date(2026, 11, 5, 12, 0, 0));
-	return { groups: [] as ArtifactGroup[] };
+	return { groups: [] as ArtifactGroup[], pending: false };
 });
 
 vi.mock("../../hooks/useAllArtifacts", () => ({
-	useAllArtifacts: () => ({ groups: mocks.groups, workspaceQuery: { isLoading: false } }),
+	useAllArtifacts: () => ({ groups: mocks.groups, pending: mocks.pending }),
 }));
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "", userId: "" }),
@@ -94,6 +94,18 @@ describe("ArtifactMenuPanel", () => {
 		expect(onBack).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps the rows already in while other sources still load", async () => {
+		mocks.pending = true;
+		renderMenu();
+		expect(await screen.findByRole("menuitem", { name: /churn-q3\.csv/ })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Loading…" })).toHaveAttribute("data-disabled");
+		fireEvent.change(screen.getByRole("searchbox", { name: "Search artifacts" }), { target: { value: "zzz-nothing" } });
+		// No match yet, but more may come: still loading, not "no matches".
+		expect(await screen.findByRole("menuitem", { name: "Loading…" })).toBeInTheDocument();
+		expect(screen.queryByText("No matching artifacts")).toBeNull();
+		mocks.pending = false;
+	});
+
 	it("adds nothing when Enter is pressed on a search with no matches", async () => {
 		const { onAdd } = renderMenu();
 		const search = await screen.findByRole("searchbox", { name: "Search artifacts" });
@@ -163,7 +175,18 @@ describe("ArtifactBrowseDialog", () => {
 		expect(onAdd.mock.calls[0]?.[0]).toEqual([pricing, churn]);
 	});
 
-		it("leaves Enter to a focused button", async () => {
+		it("says why a double-click past the message's room adds nothing", async () => {
+		const onAdd = vi.fn();
+		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={1} onAdd={onAdd} />);
+		const list = await screen.findByRole("listbox");
+		await userEvent.click(within(list).getByText("pricing-analysis.html"));
+		await userEvent.dblClick(within(list).getByText("churn-q3.csv"));
+		expect(onAdd).not.toHaveBeenCalled();
+		expect(screen.getByRole("alert")).toHaveTextContent("1");
+		expect(screen.getByRole("button", { name: "Add 2" })).toBeDisabled();
+	});
+
+	it("leaves Enter to a focused button", async () => {
 		const onOpenChange = vi.fn();
 		const onAdd = vi.fn();
 		render(<ArtifactBrowseDialog open onOpenChange={onOpenChange} sessionId="s1" room={8} onAdd={onAdd} />);

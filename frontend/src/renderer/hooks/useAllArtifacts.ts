@@ -37,7 +37,7 @@ export function useAllArtifacts({ enabled = true }: {
 	// Every saved remote host, so an offline host's last list still shows.
 	const remoteHosts = useShellMaybe()?.remoteHosts;
 	const remoteHostIds = useMemo(() => remoteHosts?.map((host) => host.hostId), [remoteHosts]);
-	const remote = useRemoteWorkspaces({ cachedHostIds: remoteHostIds, subscribed: enabled });
+	const remote = useRemoteWorkspaces({ cachedHostIds: remoteHostIds, subscribed: enabled, enabled });
 	const remoteWorkspaces = remote.data;
 	const hostLabels = useMemo(() => new Map((remoteHosts ?? []).map((host) => [host.hostId, host.label])), [remoteHosts]);
 	const orchestratorTitle = t("shell.orchestrator");
@@ -46,7 +46,8 @@ export function useAllArtifacts({ enabled = true }: {
 	const shareAccess = useReconciledShareLinks(enabled);
 	const hostShareLinks = useHostShareLinks(enabled);
 	// Artifacts kept after their session was deleted or their project removed.
-	const kept = useKeptArtifacts(enabled).data;
+	const keptQuery = useKeptArtifacts(enabled);
+	const kept = keptQuery.data;
 	const noProjectName = t("artifacts.noProject");
 	// Links other people published that open for this person, listed under Cloud.
 	const sharedQuery = useSharedArtifacts(enabled);
@@ -57,5 +58,7 @@ export function useAllArtifacts({ enabled = true }: {
 		const shared = sharedArtifactGroup(sharedWithMe, sharedGroupName);
 		return shared ? [...own, shared] : own;
 	}, [workspaces, remoteWorkspaces, orchestratorTitle, kept, noProjectName, hostShareLinks, shareAccess, sharedWithMe, sharedGroupName]);
-	return { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts };
+	// A source still on its first read: its artifacts are not in the groups yet.
+	const pending = enabled && (workspaceQuery.isLoading || keptQuery.isLoading || sharedQuery.isLoading || remote.pendingHostIds.length > 0);
+	return { groups, pending, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts };
 }

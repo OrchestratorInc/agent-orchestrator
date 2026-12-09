@@ -417,7 +417,8 @@ describe("CommandPalette gating", () => {
 			cloud: false,
 			rows: [
 				{ path: "out/pricing-analysis.html", name: "pricing-analysis.html", kind: "html", updatedAt: "2026-12-01T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1" },
-				{ path: "out/notes.md", name: "notes.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1" },
+				{ path: "out/notes.md", name: "notes.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-notes", sessionTitle: "Notes", projectId: "proj-1" },
+				{ path: "out/report.md", name: "report.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-acme", sessionTitle: "Quarterly review", projectId: "proj-1", hostId: "studio" },
 				{ path: "pricing-site/index.html", name: "pricing-site", kind: "html", updatedAt: "2026-12-03T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1", bundle: { path: "pricing-site", fileCount: 3 } },
 			],
 		}];
@@ -443,6 +444,12 @@ describe("CommandPalette gating", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/artifacts" });
 		expect(useArtifactsViewStore.getState().openArtifact).toMatchObject({ row: { name: "pricing-analysis.html" }, projectName: "app" });
 		useArtifactsViewStore.getState().requestOpenArtifact(null);
+
+		// A session title matches too, inside a word, and a remote host's row names its machine.
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "uarterl" } });
+		expect(await screen.findByText(rowTitle("report.md"))).toBeTruthy();
+		expect(screen.getByText("studio")).toBeTruthy();
 		artifactGroups.current = [];
 	});
 

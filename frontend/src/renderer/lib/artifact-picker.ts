@@ -67,37 +67,53 @@ export function rankArtifacts(items: readonly PickerArtifact[], context: PickerC
 		|| left.row.name.localeCompare(right.row.name));
 }
 
+/**
+ * Every place a query appears in a text, case-insensitively, as offsets into
+ * the text itself (so one whose lower case is longer, such as "İ", never
+ * shifts them).
+ */
+function queryMatches(text: string, query: string): [number, number][] {
+	const needle = query.trim();
+	if (!needle) return [];
+	const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+	return [...text.matchAll(pattern)].flatMap((match) => match[0] ? [[match.index, match.index + match[0].length] as [number, number]] : []);
+}
+
+/** Whether a match at `at` starts a word: after a separator, or a capital after a lower-case letter. */
+function startsWord(text: string, at: number): boolean {
+	return /[\s\-_./()[\]]/.test(text[at - 1] ?? "") || /\p{Ll}\p{Lu}/u.test(text.slice(at - 1, at + 1));
+}
+
 /** How well a name matches a query: 3 starts with it, 2 a word in it does, 1 contains it, 0 not at all. */
 export function nameMatchScore(name: string, query: string): number {
-	const needle = query.trim().toLowerCase();
-	if (!needle) return 1;
-	const haystack = name.toLowerCase();
-	const at = haystack.indexOf(needle);
-	if (at < 0) return 0;
-	if (at === 0) return 3;
-	return /[\s\-_./()[\]]/.test(haystack[at - 1] ?? "") || /[a-z][A-Z]/.test(name.slice(at - 1, at + 1)) ? 2 : 1;
+	if (!query.trim()) return 1;
+	const matches = queryMatches(name, query);
+	if (matches.length === 0) return 0;
+	if (matches[0]![0] === 0) return 3;
+	// Any occurrence may start a word, not only the first.
+	return matches.some(([at]) => startsWord(name, at)) ? 2 : 1;
 }
 
 /** Where a query appears in a name, for showing the match in bold; undefined when it does not. */
 export function nameMatchRange(name: string, query: string): [number, number] | undefined {
-	const needle = query.trim().toLowerCase();
-	if (!needle) return undefined;
-	const at = name.toLowerCase().indexOf(needle);
-	return at < 0 ? undefined : [at, at + needle.length];
+	const matches = queryMatches(name, query);
+	// The occurrence that ranked it: one starting a word, else the first.
+	return matches.find(([at]) => at === 0 || startsWord(name, at)) ?? matches[0];
 }
 
 /**
  * The artifacts whose name matches `query`, best match first; equal matches
  * keep the picker's order (rankArtifacts). Also matches the project or
- * sharer's name, ranked below every name match.
+ * sharer's name and the session's title, ranked below every name match.
  */
 export function searchArtifacts(ranked: readonly PickerArtifact[], query: string): PickerArtifact[] {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trim();
 	if (!needle) return [...ranked];
 	const scored: { item: PickerArtifact; score: number; index: number }[] = [];
 	ranked.forEach((item, index) => {
 		const byName = nameMatchScore(item.row.name, needle);
-		const score = byName > 0 ? byName + 1 : item.groupName.toLowerCase().includes(needle) ? 1 : 0;
+		const byPlace = queryMatches(item.groupName, needle).length > 0 || queryMatches(item.row.sessionTitle, needle).length > 0;
+		const score = byName > 0 ? byName + 1 : byPlace ? 1 : 0;
 		if (score > 0) scored.push({ item, score, index });
 	});
 	return scored.sort((left, right) => right.score - left.score || left.index - right.index).map(({ item }) => item);

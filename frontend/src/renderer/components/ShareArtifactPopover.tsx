@@ -286,6 +286,11 @@ function shareAccessOf(links: CloudShareLinks): ShareAccessByUrl {
 	return access;
 }
 
+/** A store subscription that listens to nothing, for a surface that is off. */
+function subscribeNothing(): () => void {
+	return () => undefined;
+}
+
 /** Link-list reads that have already had the artifact list read again after them. */
 const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
 
@@ -320,8 +325,10 @@ export function useReconciledShareLinks(enabled = true): ShareAccessByUrl {
 	const available = useShareAvailable();
 	const { signedIn, scope } = useShareAccess();
 	const queryClient = useQueryClient();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
-	const cached = useSyncExternalStore(subscribeShareLinks, () => shareLinksCache.get(scopeKey(scope)));
+	// Off, the snapshot is still read (fresh each render) but no change re-renders the caller.
+	const subscribe = enabled ? subscribeShareLinks : subscribeNothing;
+	const revision = useSyncExternalStore(subscribe, () => shareLinksRevision);
+	const cached = useSyncExternalStore(subscribe, () => shareLinksCache.get(scopeKey(scope)));
 	useEffect(() => {
 		if (!enabled || !available || !signedIn) return;
 		if (recentlyReconciled(scope)) return;
@@ -351,7 +358,7 @@ const NO_HOST_SHARE_LINKS: readonly HostShareLink[] = [];
 export function useHostShareLinks(enabled = true): readonly HostShareLink[] {
 	const available = useShareAvailable();
 	const { baseUrl, signedIn } = useShareAccess();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
+	const revision = useSyncExternalStore(enabled ? subscribeShareLinks : subscribeNothing, () => shareLinksRevision);
 	const query = useQuery({
 		queryKey: [...HOST_SHARE_LINKS_KEY, baseUrl, revision],
 		queryFn: () => aoBridge.cloudShare.hostLinks(baseUrl),

@@ -67,7 +67,7 @@ describe("fetchSharedArtifact", () => {
 		const fetch = vi.fn(async () => new Response(new Uint8Array([7])));
 		await expect(fetchSharedArtifact({ fetch } as never, "link_1", view)).resolves.toEqual({ bytes: new Uint8Array([7]), name: "q4.html", contentType: "text/html" });
 		expect(view).toHaveBeenCalledWith("link_1");
-		expect(fetch).toHaveBeenCalledWith("https://abc.share.example.com/raw?vt=t");
+		expect(fetch).toHaveBeenCalledWith("https://abc.share.example.com/raw?vt=t", expect.objectContaining({ signal: expect.any(AbortSignal) }));
 	});
 
 	it("refuses a malformed link id without asking anyone", async () => {

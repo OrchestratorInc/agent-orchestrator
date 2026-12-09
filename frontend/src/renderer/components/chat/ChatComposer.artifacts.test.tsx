@@ -10,7 +10,7 @@ import { ChatComposer } from "./ChatComposer";
 const mocks = vi.hoisted(() => ({ groups: [] as ArtifactGroup[] }));
 
 vi.mock("../../hooks/useAllArtifacts", () => ({
-	useAllArtifacts: () => ({ groups: mocks.groups, workspaceQuery: { isLoading: false } }),
+	useAllArtifacts: () => ({ groups: mocks.groups, pending: false }),
 }));
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "", userId: "" }),
@@ -157,5 +157,32 @@ describe("ChatComposer artifact picker", () => {
 		view.rerender(ui("visible"));
 		await screen.findByLabelText("Remove notes.md");
 		expect(screen.queryByText(/Adding artifacts/)).toBeNull();
+	});
+
+	it("stops a waiting send when its read lands while the chat is hidden, and says why on return", async () => {
+		let fail!: () => void;
+		vi.mocked(globalThis.fetch).mockImplementation(() => new Promise<Response>((resolve) => { fail = () => resolve(new Response("", { status: 500 })); }));
+		const onSend = vi.fn();
+		const ui = (mode: "visible" | "hidden") => (
+			<TooltipProvider>
+				<Activity mode={mode}>
+					<ChatComposer draftSessionId="composer-artifact-hidden-send" onSend={onSend} holdAttachments artifactPicker />
+				</Activity>
+			</TooltipProvider>
+		);
+		const view = render(ui("visible"));
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /notes\.md/ }));
+		const field = screen.getByLabelText("Message the agent");
+		await typeInLexicalEditor(field, "summarise");
+		await userEvent.click(field);
+		await userEvent.keyboard("{Enter}");
+		view.rerender(ui("hidden"));
+		await act(async () => fail());
+		view.rerender(ui("visible"));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add notes.md");
+		expect(onSend).not.toHaveBeenCalled();
+		expect(lexicalEditorText(screen.getByLabelText("Message the agent"))).toBe("summarise");
 	});
 });

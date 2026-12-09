@@ -989,6 +989,14 @@ function wordAnchoredSubsequence(q: string, title: string): boolean {
  * Developer mode's "debug", and "keys" no keyword "monkeys".
  */
 export function matchScore(query: string, item: CommandItem): number {
+	const score = commandMatchScore(query, item);
+	// An artifact row is listed only once searchArtifacts matched it (by name,
+	// project, sharer or session, inside a word too), so it stays, below every
+	// stronger match.
+	return item.group === "artifacts" && score <= 0 && query.trim() ? 1 : score;
+}
+
+function commandMatchScore(query: string, item: CommandItem): number {
 	const q = query.trim().toLowerCase();
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
@@ -1357,15 +1365,18 @@ export const PALETTE_ARTIFACT_ROWS = 5;
  * searchArtifacts): each opens the artifact's preview. They only show while
  * searching, under their own heading.
  */
-export function buildArtifactCommands(matches: readonly PickerArtifact[]): CommandItem[] {
+export function buildArtifactCommands(matches: readonly PickerArtifact[], hostLabels?: ReadonlyMap<string, string>): CommandItem[] {
 	return matches.slice(0, PALETTE_ARTIFACT_ROWS).map((item) => {
 		const { row } = item;
 		const place = row.sessionTitle && !row.shared ? `${row.sessionTitle} · ${item.groupName}` : item.groupName;
+		// A remote host's artifact can share every visible label with this computer's.
+		const machine = row.hostId ? hostLabels?.get(row.hostId) ?? row.hostId : undefined;
 		return {
 			id: `artifact:${item.key}`,
 			group: "artifacts",
 			title: row.name,
 			...(place ? { subtitle: place } : {}),
+			...(machine ? { machine } : {}),
 			keywords: [row.path, item.groupName, row.sessionTitle].filter(Boolean),
 			searchOnly: true,
 			action: { kind: "open-artifact", row, projectName: item.groupName },

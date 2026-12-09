@@ -754,7 +754,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const pendingArtifactReads = useRef(new Set<Promise<boolean>>());
 	// Reads that landed while React Activity hid this composer (another session
 	// shown): attached when it shows again, never by a composer that is gone.
-	const deferredArtifactFiles = useRef<{ owner: string; files: File[] }[]>([]);
+	const deferredArtifactFiles = useRef<{ owner: string; files: File[]; error?: string }[]>([]);
 	const artifactOwnerKey = useRef("");
 	artifactOwnerKey.current = `${artifactSessionId ?? ""}\n${editingQueuedTurnId ?? ""}`;
 	// The composer's current attachFiles (a hoisted declaration below), so a read that lands later uses it.
@@ -764,7 +764,11 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		composerMounted.current = true;
 		for (const entry of deferredArtifactFiles.current.splice(0)) {
-			if (entry.owner === artifactOwnerKey.current) void attachFilesRef.current(entry.files);
+			if (entry.owner !== artifactOwnerKey.current) continue;
+			const attaching = entry.files.length > 0 ? attachFilesRef.current(entry.files) : undefined;
+			// After the attach, which clears earlier errors.
+			if (entry.error) setArtifactReadError(entry.error);
+			void attaching;
 		}
 		return () => {
 			composerMounted.current = false;
@@ -2839,18 +2843,23 @@ export const ChatComposer = memo(function ChatComposer({
 			if (artifactOwnerKey.current !== owner) return true;
 			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
 			const failed = results.findIndex((result) => result.status === "rejected");
+			const error = failed >= 0
+				? t("artifactPicker.readFailed", {
+					name: rows[failed]?.name ?? "",
+					error: (() => { const reason = (results[failed] as PromiseRejectedResult).reason; return reason instanceof Error ? reason.message : String(reason); })(),
+				})
+				: undefined;
 			if (!composerMounted.current) {
-				// Hidden by Activity, not gone: attach once it shows again.
-				if (files.length > 0) deferredArtifactFiles.current.push({ owner, files });
-				return failed < 0;
+				// Hidden by Activity, not gone: its files and error wait for it to show
+				// again. A send waiting on them stops and keeps the draft, so they never
+				// land in the message after it.
+				if (files.length > 0 || error) deferredArtifactFiles.current.push({ owner, files, ...(error ? { error } : {}) });
+				return false;
 			}
 			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
 			const attaching = files.length > 0 ? attachFilesRef.current(files) : undefined;
 			// After the attach, which clears earlier errors, so this batch's own failure stays shown.
-			if (failed >= 0) {
-				const reason = (results[failed] as PromiseRejectedResult).reason;
-				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
-			}
+			if (error) setArtifactReadError(error);
 			await attaching;
 			return failed < 0;
 		});
