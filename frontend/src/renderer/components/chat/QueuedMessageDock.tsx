@@ -764,11 +764,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			<Pressable
 				onClick={() => hasMore && setExpanded((open) => !open)}
 				disabled={!hasMore}
-				className={cn(
-					"queue-dock-toggle relative z-[1] flex w-full items-center gap-2 bg-surface px-3 py-2 text-left transition-none",
-					hasMore && "cursor-pointer",
-					!hasMore && "cursor-default",
-				)}
+				className="queue-dock-toggle relative z-[1] flex w-full items-center gap-2 bg-surface px-3 py-2 text-left transition-none"
 				aria-expanded={hasMore ? expanded : undefined}
 				data-testid="queued-message-toggle"
 			>

@@ -797,7 +797,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 										aria-current={active ? "page" : undefined}
 										className={cn(
 											NAV_ROW_HIGHLIGHT_HOST_CLASS,
-											"flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+											"flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground disabled:opacity-50",
 										)}
 										data-active={active}
 										disabled={disabled}
