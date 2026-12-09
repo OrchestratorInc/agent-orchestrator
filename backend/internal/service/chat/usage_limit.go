@@ -687,11 +687,18 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 			s.autoResumeLimited = make(map[string]int)
 		}
 		s.autoResumeLimited[candidate.ID]++
-		if s.autoResumeLimited[candidate.ID] >= usageLimitAutoResumeTries {
+		exhausted := s.autoResumeLimited[candidate.ID] >= usageLimitAutoResumeTries
+		if exhausted {
 			delete(s.autoResumeLimited, candidate.ID)
-			err = errors.Errorf("%w: the account was still at its usage limit", errAgentNotStarted)
 		}
 		s.autoResumeMu.Unlock()
+		if exhausted {
+			err = errors.Errorf("%w: the account was still at its usage limit", errAgentNotStarted)
+		} else if _, postponeErr := store.PostponeTurnAutoResume(ctx, candidate.ConversationID, candidate.ID, s.now().Add(usageLimitStillLimitedBackoff)); postponeErr != nil {
+			// The next attempt is also kept in memory; a stored one only lets
+			// the card and a restart see it.
+			s.log.Warn("usage-limit resume not postponed", "turn", candidate.ID, "error", postponeErr)
+		}
 	}
 	// A future deadline is read again after usageLimitEarlyCheckEvery, or when it arrives.
 	notDue := errors.Is(err, domain.ErrConversationAutoResumeNotDue)

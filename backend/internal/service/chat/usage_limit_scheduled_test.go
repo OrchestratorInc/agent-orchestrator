@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,9 +21,9 @@ func TestUsageLimitPromptIsScheduledToResumeAsItFails(t *testing.T) {
 	if source.UsageLimit == nil || !source.UsageLimit.AutoResume || source.UsageLimit.ResetsAt == nil {
 		t.Fatalf("limited prompt = %+v, want scheduled at its reset", source.UsageLimit)
 	}
-	resumes, err := h.st.UsageLimitResumes(context.Background(), []domain.SessionID{testSession, "other"})
-	if err != nil || len(resumes) != 1 || !resumes[testSession].Equal(*source.UsageLimit.ResetsAt) {
-		t.Fatalf("card resume times = %v, %v, want %s for the session", resumes, err, source.UsageLimit.ResetsAt)
+	latest, err := h.st.ListFailedLatestTurns(context.Background(), []domain.SessionID{testSession})
+	if err != nil || !latest[testSession].UsageLimitResumesAt.Equal(*source.UsageLimit.ResetsAt) {
+		t.Fatalf("card's latest turn = %+v, %v, want its resume at %s", latest, err, source.UsageLimit.ResetsAt)
 	}
 	other := failUsageLimitedTurn(t, h, "Usage limit reached. Resets tomorrow.")
 	if other.UsageLimit == nil || other.UsageLimit.AutoResume {
@@ -162,8 +163,8 @@ func TestUsageLimitArmsPromptsLimitedEarlier(t *testing.T) {
 	if err := h.st.DisarmSessionAutoResume(ctx, testSession); err != nil {
 		t.Fatal(err)
 	}
-	if resumes, err := h.st.UsageLimitResumes(ctx, []domain.SessionID{testSession}); err != nil || len(resumes) != 0 {
-		t.Fatalf("card resume times after a stop = %v, %v", resumes, err)
+	if latest, err := h.st.ListFailedLatestTurns(ctx, []domain.SessionID{testSession}); err != nil || !latest[testSession].UsageLimitResumesAt.IsZero() {
+		t.Fatalf("card's latest turn after a stop = %+v, %v, want no resume", latest, err)
 	}
 	if err := h.svc.ArmUsageLimitedTurns(ctx); err != nil {
 		t.Fatal(err)
@@ -189,5 +190,38 @@ func TestUsageLimitResumeOnAnotherAgentTakesBackTheScheduledResume(t *testing.T)
 	}
 	if after, err := h.st.TurnByID(ctx, limited.ID); err != nil || after.UsageLimit.AutoResume || after.UsageLimit.ResumeError != "" {
 		t.Fatalf("source = %+v, %v, want its scheduled resume off without an error", after.UsageLimit, err)
+	}
+}
+
+// A resume the limit still refuses is tried again later, and after a few tries
+// is left for a person with a note saying why.
+func TestUsageLimitStillLimitedResumeIsPostponedThenLeft(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error {
+		starts++
+		return ports.ErrChatUsageLimited
+	})
+	for try := 1; try <= 3; try++ {
+		h.advance(31 * time.Minute)
+		_ = h.svc.ResumeUsageLimitedTurns(ctx)
+		after, err := h.st.TurnByID(ctx, source.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if try < 3 && (!after.UsageLimit.AutoResume || !after.UsageLimit.ResetsAt.After(h.now())) {
+			t.Fatalf("try %d: source = %+v, want it postponed past now", try, after.UsageLimit)
+		}
+		if try == 3 && (after.UsageLimit.AutoResume || !strings.Contains(after.UsageLimit.ResumeError, "still at its usage limit")) {
+			t.Fatalf("source after the last try = %+v, want it left for a person", after.UsageLimit)
+		}
+	}
+	if starts != 3 {
+		t.Fatalf("agent starts = %d, want 3", starts)
 	}
 }

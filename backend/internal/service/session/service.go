@@ -2035,16 +2035,15 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
-	resumes := s.usageLimitResumes(ctx, ids)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], resumes[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], turnErrors[rec.ID].UsageLimitResumesAt, artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {
 			return nil, err
 		}
 		sess.TerminalTitle = presentedTerminalTitle(rec, titles[rec.ID])
-		sess.LastTurnError = turnErrors[rec.ID]
+		sess.LastTurnError = turnErrors[rec.ID].Error
 		out = append(out, sess)
 	}
 	if s.statusRecoveryRevision() != recoveryRevision {
@@ -2633,41 +2632,26 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], s.usageLimitResumes(ctx, []domain.SessionID{rec.ID})[rec.ID], artifacts[rec.ID], cleanup)
+	failure := s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], failure.UsageLimitResumesAt, artifacts[rec.ID], cleanup)
 	if err != nil {
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
-	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
+	sess.LastTurnError = failure.Error
 	return sess, nil
-}
-
-// usageLimitResumes maps sessions to the scheduled usage-limit resume their
-// card reports. Like the terminal title it only annotates the read model, so a
-// failed read leaves the card as it was instead of failing the board.
-func (s *Service) usageLimitResumes(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]time.Time {
-	lister, ok := s.store.(interface {
-		UsageLimitResumes(context.Context, []domain.SessionID) (map[domain.SessionID]time.Time, error)
-	})
-	if !ok {
-		return nil
-	}
-	resumes, err := lister.UsageLimitResumes(ctx, ids)
-	if err != nil && s.logger != nil {
-		s.logger.Warn("list usage-limit resumes", "err", err)
-	}
-	return resumes
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.
 type failedLatestTurnLister interface {
-	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
+	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error)
 }
 
 // failedLatestTurns maps each session whose latest Chat turn failed to that
-// turn's error. Like the terminal title it only annotates the read model, so a
-// failed read leaves the field empty instead of failing the board.
-func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]string {
+// turn's error and any usage-limit resume scheduled for it. Like the terminal
+// title it only annotates the read model, so a failed read leaves the fields
+// empty instead of failing the board.
+func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]domain.LatestTurnFailure {
 	ids := make([]domain.SessionID, 0, len(records))
 	for _, rec := range records {
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
@@ -2685,9 +2669,10 @@ func (s *Service) failedLatestTurns(ctx context.Context, records []domain.Sessio
 		}
 		return nil
 	}
-	for id, message := range rows {
-		if strings.TrimSpace(message) == "" {
-			rows[id] = "the agent's turn failed without an error message"
+	for id, failure := range rows {
+		if strings.TrimSpace(failure.Error) == "" {
+			failure.Error = "the agent's turn failed without an error message"
+			rows[id] = failure
 		}
 	}
 	return rows

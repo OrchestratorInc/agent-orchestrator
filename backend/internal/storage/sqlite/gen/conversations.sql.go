@@ -1798,7 +1798,9 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message
+       conversation_turns.error_message,
+       conversation_turns.usage_limit_auto_resume,
+       conversation_turns.usage_limit_resets_at
 FROM session_conversation
 JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
@@ -1826,8 +1828,10 @@ WHERE conversation_turns.state = 'failed'
 `
 
 type ListFailedLatestTurnsRow struct {
-	SessionID    string
-	ErrorMessage string
+	SessionID            string
+	ErrorMessage         string
+	UsageLimitAutoResume int64
+	UsageLimitResetsAt   sql.NullTime
 }
 
 // Sessions in the batch whose latest Chat turn failed, with the provider's
@@ -1844,7 +1848,12 @@ func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{
 	items := []ListFailedLatestTurnsRow{}
 	for rows.Next() {
 		var i ListFailedLatestTurnsRow
-		if err := rows.Scan(&i.SessionID, &i.ErrorMessage); err != nil {
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.ErrorMessage,
+			&i.UsageLimitAutoResume,
+			&i.UsageLimitResetsAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -5470,50 +5479,6 @@ func (q *Queries) SelectSessionForActivityProviderItem(ctx context.Context, prov
 	var current_session_id *domain.SessionID
 	err := row.Scan(&current_session_id)
 	return current_session_id, err
-}
-
-const selectSessionUsageLimitResumes = `-- name: SelectSessionUsageLimitResumes :many
-SELECT handled_by_session_id, usage_limit_resets_at FROM conversation_turns
-WHERE usage_limit_auto_resume = 1 AND handled_by_session_id IN (/*SLICE:session_ids*/?)
-`
-
-type SelectSessionUsageLimitResumesRow struct {
-	HandledBySessionID domain.SessionID
-	UsageLimitResetsAt sql.NullTime
-}
-
-// When each listed session resumes a prompt a usage limit refused.
-func (q *Queries) SelectSessionUsageLimitResumes(ctx context.Context, sessionIds []domain.SessionID) ([]SelectSessionUsageLimitResumesRow, error) {
-	query := selectSessionUsageLimitResumes
-	var queryParams []interface{}
-	if len(sessionIds) > 0 {
-		for _, v := range sessionIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:session_ids*/?", strings.Repeat(",?", len(sessionIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:session_ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SelectSessionUsageLimitResumesRow{}
-	for rows.Next() {
-		var i SelectSessionUsageLimitResumesRow
-		if err := rows.Scan(&i.HandledBySessionID, &i.UsageLimitResetsAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const selectSpanningPlanCopiesOnActivePath = `-- name: SelectSpanningPlanCopiesOnActivePath :many

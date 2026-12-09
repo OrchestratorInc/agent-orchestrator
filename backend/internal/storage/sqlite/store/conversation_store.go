@@ -1216,10 +1216,11 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 }
 
 // ListFailedLatestTurns returns, for each of the given sessions whose latest
-// Chat turn failed, that turn's error ("" when the provider gave none).
-// Sessions whose latest turn did not fail are absent from the result.
-func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
-	out := make(map[domain.SessionID]string)
+// Chat turn failed, that turn's error ("" when the provider gave none) and the
+// resume AO scheduled for it. Sessions whose latest turn did not fail are
+// absent from the result.
+func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error) {
+	out := make(map[domain.SessionID]domain.LatestTurnFailure)
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -1232,7 +1233,11 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 		return nil, errors.Errorf("list failed latest turns: %w", err)
 	}
 	for _, row := range rows {
-		out[domain.SessionID(row.SessionID)] = row.ErrorMessage
+		failure := domain.LatestTurnFailure{Error: row.ErrorMessage}
+		if row.UsageLimitAutoResume != 0 && row.UsageLimitResetsAt.Valid {
+			failure.UsageLimitResumesAt = row.UsageLimitResetsAt.Time.UTC()
+		}
+		out[domain.SessionID(row.SessionID)] = failure
 	}
 	return out, nil
 }
@@ -4223,25 +4228,6 @@ func (s *Store) DisarmSessionAutoResume(ctx context.Context, id domain.SessionID
 		return errors.Errorf("disarm auto-resume for %s: %w", id, err)
 	}
 	return nil
-}
-
-// UsageLimitResumes maps each listed session with a scheduled usage-limit
-// resume to its earliest one.
-func (s *Store) UsageLimitResumes(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]time.Time, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	rows, err := s.qr.SelectSessionUsageLimitResumes(ctx, ids)
-	if err != nil {
-		return nil, errors.Errorf("read usage-limit resumes: %w", err)
-	}
-	out := make(map[domain.SessionID]time.Time, len(rows))
-	for _, row := range rows {
-		if at, ok := out[row.HandledBySessionID]; row.UsageLimitResetsAt.Valid && (!ok || row.UsageLimitResetsAt.Time.Before(at)) {
-			out[row.HandledBySessionID] = row.UsageLimitResetsAt.Time.UTC()
-		}
-	}
-	return out, nil
 }
 
 // UnarmedFailedTurnsSince lists session prompts that failed since the cutoff
