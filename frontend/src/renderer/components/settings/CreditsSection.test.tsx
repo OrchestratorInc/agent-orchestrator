@@ -239,6 +239,19 @@ describe("CreditsSection", () => {
 		expect(screen.getByText("1 credit = $1")).toBeInTheDocument();
 	});
 
+	it.each([
+		[60, "one hour"],
+		[120, "2 hours"],
+		[30, "30 minutes"],
+		[undefined, "one hour"],
+	])("words what a credit buys at %s minutes per credit", async (minutesPerCredit, duration) => {
+		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, minutesPerCredit, balance: 3, balanceMinutes: 180, pendingMinutes: 0, overflowEnabled: false, low: false, topUp: offer }));
+		renderSection();
+		expect(await screen.findByText(`One credit is ${duration} of a running session. Credits pay for sessions on your own compute and for running past your plan's limits.`)).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Top up" }));
+		expect(await screen.findByText(`One credit is ${duration} of a running session, at $1 a credit. You pay on Stripe's page.`)).toBeInTheDocument();
+	});
+
 	// Review 2026-12-05: an account that does not use credits was told to try again.
 	it("says why a top-up is refused for an account that does not use credits", async () => {
 		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, balance: 0, balanceMinutes: 0, pendingMinutes: 0, overflowEnabled: false, low: true, topUp: offer }));

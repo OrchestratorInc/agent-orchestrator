@@ -2639,9 +2639,11 @@ export interface CloudCpBillingSummary {
 	credits?: CloudCpCreditSummary;
 }
 
-/** The account's usage credits (one credit is one session-hour; amounts in credit-minutes). */
+/** The account's usage credits (one credit buys minutesPerCredit minutes of a running session; amounts in minutes). */
 export interface CloudCpCreditSummary {
 	enabled: boolean;
+	/** Minutes of a running session one credit buys at the current rate; absent from older control planes (read as 60). */
+	minutesPerCredit?: number;
 	balance: number;
 	balanceMinutes: number;
 	pendingMinutes: number;

@@ -130,6 +130,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 					open={topUpOpen}
 					onOpenChange={setTopUpOpen}
 					offer={credits.topUp}
+					minutesPerCredit={credits.minutesPerCredit}
 					buy={async (amount) => {
 						const { url } = await client.createCreditCheckout(orgId, amount);
 						await aoBridge.app.openExternal(url);
@@ -142,13 +143,15 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 }
 
 /**
- * The amount dialog: whole credits (one credit is one session-hour), with the
- * total at the current price shown as it is typed, then Stripe's page.
+ * The amount dialog: whole credits (each buys minutesPerCredit minutes of a
+ * running session), with the total at the current price shown as it is
+ * typed, then Stripe's page.
  */
-export function TopUpDialog({ open, onOpenChange, offer, buy }: {
+export function TopUpDialog({ open, onOpenChange, offer, minutesPerCredit, buy }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	offer: CloudCpCreditTopUpOffer;
+	minutesPerCredit?: number;
 	buy: (credits: number) => Promise<void>;
 }) {
 	const { t } = useTranslation();
@@ -177,7 +180,7 @@ export function TopUpDialog({ open, onOpenChange, offer, buy }: {
 				<DialogHeader>
 					<DialogTitle>{t("settings.credits.topUpTitle")}</DialogTitle>
 					<DialogDescription>
-						{t("settings.credits.topUpBody", { price: formatMoney(offer.unitAmount, offer.currency) })}
+						{t("settings.credits.topUpBody", { duration: creditDuration(minutesPerCredit, t), price: formatMoney(offer.unitAmount, offer.currency) })}
 					</DialogDescription>
 				</DialogHeader>
 				<form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
@@ -217,7 +220,19 @@ export function formatCredits(credits: number): string {
 
 function balanceDetail(credits: CloudCpCreditSummary, t: TFunction): string {
 	if (credits.balanceMinutes < 0) return t("settings.credits.owed");
-	return t("settings.credits.balanceDetail");
+	return t("settings.credits.balanceDetail", { duration: creditDuration(credits.minutesPerCredit, t) });
+}
+
+const DEFAULT_MINUTES_PER_CREDIT = 60;
+
+/** What one credit buys, worded: one hour, 2 hours, 30 minutes. */
+function creditDuration(minutesPerCredit: number | undefined, t: TFunction): string {
+	const minutes = minutesPerCredit !== undefined && Number.isInteger(minutesPerCredit) && minutesPerCredit >= 1
+		? minutesPerCredit
+		: DEFAULT_MINUTES_PER_CREDIT;
+	if (minutes === 60) return t("settings.credits.durationOneHour");
+	if (minutes % 60 === 0) return t("settings.credits.durationHours", { count: minutes / 60 });
+	return t("settings.credits.durationMinutes", { count: minutes });
 }
 
 /**
