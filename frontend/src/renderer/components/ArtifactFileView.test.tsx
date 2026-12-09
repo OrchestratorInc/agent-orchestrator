@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, artifactCommentsSessionKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { ArtifactFileView } from "./ArtifactFileView";
+import { takeFocusedArtifactComments } from "./chat/ArtifactCommentsChip";
 import { TooltipProvider } from "./ui/tooltip";
 import { isMacPlatform } from "../lib/platform";
 
@@ -408,12 +409,29 @@ describe("ArtifactFileView", () => {
 		expect(message).toContain("File: plan.md");
 	});
 
-	it("opens a whole-file comment from Review over the bar, as it has no place on the page", async () => {
+	it("releases a whole-file comment from chat while inactive and restores it to Review on return", async () => {
 		fetchMock.mockResolvedValue(new Response("content", { status: 200 }));
+		const sessionId = "sess-whole";
+		const key = artifactCommentsKey(sessionId, "notes.txt");
+		const focusedKey = () => useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey(sessionId)]?.key;
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const viewer = (active: boolean) => (
+			<QueryClientProvider client={client}>
+				<TooltipProvider><ArtifactFileView active={active} artifactName="notes.txt" feedbackRequestKey={1} path="notes.txt" rawUrl={RAW_URL} sessionId={sessionId} /></TooltipProvider>
+			</QueryClientProvider>
+		);
 		try {
-			renderWithQuery(<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-whole" />);
+			const view = render(viewer(true));
 			await userEvent.type(await screen.findByRole("textbox", { name: /Feedback for notes\.txt/ }), "Tighten it");
 			await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+			expect(focusedKey()).toBe(key);
+
+			view.rerender(viewer(false));
+			expect(takeFocusedArtifactComments(sessionId, "Ordinary message")).toBeNull();
+			expect(useArtifactCommentsStore.getState().pending[key]?.comments[0]?.feedback).toBe("Tighten it");
+
+			view.rerender(viewer(true));
+			expect(focusedKey()).toBe(key);
 			const bar = await screen.findByTestId("artifact-comments-bar");
 			await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
 			await userEvent.click(await screen.findByText("Tighten it"));
