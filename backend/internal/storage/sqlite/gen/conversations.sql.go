@@ -3728,7 +3728,7 @@ WHERE conversation_messages.conversation_id = ?1
   AND conversation_messages.sequence > ?2
   AND conversation_messages.sequence < ?3
   AND conversation_messages.role = 'assistant'
-  AND trim(conversation_messages.text) <> ''
+  AND trim(conversation_messages.text, char(32, 9, 10, 11, 12, 13)) <> ''
   AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
       SELECT hidden.id FROM conversation_turns AS hidden
       WHERE hidden.conversation_id = ?1

@@ -1895,7 +1895,7 @@ WHERE conversation_messages.conversation_id = sqlc.arg(conversation_id)
   AND conversation_messages.sequence > sqlc.arg(visible_after_sequence)
   AND conversation_messages.sequence < sqlc.arg(before_sequence)
   AND conversation_messages.role = 'assistant'
-  AND trim(conversation_messages.text) <> ''
+  AND trim(conversation_messages.text, char(32, 9, 10, 11, 12, 13)) <> ''
   AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
       SELECT hidden.id FROM conversation_turns AS hidden
       WHERE hidden.conversation_id = sqlc.arg(conversation_id)
