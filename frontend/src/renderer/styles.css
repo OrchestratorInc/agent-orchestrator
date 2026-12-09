@@ -2456,10 +2456,12 @@ textarea,
    piece of the spine (bridging the gap above it) and its arm at its header's
    centre, and the last child turns the spine into its arm with one rounded
    elbow. The list sets where the spine sits (--chat-tree-x, from its left
-   edge), its children's header centre (--chat-tree-head) and their gap. */
+   edge), its children's header centre (--chat-tree-head) and their gap. The
+   spine drops from the centre of the parent's 14px mark (7px in), and each arm
+   meets the middle of its row's 28px header (min-h-7, items centred). */
 html[data-new-desktop-ui] .chat-tree {
-	--chat-tree-x: 4px;
-	--chat-tree-head: calc(var(--spacing) * 0.5 + var(--text-xs) * 2 / 3);
+	--chat-tree-x: 7px;
+	--chat-tree-head: calc(var(--spacing) * 3.5);
 	--chat-tree-gap: calc(var(--spacing) * 1);
 	--chat-tree-stroke: 1.5px;
 	--chat-tree-arm: 8px;
@@ -3412,7 +3414,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		opacity: 1;
 	}
 
-	/* Rows sit 1 to 4px apart. Each row's hover area reaches half that gap
+	/* Rows sit 1 to 6px apart. Each row's hover area reaches half that gap
 	   above and below itself, so the pointer is always on one row or the next
 	   and never on a dead strip between them. A session or project row reaches
 	   out from behind its own content (a ::before, which its positioned
@@ -3437,11 +3439,14 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	/* A project's list sits 4px under its row and ends 4px above the next
 	   project, so its first row reaches up to the project row and its last
 	   one reaches down to the list's bottom edge. */
-	[data-slot="sidebar"] .sidebar-tree [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child [data-session-row]::before {
+	[data-slot="sidebar"] .sidebar-tree [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child [data-session-open]::after {
 		top: -3px;
 	}
 
+	/* The row opens from its button, so the button reaches as far as the row. */
 	[data-slot="sidebar"] .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child [data-session-open]::after,
 	[data-slot="sidebar"] .sidebar-tree-item[data-tree-more] button.group\/nav-row::after {
 		bottom: -4px;
 	}
@@ -8799,22 +8804,22 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-composer {
 	transition: none;
 }
 
-/* With the New Chat tray under it, the composer and the tray read as one
- * shape with one edge: the composer's bottom edge breaks where the tray
- * hangs, and the tray's sides flow out of the break through two small
- * fillets. The tray sits one fillet lower and far enough in that the fillets
- * start where the composer's corners end; its total height is unchanged. */
+/* With the New Chat tray under it, the tray hangs square from the
+ * composer's bottom edge, set in from its corners, and the composer's own
+ * hairline divides the two. */
 html[data-new-desktop-ui]:not([data-theme="light"]) :is([data-composer-tray], .chat-composer-tray) {
-	--composer-merge-fillet: 6px;
-	--composer-merge-edge: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
-	--composer-merge-fill: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
+	/* One light edge shared by the composer and the tray. */
+	--composer-merge-edge: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+	/* The composer's own fill, so the tray continues it instead of stepping darker. */
+	--composer-merge-fill: var(--color-bg-secondary);
 }
 
 html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor-chat-composer {
 	box-shadow: none;
 }
 
-/* The outline, with the break in its bottom edge. */
+/* The outline, unbroken along the bottom so a hairline divides the composer
+ * from the tray. */
 html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor-chat-composer::after {
 	content: "";
 	position: absolute;
@@ -8822,45 +8827,32 @@ html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor
 	border: 1px solid var(--composer-merge-edge);
 	border-radius: calc(var(--radius-chat-composer) + 1px);
 	pointer-events: none;
-	mask:
-		linear-gradient(#000 0 0),
-		linear-gradient(#000 0 0) 50% 100% / calc(100% - 2px - 2 * var(--radius-chat-composer)) 1px no-repeat;
-	mask-composite: exclude;
-}
-
-/* The fillets, and the tray's fill between them, in the one-fillet band
- * between the composer and the tray. */
-html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor-chat-composer::before {
-	--f: var(--composer-merge-fillet);
-	content: "";
-	position: absolute;
-	top: 100%;
-	left: var(--radius-chat-composer);
-	right: var(--radius-chat-composer);
-	height: var(--f);
-	pointer-events: none;
-	background:
-		radial-gradient(circle at 0 100%, transparent calc(var(--f) - 1.25px), var(--composer-merge-edge) calc(var(--f) - 0.75px), var(--composer-merge-edge) calc(var(--f) - 0.25px), var(--composer-merge-fill) calc(var(--f) + 0.25px)) 0 0 / var(--f) var(--f) no-repeat,
-		radial-gradient(circle at 100% 100%, transparent calc(var(--f) - 1.25px), var(--composer-merge-edge) calc(var(--f) - 0.75px), var(--composer-merge-edge) calc(var(--f) - 0.25px), var(--composer-merge-fill) calc(var(--f) + 0.25px)) 100% 0 / var(--f) var(--f) no-repeat,
-		linear-gradient(var(--composer-merge-fill), var(--composer-merge-fill)) var(--f) 0 / calc(100% - 2 * var(--f)) var(--f) no-repeat;
 }
 
 html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
-	margin: calc(-0.5rem + var(--composer-merge-fillet)) calc(var(--radius-chat-composer) + var(--composer-merge-fillet) - 1px) 0;
+	/* 1px below the composer's edge, so its sides start under the composer's
+	 * outline (which sits 1px outside) instead of stacking on it. */
+	margin: calc(-0.5rem + 1px) calc(var(--radius-chat-composer) + 5px) 0;
 	border: 1px solid var(--composer-merge-edge);
 	border-top: 0;
-	padding: calc(var(--tray-inset) - var(--composer-merge-fillet)) calc(var(--tray-inset) - 1px) calc(var(--tray-inset) - 1px);
+	padding: var(--tray-inset) calc(var(--tray-inset) - 1px) calc(var(--tray-inset) - 1px);
 	background: var(--composer-merge-fill);
 	background-clip: padding-box;
 }
 
-/* Translucent dark: the pane is darker than the theme's canvas, so the strip
- * on the composer's top edge (background work, restore) built on that canvas
- * read as a lighter, bluer slab. It takes the tray's tint over the pane
- * itself, blurred so text scrolling behind it stays unreadable. */
+/* Dark: the strip on the composer's top edge (background work, restore)
+ * takes the composer's own fill, so the two read as one surface split by the
+ * composer's hairline rather than a darker slab stacked on a lighter one. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tasks {
+	background: var(--color-bg-secondary);
+}
+
+/* A see-through window makes --color-bg-secondary a 5% tint, and the dock's
+   will-change wrapper stops a backdrop blur from reaching the transcript, so
+   transcript text showed through. The solid canvas is opaque and lands on the
+   same tone as the composer's tint over the window. */
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .chat-composer-tasks {
-	background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
-	backdrop-filter: blur(20px);
+	background: var(--solid-bg-primary);
 }
 
 /* Controls share the centre panel's corner radius: buttons, inputs, select
@@ -9127,6 +9119,23 @@ html[data-new-desktop-ui] :is([role="menu"], [data-slot="select-content"], .sett
 html[data-new-desktop-ui] .settings-menu-surface [role="radio"].size-7::before,
 html[data-new-desktop-ui] .menu-search-input {
 	border-radius: var(--radius-overlay-row);
+}
+
+/* The composer's `/` and `@` menu is a listbox in a plain panel rather than a
+ * role="menu", so it opts into the overlay family by name: the panel's nested
+ * corner and 5% edge, menu-row corners and the menus' 12% highlight. Its rows
+ * stay 32px tall. */
+html[data-new-desktop-ui] [data-composer-suggest-menu] {
+	border-radius: var(--radius-overlay);
+	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+
+html[data-new-desktop-ui] [data-composer-suggest-menu] [role="option"] {
+	border-radius: var(--radius-overlay-row);
+}
+
+html[data-new-desktop-ui] [data-composer-suggest-menu] [role="option"][aria-selected="true"] {
+	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
 }
 
 /* Option-menu rows draw their highlight on ::before, so the row box itself

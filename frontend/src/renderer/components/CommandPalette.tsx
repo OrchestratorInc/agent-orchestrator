@@ -557,6 +557,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const locale = useLocaleStore((s) => s.locale);
 	const terminalClickMode = useUiStore((s) => s.terminalClickMode);
 	const chatSendKeyMode = useUiStore((s) => s.chatSendKeyMode);
+	const chatFollowUpMode = useUiStore((s) => s.chatFollowUpMode);
 	const windowTranslucency = useUiStore((s) => s.windowTranslucency);
 	const newDesktopUi = useUiStore((s) => s.newDesktopUi);
 	const projectAvatars = useUiStore((s) => s.projectAvatars);
@@ -598,6 +599,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		locale,
 		terminalClickMode,
 		chatSendKeyMode,
+		chatFollowUpMode,
 		toggles: {
 			transparency: windowTranslucency,
 			"interface-v2": newDesktopUi,
@@ -610,7 +612,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			"developer-mode": developerMode,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, chatFollowUpMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [

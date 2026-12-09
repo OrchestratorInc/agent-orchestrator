@@ -118,6 +118,7 @@ describe("palette registry", () => {
 		locale: "en",
 		terminalClickMode: "app",
 		chatSendKeyMode: "enter",
+		chatFollowUpMode: "queue",
 		toggles: { "render-math": true, sound: false },
 	};
 
@@ -169,6 +170,15 @@ describe("palette registry", () => {
 			state: t("settings.theme.dark"),
 			action: { kind: "open-view", view: { mode: "choices", menu: "theme" } },
 		});
+		expect(items.find((item) => item.id === "setting:chat-follow-up")).toMatchObject({
+			state: t("settings.chatFollowUp.queue"),
+			action: { kind: "open-view", view: { mode: "choices", menu: "chat-follow-up" } },
+		});
+		const followUpChoices = buildChoiceCommands("chat-follow-up", t, prefs);
+		expect(followUpChoices.map((choice) => ({ id: choice.id, checked: choice.checked }))).toEqual([
+			{ id: "choice:chat-follow-up:queue", checked: true },
+			{ id: "choice:chat-follow-up:steer", checked: false },
+		]);
 		expect(items.find((item) => item.id === "setting:color-theme")?.state).toBe("Nord");
 	});
 

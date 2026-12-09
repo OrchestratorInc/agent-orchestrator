@@ -7,7 +7,7 @@ import type { AppLocale } from "../../i18n";
 import { useLocaleStore } from "../../stores/locale-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
 import { useWindowTranslucencyRestartRequired } from "../../lib/window-translucency";
-import { useUiStore, type ChatSendKeyMode } from "../../stores/ui-store";
+import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../../stores/ui-store";
 import { captureRendererEvent } from "../../lib/telemetry";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
@@ -401,6 +401,12 @@ export function GeneralSettingsSection({
 		{ value: "enter", label: t("settings.chatSendKey.enter") },
 		{ value: "mod-enter", label: t("settings.chatSendKey.modEnter") },
 	] satisfies SettingsOption<ChatSendKeyMode>[];
+	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
+	const setChatFollowUpMode = useUiStore((state) => state.setChatFollowUpMode);
+	const chatFollowUpOptions = [
+		{ value: "queue", label: t("settings.chatFollowUp.queue") },
+		{ value: "steer", label: t("settings.chatFollowUp.steer") },
+	] satisfies SettingsOption<ChatFollowUpMode>[];
 
 	// Trigger and menu rows share one layout: name, then the palette on the right.
 	const renderColorTheme = (option: SettingsOption<ThemeStyle> | undefined, compact = false) =>
@@ -511,6 +517,17 @@ export function GeneralSettingsSection({
 						value={chatSendKeyMode}
 						options={chatSendKeyOptions}
 						onChange={setChatSendKeyMode}
+					/>
+				</SettingsRow>
+				<SettingsRow
+					label={t("settings.chatFollowUp.label")}
+					description={t("settings.chatFollowUp.description")}
+				>
+					<SettingsOptionMenu
+						aria-label={t("settings.chatFollowUp.label")}
+						value={chatFollowUpMode}
+						options={chatFollowUpOptions}
+						onChange={setChatFollowUpMode}
 					/>
 				</SettingsRow>
 				<VersionRefreshRow />
