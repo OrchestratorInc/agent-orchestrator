@@ -3414,7 +3414,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		opacity: 1;
 	}
 
-	/* Rows sit 1 to 4px apart. Each row's hover area reaches half that gap
+	/* Rows sit 1 to 6px apart. Each row's hover area reaches half that gap
 	   above and below itself, so the pointer is always on one row or the next
 	   and never on a dead strip between them. A session or project row reaches
 	   out from behind its own content (a ::before, which its positioned
@@ -3439,11 +3439,14 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	/* A project's list sits 4px under its row and ends 4px above the next
 	   project, so its first row reaches up to the project row and its last
 	   one reaches down to the list's bottom edge. */
-	[data-slot="sidebar"] .sidebar-tree [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child [data-session-row]::before {
+	[data-slot="sidebar"] .sidebar-tree [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child [data-session-open]::after {
 		top: -3px;
 	}
 
+	/* The row opens from its button, so the button reaches as far as the row. */
 	[data-slot="sidebar"] .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child [data-session-open]::after,
 	[data-slot="sidebar"] .sidebar-tree-item[data-tree-more] button.group\/nav-row::after {
 		bottom: -4px;
 	}
