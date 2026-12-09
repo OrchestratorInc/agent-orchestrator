@@ -37,6 +37,8 @@ export type ComposerEditorOpening = {
 	typing: boolean;
 	initialText: string;
 	placeholder: string;
+	/** What the field is, read out as it takes focus: the composer field's own name. */
+	fieldLabel: string;
 	sendLabel: string;
 	onChange(text: string): void;
 	/** The editor's caret moved, so the draft's caret stays current while it is open. */
@@ -110,6 +112,7 @@ const FOCUS_WAIT_MS = 250;
 export function ComposerEditor({
 	initialText,
 	placeholder,
+	fieldLabel,
 	sendLabel,
 	canSendEmpty,
 	sendBlocked,
@@ -125,6 +128,7 @@ export function ComposerEditor({
 }: {
 	initialText: string;
 	placeholder: string;
+	fieldLabel: string;
 	sendLabel: string;
 	canSendEmpty: boolean;
 	/** The composer cannot send right now (one is going out, the draft is still loading): Send waits, Collapse does not. */
@@ -324,7 +328,7 @@ export function ComposerEditor({
 				<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={styles.cardPress}>
 					<TextInput
 						ref={inputRef}
-						accessibilityLabel="Message the agent"
+						accessibilityLabel={fieldLabel}
 						multiline
 						value={text}
 						onChangeText={(value) => { sentText.current.push(value); setText(value); onChange(value); }}
@@ -407,6 +411,7 @@ export function ComposerEditorHost({ editor, sendBlocked, text, canSendEmpty, on
 	return <ComposerEditor
 		initialText={editor.initialText}
 		placeholder={editor.placeholder}
+		fieldLabel={editor.fieldLabel}
 		sendLabel={editor.sendLabel}
 		canSendEmpty={canSendEmpty}
 		sendBlocked={sendBlocked}
