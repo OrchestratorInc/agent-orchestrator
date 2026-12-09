@@ -2320,8 +2320,9 @@ const PROBES = new Set(["which", "type", "hash", "whereis"]);
 const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "exec", "nice"]);
 const TIMEOUTS = new Set(["timeout", "gtimeout"]);
 // The number in GNU timeout's duration, as strtod reads it (`.2`, `1e2`, `INF`); the unit is
-// stripped first because it stays lowercase. No two digit runs overlap, so long words stay fast.
-const TIMEOUT_NUMBER = /^\+?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|inf(?:inity)?)$/i;
+// stripped first because it stays lowercase. Only zero may be negative (`-- -0`). No two digit
+// runs overlap, so long words stay fast.
+const TIMEOUT_NUMBER = /^(?:\+?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|inf(?:inity)?)|-(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?)$/i;
 // The wrapper flags that take the next word as their value: `sudo -u postgres`, `env -u DEBUG`.
 const WRAPPER_VALUE_FLAGS: Partial<Record<string, ReadonlySet<string>>> = {
 	sudo: new Set(["-u", "-g", "-U", "-C", "-D", "-p", "-r", "-t", "-T", "--user", "--group", "--other-user", "--chdir", "--prompt", "--role", "--type"]),

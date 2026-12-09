@@ -264,6 +264,9 @@ describe("describeCommandStep", () => {
 		expect(done("timeout Infinitys npm test")).toBe("Ran tests");
 		// The unit stays lowercase, so `5S` is not a duration.
 		expect(done("timeout 5S npm test")).toBe("Ran 5S");
+		expect(done("timeout -- 0 npm test")).toBe("Ran tests");
+		expect(done("timeout -- -0.0 npm test")).toBe("Ran tests");
+		expect(done("timeout -- -1 npm test")).toBe("Ran -1");
 	});
 
 	it("rejects a long non-duration word after timeout without stalling", () => {
