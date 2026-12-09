@@ -9,9 +9,10 @@ export const centeredOnboardingDialogClass =
 /** Embedded panel inside the create-project source dialog (ImportSourcePicker, cloud card).
  * Capped to the viewport and laid out as a column so its body
  * (onboardingPanelBodyClass, min-h-0 + overflow-y-auto) scrolls when a long
- * form (e.g. Coder template options) outgrows the window. */
+ * form (e.g. Coder template options) outgrows the window. Inside a dialog
+ * marked data-dialog-frame="inner", Interface v2 draws the dialog frame on it. */
 export const onboardingPanelClass =
-	"relative flex max-h-[calc(100svh-48px)] w-full max-w-[min(560px,calc(100vw-24px))] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover text-popover-foreground shadow-(--shadow-popover)";
+	"onboarding-panel relative flex max-h-[calc(100svh-48px)] w-full max-w-[min(560px,calc(100vw-24px))] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover text-popover-foreground shadow-(--shadow-popover)";
 
 export const onboardingPanelTitleClass = "settings-dialog-title px-4 pt-3";
 export const onboardingPanelDescriptionClass =

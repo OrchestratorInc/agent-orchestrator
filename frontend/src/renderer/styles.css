@@ -9510,13 +9510,17 @@ html[data-new-desktop-ui]:not([data-theme="light"]) {
 	--color-scrim: oklch(0 0 0 / 40%);
 }
 
-html[data-new-desktop-ui] [data-slot="dialog-content"]:not(:has(> [data-slot="command"]), .overlay-glass) {
+/* A dialog whose Radix content is only a transparent wrapper (Add Project)
+ * marks it data-dialog-frame="inner"; the panel inside it takes the frame. */
+html[data-new-desktop-ui] [data-slot="dialog-content"]:not(:has(> [data-slot="command"]), .overlay-glass),
+html[data-new-desktop-ui] [data-dialog-frame="inner"] .onboarding-panel {
 	border-radius: var(--radius-dialog);
 	border-color: var(--color-border-settings-dialog);
 	box-shadow: var(--shadow-settings-dialog);
 }
 
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="dialog-content"]:not(.overlay-glass) {
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="dialog-content"]:not(.overlay-glass),
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-dialog-frame="inner"] .onboarding-panel {
 	--popover: var(--ao-float-fill);
 	--color-bg-elevated: var(--ao-float-fill);
 }
@@ -9551,15 +9555,15 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] > [data-dialog-x]:hover {
 	color: var(--foreground);
 }
 
-/* Titles are the 15px dialog title; descriptions 13px on a 20px line. */
-html[data-new-desktop-ui] [data-slot="dialog-content"] [data-slot="dialog-title"] {
+/* Titles are the 16px dialog title; descriptions 13px on a 20px line. */
+html[data-new-desktop-ui] :is([data-slot="dialog-content"], [data-dialog-frame="inner"]) [data-slot="dialog-title"] {
 	font-size: var(--font-size-subtitle);
 	line-height: 20px;
 	font-weight: var(--font-weight-semibold);
 	letter-spacing: -0.005em;
 }
 
-html[data-new-desktop-ui] [data-slot="dialog-content"] [data-slot="dialog-description"] {
+html[data-new-desktop-ui] :is([data-slot="dialog-content"], [data-dialog-frame="inner"]) [data-slot="dialog-description"] {
 	font-size: var(--font-size-base);
 	line-height: 20px;
 }

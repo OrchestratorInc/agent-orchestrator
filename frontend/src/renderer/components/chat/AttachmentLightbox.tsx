@@ -53,7 +53,7 @@ export function AttachmentLightbox({
 		<DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
 			<DialogPrimitive.Portal>
 				<DialogPrimitive.Overlay className="fixed inset-0 z-overlay bg-black/75 backdrop-blur-sm data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out motion-reduce:animate-none" />
-				<DialogPrimitive.Content
+				<DialogPrimitive.Content data-dialog-frame="own"
 					aria-describedby={undefined}
 					onCloseAutoFocus={restoreFocusOnClose}
 					// The content fills the window, so a press on its empty part is outside the picture.
@@ -69,7 +69,7 @@ export function AttachmentLightbox({
 				>
 					{/* Stops short of the close button, so a long name truncates before reaching it. */}
 					<div className="pointer-events-none fixed left-5 right-20 top-4 flex flex-col gap-0.5 leading-tight">
-						<DialogPrimitive.Title className="truncate text-control font-normal text-white/90">{name}</DialogPrimitive.Title>
+						<DialogPrimitive.Title data-slot="dialog-title" className="truncate text-control font-normal text-white/90">{name}</DialogPrimitive.Title>
 						{details ? <span className="truncate text-label text-white/75 tabular-nums">{details}</span> : null}
 					</div>
 					{wrapMedia ? wrapMedia(bare) : bare}

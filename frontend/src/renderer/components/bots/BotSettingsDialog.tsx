@@ -325,7 +325,7 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 			<Dialog.Root open={open} onOpenChange={onOpenChange}>
 				<Dialog.Portal>
 					<Dialog.Overlay className="dialog-overlay z-[calc(var(--z-overlay)-1)] animate-overlay-in motion-reduce:animate-none" />
-					<Dialog.Content
+					<Dialog.Content data-slot="dialog-content"
 						aria-modal="true"
 						data-bot-settings=""
 						// Escape in a name being edited undoes the edit (the field's own handler); the dialog stays open.
@@ -372,8 +372,8 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 							</aside>
 							<div className="flex min-w-0 flex-1 flex-col bg-card">
 								<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 pb-0 pl-(--size-modal-padding) pr-3 pt-4")}>
-									<Dialog.Title className="settings-dialog-title">{title}</Dialog.Title>
-									<Dialog.Description className="sr-only">{t("bots.settings.description", { name: bot.name })}</Dialog.Description>
+									<Dialog.Title data-slot="dialog-title" className="settings-dialog-title">{title}</Dialog.Title>
+									<Dialog.Description data-slot="dialog-description" className="sr-only">{t("bots.settings.description", { name: bot.name })}</Dialog.Description>
 									<CloseButton aria-label={t("settings.close")} onClick={() => onOpenChange(false)} />
 								</DialogHeader>
 								<div className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 gap-4.5 px-(--size-modal-padding) pb-5 pt-3.5")}>

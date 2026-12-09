@@ -354,8 +354,8 @@ export function CloudWorkspaceCard({
 		<div className={onboardingPanelClass}>
 			{dialog ? (
 				<>
-					<Dialog.Title className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{title}</Dialog.Title>
-					<Dialog.Description className="sr-only">{t("cloudWorkspace.description", { defaultValue: "Several repositories and folders, side by side in one folder where the agent starts." })}</Dialog.Description>
+					<Dialog.Title data-slot="dialog-title" className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{title}</Dialog.Title>
+					<Dialog.Description data-slot="dialog-description" className="sr-only">{t("cloudWorkspace.description", { defaultValue: "Several repositories and folders, side by side in one folder where the agent starts." })}</Dialog.Description>
 				</>
 			) : (
 				<h2 className={onboardingPanelTitleClass}>{title}</h2>

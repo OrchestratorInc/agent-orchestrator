@@ -281,7 +281,7 @@ export default function CloneRepositoryDialog({
 		<Dialog.Root open={open} onOpenChange={(next) => !next && !disabled && !firstRun && onClose()}>
 			<Dialog.Portal>
 				{backdrop ? <Dialog.Overlay className="dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out" /> : null}
-				<Dialog.Content data-telemetry-surface={firstRun ? "onboarding" : undefined} onEscapeKeyDown={firstRun ? (event) => event.preventDefault() : undefined} onInteractOutside={firstRun ? (event) => event.preventDefault() : undefined} className={`fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none ${shake || externalShake ? "modal-shake" : ""}`}>
+				<Dialog.Content data-slot="dialog-content" data-telemetry-surface={firstRun ? "onboarding" : undefined} onEscapeKeyDown={firstRun ? (event) => event.preventDefault() : undefined} onInteractOutside={firstRun ? (event) => event.preventDefault() : undefined} className={`fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none ${shake || externalShake ? "modal-shake" : ""}`}>
 					{(() => {
 						const render = (gh: GitHubState) => {
 						const showRepoPicker = firstRun && gh.hasGitHub;
@@ -356,10 +356,10 @@ export default function CloneRepositoryDialog({
 							<ChevronLeft className="size-icon-md" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
-							<Dialog.Title className="text-dialog-title text-balance font-semibold text-[var(--color-text-import-title)]">
+							<Dialog.Title data-slot="dialog-title" className="text-dialog-title text-balance font-semibold text-[var(--color-text-import-title)]">
 								{firstRun ? t("firstRun.startProject") : t("createProject.cloneTitle")}
 							</Dialog.Title>
-							<Dialog.Description className={firstRun ? "mt-1 text-control leading-5 text-muted-foreground" : "sr-only"}>
+							<Dialog.Description data-slot="dialog-description" className={firstRun ? "mt-1 text-control leading-5 text-muted-foreground" : "sr-only"}>
 								{firstRun ? t("firstRun.description") : t(remote ? "remote.cloneDescription" : "createProject.cloneDescription")}
 							</Dialog.Description>
 						</div>

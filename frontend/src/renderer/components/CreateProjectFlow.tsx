@@ -1339,7 +1339,7 @@ function CreateProjectSourceDialog({
 	return (
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
-				<Dialog.Content
+				<Dialog.Content data-dialog-frame="inner"
 					hidden={childOpen}
 					className={cn(
 						"fixed left-1/2 top-1/2 z-overlay w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 border-0 bg-transparent p-0 shadow-none outline-none motion-reduce:animate-none",
@@ -1348,8 +1348,8 @@ function CreateProjectSourceDialog({
 							: "data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out",
 					)}
 				>
-					<Dialog.Title className="sr-only">{hostLabel ? t("remote.addProjectOn", { label: hostLabel, defaultValue: "New project on {{label}}" }) : t("createProject.addCodeTitle")}</Dialog.Title>
-					<Dialog.Description className="sr-only">{t("createProject.addCodeDescription")}</Dialog.Description>
+					<Dialog.Title data-slot="dialog-title" className="sr-only">{hostLabel ? t("remote.addProjectOn", { label: hostLabel, defaultValue: "New project on {{label}}" }) : t("createProject.addCodeTitle")}</Dialog.Title>
+					<Dialog.Description data-slot="dialog-description" className="sr-only">{t("createProject.addCodeDescription")}</Dialog.Description>
 					<div className="flex w-full flex-col items-center gap-3">
 						{!hostId && cloudEnabled && offering === "cloud" ? (
 							cloudAvailable ? (
@@ -1601,8 +1601,8 @@ function CloudProjectCard({
 		<div className={onboardingPanelClass}>
 			{dialog ? (
 				<>
-					<Dialog.Title className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{t("createProject.cloudCreate")}</Dialog.Title>
-					<Dialog.Description className="sr-only">{t("createProject.cloudDescription")}</Dialog.Description>
+					<Dialog.Title data-slot="dialog-title" className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{t("createProject.cloudCreate")}</Dialog.Title>
+					<Dialog.Description data-slot="dialog-description" className="sr-only">{t("createProject.cloudDescription")}</Dialog.Description>
 				</>
 			) : (
 				<h2 className={onboardingPanelTitleClass}>{t("createProject.cloudCreate")}</h2>
@@ -1974,12 +1974,12 @@ function ImportSourcePicker({
 				</Button>
 			) : null}
 			{dialog ? (
-				<Dialog.Title className={cn(onboardingPanelTitleClass, showBack && "pl-12")}>{title}</Dialog.Title>
+				<Dialog.Title data-slot="dialog-title" className={cn(onboardingPanelTitleClass, showBack && "pl-12")}>{title}</Dialog.Title>
 			) : (
 				<h2 className={cn(onboardingPanelTitleClass, showBack && "pl-12")}>{title}</h2>
 			)}
 			{dialog ? (
-				<Dialog.Description className={cn(onboardingPanelDescriptionClass, showBack && "pl-12")}>{description}</Dialog.Description>
+				<Dialog.Description data-slot="dialog-description" className={cn(onboardingPanelDescriptionClass, showBack && "pl-12")}>{description}</Dialog.Description>
 			) : (
 				<p className={cn(onboardingPanelDescriptionClass, showBack && "pl-12")}>{description}</p>
 			)}
@@ -2164,7 +2164,7 @@ function ProjectImportDialog({
 	return (
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
-				<Dialog.Content
+				<Dialog.Content data-slot="dialog-content"
 					className={cn("fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none", shake && "modal-shake")}
 					onInteractOutside={(event) => event.preventDefault()}
 					onPointerDownOutside={(event) => event.preventDefault()}
@@ -2174,12 +2174,12 @@ function ProjectImportDialog({
 							<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
-							<Dialog.Title className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
+							<Dialog.Title data-slot="dialog-title" className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
 								{step === "prepare_git"
 									? t("createProject.prepareProjectTitle")
 									: t("createProject.importProject")}
 							</Dialog.Title>
-							<Dialog.Description className="sr-only">
+							<Dialog.Description data-slot="dialog-description" className="sr-only">
 								{step === "blocked"
 									? t("createProject.projectImportBlocked")
 									: t("createProject.projectImportApproval")}
@@ -2521,7 +2521,7 @@ function CreateProjectFolderDialog({
 	return (
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
-				<Dialog.Content className={cn("fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(640px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none", shake && "modal-shake")}>
+				<Dialog.Content data-slot="dialog-content" className={cn("fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(640px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none", shake && "modal-shake")}>
 					<div className="relative flex shrink-0 items-start gap-3 px-4 pt-3">
 						<Button
 							type="button"
@@ -2533,20 +2533,14 @@ function CreateProjectFolderDialog({
 						>
 							<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 						</Button>
-						<div className="min-w-0 flex-1 pr-8">
-							<Dialog.Title className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
+						<div className="min-w-0 flex-1">
+							<Dialog.Title data-slot="dialog-title" className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
 								{isWorkspace ? t("createProject.importWorkspace") : t("createProject.importProject")}
 							</Dialog.Title>
-							<Dialog.Description className="sr-only">
+							<Dialog.Description data-slot="dialog-description" className="sr-only">
 								{isWorkspace ? t("createProject.importWorkspaceDesc") : t("createProject.importProjectDesc")}
 							</Dialog.Description>
 						</div>
-						<Dialog.Close asChild>
-							<CloseButton
-								aria-label={t("createProject.closeImport")}
-								disabled={disabled}
-							/>
-						</Dialog.Close>
 					</div>
 					<div className="min-h-0 flex-1 overflow-y-auto px-4 pb-1 pt-3">
 						{hasScan ? (
@@ -2602,7 +2596,7 @@ function CreateProjectFolderDialog({
 					<div className="flex shrink-0 justify-end gap-2 px-4 pb-4 pt-3">
 						<div className="flex flex-wrap items-center justify-end gap-3">
 							<Button type="button" variant="secondary" disabled={disabled} onClick={workspaceHasNoChildGitRepos ? onBack : () => onOpenChange(false)}>
-								{workspaceHasNoChildGitRepos ? "Go Back" : t("createProject.cancel")}
+								{workspaceHasNoChildGitRepos ? t("createProject.back") : t("createProject.cancel")}
 							</Button>
 							{hasScan && workspaceRootIsProject && !error ? (
 								<Button type="button" variant="primary" disabled={disabled} onClick={onContinueAsProject}>

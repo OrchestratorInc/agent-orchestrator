@@ -7,7 +7,7 @@ import { useUiStore } from "../stores/ui-store";
 import { useTranslation } from "react-i18next";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronLeft, TriangleAlert, X, type AppIcon } from "@/components/app-icons";
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { components } from "../../api/schema";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import {
@@ -192,13 +192,13 @@ export function CreateProjectAgentSheet({
 			}}
 		>
 			<Dialog.Portal>
-				<Dialog.Content
+				<Dialog.Content data-slot="dialog-content"
 					className={cn("fixed left-1/2 top-1/2 z-overlay w-dialog-lg -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none", shake && "modal-shake")}
 				>
 					<ProjectSetupHeaderView
 						CloseButton={ProjectSheetCloseButton}
-						Description={Dialog.Description}
-						Title={Dialog.Title}
+						Description={ProjectSheetDescription}
+						Title={ProjectSheetTitle}
 						closeIcon={<X className="size-icon-md" aria-hidden="true" />}
 						closeLabel={t("createProject.closeAgents")}
 						disabled={isBusy}
@@ -294,6 +294,15 @@ export function CreateProjectAgentSheet({
 			</Dialog.Portal>
 		</Dialog.Root>
 	);
+}
+
+// Slotted so Interface v2's dialog title and description type reaches them.
+function ProjectSheetTitle(props: ComponentProps<typeof Dialog.Title>) {
+	return <Dialog.Title data-slot="dialog-title" {...props} />;
+}
+
+function ProjectSheetDescription(props: ComponentProps<typeof Dialog.Description>) {
+	return <Dialog.Description data-slot="dialog-description" {...props} />;
 }
 
 function ProjectSheetCloseButton({

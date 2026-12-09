@@ -2684,7 +2684,7 @@ describe("Sidebar", () => {
 		expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Import as project" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Go Back" }));
+		await user.click(screen.getByRole("button", { name: "Back" }));
 		expect(screen.getByRole("dialog", { name: "New project" })).toBeInTheDocument();
 		expect(onCreateProject).not.toHaveBeenCalled();
 	});

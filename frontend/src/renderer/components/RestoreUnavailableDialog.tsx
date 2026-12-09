@@ -72,12 +72,12 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
 				<Dialog.Overlay className="dialog-overlay data-[state=open]:animate-overlay-in" />
-				<Dialog.Content
+				<Dialog.Content data-slot="dialog-content"
 					className={`${settingsDialogContentClass} fixed left-1/2 top-1/2 w-dialog-md -translate-x-1/2 -translate-y-1/2 data-[state=open]:animate-modal-in`}
 				>
 					<div className={settingsDialogHeaderClass}>
-						<Dialog.Title className="settings-dialog-title">{t("restoreUnavailable.title")}</Dialog.Title>
-						<Dialog.Description className="text-control text-settings-muted">
+						<Dialog.Title data-slot="dialog-title" className="settings-dialog-title">{t("restoreUnavailable.title")}</Dialog.Title>
+						<Dialog.Description data-slot="dialog-description" className="text-control text-settings-muted">
 							{orchestrator ? t("restoreUnavailable.orchestratorBody") : t("restoreUnavailable.sessionBody")}
 						</Dialog.Description>
 					</div>

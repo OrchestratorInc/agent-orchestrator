@@ -155,6 +155,101 @@ function iconViolations(source: string): { match: string; index: number }[] {
 	return found;
 }
 
+/**
+ * DESIGN.md "Modal composition", pinned at the source. Interface v2 gives a
+ * dialog its frame, ✕ and title type through data-slot attributes, so a raw
+ * Radix part without its slot renders as an old dialog and nobody notices
+ * until they open it. The shared parts in components/ui set the slots; these
+ * rules hold everything built around them.
+ */
+const DIALOG_OPEN = /<((?:Alert)?Dialog(?:Primitive)?\.Content|(?:Alert)?DialogContent)(?=[\s/>])/g;
+const RAW_DIALOG_TEXT = /<((?:Alert)?Dialog(?:Primitive)?)\.(Title|Description)(?=[\s/>])/g;
+const CANCEL_LABEL = /\bt\(\s*["'][\w.]*[cC]ancel\w*["']|>\s*Cancel\s*</g;
+const SHARED_UI = /[\\/]ui[\\/]/;
+
+interface ModalViolation {
+	name: string;
+	match: string;
+	index: number;
+	fix: string;
+}
+
+/** How many braces are open at the end of `text`, skipping quoted strings. */
+function braceDepth(text: string): number {
+	let depth = 0;
+	let quote = "";
+	for (let i = 0; i < text.length; i += 1) {
+		const char = text[i]!;
+		if (quote) {
+			if (char === "\\") i += 1;
+			else if (char === quote) quote = "";
+		} else if (char === '"' || char === "'" || char === "`") quote = char;
+		else if (char === "{") depth += 1;
+		else if (char === "}") depth -= 1;
+	}
+	return depth;
+}
+
+/** Each Button in `source[from, to)` whose label is a Cancel, as the Button's opening tag. */
+function cancelButtons(source: string, from: number, to: number): { index: number; tag: string }[] {
+	const found = new Map<number, string>();
+	for (const label of source.slice(from, to).matchAll(CANCEL_LABEL)) {
+		const at = from + (label.index ?? 0);
+		const open = [...source.slice(from, at).matchAll(/<Button(?=[\s>])/g)].at(-1);
+		if (!open) continue;
+		const start = from + (open.index ?? 0);
+		const end = tagEnd(source, start + 7);
+		// The label must sit inside that Button, not after it closed.
+		if (end > at || source.slice(end, at).includes("</Button>")) continue;
+		found.set(start, source.slice(start, end + 1));
+	}
+	return [...found].map(([index, tag]) => ({ index, tag }));
+}
+
+function modalViolations(source: string, fileName = ""): ModalViolation[] {
+	const found: ModalViolation[] = [];
+	for (const opening of source.matchAll(DIALOG_OPEN)) {
+		const kind = opening[1]!;
+		const start = opening.index ?? 0;
+		const tagClose = tagEnd(source, start + opening[0].length);
+		const tag = source.slice(start, tagClose + 1);
+		const closing = source.indexOf(`</${kind}>`, tagClose);
+		const end = closing < 0 ? source.length : closing;
+		const raw = kind.includes(".");
+		if (raw && !/\bdata-slot="dialog-content"|\bdata-dialog-frame="(?:own|inner)"/.test(tag)) {
+			found.push({ name: "dialog without the v2 frame", match: `<${kind}>`, index: start, fix: 'Add data-slot="dialog-content" so Interface v2 draws the dialog frame. A full-window viewer or a surface with its own material takes data-dialog-frame="own"; a transparent wrapper around an .onboarding-panel takes data-dialog-frame="inner".' });
+		}
+		if (/Confirm/.test(path.basename(fileName)) && !raw && !/\bdata-dialog-layout=/.test(tag)) {
+			found.push({ name: "confirmation without the confirm layout", match: `<${kind}>`, index: start, fix: 'Use ConfirmDialog, or give DialogContent data-dialog-layout="confirm" with header, body and footer slots.' });
+		}
+		const cancels = cancelButtons(source, tagClose, end);
+		for (const cancel of cancels) {
+			if (!/\bvariant="secondary"/.test(cancel.tag)) found.push({ name: "cancel that is not secondary", match: cancel.tag.split(/\s/)[0]!, index: cancel.index, fix: 'A dialog\'s Cancel is <Button variant="secondary">, the flat tint beside the primary action.' });
+		}
+		const defaultX = !raw && !/\bshowCloseButton=/.test(tag);
+		// A ✕ inside a {…} expression is conditional, shown at a step that has no Cancel.
+		const alwaysX = [...source.slice(tagClose, end).matchAll(/<CloseButton(?=[\s/>])/g)].some((close) => {
+			const at = tagClose + (close.index ?? 0);
+			return /\bfloating\b/.test(source.slice(at, tagEnd(source, at + 12) + 1)) && braceDepth(source.slice(tagClose + 1, at)) === 0;
+		});
+		if (cancels.length > 0 && (defaultX || alwaysX)) {
+			found.push({ name: "close ✕ beside a Cancel", match: `<${kind}>`, index: start, fix: "A dialog with a Cancel button has no ✕: pass showCloseButton={false} or drop the CloseButton. A ✕ alone is for dialogs with nothing else to dismiss them." });
+		}
+		for (const button of source.slice(tagClose, end).matchAll(/<button(?=[\s>])/g)) {
+			found.push({ name: "raw button in a dialog", match: "<button>", index: tagClose + (button.index ?? 0), fix: "Use Button (actions, icon buttons) or Pressable (a whole tile or row) so the dialog's controls share one recipe." });
+		}
+	}
+	for (const text of source.matchAll(RAW_DIALOG_TEXT)) {
+		const start = text.index ?? 0;
+		const tag = source.slice(start, tagEnd(source, start + text[0].length) + 1);
+		const slot = text[2] === "Title" ? "dialog-title" : "dialog-description";
+		if (!tag.includes(`data-slot="${slot}"`)) {
+			found.push({ name: "dialog text without its slot", match: `<${text[1]}.${text[2]}>`, index: start, fix: `Add data-slot="${slot}" so Interface v2's dialog ${text[2] === "Title" ? "title" : "description"} type reaches it, or use the shared Dialog${text[2]}.` });
+		}
+	}
+	return found;
+}
+
 function scan(): string[] {
 	const root = path.resolve(process.cwd(), "..");
 	return ROOTS.flatMap(sourceFiles).flatMap((file) => {
@@ -163,6 +258,7 @@ function scan(): string[] {
 		return [
 			...classViolations(source).map(({ rule, match, index }) => `${where(index)}  ${match}  (${rule.name}) ${rule.fix}`),
 			...iconViolations(source).map(({ match, index }) => `${where(index)}  ${match}  (icon size) ${ICON_FIX}`),
+			...(SHARED_UI.test(file) ? [] : modalViolations(source, file)).map(({ name, match, index, fix }) => `${where(index)}  ${match}  (${name}) ${fix}`),
 		];
 	});
 }
@@ -170,6 +266,32 @@ function scan(): string[] {
 describe("design system guard", () => {
 	it("finds the source it guards", () => {
 		expect(ROOTS.flatMap(sourceFiles).length).toBeGreaterThan(300);
+	});
+
+	it("holds dialogs to DESIGN.md's modal composition", () => {
+		const flagged = (source: string, file = "Example.tsx") => modalViolations(source, file).map(({ name }) => name);
+		// A raw dialog needs its slot or a declared own frame.
+		expect(flagged(`<Dialog.Content className="fixed">x</Dialog.Content>`)).toEqual(["dialog without the v2 frame"]);
+		expect(flagged(`<Dialog.Content data-slot="dialog-content">x</Dialog.Content>`)).toEqual([]);
+		expect(flagged(`<DialogPrimitive.Content data-dialog-frame="own">x</DialogPrimitive.Content>`)).toEqual([]);
+		expect(flagged(`<Dialog.Title className="a">T</Dialog.Title><Dialog.Description>D</Dialog.Description>`)).toEqual(["dialog text without its slot", "dialog text without its slot"]);
+		expect(flagged(`<Dialog.Title data-slot="dialog-title">T</Dialog.Title>`)).toEqual([]);
+		// Cancel is secondary, and never sits beside a ✕.
+		const cancel = (variant: string) => `<Button ${variant} onClick={() => close()}>{t("common.cancel")}</Button>`;
+		expect(flagged(`<DialogContent showCloseButton={false}>${cancel('variant="ghost"')}</DialogContent>`)).toEqual(["cancel that is not secondary"]);
+		expect(flagged(`<DialogContent showCloseButton={false}>${cancel("")}</DialogContent>`)).toEqual(["cancel that is not secondary"]);
+		expect(flagged(`<DialogContent showCloseButton={false}>${cancel('variant="secondary"')}</DialogContent>`)).toEqual([]);
+		expect(flagged(`<DialogContent>${cancel('variant="secondary"')}</DialogContent>`)).toEqual(["close ✕ beside a Cancel"]);
+		expect(flagged(`<DialogContent showCloseButton={false}><DialogClose asChild><CloseButton floating /></DialogClose>${cancel('variant="secondary"')}</DialogContent>`)).toEqual(["close ✕ beside a Cancel"]);
+		expect(flagged(`<DialogContent showCloseButton={false}>{running ? (<CloseButton floating />) : null}${cancel('variant="secondary"')}</DialogContent>`)).toEqual([]);
+		expect(flagged(`<DialogContent><Button variant="outline">{t("common.cancel")}</Button></DialogContent>`)).toEqual(["cancel that is not secondary", "close ✕ beside a Cancel"]);
+		// A ✕ alone, and a Cancel outside any dialog, are fine.
+		expect(flagged(`<DialogContent><p>{t("a.body")}</p></DialogContent>`)).toEqual([]);
+		expect(flagged(`<form>${cancel('variant="ghost"')}</form>`)).toEqual([]);
+		// Confirmations use the confirm layout; dialogs use Button and Pressable.
+		expect(flagged(`<DialogContent showCloseButton={false}>x</DialogContent>`, "/a/QuitConfirmDialog.tsx")).toEqual(["confirmation without the confirm layout"]);
+		expect(flagged(`<DialogContent data-dialog-layout="confirm" showCloseButton={false}>x</DialogContent>`, "/a/QuitConfirmDialog.tsx")).toEqual([]);
+		expect(flagged(`<DialogContent showCloseButton={false}><button type="button">x</button></DialogContent>`)).toEqual(["raw button in a dialog"]);
 	});
 
 	it("keeps text, icons and corners on DESIGN.md's scales", () => {

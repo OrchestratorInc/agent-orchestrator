@@ -742,7 +742,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 					data-testid="settings-dialog-overlay"
 					onWheel={(event) => event.preventDefault()}
 				/>
-				<Dialog.Content
+				<Dialog.Content data-slot="dialog-content"
 					aria-modal="true"
 					className={cn(
 						settingsDialogSurfaceClass,
@@ -814,8 +814,8 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 						</aside>
 						<div className="flex min-w-0 flex-1 flex-col bg-card">
 							<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
-								<Dialog.Title className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</Dialog.Title>
-								<Dialog.Description className="sr-only">{t("settings.project.dialogDescription")}</Dialog.Description>
+								<Dialog.Title data-slot="dialog-title" className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</Dialog.Title>
+								<Dialog.Description data-slot="dialog-description" className="sr-only">{t("settings.project.dialogDescription")}</Dialog.Description>
 								<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
 							</DialogHeader>
 							<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>

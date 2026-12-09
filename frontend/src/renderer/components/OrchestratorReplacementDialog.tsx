@@ -63,7 +63,7 @@ export function OrchestratorReplacementDialog({
 		>
 			<Dialog.Portal>
 				<Dialog.Overlay className="dialog-overlay data-[state=open]:animate-overlay-in" />
-				<Dialog.Content
+				<Dialog.Content data-slot="dialog-content"
 					aria-busy={pending}
 					className={`${settingsDialogContentClass} fixed left-1/2 top-1/2 w-dialog-orchestrator -translate-x-1/2 -translate-y-1/2 data-[state=open]:animate-modal-in`}
 				>
@@ -76,8 +76,8 @@ export function OrchestratorReplacementDialog({
 								<AlertTriangle className="size-icon-md" aria-hidden="true" />
 							</div>
 							<div className="min-w-0 flex-1">
-								<Dialog.Title className="settings-dialog-title">{t("orchestratorReplacement.title")}</Dialog.Title>
-								<Dialog.Description className="mt-1 text-control leading-5 text-settings-muted">
+								<Dialog.Title data-slot="dialog-title" className="settings-dialog-title">{t("orchestratorReplacement.title")}</Dialog.Title>
+								<Dialog.Description data-slot="dialog-description" className="mt-1 text-control leading-5 text-settings-muted">
 									{error?.message ?? t("orchestratorReplacement.fallback")}
 									{pendingCount > 1 ? (
 										<span className="mt-1 block">
