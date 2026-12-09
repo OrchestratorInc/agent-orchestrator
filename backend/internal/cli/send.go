@@ -37,6 +37,8 @@ type sendResult struct {
 	Delivery        *steerOrSendAPIResponse `json:"delivery,omitempty"`
 	Wait            *sessionWaitResult      `json:"wait,omitempty"`
 	Reply           string                  `json:"reply,omitempty"`
+	// Status says the agent was not running: "queued; waking the agent".
+	Status string `json:"status,omitempty"`
 }
 
 // sendAPIRequest mirrors the daemon's SendSessionMessageRequest body for
@@ -219,24 +221,24 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
-		var raw *rawResponse
-		var out any
-		if opts.result != nil {
-			raw = &rawResponse{}
-			out = raw
-		}
+		raw := &rawResponse{}
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, out)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, raw)
 		})
-		if raw != nil && raw.body != nil {
-			var receipt struct {
-				URL string `json:"url"`
-			}
-			_ = json.Unmarshal(raw.body, &receipt)
-			opts.result.URL = receipt.URL
-			return nil
+		if err != nil || raw.body == nil {
+			return err
 		}
-		return err
+		var receipt struct {
+			URL    string `json:"url"`
+			Status string `json:"status"`
+		}
+		_ = json.Unmarshal(raw.body, &receipt)
+		if opts.result != nil {
+			opts.result.URL, opts.result.Status = receipt.URL, receipt.Status
+		} else if receipt.Status != "" {
+			fmt.Fprintln(c.deps.Out, receipt.Status)
+		}
+		return nil
 	}
 	return c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
 }
