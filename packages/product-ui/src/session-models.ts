@@ -66,6 +66,7 @@ export const DISPLAY_STATUSES = [
 	"No signal",
 	"Interrupted",
 	"Idle",
+	"Usage limit",
 	"Fixing CI failures",
 	"Addressing comments",
 	"Review scheduled",

@@ -453,6 +453,8 @@ type SessionRecord struct {
 	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
+	OwnerID         string    `json:"-"`
+	OwnerName       string    `json:"ownerName,omitempty"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`
@@ -788,7 +790,7 @@ type Session struct {
 	// important current fact about the session at the stage it sits in. It is
 	// derived after the column, from the facts that column reads, and ships in
 	// renderable form so clients print it without a mapping table of their own.
-	DisplayStatus DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Waiting on CI,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Waiting on orchestrator,Needs approval,Mergeable,Approved,Merged,Done,Closed without merge,Terminated"`
+	DisplayStatus DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Usage limit,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Waiting on CI,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Waiting on orchestrator,Needs approval,Mergeable,Approved,Merged,Done,Closed without merge,Terminated"`
 	// NextStep says, for a session with open PR work whose agent is not
 	// working, what happens next and when ("Follow-up due 11:16", "Waiting on
 	// CI since 10:52", "Reminded 3 times, needs you"), so a person can tell work

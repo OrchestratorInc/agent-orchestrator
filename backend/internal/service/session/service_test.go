@@ -564,6 +564,16 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	return true, nil
 }
 
+func (f *fakeStore) SetSessionOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error) {
+	r, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	r.OwnerID, r.OwnerName, r.UpdatedAt = ownerID, ownerName, updatedAt
+	f.sessions[id] = r
+	return true, nil
+}
+
 func (f *fakeStore) SetSessionAutoInjectReview(_ context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error) {
 	r, ok := f.sessions[id]
 	if !ok {
@@ -4407,8 +4417,18 @@ func TestResumeAgentMapsManagerModeToServiceView(t *testing.T) {
 	}
 }
 
+type disarmingStore struct {
+	*fakeStore
+	disarmed []domain.SessionID
+}
+
+func (s *disarmingStore) DisarmSessionAutoResume(_ context.Context, id domain.SessionID) error {
+	s.disarmed = append(s.disarmed, id)
+	return nil
+}
+
 func TestExitAgentPreservesSessionAndMapsExitedReadModel(t *testing.T) {
-	st := newFakeStore()
+	st := &disarmingStore{fakeStore: newFakeStore()}
 	rec := domain.SessionRecord{
 		ID:        "mer-1",
 		ProjectID: "mer",
@@ -4428,6 +4448,10 @@ func TestExitAgentPreservesSessionAndMapsExitedReadModel(t *testing.T) {
 	}
 	if len(fc.exited) != 1 || fc.exited[0] != "mer-1" {
 		t.Fatalf("exit calls = %v", fc.exited)
+	}
+	// A person stopped the agent, so a usage-limit resume must not start it again.
+	if len(st.disarmed) != 1 || st.disarmed[0] != "mer-1" {
+		t.Fatalf("scheduled resumes cancelled for %v, want mer-1", st.disarmed)
 	}
 }
 
@@ -6141,7 +6165,7 @@ func TestToSessionWithFactsRemapsTransferredAliasReviewRuns(t *testing.T) {
 		CreatedAt: rec.UpdatedAt,
 	}}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, time.Time{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6199,7 +6223,7 @@ func TestToSessionWithFactsCanonicalAliasRunSupersedesOlderAliasRun(t *testing.T
 		},
 	}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, time.Time{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}

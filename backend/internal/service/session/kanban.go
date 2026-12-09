@@ -13,11 +13,14 @@ func deriveKanbanPresentation(
 	runs []domain.CurrentHeadReviewRun,
 	interrupted bool,
 	claims domain.ReportClaims,
+	usageLimitResumesAt time.Time,
 	now time.Time,
 	signalCapable bool,
 ) contract.KanbanPresentation {
+	facts := toContractKanbanSessionFacts(rec, interrupted, claims, signalCapable)
+	facts.UsageLimitResumesAt = usageLimitResumesAt
 	return contract.DeriveKanbanPresentation(
-		toContractKanbanSessionFacts(rec, interrupted, claims, signalCapable),
+		facts,
 		toContractKanbanPRFacts(prs, runs),
 		now,
 		noSignalGrace,

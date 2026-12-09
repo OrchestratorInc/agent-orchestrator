@@ -114,9 +114,11 @@ type Service struct {
 	sleptForWake map[domain.SessionID]time.Time
 	// startupReady holds background wakes until the daemon's startup ends
 	// (SetStartupGate).
-	startupReady       <-chan struct{}
-	autoResumeMu       sync.Mutex
-	autoResumeRetryAt  map[string]time.Time
+	startupReady      <-chan struct{}
+	autoResumeMu      sync.Mutex
+	autoResumeRetryAt map[string]time.Time
+	// autoResumeLimited counts resumes a usage limit still refused, per armed turn.
+	autoResumeLimited  map[string]int
 	autoResumeInFlight map[string]bool
 	autoResumeScanning bool
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's

@@ -697,6 +697,20 @@ func (q *Queries) DetachSessionConversation(ctx context.Context, arg DetachSessi
 	return err
 }
 
+const disarmSessionConversationTurnAutoResume = `-- name: DisarmSessionConversationTurnAutoResume :execrows
+UPDATE conversation_turns SET usage_limit_auto_resume = 0
+WHERE handled_by_session_id = ?1 AND usage_limit_auto_resume = 1
+`
+
+// A person stopping a session's agent takes back every resume scheduled for it.
+func (q *Queries) DisarmSessionConversationTurnAutoResume(ctx context.Context, sessionID domain.SessionID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, disarmSessionConversationTurnAutoResume, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const dropQueuedConversationTurns = `-- name: DropQueuedConversationTurns :execrows
 UPDATE conversation_turns
 SET state = 'cancelled', completed_at = ?
@@ -5458,6 +5472,50 @@ func (q *Queries) SelectSessionForActivityProviderItem(ctx context.Context, prov
 	return current_session_id, err
 }
 
+const selectSessionUsageLimitResumes = `-- name: SelectSessionUsageLimitResumes :many
+SELECT handled_by_session_id, usage_limit_resets_at FROM conversation_turns
+WHERE usage_limit_auto_resume = 1 AND handled_by_session_id IN (/*SLICE:session_ids*/?)
+`
+
+type SelectSessionUsageLimitResumesRow struct {
+	HandledBySessionID domain.SessionID
+	UsageLimitResetsAt sql.NullTime
+}
+
+// When each listed session resumes a prompt a usage limit refused.
+func (q *Queries) SelectSessionUsageLimitResumes(ctx context.Context, sessionIds []domain.SessionID) ([]SelectSessionUsageLimitResumesRow, error) {
+	query := selectSessionUsageLimitResumes
+	var queryParams []interface{}
+	if len(sessionIds) > 0 {
+		for _, v := range sessionIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:session_ids*/?", strings.Repeat(",?", len(sessionIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:session_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectSessionUsageLimitResumesRow{}
+	for rows.Next() {
+		var i SelectSessionUsageLimitResumesRow
+		if err := rows.Scan(&i.HandledBySessionID, &i.UsageLimitResetsAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectSpanningPlanCopiesOnActivePath = `-- name: SelectSpanningPlanCopiesOnActivePath :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
@@ -5568,6 +5626,70 @@ func (q *Queries) SelectSupersededArmedEventTurn(ctx context.Context, newerID st
 	var i SelectSupersededArmedEventTurnRow
 	err := row.Scan(&i.ID, &i.UsageLimitResetsAt)
 	return i, err
+}
+
+const selectUnarmedFailedConversationTurnsSince = `-- name: SelectUnarmedFailedConversationTurnsSince :many
+SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json FROM conversation_turns
+WHERE state = 'failed' AND handled_by_review_id IS NULL AND rolled_back_at IS NULL
+  AND usage_limit_auto_resume = 0 AND usage_limit_resume_error = ''
+  AND error_message <> '' AND completed_at >= ?1
+ORDER BY completed_at, id
+`
+
+// Failed session prompts since a cutoff that hold no resume decision yet, for
+// the one-time arming of prompts limited before arming was automatic.
+func (q *Queries) SelectUnarmedFailedConversationTurnsSince(ctx context.Context, since sql.NullTime) ([]ConversationTurn, error) {
+	rows, err := q.db.QueryContext(ctx, selectUnarmedFailedConversationTurnsSince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConversationTurn{}
+	for rows.Next() {
+		var i ConversationTurn
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConversationID,
+			&i.HandledBySessionID,
+			&i.ProviderTurnID,
+			&i.ControllerGeneration,
+			&i.State,
+			&i.ErrorMessage,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.DiffJson,
+			&i.RolledBackAt,
+			&i.PlanJson,
+			&i.BranchID,
+			&i.PromotionStartedAt,
+			&i.PromotedToTurnID,
+			&i.RetryOfTurnID,
+			&i.HandledByReviewID,
+			&i.UsageLimitResetsAt,
+			&i.UsageLimitAutoResume,
+			&i.UsageLimitResumeError,
+			&i.BatchedInput,
+			&i.ProviderInputText,
+			&i.FailureCode,
+			&i.BatchDeliveryKind,
+			&i.BatchDeliverySteerID,
+			&i.ArtifactsJson,
+			&i.ReleasedAfterSequence,
+			&i.ReleasedRank,
+			&i.ProviderSwitchJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const selectVerifiedAuthenticationTurn = `-- name: SelectVerifiedAuthenticationTurn :one

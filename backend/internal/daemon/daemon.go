@@ -136,6 +136,25 @@ const workspaceCleanupSweepTick = 10 * time.Minute
 // backs those up.
 const usageLimitIdleRescan = 30 * time.Second
 
+// usageLimitBackfillMarker records that prompts limited before limited prompts
+// were armed as they failed have been armed once. Arming them again on every
+// start would undo a person's cancellation.
+const usageLimitBackfillMarker = "usage-limit-auto-resume-armed"
+
+func armUsageLimitedTurnsOnce(ctx context.Context, dataDir string, chatSvc *chatsvc.Service, log *slog.Logger) {
+	marker := filepath.Join(dataDir, usageLimitBackfillMarker)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := chatSvc.ArmUsageLimitedTurns(ctx); err != nil {
+		log.Warn("schedule resumes for usage-limited sessions", "err", err)
+		return
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		log.Warn("record usage-limit resume scheduling", "err", err)
+	}
+}
+
 // sentryEnvironment maps the daemon's app version to a Sentry environment so a
 // nightly/edge build's issues do not mix with stable release health.
 func sentryEnvironment(version string) string {
@@ -461,6 +480,13 @@ func Run(buildVersion string) (retErr error) {
 	}
 
 	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
+	webhooks.SetOwners(func(ctx context.Context, id string) string {
+		rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
+		if err != nil || !ok {
+			return ""
+		}
+		return rec.OwnerID
+	})
 	webhookEvents, stopWebhookEvents := notificationHub.Subscribe("")
 	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, webhooks, telemetrySink, agents, log, cdcPipe.sessionChanges())
 	steps.done(stepLifecycleSetup)
@@ -1827,6 +1853,7 @@ func Run(buildVersion string) (retErr error) {
 			case <-ctx.Done():
 				return
 			}
+			armUsageLimitedTurnsOnce(ctx, cfg.DataDir, chatSvc, log)
 			// Every second while a turn is armed or resuming, an account handoff
 			// is in flight, or handoff is on; otherwise every usageLimitIdleRescan.
 			// Arming a turn or turning handoff on wakes the loop at once.

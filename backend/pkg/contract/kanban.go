@@ -87,6 +87,9 @@ type KanbanSessionFacts struct {
 	// checkpoint may only restate (see OpenReportHold); zero when it never
 	// made one.
 	LastHold KanbanReport
+	// UsageLimitResumesAt is when AO resumes a prompt a provider usage limit
+	// refused. Zero when no resume is scheduled.
+	UsageLimitResumesAt time.Time
 }
 
 // ReportState is the claim a worker's report makes about its task.
@@ -489,6 +492,9 @@ const (
 	DisplayNoSignal    DisplayStatus = "No signal"
 	DisplayInterrupted DisplayStatus = "Interrupted"
 	DisplayIdle        DisplayStatus = "Idle"
+	// DisplayUsageLimit is a worker a provider usage limit stopped, which AO
+	// resumes by itself when the limit resets.
+	DisplayUsageLimit DisplayStatus = "Usage limit"
 	// Validating.
 	DisplayFixingCI           DisplayStatus = "Fixing CI failures"
 	DisplayAddressingComments DisplayStatus = "Addressing comments"
@@ -979,6 +985,8 @@ func workerNeedsAttention(session KanbanSessionFacts, now time.Time, noSignalGra
 		return DisplayBlocked, true
 	case session.Activity == ActivityWaitingInput:
 		return DisplayNeedsInput, true
+	case !session.UsageLimitResumesAt.IsZero() && session.Activity != ActivityActive:
+		return DisplayUsageLimit, true
 	case session.Activity == ActivityExited:
 		return DisplayExited, true
 	case silentPastGrace(session.SessionFacts, now, noSignalGrace):

@@ -123,6 +123,10 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		if err != nil {
 			return ProviderSwitchSendResult{}, err
 		}
+		// The request resumes on the other agent, so its scheduled resume is off.
+		if err := s.SetTurnAutoResume(ctx, id, request.ResumeTurnID, false); err != nil && !errors.Is(err, domain.ErrNoConversationTurn) {
+			return ProviderSwitchSendResult{}, err
+		}
 	}
 	// A retry of a message still queued behind its switch finds the old agent running.
 	switched := !delivered || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)

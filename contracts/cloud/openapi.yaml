@@ -11564,7 +11564,7 @@ components:
           description: Why the last poll failed; absent when it did not.
     AutomationHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
       description: >-
         Harnesses an automation can run: those with a Chat controller, whose
         opening turn tells the control plane the run finished.
@@ -15021,6 +15021,9 @@ components:
               type: string
             name:
               type: string
+        ownerName:
+          type: string
+          description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:
@@ -16752,7 +16755,7 @@ components:
           type: boolean
     CloudReviewerHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
     HarnessStatus:
       type: object
       additionalProperties: false

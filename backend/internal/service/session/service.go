@@ -46,6 +46,7 @@ type Store interface {
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error)
 	SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error)
+	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
@@ -1324,6 +1325,10 @@ func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	return RestoreOutcome{Session: session, Mode: restoreModeView(res.Mode)}, nil
 }
 
+type autoResumeDisarmer interface {
+	DisarmSessionAutoResume(context.Context, domain.SessionID) error
+}
+
 // ExitAgent stops only the agent controller while preserving the AO session,
 // worktree, terminal identity, and provider-native conversation.
 func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgentOutcome, error) {
@@ -1335,6 +1340,13 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 	rec, err := manager.ExitAgent(ctx, id)
 	if err != nil {
 		return ExitAgentOutcome{}, toAPIError(err)
+	}
+	// A person stopped this agent: a prompt waiting out a usage limit must not
+	// start it again at the reset.
+	if disarm, ok := s.store.(autoResumeDisarmer); ok {
+		if err := disarm.DisarmSessionAutoResume(context.WithoutCancel(ctx), id); err != nil && s.logger != nil {
+			s.logger.Warn("cancel scheduled usage-limit resume", "session", id, "err", err)
+		}
 	}
 	session, err := s.toSession(ctx, rec)
 	if err != nil {
@@ -1775,6 +1787,19 @@ func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewUR
 	return s.Get(ctx, id)
 }
 
+// SetOwner records the outside bot that owns a session, or clears it with
+// empty values.
+func (s *Service) SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) error {
+	updated, err := s.store.SetSessionOwner(ctx, id, ownerID, ownerName, time.Now().UTC())
+	if err != nil {
+		return errors.Errorf("set owner %s: %w", id, err)
+	}
+	if !updated {
+		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return nil
+}
+
 // SetTerminateOnPRMerge persists the user's merge-completion lifecycle policy
 // and returns the refreshed read model.
 func (s *Service) SetTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool) (domain.Session, error) {
@@ -2034,10 +2059,11 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
+	resumes := s.usageLimitResumes(ctx, ids)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], claims[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], claims[rec.ID], resumes[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {
 			return nil, err
 		}
@@ -2161,7 +2187,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, claims domain.ReportClaims, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, claims domain.ReportClaims, usageLimitResumesAt time.Time, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2224,7 +2250,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 			}
 		}
 	}
-	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claims, now, s.harnessSignals(rec.Harness))
+	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claims, usageLimitResumesAt, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
@@ -2644,13 +2670,30 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], claims[rec.ID], artifacts[rec.ID], cleanup)
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], claims[rec.ID], s.usageLimitResumes(ctx, []domain.SessionID{rec.ID})[rec.ID], artifacts[rec.ID], cleanup)
 	if err != nil {
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
 	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
 	return sess, nil
+}
+
+// usageLimitResumes maps sessions to the scheduled usage-limit resume their
+// card reports. Like the terminal title it only annotates the read model, so a
+// failed read leaves the card as it was instead of failing the board.
+func (s *Service) usageLimitResumes(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]time.Time {
+	lister, ok := s.store.(interface {
+		UsageLimitResumes(context.Context, []domain.SessionID) (map[domain.SessionID]time.Time, error)
+	})
+	if !ok {
+		return nil
+	}
+	resumes, err := lister.UsageLimitResumes(ctx, ids)
+	if err != nil && s.logger != nil {
+		s.logger.Warn("list usage-limit resumes", "err", err)
+	}
+	return resumes
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.
