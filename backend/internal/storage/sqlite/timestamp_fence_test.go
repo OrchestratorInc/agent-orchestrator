@@ -137,7 +137,9 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// fire on any bot_repos write, but bot rows only ever hold canonical
 	// timestamps (they postdate the legacy encodings), so repair has nothing
 	// to rewrite there; a stray event would only be a harmless invalidation.
-	const reviewed = "0414d0a5c75b819aeaf93324d7ff58ff42f1352e7b4e216fb857b1f4ea287479"
+	// usage_bindings_cdc_update fires only on state or last_error_code changes,
+	// which repair never writes.
+	const reviewed = "c3b9a8ecbc1973b436a75e185f3e90ab2984480a19c57bce379188f210825900"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}
