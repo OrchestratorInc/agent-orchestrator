@@ -77,6 +77,7 @@ func start(t *testing.T, cfg *Config) (*Dispatcher, hub) {
 	h := make(hub, 8)
 	d := NewDispatcher(t.TempDir(), "host-1", nil)
 	d.retries = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	d.bots = d.client
 	if cfg != nil {
 		if err := d.Save(*cfg); err != nil {
 			t.Fatal(err)
@@ -398,5 +399,31 @@ func TestABotEventReleasedBeforeTheFirstPostIsNotSent(t *testing.T) {
 	}
 	if calls.Load() < 2 {
 		t.Fatalf("owner checked %d times, want a check before the first POST", calls.Load())
+	}
+}
+
+func TestABotWebhookReachesOnlyPublicAddresses(t *testing.T) {
+	for addr, public := range map[string]bool{
+		"127.0.0.1:443": false, "10.0.0.5:443": false, "192.168.1.10:443": false, "172.16.0.1:443": false,
+		"169.254.169.254:80": false, "100.100.1.1:443": false, "0.0.0.0:443": false, "[::1]:443": false,
+		"[fd00::1]:443": false, "[fe80::1]:443": false, "[::ffff:192.168.1.10]:443": false,
+		"8.8.8.8:443": true, "[2606:4700::1111]:443": true,
+	} {
+		if err := publicOnly("tcp", addr, nil); (err == nil) != public {
+			t.Errorf("%s: err = %v, want public %v", addr, err, public)
+		}
+	}
+	hits := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits <- struct{}{} }))
+	t.Cleanup(srv.Close)
+	d := NewDispatcher(t.TempDir(), "h", nil)
+	if code, err := post(context.Background(), d.bots, Config{URL: srv.URL}, []byte("{}")); err == nil || !strings.Contains(err.Error(), "not public") {
+		t.Fatalf("bot post to a loopback receiver = %d, %v", code, err)
+	}
+	if code, err := post(context.Background(), d.client, Config{URL: srv.URL}, []byte("{}")); err != nil || code != http.StatusOK {
+		t.Fatalf("user webhook to the same receiver = %d, %v", code, err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("receiver hits = %d, want only the user webhook's", len(hits))
 	}
 }
