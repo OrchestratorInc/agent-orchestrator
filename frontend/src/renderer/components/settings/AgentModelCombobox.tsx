@@ -327,7 +327,7 @@ export function AgentModelCombobox({
 				<Pressable
 					className={cn(
 						"group/agent-model-trigger settings-option-trigger max-w-full min-w-0 hover:text-settings-label",
-						disabled && "cursor-not-allowed opacity-50",
+						disabled && "opacity-50",
 						triggerClassName,
 					)}
 					aria-label={ariaLabel}
@@ -407,7 +407,7 @@ export function AgentModelCombobox({
 						)}
 						{showManualRefresh && (
 							<DropdownMenuItem
-								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:cursor-not-allowed disabled:opacity-50"
+								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:opacity-50"
 								aria-label={refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
 								disabled={refreshBusy}
 								onSelect={(event) => {
@@ -566,7 +566,7 @@ export function AgentModelCombobox({
 									</p>
 									{onRefresh && !refreshError && !showManualRefresh && (
 										<DropdownMenuItem
-											className="text-settings-label underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+											className="text-settings-label underline underline-offset-2 disabled:opacity-50"
 											onSelect={(event) => {
 												event.preventDefault();
 												runRefresh();
@@ -974,7 +974,7 @@ function groupModels(
 
 function modelItemClass(selected: boolean): string {
 	return cn(
-		"settings-menu-item min-w-0 cursor-default outline-none",
+		"settings-menu-item min-w-0 outline-none",
 		"focus:bg-interactive-hover focus:text-foreground",
 		"data-highlighted:bg-interactive-hover data-highlighted:text-foreground",
 		selected && "bg-interactive-active text-foreground",

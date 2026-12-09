@@ -3200,7 +3200,7 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 			) : null}
 			{error ? (
 				<details className="mt-2">
-					<summary className="cursor-pointer">Error details</summary>
+					<summary>Error details</summary>
 					<p className="mt-1 break-words">{error}</p>
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} className="mt-1" /> : null}
 				</details>
@@ -4757,7 +4757,6 @@ export function Timeline({
 				track.dataset.crowded = String(crowded);
 				track.setAttribute("aria-hidden", String(crowded));
 				track.tabIndex = minimapEnabled && !crowded ? 0 : -1;
-				track.classList.toggle("cursor-pointer", minimapEnabled && !crowded);
 				track.classList.toggle("pointer-events-none", !minimapEnabled || crowded);
 				track.classList.toggle("opacity-100", minimapEnabled && !crowded);
 				track.classList.toggle("opacity-0", !minimapEnabled || crowded);
@@ -7033,7 +7032,7 @@ export function Timeline({
 						minimapSide === "left" ? "left-1" : "right-1",
 						minimapRevealed && "transition-opacity",
 						minimapEnabled && !minimapCrowdedRef.current
-							? "cursor-pointer opacity-100"
+							? "opacity-100"
 							: "pointer-events-none opacity-0",
 						"data-[crowded=true]:pointer-events-none data-[crowded=true]:opacity-0",
 					)}
