@@ -246,6 +246,40 @@ func TestSwitchingAPhonesConnectionClosesItsStreams(t *testing.T) {
 	}
 }
 
+// Another AVD booting under the serial the last one ran under is still
+// another device: the streams opened on the last one close.
+func TestSwitchingToAnAVDOnTheSameSerialClosesItsStreams(t *testing.T) {
+	p := &fakeProvider{
+		platforms: []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Available: true}},
+		devices: []ports.DeviceInfo{
+			{ID: "emulator-5554", Name: "A", Platform: ports.DevicePlatformAndroid, Booted: true},
+			{ID: "B", Name: "B", Platform: ports.DevicePlatformAndroid},
+		},
+		bootID: func(ports.DeviceInfo) string { return "emulator-5554" },
+	}
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "emulator-5554"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, watch, err := svc.HubTarget(ctx, "s-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.removeDevice("emulator-5554")
+	p.addDevice(ports.DeviceInfo{ID: "A", Name: "A", Platform: ports.DevicePlatformAndroid})
+	clock.advance(liveListTTL + time.Second)
+	lease, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "B"})
+	if err != nil || lease.Device.Name != "B" || lease.Device.ID != "emulator-5554" {
+		t.Fatalf("open B = %+v, %v; want B on emulator-5554", lease.Device, err)
+	}
+	select {
+	case <-watch.Done():
+	default:
+		t.Fatal("the stream opened on A is still open")
+	}
+}
+
 // Pairing needs device support on: off, it says so rather than pair a phone
 // it could not list.
 func TestWirelessPairingNeedsDeviceSupportOn(t *testing.T) {

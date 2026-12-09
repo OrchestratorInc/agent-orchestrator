@@ -1465,9 +1465,10 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	}
 	lease.AgentControl = control
 	replaced := hadPrevious && deviceKey(previous.Device) != key
-	if hadPrevious && previous.Device.ID != booted.ID {
-		// Another device, or the same phone over another connection (USB to
-		// Wi-Fi): streams opened over the old one must close.
+	if replaced || (hadPrevious && previous.Device.ID != booted.ID) {
+		// Another device (even under the serial the last one ran under), or
+		// the same phone over another connection (USB to Wi-Fi): streams
+		// opened under the old lease must close.
 		s.stopWatchLocked(sl)
 	}
 	if replaced {
