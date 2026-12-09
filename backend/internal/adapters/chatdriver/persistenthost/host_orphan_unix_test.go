@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
@@ -108,6 +110,50 @@ func TestStopHostTreeSkipsAReusedPID(t *testing.T) {
 	if !processalive.Alive(host) || !processalive.Alive(provider) {
 		t.Fatal("signalled a process whose start identity does not match the listed host")
 	}
+}
+
+func TestShutdownStopsAProviderWhoseWrapperExited(t *testing.T) {
+	withoutOrphanGrace(t)
+	dataDir := t.TempDir()
+	// The wrapper exits at once, but its child keeps the host's output pipe
+	// open, so the host never reaps the wrapper: a zombie that still leads its
+	// child's process group, while the child is reparented away from the host.
+	cfg := Config{SessionID: "wrapped", DataDir: dataDir, Workdir: os.TempDir(), Env: os.Environ(),
+		Argv: []string{"/bin/sh", "-c", "/bin/sleep 300 & exit 0"}}
+	if err := spawnDetached(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	host := awaitDescriptor(t, dataDir, "wrapped").PID
+	start := processStart(t, host)
+	t.Cleanup(func() { _ = stopHostTree(hostProcess{pid: host, start: start}) })
+	sleeper := awaitReparentedSessionMember(t, host)
+	loseDescriptor(t, dataDir, "wrapped")
+
+	if err := Shutdown(context.Background(), dataDir, "wrapped"); err != nil {
+		t.Fatal(err)
+	}
+	awaitGone(t, host, sleeper)
+}
+
+// awaitReparentedSessionMember returns a live process in host's session whose
+// parent is no longer host.
+func awaitReparentedSessionMember(t *testing.T, host int) int {
+	t.Helper()
+	deadline := time.Now().Add(startupTimeout)
+	for time.Now().Before(deadline) {
+		ids, err := procmem.Identities(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for pid, id := range ids {
+			if sid, err := unix.Getsid(pid); err == nil && sid == host && pid != host && id.PPID != host {
+				return pid
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no reparented process in the host's session")
+	return 0
 }
 
 func TestAwaitProvidersExitWaitsForTheProviderToExit(t *testing.T) {

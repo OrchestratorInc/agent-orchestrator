@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
@@ -64,8 +66,12 @@ func listHostProcesses(dataDir string) ([]hostProcess, error) {
 	return hostProcesses(ids, dataDir, os.Getpid(), time.Now(), processArgs), nil
 }
 
-// stopHostTree stops a host that cannot be asked to stop, and the providers it
-// started, each of which leads its own process group.
+// stopHostTree stops a host that cannot be asked to stop, and every process
+// it started. The host leads its own session, which its providers and their
+// children stay in even after a group's leader exits, so the session finds
+// them where parent pids would not: a provider wrapper that exited but was
+// not reaped yet is a zombie, left out of the process table, while its child
+// keeps running in the wrapper's process group.
 func stopHostTree(h hostProcess) error {
 	pid := h.pid
 	if pid <= 1 {
@@ -80,10 +86,18 @@ func stopHostTree(h hostProcess) error {
 	if id, ok := ids[pid]; !ok || !id.Known() || id.Start != h.start {
 		return nil
 	}
-	providers := map[int]string{}
-	for child, id := range ids {
-		if id.PPID == pid && child > 1 {
-			providers[child] = id.Start
+	members := map[int]string{}
+	groups := map[int]struct{}{}
+	for member, id := range ids {
+		if member <= 1 || member == pid {
+			continue
+		}
+		if sid, err := unix.Getsid(member); err != nil || sid != pid {
+			continue
+		}
+		if pgid, err := unix.Getpgid(member); err == nil && pgid > 1 {
+			members[member] = id.Start
+			groups[pgid] = struct{}{}
 		}
 	}
 	// Kill the host before its provider: a host whose provider exits removes
@@ -93,13 +107,13 @@ func stopHostTree(h hostProcess) error {
 		return err
 	}
 	var errs []error
-	for provider := range providers {
-		errs = append(errs, aoprocess.TerminateGroup(provider, 2*time.Second))
+	for pgid := range groups {
+		errs = append(errs, aoprocess.TerminateGroup(pgid, 2*time.Second))
 	}
 	// TerminateGroup returns as soon as it sends SIGKILL, but a provider keeps
 	// its session's conversation until it has exited: a Codex app-server keeps
 	// the thread's writer. A replacement must not start before then.
-	errs = append(errs, awaitProvidersExit(providers, 2*time.Second))
+	errs = append(errs, awaitProvidersExit(members, 2*time.Second))
 	return errors.Join(errs...)
 }
 
