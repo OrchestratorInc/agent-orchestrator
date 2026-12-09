@@ -713,6 +713,24 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
 	});
 
+	it("offers a dimmed Create orchestrator row for the last project while none are listed", async () => {
+		const user = userEvent.setup();
+		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
+		localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		renderSidebar({ workspaces: [other, project, adhoc] });
+		const starter = document.querySelector("[data-orchestrator-starter]");
+		// The last project wins over the first one in the list.
+		expect(starter).toHaveAttribute("data-orchestrator-starter", "proj-1");
+		expect(starter).toHaveTextContent("Create orchestrator");
+		expect(starter).toHaveTextContent("Project One");
+
+		await user.click(screen.getByRole("button", { name: "Create orchestrator · Project One" }));
+
+		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-1"]);
+		expect(document.querySelector("[data-orchestrator-starter]")).toBeNull();
+		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
+	});
+
 	it("keeps the bottom row's destinations as icons in the collapsed rail", () => {
 		useUiStore.setState({ newDesktopUi: true });
 		renderSidebar({ workspaces: [project], initialOpen: false });

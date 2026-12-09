@@ -2634,6 +2634,7 @@
 	"shell.runsOnHost": "{{host}} で実行",
 	"shell.sessionActions": "セッションの操作",
 	"shell.addOrchestrator": "オーケストレーターを追加",
+	"shell.createOrchestrator": "オーケストレーターを作成",
 	"shell.removeFromList": "リストから削除",
 	"shell.activityWorking": "作業中",
 	"shell.activityFixingCi": "CI を修正中",

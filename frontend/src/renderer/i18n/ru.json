@@ -3143,6 +3143,7 @@
 	"shell.runsOnHost": "Работает на {{host}}",
 	"shell.sessionActions": "Действия с сеансом",
 	"shell.addOrchestrator": "Добавить оркестратор",
+	"shell.createOrchestrator": "Создать оркестратор",
 	"shell.removeFromList": "Убрать из списка",
 	"shell.activityWorking": "Работает",
 	"shell.activityFixingCi": "Исправление CI",

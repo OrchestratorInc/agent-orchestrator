@@ -2634,6 +2634,7 @@
 	"shell.runsOnHost": "{{host}}에서 실행",
 	"shell.sessionActions": "세션 작업",
 	"shell.addOrchestrator": "오케스트레이터 추가",
+	"shell.createOrchestrator": "오케스트레이터 만들기",
 	"shell.removeFromList": "목록에서 제거",
 	"shell.activityWorking": "작업 중",
 	"shell.activityFixingCi": "CI 수정 중",

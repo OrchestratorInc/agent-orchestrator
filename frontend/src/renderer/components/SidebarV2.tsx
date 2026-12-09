@@ -158,6 +158,7 @@ import { AOMascot } from "./AOMascot";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
+import { lastProjectId } from "../lib/last-project";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
@@ -2691,6 +2692,58 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
 }
 
 /**
+ * The Orchestrators list's only row while it is empty: a dimmed offer to start
+ * one for the current project, laid out like an orchestrator row (its avatar,
+ * faded, with a small plus) so it reads as the row it becomes.
+ */
+function OrchestratorStarterRow({
+	project,
+	avatarUrl,
+	detailed,
+	onCreate,
+}: {
+	project: WorkspaceSummary;
+	avatarUrl?: string;
+	detailed: boolean;
+	onCreate: () => void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<div className={cn("group/orch-starter relative flex items-center", detailed ? "h-12" : "h-8")} data-orchestrator-starter={project.id}>
+			<Pressable
+				aria-label={`${t("shell.createOrchestrator")} · ${project.name}`}
+				className={cn(
+					NAV_ROW_HIGHLIGHT_HOST_CLASS,
+					"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-2 text-left text-sm text-passive outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+					detailed && DETAILED_ROW_REACH_CLASS,
+				)}
+				data-telemetry-id="sidebar.orchestrator_starter"
+				onClick={onCreate}
+				type="button"
+			>
+				<NavRowHighlight active={false} />
+				<span className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}>
+					<ProjectIcon
+						avatarUrl={avatarUrl}
+						className="size-full opacity-40 grayscale transition-[opacity,filter] duration-normal group-hover/orch-starter:opacity-100 group-hover/orch-starter:grayscale-0"
+						expanded={false}
+						name={project.name}
+						seed={project.path || project.id}
+					/>
+					<span aria-hidden="true" className="absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-sidebar text-muted-foreground group-hover/orch-starter:text-foreground">
+						<Plus className="size-icon-glyph" strokeWidth={2.5} />
+					</span>
+				</span>
+				<span className={cn("relative z-[1] flex min-w-0 flex-1", detailed ? "flex-col" : "items-baseline gap-1.5")}>
+					<span className="shrink-0 truncate">{t("shell.createOrchestrator")}</span>
+					<span className="min-w-0 truncate text-caption text-passive">{project.name}</span>
+				</span>
+			</Pressable>
+		</div>
+	);
+}
+
+/**
  * The Orchestrators list at the top of the sidebar: the project orchestrators
  * the person is working with, so a few of many projects stay one click away.
  * It starts empty; "+" picks a project, which opens its orchestrator (starting
@@ -2738,6 +2791,14 @@ function OrchestratorsSection({
 	};
 	// A shared project's orchestrator belongs to someone else.
 	const addable = projects.filter((project) => !projectIds.includes(project.id) && !project.shared);
+	// With no orchestrators listed, offer one for the project in front of the
+	// person: the open session's, else the last one they were in, else the first.
+	const starter =
+		listed.length > 0
+			? undefined
+			: (addable.find((project) => activeSessionId && project.sessions.some((session) => session.id === activeSessionId)) ??
+				addable.find((project) => project.id === lastProjectId(addable)) ??
+				addable[0]);
 
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
@@ -2811,6 +2872,17 @@ function OrchestratorsSection({
 			</SidebarSectionHeader>
 			{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
 			<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
+				{starter ? (
+					<OrchestratorStarterRow
+						avatarUrl={avatars.get(projectAvatarKey(starter))}
+						detailed={density === "detailed"}
+						onCreate={() => {
+							addOrchestrator(starter.id);
+							setOpenOnMount(starter.id);
+						}}
+						project={starter}
+					/>
+				) : null}
 				{listed.map((project) => (
 					<OrchestratorListRow
 						activeSessionId={activeSessionId}
