@@ -2957,19 +2957,53 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!stack) return;
 		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
 		if (!placement) return;
+		// The transcript's end padding is the stack's height, so folding the queue
+		// would make the browser clamp a reader near the end down by the difference.
+		// Keep the padding their position still needs (the reserve) and hand it back
+		// as they scroll up; a reader at the end follows the end as before.
 		let lastHeight = -1;
+		let reserve = 0;
+		const fromEnd = () => {
+			if (placement.getAttribute("data-composer-placement") !== "dock") return 0;
+			const viewport = placement.querySelector('[data-chat-column="messages"]')?.closest<HTMLElement>(".chat-scroll-viewport");
+			return viewport ? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop : 0;
+		};
+		const setReserve = (next: number) => {
+			reserve = next > lastHeight ? next : 0;
+			if (reserve > 0) placement.style.setProperty("--composer-float-reserve", `${reserve}px`);
+			else placement.style.removeProperty("--composer-float-reserve");
+		};
 		const applyHeight = (rawHeight: number) => {
 			const h = Math.ceil(rawHeight);
 			if (h === lastHeight) return;
+			const padding = Math.max(lastHeight, reserve);
+			const distance = h < padding ? fromEnd() : 0;
 			lastHeight = h;
+			// A zero gap inside a reserve is the reserve at work, not a return to the
+			// end: only a reader with no reserve is following the end.
+			setReserve(distance > 1 || reserve > 0 ? padding - distance : 0);
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
 		};
-		const sync = () => applyHeight(stack.getBoundingClientRect().height);
-		sync();
-		if (typeof ResizeObserver === "undefined") {
-			return () => { placement.style.removeProperty("--composer-float-height"); };
-		}
+		// After the transcript's own scroll handler: handing the reserve back closes
+		// the gap the reader just opened, and it must read that gap to release follow.
+		let releaseFrame = 0;
+		const release = () => {
+			if (reserve === 0 || releaseFrame) return;
+			releaseFrame = requestAnimationFrame(() => {
+				releaseFrame = 0;
+				if (reserve > 0) setReserve(reserve - fromEnd());
+			});
+		};
+		const clear = () => {
+			cancelAnimationFrame(releaseFrame);
+			placement.removeEventListener("scroll", release, true);
+			placement.style.removeProperty("--composer-float-height");
+			placement.style.removeProperty("--composer-float-reserve");
+		};
+		applyHeight(stack.getBoundingClientRect().height);
+		placement.addEventListener("scroll", release, true);
+		if (typeof ResizeObserver === "undefined") return clear;
 		const observer = new ResizeObserver((entries) => {
 			const blockSize = entries[0]?.borderBoxSize?.[0]?.blockSize;
 			applyHeight(blockSize ?? stack.getBoundingClientRect().height);
@@ -2977,7 +3011,7 @@ export const ChatComposer = memo(function ChatComposer({
 		observer.observe(stack);
 		return () => {
 			observer.disconnect();
-			placement.style.removeProperty("--composer-float-height");
+			clear();
 		};
 	}, []);
 	const withQueueStack = (form: ReactElement) =>
@@ -2986,8 +3020,9 @@ export const ChatComposer = memo(function ChatComposer({
 				<div ref={floatingStackRef} className="chat-composer-floating-stack">
 					{queuedDock ? (
 						<div
-							// The queue appears at once, like its rows: no entrance fade.
-							className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
+							// Its full height belongs to the floating stack, so the transcript's end
+							// padding grows with the open queue and its last row scrolls clear of it.
+							className="relative z-10 mx-auto mb-2 w-[calc(100%-2rem)] shrink-0"
 							data-testid="queued-composer-dock"
 						>
 							{queuedDockWithSteer}

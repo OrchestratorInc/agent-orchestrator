@@ -4097,7 +4097,7 @@ html[data-new-desktop-ui] .subagent-thread {
    jump-to-latest button so it never sits behind any floating box or clips past
    the top of a short viewport. */
 [data-composer-placement="dock"] [data-chat-column="messages"] {
-	padding-bottom: var(--composer-float-overlap, var(--composer-float-height, 0px));
+	padding-bottom: var(--composer-float-overlap, max(var(--composer-float-height, 0px), var(--composer-float-reserve, 0px)));
 }
 
 [data-composer-placement="dock"] .chat-jump-to-latest {
@@ -4257,24 +4257,6 @@ html[data-new-desktop-ui] .subagent-thread {
 /* A question already waiting when its chat opens is drawn in place (ChatComposer's useDockEntrance). */
 [data-dock-quiet] .elicitation-dock {
 	animation: none;
-}
-
-/* The parent reserves one compact footprint; the expanded dock floats above it. */
-.cursor-chat-composer-queue {
-	--queue-dock-header-height: 2rem;
-	--queue-dock-row-height: 2.5rem;
-	--queue-dock-collapsed-height: calc(var(--queue-dock-header-height) + var(--queue-dock-row-height));
-	position: relative;
-	height: var(--queue-dock-collapsed-height);
-	min-height: var(--queue-dock-collapsed-height);
-	flex-shrink: 0;
-}
-
-.cursor-chat-composer-queue .queue-dock {
-	position: absolute;
-	right: 0;
-	bottom: 0;
-	left: 0;
 }
 
 /* On a translucent window bg-surface is a 5% tint, so the transcript under
