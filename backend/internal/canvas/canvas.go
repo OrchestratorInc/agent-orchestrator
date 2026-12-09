@@ -15,7 +15,6 @@ package canvas
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -26,6 +25,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -178,7 +179,7 @@ func (s *Store) Dir(id domain.SessionID) (string, error) {
 func Dir(dataDir string, id domain.SessionID) (string, error) {
 	raw := string(id)
 	if strings.TrimSpace(dataDir) == "" || raw == "" || raw == "." || raw == ".." || strings.ContainsAny(raw, `/\`) || strings.ContainsRune(raw, 0) {
-		return "", fmt.Errorf("%w: bad session id", ErrInvalid)
+		return "", errors.Errorf("%w: bad session id", ErrInvalid)
 	}
 	return filepath.Join(strings.TrimSpace(dataDir), "canvas", raw), nil
 }
@@ -200,11 +201,11 @@ func (s *Store) read(id domain.SessionID) (Doc, error) {
 		return Doc{Frames: []Frame{}, Comments: []Comment{}}, nil
 	}
 	if err != nil {
-		return Doc{}, fmt.Errorf("read canvas: %w", err)
+		return Doc{}, errors.Errorf("read canvas: %w", err)
 	}
 	var doc Doc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return Doc{}, fmt.Errorf("read canvas: %w", err)
+		return Doc{}, errors.Errorf("read canvas: %w", err)
 	}
 	if doc.Frames == nil {
 		doc.Frames = []Frame{}
@@ -272,7 +273,7 @@ func (s *Store) FrameSource(id domain.SessionID, frameID string) ([]byte, int, e
 // ids it wrote, in input order. Nothing is written unless every input is valid.
 func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, error) {
 	if len(inputs) == 0 {
-		return Doc{}, nil, fmt.Errorf("%w: frames must list at least one frame", ErrInvalid)
+		return Doc{}, nil, errors.Errorf("%w: frames must list at least one frame", ErrInvalid)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -295,7 +296,7 @@ func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, er
 	for i, in := range inputs {
 		frame, html, err := apply(&doc, in, now)
 		if err != nil {
-			return Doc{}, nil, fmt.Errorf("frames[%d]: %w", i, err)
+			return Doc{}, nil, errors.Errorf("frames[%d]: %w", i, err)
 		}
 		if html != nil {
 			pages[frame.ID] = *html
@@ -303,10 +304,10 @@ func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, er
 		ids = append(ids, frame.ID)
 	}
 	if len(doc.Frames) > MaxFrames {
-		return Doc{}, nil, fmt.Errorf("%w: a canvas holds at most %d frames; delete some first", ErrInvalid, MaxFrames)
+		return Doc{}, nil, errors.Errorf("%w: a canvas holds at most %d frames; delete some first", ErrInvalid, MaxFrames)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "frames"), 0o700); err != nil {
-		return Doc{}, nil, fmt.Errorf("create canvas: %w", err)
+		return Doc{}, nil, errors.Errorf("create canvas: %w", err)
 	}
 	// Each rewritten page goes to a new file named by the frame's revision, and
 	// the manifest switches to it only once every page is written. The pages
@@ -327,7 +328,7 @@ func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, er
 		name := fmt.Sprintf("%s.r%d.html", frame.ID, frame.Revision)
 		if err := writeFile(filepath.Join(dir, "frames", name), []byte(html)); err != nil {
 			discard()
-			return Doc{}, nil, fmt.Errorf("write frame %s: %w", frame.ID, err)
+			return Doc{}, nil, errors.Errorf("write frame %s: %w", frame.ID, err)
 		}
 		staged = append(staged, name)
 		if previous, existed := before[frame.ID]; existed && previous != name {
@@ -356,12 +357,12 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 	index := -1
 	if in.ID != "" {
 		if !frameIDPattern.MatchString(in.ID) {
-			return Frame{}, nil, fmt.Errorf("%w: id %q must be 1-64 lowercase letters, digits or hyphens, starting with a letter or digit", ErrInvalid, in.ID)
+			return Frame{}, nil, errors.Errorf("%w: id %q must be 1-64 lowercase letters, digits or hyphens, starting with a letter or digit", ErrInvalid, in.ID)
 		}
 		index = slices.IndexFunc(doc.Frames, func(f Frame) bool { return f.ID == in.ID })
 	}
 	if in.BaseRevision != nil && (index < 0 || doc.Frames[index].Revision != *in.BaseRevision) {
-		return Frame{}, nil, fmt.Errorf("%w: %q was written again since revision %d; reread it and redo the change", ErrFrameChanged, in.ID, *in.BaseRevision)
+		return Frame{}, nil, errors.Errorf("%w: %q was written again since revision %d; reread it and redo the change", ErrFrameChanged, in.ID, *in.BaseRevision)
 	}
 	var frame Frame
 	if index >= 0 {
@@ -369,44 +370,44 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 	} else {
 		switch {
 		case in.Title == nil:
-			return Frame{}, nil, fmt.Errorf("%w: a new frame needs a title", ErrInvalid)
+			return Frame{}, nil, errors.Errorf("%w: a new frame needs a title", ErrInvalid)
 		case in.Width == nil || in.Height == nil:
-			return Frame{}, nil, fmt.Errorf("%w: a new frame needs a width and a height", ErrInvalid)
+			return Frame{}, nil, errors.Errorf("%w: a new frame needs a width and a height", ErrInvalid)
 		case in.HTML == nil:
-			return Frame{}, nil, fmt.Errorf("%w: a new frame needs html", ErrInvalid)
+			return Frame{}, nil, errors.Errorf("%w: a new frame needs html", ErrInvalid)
 		}
 		frame.ID = in.ID
 	}
 	if in.Title != nil {
 		title := strings.TrimSpace(*in.Title)
 		if title == "" || utf8.RuneCountInString(title) > MaxTitleRunes {
-			return Frame{}, nil, fmt.Errorf("%w: title must be 1-%d characters", ErrInvalid, MaxTitleRunes)
+			return Frame{}, nil, errors.Errorf("%w: title must be 1-%d characters", ErrInvalid, MaxTitleRunes)
 		}
 		frame.Title = title
 	}
 	if in.Width != nil {
 		if *in.Width < MinFrameSize || *in.Width > MaxFrameWidth {
-			return Frame{}, nil, fmt.Errorf("%w: width must be %d-%d", ErrInvalid, MinFrameSize, MaxFrameWidth)
+			return Frame{}, nil, errors.Errorf("%w: width must be %d-%d", ErrInvalid, MinFrameSize, MaxFrameWidth)
 		}
 		frame.Width = *in.Width
 	}
 	if in.Height != nil {
 		if *in.Height < MinFrameSize || *in.Height > MaxFrameHeight {
-			return Frame{}, nil, fmt.Errorf("%w: height must be %d-%d", ErrInvalid, MinFrameSize, MaxFrameHeight)
+			return Frame{}, nil, errors.Errorf("%w: height must be %d-%d", ErrInvalid, MinFrameSize, MaxFrameHeight)
 		}
 		frame.Height = *in.Height
 	}
 	for _, v := range []*int{in.X, in.Y} {
 		if v != nil && (*v < -MaxCoordinate || *v > MaxCoordinate) {
-			return Frame{}, nil, fmt.Errorf("%w: x and y must be within ±%d", ErrInvalid, MaxCoordinate)
+			return Frame{}, nil, errors.Errorf("%w: x and y must be within ±%d", ErrInvalid, MaxCoordinate)
 		}
 	}
 	if in.HTML != nil {
 		if strings.TrimSpace(*in.HTML) == "" {
-			return Frame{}, nil, fmt.Errorf("%w: html is empty", ErrInvalid)
+			return Frame{}, nil, errors.Errorf("%w: html is empty", ErrInvalid)
 		}
 		if len(*in.HTML) > MaxFrameHTMLSize {
-			return Frame{}, nil, fmt.Errorf("%w: html is %d bytes; the limit is %d", ErrInvalid, len(*in.HTML), MaxFrameHTMLSize)
+			return Frame{}, nil, errors.Errorf("%w: html is %d bytes; the limit is %d", ErrInvalid, len(*in.HTML), MaxFrameHTMLSize)
 		}
 	}
 	if index < 0 {
@@ -426,7 +427,7 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 	}
 	// Auto-placement can land past the edge of a crowded board.
 	if frame.X < -MaxCoordinate || frame.X > MaxCoordinate || frame.Y < -MaxCoordinate || frame.Y > MaxCoordinate {
-		return Frame{}, nil, fmt.Errorf("%w: the board is full to the right; give the frame x and y within ±%d", ErrInvalid, MaxCoordinate)
+		return Frame{}, nil, errors.Errorf("%w: the board is full to the right; give the frame x and y within ±%d", ErrInvalid, MaxCoordinate)
 	}
 	frame.Revision++
 	frame.UpdatedAt = now
@@ -483,7 +484,7 @@ func uniqueID(frames []Frame, base string) string {
 // and nothing is removed.
 func (s *Store) Delete(id domain.SessionID, frameIDs []string) (Doc, error) {
 	if len(frameIDs) == 0 {
-		return Doc{}, fmt.Errorf("%w: ids must list at least one frame", ErrInvalid)
+		return Doc{}, errors.Errorf("%w: ids must list at least one frame", ErrInvalid)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -497,7 +498,7 @@ func (s *Store) Delete(id domain.SessionID, frameIDs []string) (Doc, error) {
 	}
 	for _, frameID := range frameIDs {
 		if !slices.ContainsFunc(doc.Frames, func(f Frame) bool { return f.ID == frameID }) {
-			return Doc{}, fmt.Errorf("%w: %q", ErrFrameNotFound, frameID)
+			return Doc{}, errors.Errorf("%w: %q", ErrFrameNotFound, frameID)
 		}
 	}
 	var removed []string
@@ -526,7 +527,7 @@ func (s *Store) Delete(id domain.SessionID, frameIDs []string) (Doc, error) {
 func (s *Store) AddComment(id domain.SessionID, in CommentInput) (Doc, Comment, error) {
 	text := strings.TrimSpace(in.Text)
 	if text == "" || utf8.RuneCountInString(text) > MaxCommentRunes {
-		return Doc{}, Comment{}, fmt.Errorf("%w: a comment needs 1-%d characters of text", ErrInvalid, MaxCommentRunes)
+		return Doc{}, Comment{}, errors.Errorf("%w: a comment needs 1-%d characters of text", ErrInvalid, MaxCommentRunes)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -540,10 +541,10 @@ func (s *Store) AddComment(id domain.SessionID, in CommentInput) (Doc, Comment, 
 	}
 	index := slices.IndexFunc(doc.Frames, func(f Frame) bool { return f.ID == in.FrameID })
 	if index < 0 {
-		return Doc{}, Comment{}, fmt.Errorf("%w: %q", ErrFrameNotFound, in.FrameID)
+		return Doc{}, Comment{}, errors.Errorf("%w: %q", ErrFrameNotFound, in.FrameID)
 	}
 	if len(doc.Comments) >= MaxComments {
-		return Doc{}, Comment{}, fmt.Errorf("%w: a canvas holds at most %d comments; resolve some first", ErrInvalid, MaxComments)
+		return Doc{}, Comment{}, errors.Errorf("%w: a canvas holds at most %d comments; resolve some first", ErrInvalid, MaxComments)
 	}
 	frame := doc.Frames[index]
 	comment := Comment{
@@ -579,7 +580,7 @@ func (s *Store) AddComment(id domain.SessionID, in CommentInput) (Doc, Comment, 
 // fails the call and nothing is removed.
 func (s *Store) ResolveComments(id domain.SessionID, commentIDs []string) (Doc, error) {
 	if len(commentIDs) == 0 {
-		return Doc{}, fmt.Errorf("%w: ids must list at least one comment", ErrInvalid)
+		return Doc{}, errors.Errorf("%w: ids must list at least one comment", ErrInvalid)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -593,7 +594,7 @@ func (s *Store) ResolveComments(id domain.SessionID, commentIDs []string) (Doc, 
 	}
 	for _, commentID := range commentIDs {
 		if !slices.ContainsFunc(doc.Comments, func(c Comment) bool { return c.ID == commentID }) {
-			return Doc{}, fmt.Errorf("%w: comment %q", ErrCommentNotFound, commentID)
+			return Doc{}, errors.Errorf("%w: comment %q", ErrCommentNotFound, commentID)
 		}
 	}
 	doc.Comments = slices.DeleteFunc(doc.Comments, func(c Comment) bool { return slices.Contains(commentIDs, c.ID) })
@@ -609,7 +610,7 @@ func (s *Store) ResolveComments(id domain.SessionID, commentIDs []string) (Doc, 
 // longer holds (resolved meanwhile) are skipped: there is nothing left to mark.
 func (s *Store) MarkCommentsSent(id domain.SessionID, commentIDs []string) (Doc, error) {
 	if len(commentIDs) == 0 {
-		return Doc{}, fmt.Errorf("%w: ids must list at least one comment", ErrInvalid)
+		return Doc{}, errors.Errorf("%w: ids must list at least one comment", ErrInvalid)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -653,10 +654,10 @@ func (s *Store) write(dir string, doc Doc) error {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create canvas: %w", err)
+		return errors.Errorf("create canvas: %w", err)
 	}
 	if err := writeFile(filepath.Join(dir, "canvas.json"), data); err != nil {
-		return fmt.Errorf("write canvas: %w", err)
+		return errors.Errorf("write canvas: %w", err)
 	}
 	return nil
 }

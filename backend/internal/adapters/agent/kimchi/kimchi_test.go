@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -832,4 +833,9 @@ func countOccurrences(s, substr string) int {
 		}
 	}
 	return count
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, _, err := (&Plugin{}).LocateTranscript(context.Background(), ports.NativeSessionRef{NativeSessionID: "../escape", ConfigDir: t.TempDir()})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/kimchi")
 }
