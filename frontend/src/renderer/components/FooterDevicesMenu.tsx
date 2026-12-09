@@ -25,6 +25,8 @@ const PAIR_POLL_MS = 2_000;
 const IDLE_POLL_MS = 60_000;
 /** How long "iPhone connected" stays before the list comes back. */
 const PAIRED_HOLD_MS = 2_500;
+/** While the code is up, how often to check that it has not expired (as on the Connect mobile page). */
+const CODE_EXPIRY_TICK_MS = 30_000;
 /** The menu's width less its border (w-64): the code, with its own quiet zone, is drawn edge to edge across it. */
 const QR_SIZE = 254;
 
@@ -39,8 +41,19 @@ type View = "list" | "pair";
  * up the device list is re-read every 2 seconds and a new entry means the
  * phone is in. With the connection off, or for anything beyond the code, the
  * full Connect mobile page in Settings takes over.
+ *
+ * `onOpenConnectPage` opens that page ready to pair, which turns the
+ * connection on; `onOpenDevicesPage` only shows it, for looking at a device.
  */
-export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConnectPage: () => void; tabIndex?: number }) {
+export function FooterDevicesMenu({
+	onOpenConnectPage,
+	onOpenDevicesPage,
+	tabIndex,
+}: {
+	onOpenConnectPage: () => void;
+	onOpenDevicesPage: () => void;
+	tabIndex?: number;
+}) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	// Held here, not in the menu row, so a failed toggle is still badged once the menu shuts.
@@ -69,22 +82,44 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 		queryFn: fetchPairingCode,
 		enabled: pairing && enabled,
 		refetchInterval: PAIRING_CODE_REFRESH_MS,
+		// A hidden window still swaps the code before it expires.
+		refetchIntervalInBackground: true,
 		staleTime: PAIRING_CODE_REFRESH_MS,
 	});
+	// A hidden window or a sleeping Mac can outlive a code, so while it is up its
+	// expiry is checked every 30 seconds and an expired one is fetched again.
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!pairing) return;
+		setNow(Date.now());
+		const timer = setInterval(() => setNow(Date.now()), CODE_EXPIRY_TICK_MS);
+		return () => clearInterval(timer);
+	}, [pairing]);
+	const codeExpired = code.data !== undefined && now >= code.data.expiresAt;
+	useEffect(() => {
+		if (codeExpired) void queryClient.invalidateQueries({ queryKey: mobilePairingCodeQueryKey });
+	}, [codeExpired, queryClient]);
 
 	const listed = (devices.data ?? []).filter((device) => device.kind !== "account");
 	const anyLive = listed.some((device) => device.live);
 
 	// The ids present when the code went up; a new one is the phone that scanned it.
+	// They come from a list read after pairing started (a cached one can miss a
+	// device paired elsewhere in the last minute), and the code stays hidden until
+	// they are known, so nothing can be scanned before the baseline exists.
 	const knownIds = useRef<Set<string> | null>(null);
+	const pairStartedAt = useRef(0);
+	const [baselineReady, setBaselineReady] = useState(false);
 	useEffect(() => {
 		if (!pairing) {
 			knownIds.current = null;
+			setBaselineReady(false);
 			return;
 		}
-		if (!devices.data) return;
+		if (!devices.data || devices.dataUpdatedAt < pairStartedAt.current) return;
 		if (knownIds.current === null) {
 			knownIds.current = new Set(devices.data.map((device) => device.id));
+			setBaselineReady(true);
 			return;
 		}
 		const added = devices.data.find((device) => device.kind !== "account" && !knownIds.current?.has(device.id));
@@ -92,7 +127,7 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
 		// That code is spent: the next pairing fetches a fresh one.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
-	}, [devices.data, pairing, queryClient, t]);
+	}, [devices.data, devices.dataUpdatedAt, pairing, queryClient, t]);
 
 	useEffect(() => {
 		if (pairedName === null) return;
@@ -113,27 +148,38 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 		}
 	};
 
-	// Connect chosen before the status came back, and the connection is off:
-	// the code can never load, so hand over to the page that turns it on.
-	const connectionOff = view === "pair" && status.data !== undefined && !enabled;
+	// The connection is off (Connect chosen before the status came back), or no
+	// address can reach this computer: the code can never be drawn here, so hand
+	// over to the page that turns the connection on and explains what is missing.
+	const data = status.data;
+	const unreachable =
+		enabled && !data?.endpoints?.[0] && (data?.noPublicTunnel === true || data?.tunnel?.supported === false || Boolean(data?.tunnel?.lastError));
+	const handOff = view === "pair" && pairedName === null && data !== undefined && (!enabled || unreachable);
 	useEffect(() => {
-		if (!connectionOff) return;
+		if (!handOff) return;
 		setOpen(false);
 		setView("list");
 		onOpenConnectPage();
-	}, [connectionOff, onOpenConnectPage]);
+	}, [handOff, onOpenConnectPage]);
 
 	const startPairing = (event: Event) => {
 		// The Connect mobile page turns the connection on and explains what it needs.
 		if (status.data && !enabled) return onOpenConnectPage();
 		event.preventDefault();
+		// Each attempt gets its own code: one shown before may have been redeemed
+		// since, and the daemon refuses a code twice. The list is read again too,
+		// so the baseline is taken from now.
+		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+		pairStartedAt.current = Date.now();
+		void devices.refetch();
 		setView("pair");
 	};
 
+	const qrReady = data !== undefined && qrIsReady({ enabled, endpoints: data.endpoints, tunnel: data.tunnel });
+	const codeFailed = code.isError && qrReady && (!code.data || codeExpired);
 	const codeValue = (() => {
-		const data = status.data;
-		const pairingCode = code.data && Date.now() < code.data.expiresAt ? code.data.code : "";
-		if (!data || !pairingCode || !qrIsReady({ enabled, endpoints: data.endpoints, tunnel: data.tunnel })) return null;
+		const pairingCode = code.data && !codeExpired ? code.data.code : "";
+		if (!data || !pairingCode || !baselineReady || !qrReady) return null;
 		return qrValueFor({
 			hostId: data.hostId ?? "",
 			host: data.endpoints?.[0]?.host ?? "",
@@ -194,6 +240,11 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 						<div className="relative grid aspect-square w-full place-items-center overflow-hidden border-b border-border bg-white" data-devices-pairing="">
 							{codeValue ? (
 								<PairingQr size={QR_SIZE} value={codeValue} />
+							) : codeFailed ? (
+								// As on the Connect mobile page: the code request failed, so offer it again.
+								<Button data-testid="devices-code-retry" onClick={() => void code.refetch()} type="button" variant="secondary">
+									{t("mobile.generate")}
+								</Button>
 							) : (
 								<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
 							)}
@@ -208,6 +259,21 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 							{t("devices.back")}
 						</DropdownMenuItem>
 					</>
+				) : devices.data === undefined && devices.isError ? (
+					// A failed read is not "nothing paired": say so, and offer the full page.
+					<DropdownMenuItem data-devices-error="" onSelect={onOpenDevicesPage}>
+						<TriangleAlert aria-hidden="true" className="text-error" />
+						<span className="min-w-0 flex-1 whitespace-normal">
+							{(devices.error as { code?: string } | null)?.code === "DEVICE_REGISTRY_UNAVAILABLE"
+								? t("mobile.devices.registryUnavailable")
+								: t("devices.loadFailed")}
+						</span>
+					</DropdownMenuItem>
+				) : devices.data === undefined ? (
+					<div className="flex h-8 items-center gap-2 px-2 text-sm text-muted-foreground" data-devices-loading="" role="status">
+						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
+						{t("mobile.devices.loading")}
+					</div>
 				) : listed.length === 0 ? (
 					<>
 						{/* A rendered phone, edge to edge across the top of the menu (its
@@ -226,7 +292,7 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 					</>
 				) : (
 					<>
-						{listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenConnectPage} t={t} />)}
+						{listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenDevicesPage} t={t} />)}
 						<ConnectRow label={t("devices.connectAnother")} onSelect={startPairing} stay={stay} />
 					</>
 				)}
@@ -290,7 +356,7 @@ function DeviceRow({ device, onSelect, t }: { device: MobileDevice; onSelect: ()
 function deviceIcon(device: MobileDevice) {
 	const platform = (device.platform ?? "").toLowerCase();
 	const name = (device.deviceName ?? "").toLowerCase();
-	if (platform === "darwin" || platform === "windows" || platform === "linux") return Laptop;
+	if (platform === "darwin" || platform === "windows" || platform === "win32" || platform === "linux") return Laptop;
 	if (name.includes("ipad") || name.includes("tablet")) return Tablet;
 	return Smartphone;
 }

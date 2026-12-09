@@ -1758,6 +1758,7 @@
 	"devices.waiting": "スマートフォンを待っています…",
 	"devices.preparing": "準備中…",
 	"devices.paired": "{{name}} を接続しました",
+	"devices.loadFailed": "デバイスを読み込めませんでした",
 	"mobile.generate": "生成",
 	"mobile.preparingQr": "セキュアリンクを準備しています — 通常30〜60秒かかります",
 	"mobile.getApp": "アプリを入手",

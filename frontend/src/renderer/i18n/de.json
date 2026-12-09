@@ -1758,6 +1758,7 @@
 	"devices.waiting": "Warte auf dein Handy…",
 	"devices.preparing": "Wird vorbereitet…",
 	"devices.paired": "{{name}} verbunden",
+	"devices.loadFailed": "Deine Geräte konnten nicht geladen werden",
 	"mobile.generate": "Generieren",
 	"mobile.preparingQr": "Sichere Verbindung wird vorbereitet – das dauert meist 30-60 Sekunden",
 	"mobile.getApp": "App holen",

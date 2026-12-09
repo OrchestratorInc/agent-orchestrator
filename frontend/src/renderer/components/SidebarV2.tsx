@@ -576,6 +576,8 @@ function useSelection() {
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
 	// Asking to connect a phone is the consent to turn Connect Mobile on, so the code starts preparing at once.
 	const goConnectMobile = useCallback(() => openGlobalSettings("mobile", { startPairing: true }), [openGlobalSettings]);
+	// Only shows the page: looking at a paired device turns nothing on.
+	const goMobileDevices = useCallback(() => openGlobalSettings("mobile"), [openGlobalSettings]);
 	const goSettings = useCallback((projectId: string, cloudOrgId?: string) => openProjectSettings(projectId, { cloudOrgId }), [openProjectSettings]);
 	const goProject = useCallback(
 		(projectId: string) => void navigate({ to: "/projects/$projectId", params: { projectId } }),
@@ -615,10 +617,11 @@ function useSelection() {
 		// terminal, board, etc.) stays underneath.
 		goGlobalSettings,
 		goConnectMobile,
+		goMobileDevices,
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1647,7 +1650,7 @@ projects={workspaceError ? null : (
 							)}
 							threadsActive={selection.isThreads}
 							threadsUnread={threads.count}
-							devices={<FooterDevicesMenu onOpenConnectPage={selection.goConnectMobile} tabIndex={isCollapsed ? -1 : 0} />}
+							devices={<FooterDevicesMenu onOpenConnectPage={selection.goConnectMobile} onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
 							leading={
 								<FooterAppMenu
 									onOpenSettings={() => selection.goGlobalSettings()}

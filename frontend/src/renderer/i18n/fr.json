@@ -1792,6 +1792,7 @@
 	"devices.waiting": "En attente de votre téléphone…",
 	"devices.preparing": "Préparation…",
 	"devices.paired": "{{name}} connecté",
+	"devices.loadFailed": "Impossible de charger vos appareils",
 	"mobile.generate": "Générer",
 	"mobile.preparingQr": "Préparation de votre lien sécurisé — cela prend généralement 30 à 60 secondes",
 	"mobile.getApp": "Obtenir l'application",

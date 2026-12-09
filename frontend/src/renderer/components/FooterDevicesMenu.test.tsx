@@ -45,16 +45,16 @@ const onStatus = {
 	endpoints: [{ kind: "lan", host: "192.168.1.2", port: 3001 }],
 };
 
-function renderMenu(onOpenConnectPage = vi.fn()) {
+function renderMenu(onOpenConnectPage = vi.fn(), onOpenDevicesPage = vi.fn()) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={client}>
 			<TooltipProvider delayDuration={0}>
-				<FooterDevicesMenu onOpenConnectPage={onOpenConnectPage} />
+				<FooterDevicesMenu onOpenConnectPage={onOpenConnectPage} onOpenDevicesPage={onOpenDevicesPage} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
-	return { onOpenConnectPage };
+	return { onOpenConnectPage, onOpenDevicesPage };
 }
 
 describe("FooterDevicesMenu", () => {
@@ -143,5 +143,56 @@ describe("FooterDevicesMenu", () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		await user.click(await screen.findByTestId("devices-connect"));
 		expect(onOpenConnectPage).toHaveBeenCalledTimes(1);
+	});
+
+	it("opens a device on the Connect mobile page without asking it to pair", async () => {
+		mocks.devices.mockResolvedValue([iphone]);
+		const user = userEvent.setup();
+		const { onOpenConnectPage, onOpenDevicesPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices, Connected" }));
+		await user.click(await screen.findByText("iPhone 17 Pro"));
+		// Pairing turns the connection on; looking at a device must not.
+		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
+		expect(onOpenConnectPage).not.toHaveBeenCalled();
+	});
+
+	it("says the list could not be read instead of showing the empty state", async () => {
+		mocks.devices.mockRejectedValue(new Error("boom"));
+		const user = userEvent.setup();
+		const { onOpenDevicesPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		const error = await screen.findByText("Couldn't load your devices");
+		expect(document.querySelector("img[data-devices-empty]")).toBeNull();
+		await user.click(error);
+		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not take a device paired elsewhere just before Connect for the phone that scanned", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await screen.findByTestId("devices-connect");
+		// Paired from Settings after the menu's list was read.
+		mocks.devices.mockResolvedValue([iphone]);
+		await user.click(screen.getByTestId("devices-connect"));
+		await screen.findByTestId("pairing-qr");
+		// Past the next 2 second poll, nothing new has appeared.
+		await new Promise((resolve) => setTimeout(resolve, 2_500));
+		expect(screen.queryByText("iPhone 17 Pro connected")).toBeNull();
+		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+	}, 10_000);
+
+	it("offers the code again when it could not be made", async () => {
+		mocks.devices.mockResolvedValue([]);
+		mocks.code.mockRejectedValue(new Error("no code"));
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		const retry = await screen.findByTestId("devices-code-retry");
+		mocks.code.mockResolvedValue({ code: "one-time", expiresAt: Date.now() + 600_000 });
+		await user.click(retry);
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 	});
 });
