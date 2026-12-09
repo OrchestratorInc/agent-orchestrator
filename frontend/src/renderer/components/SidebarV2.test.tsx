@@ -630,7 +630,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(detail?.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
 	});
 
-	it("says what a detailed row's session is doing on its second line, with the harness logo for hover", () => {
+	it("says what a detailed row's session is doing on its second line, with the harness logo on the title line", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		const reviewing = { ...session, displayStatus: "Reviewing" };
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [reviewing] }] });
@@ -639,8 +639,10 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		// The daemon's phrase replaces the project name; the project keeps its icon.
 		expect(detail?.querySelector("[data-session-detail-text]")).toHaveTextContent("Reviewing");
 		expect(detail).not.toHaveTextContent("Project One");
-		// The harness logo is in the line, shown only while the row is hovered.
-		expect(detail?.querySelector("[data-session-harness]")).toHaveClass("hidden", "group-hover/session-row:inline-flex");
+		// The harness logo ends the title line, and gives way to the row's buttons on hover.
+		expect(detail?.querySelector("[data-session-harness]")).toBeNull();
+		const harness = screen.getByRole("button", { name: "Open fix login" }).querySelector('[data-session-harness="claude-code"]');
+		expect(harness).toHaveClass("group-hover/session-row:hidden");
 	});
 
 	it("leads a detailed row's second line with its PRs", () => {

@@ -4022,7 +4022,7 @@ const QUIET_DISPLAY_STATUSES = new Set(["Exited", "Idle", "Terminated"]);
  * A Detailed row's second line: what the session is doing (its PRs' state, else
  * the daemon's status phrase, else the project or the branch), then where it runs when that is not
  * this computer (the cloud, or a remote machine by name), and the time or the
- * status mark at the right end. Hovered, the harness's logo leads the line.
+ * status mark at the right end.
  */
 function SessionRowDetail({
 	session,
@@ -4050,20 +4050,12 @@ function SessionRowDetail({
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
 	} else if (phrase) label = getDisplayStatusLabel(phrase, (key, values) => t(key as never, values));
 	else label = project?.name ?? session.branch ?? t("shell.noProject");
-	// The resting mark makes way for the harness's logo while the row is hovered.
-	const restingMark = "group-hover/session-row:hidden focus-visible-in-session-row:hidden";
 	return (
 		<span className={cn("flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground", className)} data-session-detail="">
-			<span
-				className="hidden size-icon-sm shrink-0 group-hover/session-row:inline-flex focus-visible-in-session-row:inline-flex"
-				data-session-harness={session.provider}
-			>
-				<AgentAvatar className="size-icon-sm" decorative provider={session.provider} />
-			</span>
 			{project ? (
-				<ProjectIcon avatarUrl={project.avatarUrl} className={cn("size-icon-sm shrink-0", restingMark)} expanded={false} name={project.name} seed={project.seed} />
+				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
 			) : session.branch || phrase || prLine ? null : (
-				<ProjectlessMark className={cn("size-icon-sm", restingMark)} />
+				<ProjectlessMark className="size-icon-sm" />
 			)}
 			<span className="min-w-0 shrink truncate" data-session-detail-text="">{label}</span>
 			{cloud ? (
@@ -4670,11 +4662,11 @@ const SessionRow = memo(function SessionRow({
 							type="button"
 						>
 							{detailed ? (
-								// Detailed is a card: the title on the first line, and under it
-								// what the session is doing, with its mark (or the time) at the
-								// right end. Hovered, archive and the menu sit at the title line's
-								// end, so the title ends before them and the second line keeps
-								// its mark.
+								// Detailed is a card: the title on the first line with the harness's
+								// logo at its end, and under it what the session is doing, with its
+								// mark (or the time) at the right end. Hovered, archive and the menu
+								// take the logo's place, so the title ends before them and the
+								// second line keeps its mark.
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 									<span
 										className={cn(
@@ -4686,6 +4678,16 @@ const SessionRow = memo(function SessionRow({
 										)}
 									>
 										{titleLine}
+										{/* The harness at the title line's end; the row's buttons take its place on hover. */}
+										<span
+											className={cn(
+												"inline-flex size-icon-sm shrink-0 group-hover/session-row:hidden focus-visible-in-session-row:hidden",
+												actionsMenuOpen && "hidden",
+											)}
+											data-session-harness={session.provider}
+										>
+											<AgentAvatar className="size-icon-sm" decorative provider={session.provider} />
+										</span>
 									</span>
 									<SessionRowDetail
 										cloud={cloud}
