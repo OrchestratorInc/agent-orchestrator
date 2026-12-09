@@ -4536,7 +4536,8 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		(meta.Branch == "" && projectKindForSession(project, rec.ProjectID) != domain.ProjectKindScratch) {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && !forceFresh && strings.TrimSpace(meta.ProviderConversationID) == "" {
+	chatMode := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+	if chatMode && !forceFresh && strings.TrimSpace(meta.ProviderConversationID) == "" {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
 	ws := ports.WorkspaceInfo{
@@ -4546,27 +4547,39 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		SessionID: rec.ID,
 		ProjectID: rec.ProjectID,
 	}
-	restoredWorkspace := false
+	prepOwed := false
+	if chatMode && !rec.NeedsImportResume() {
+		var prepErr error
+		prepOwed, prepErr = m.workspacePrepOwed(rec.ID)
+		if prepErr != nil {
+			return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, prepErr))
+		}
+	}
 	if m.workspace != nil {
 		needsRestore, statErr := m.resumeNeedsWorkspaceRestore(ctx, project, rec)
 		if statErr != nil {
 			return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: inspect workspace: %w", operation, rec.ID, statErr))
 		}
 		if needsRestore {
+			if chatMode && !rec.NeedsImportResume() {
+				if err := m.noteWorkspacePrepOwed(rec.ID); err != nil {
+					return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, err))
+				}
+			}
 			restoredWS, restoreErr := m.restoreMissingResumeWorkspace(ctx, project, rec)
 			if restoreErr != nil {
 				return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, restoreErr))
 			}
 			ws = restoredWS
-			restoredWorkspace = true
+			prepOwed = true
 		}
 	}
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+	if chatMode {
 		if forceFresh {
 			rec.Metadata.ProviderConversationID = ""
 		}
 		return m.resumeChatControllerWithWorkspace(
-			ctx, operation, rec, project, ws, requireNativeHistory, false, restoredWorkspace, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict,
+			ctx, operation, rec, project, ws, requireNativeHistory, false, prepOwed, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict,
 		)
 	}
 	if meta.RuntimeHandleID == "" {

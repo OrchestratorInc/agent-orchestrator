@@ -675,6 +675,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, false)); err != nil {
 				return RestoreResult{}, relaunchFailed("workspace preparation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 			}
+			m.clearWorkspacePrepOwed(rec.ID)
 		} else {
 			m.syncSkills(ctx, agent, rec.ID, launchPath, env)
 		}

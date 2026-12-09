@@ -2924,6 +2924,48 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 		}
 	})
 
+	t.Run("retries owed Chat workspace hooks after hook installation failure", func(t *testing.T) {
+		launcher := &recordingLauncher{}
+		m, st, _ := newChatManager(t, launcher)
+		hooks := &hookRecordingAgent{hookErr: errors.New("hooks failed")}
+		m.agents = testAgentRegistry{domain.HarnessClaudeCode: hooks}
+		seedChatResumeSession(st, domain.ActivityExited)
+		missingPath := filepath.Join(t.TempDir(), "recreated-chat-ws")
+		ws := m.workspace.(*fakeWorkspace)
+		ws.path = missingPath
+		rec := st.sessions["mer-1"]
+		rec.Harness = domain.HarnessClaudeCode
+		rec.Metadata.WorkspacePath = missingPath
+		st.sessions[rec.ID] = rec
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err == nil || !strings.Contains(err.Error(), "hooks failed") {
+			t.Fatalf("first resume error = %v, want hooks failed", err)
+		}
+		if len(ws.restoreConfigs) != 1 || len(hooks.hookCalls) != 1 || len(launcher.started) != 0 {
+			t.Fatalf("after failed hooks: restores=%d hooks=%d starts=%d", len(ws.restoreConfigs), len(hooks.hookCalls), len(launcher.started))
+		}
+		if owed, err := m.workspacePrepOwed("mer-1"); err != nil || !owed {
+			t.Fatalf("workspacePrepOwed after failure = %v, %v; want owed", owed, err)
+		}
+
+		if err := os.MkdirAll(missingPath, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		hooks.hookErr = nil
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+			t.Fatalf("retry ResumeAgentWithMode: %v", err)
+		}
+		if len(ws.restoreConfigs) != 1 {
+			t.Fatalf("retry restored workspace again: %d", len(ws.restoreConfigs))
+		}
+		if len(hooks.hookCalls) != 2 || len(launcher.started) != 1 {
+			t.Fatalf("after retry: hooks=%d starts=%d, want 2 and 1", len(hooks.hookCalls), len(launcher.started))
+		}
+		if owed, err := m.workspacePrepOwed("mer-1"); err != nil || owed {
+			t.Fatalf("workspacePrepOwed after retry = %v, %v; want cleared", owed, err)
+		}
+	})
+
 	t.Run("reruns owed setup when a prior resume recreated the workspace", func(t *testing.T) {
 		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
