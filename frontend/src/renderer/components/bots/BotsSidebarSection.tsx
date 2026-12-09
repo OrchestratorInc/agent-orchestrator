@@ -1,11 +1,10 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { MoreVertical, Plus, Trash2 } from "@/components/app-icons";
+import { MoreVertical, Plus, Settings, Trash2 } from "@/components/app-icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStartBotCreation } from "../../hooks/useBotCreation";
-import { type Bot, useBotLastMessage, useBots } from "../../hooks/useBots";
+import { type Bot, useBots } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
-import { formatBotRowTime } from "../../lib/bots";
 import { cn } from "../../lib/utils";
 import { useBotPendingStore } from "../../stores/bot-pending-store";
 import { NavRowHighlight } from "../NavRowHighlight";
@@ -16,6 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dr
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
+import { BotSettingsDialog } from "./BotSettingsDialog";
 import { DeleteBotDialog } from "./DeleteBotDialog";
 
 /** What the sidebar's own section header takes, so this section's header matches the others. */
@@ -53,12 +53,32 @@ export function BotsSidebarSection({ renderHeader }: { renderHeader: (props: Bot
 	return <BotsSection renderHeader={renderHeader} />;
 }
 
+/**
+ * The bots as faces only, for the collapsed sidebar rail (Interface v2), each
+ * drawn by `renderBot` in the rail's own button. Nothing while Bots is off.
+ */
+export function BotsSidebarRail({ renderBot }: { renderBot: (props: { bot: Bot; active: boolean; open: () => void }) => ReactNode }) {
+	const enabled = useBotsExperience();
+	if (!enabled) return null;
+	return <BotsRail renderBot={renderBot} />;
+}
+
+function BotsRail({ renderBot }: { renderBot: (props: { bot: Bot; active: boolean; open: () => void }) => ReactNode }) {
+	const navigate = useNavigate();
+	const bots = useBots();
+	// A bot being deleted leaves the rail, as its sidebar row turns into a status row.
+	const deleting = useBotPendingStore((state) => state.deleting);
+	const activeBotId = useRouterState({
+		select: (state) => /^\/bots\/([^/]+)$/.exec(state.location.pathname)?.[1],
+	});
+	return <>{(bots.data ?? []).filter((bot) => !deleting[bot.id]).map((bot) => renderBot({ bot, active: bot.id === activeBotId, open: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id } }) }))}</>;
+}
+
 function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeaderProps) => ReactNode }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(readOpen);
 	const bots = useBots();
 	const { start } = useStartBotCreation();
-	const creating = useBotPendingStore((state) => state.creating);
 	const activeBotId = useRouterState({
 		select: (state) => /^\/bots\/([^/]+)$/.exec(state.location.pathname)?.[1],
 	});
@@ -88,7 +108,7 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 										variant="quiet"
 										data-telemetry-id="sidebar.new_bot"
 										aria-label={t("bots.palette.new")}
-										className="sidebar-icon-action [&_svg]:size-icon-md"
+										className="sidebar-icon-action [&_svg]:size-icon-sm"
 										onClick={() => void start()}
 										type="button"
 									>
@@ -101,13 +121,10 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 					),
 				})}
 			</div>
-			{open && (list.length > 0 || creating.length > 0) ? (
+			{open && list.length > 0 ? (
 				<ul className="flex flex-col gap-0.5 py-0.5" data-testid="sidebar-bots-list">
 					{list.map((bot) => (
 						<BotRow key={bot.id} bot={bot} active={bot.id === activeBotId} />
-					))}
-					{creating.map((bot) => (
-						<PendingBotRow key={bot.key} name={bot.name} color={bot.color} status={t("bots.sidebar.creating")} />
 					))}
 				</ul>
 			) : null}
@@ -115,15 +132,13 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 	);
 }
 
-/** A bot on its way in or out: its look and name with what is happening, not clickable. */
+/** A bot on its way out: its look and name with what is happening, not clickable. */
 function PendingBotRow({ name, color, status }: { name: string; color: string; status: string }) {
 	return (
-		<li aria-busy="true" aria-label={`${name}: ${status}`} className="flex min-h-11 items-center gap-2 rounded-lg py-1.5 pl-2 pr-2.5 text-muted-foreground opacity-60" data-bot-row-pending="">
-			<BotMascot color={color} baton={false} size="sm" />
-			<span className="flex min-w-0 flex-1 flex-col">
-				<span className="truncate text-sm font-medium">{name}</span>
-				<span className="truncate text-caption text-passive">{status}</span>
-			</span>
+		<li aria-busy="true" aria-label={`${name}: ${status}`} className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-muted-foreground opacity-60" data-bot-row-pending="">
+			<BotMascot color={color} baton={false} size="xs" />
+			<span className="min-w-0 truncate text-sm font-medium">{name}</span>
+			<span className="ml-auto shrink-0 text-caption text-passive">{status}</span>
 		</li>
 	);
 }
@@ -136,15 +151,20 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 }
 
 function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
-	const { t, i18n } = useTranslation();
+	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const [confirming, setConfirming] = useState(false);
+	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
-	const last = useBotLastMessage(bot.homeSessionId).data;
-	const time = last ? formatBotRowTime(last.at, new Date(), i18n.language) : "";
-	const preview = last ? (last.fromUser ? t("bots.sidebar.fromYou", { text: last.text }) : last.text) : "";
 	// The ⋮ button and right-click show these same rows, as a project row's do.
 	const menuEntries: MenuEntry[] = [
+		{
+			kind: "item",
+			id: "settings",
+			icon: <Settings aria-hidden="true" />,
+			label: t("bots.settings.open"),
+			onSelect: () => setSettingsOpen(true),
+		},
 		{
 			kind: "item",
 			id: "delete",
@@ -171,29 +191,12 @@ function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
 							aria-current={active ? "page" : undefined}
 							aria-label={t("bots.sidebar.open", { name: bot.name })}
 							data-telemetry-id="sidebar.bot_row"
-							className="relative z-[1] flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-2 pr-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring group-hover/bot-row:pr-9 group-focus-within/bot-row:pr-9"
+							className="relative z-[1] flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring group-hover/bot-row:pr-9 group-focus-within/bot-row:pr-9"
 							onClick={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })}
 							type="button"
 						>
-							<BotMascot color={bot.color} baton={false} size="sm" />
-							<span className="flex min-w-0 flex-1 flex-col">
-								<span className="flex min-w-0 items-baseline gap-2">
-									<span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
-									{time ? (
-										<span
-											className={cn(
-												"shrink-0 font-sans text-micro tabular-nums text-passive group-hover/bot-row:opacity-0 group-focus-within/bot-row:opacity-0",
-												menuOpen && "opacity-0",
-											)}
-										>
-											{time}
-										</span>
-									) : null}
-								</span>
-								{preview ? (
-									<span className="truncate text-caption text-passive">{preview}</span>
-								) : null}
-							</span>
+							<BotMascot color={bot.color} baton={false} size="xs" />
+							<span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
 						</Pressable>
 						{/* The row's actions, outside its navigation surface: shown on hover or
 						    focus (and while open) without moving the label. */}
@@ -211,7 +214,7 @@ function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
 										variant="quiet"
 										data-telemetry-id="sidebar.bot_menu"
 										aria-label={t("bots.sidebar.actions", { name: bot.name })}
-										className="sidebar-icon-action [&_svg]:size-icon-md"
+										className="sidebar-icon-action [&_svg]:size-icon-sm"
 										type="button"
 									>
 										<MoreVertical aria-hidden="true" />
@@ -231,6 +234,7 @@ function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
 				</ContextMenuContent>
 			</ContextMenu>
 			<DeleteBotDialog bot={bot} open={confirming} onOpenChange={setConfirming} />
+			<BotSettingsDialog bot={bot} open={settingsOpen} onOpenChange={setSettingsOpen} />
 		</li>
 	);
 }

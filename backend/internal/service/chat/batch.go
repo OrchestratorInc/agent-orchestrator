@@ -3,8 +3,9 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -105,7 +106,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 	}
 	encoded, err := json.Marshal(items)
 	if err != nil {
-		return ports.ChatUserMessage{}, fmt.Errorf("encode pending messages: %w", err)
+		return ports.ChatUserMessage{}, errors.Errorf("encode pending messages: %w", err)
 	}
 	combined.Text = "Orchestrator pending messages in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n" + string(encoded)
 	return combined, nil
@@ -123,7 +124,8 @@ func queuedBatchIDs(batch []domain.QueuedTurn) []string {
 // A message the user typed gets a turn of its own, so the agent answers each
 // one in order. Agent and Orchestrator messages waiting next to each other still
 // go as one input (#6500), stopping before the next message the user typed.
-// Steering is separate and still takes the whole queue.
+// Steering is separate and still takes the whole queue. Either stops before a
+// message sent to another agent, which waits for its switch.
 func drainRun(queue []domain.QueuedTurn) int {
 	if len(queue) == 0 {
 		return 0
@@ -132,7 +134,7 @@ func drainRun(queue []domain.QueuedTurn) int {
 		return 1
 	}
 	n := 1
-	for n < len(queue) && queue[n].Origin != domain.MessageOriginHuman {
+	for n < len(queue) && queue[n].Origin != domain.MessageOriginHuman && queue[n].ProviderSwitchJSON == "" {
 		n++
 	}
 	return n

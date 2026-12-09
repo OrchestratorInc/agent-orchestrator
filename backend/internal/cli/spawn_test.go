@@ -123,6 +123,51 @@ func TestProjectAddCommand_RequiresPath(t *testing.T) {
 	}
 }
 
+func TestProjectAddResolvesRelativePathFromCallerDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, want string }{
+		{path: "sub", want: filepath.Join(wd, "sub")},
+		{path: "../repo", want: filepath.Join(filepath.Dir(wd), "repo")},
+		{path: "~/x", want: "~/x"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			var body addProjectRequest
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"project":{"id":"demo","path":"/repo/demo","repo":"https://example.com/demo.git"}}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "project", "add", "--path", tc.path); err != nil {
+				t.Fatal(err)
+			}
+			if body.Path != tc.want {
+				t.Fatalf("posted path = %q, want %q", body.Path, tc.want)
+			}
+		})
+	}
+}
+
+func TestProjectAddWithHostSendsPathUnchanged(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok", &calls)
+	f := &linkFixture{}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok"})
+	clearCallerEnv(t)
+	_, _ = f.exec(t, "project", "add", "--path", "sub", "--host", "box")
+	var body addProjectRequest
+	if len(calls) != 1 || json.Unmarshal([]byte(calls[0].body), &body) != nil || body.Path != "sub" {
+		t.Fatalf("calls = %+v, want one POST with path %q", calls, "sub")
+	}
+}
+
 // A repository with no remote and no resolvable default branch is still
 // registered, with a warning naming the command that sets one. --default-branch
 // sets it up front.

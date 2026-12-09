@@ -14,6 +14,15 @@ export function machineRouteId(hostId: string): string {
 	return hostId || UNIDENTIFIED_MACHINE_ROUTE_ID;
 }
 
+/**
+ * A machine page's route params. A machine with no id also carries its
+ * unidentified key: it may adopt an id before the page reads it, and the key
+ * is what finds it then (followHostId).
+ */
+export function machineRouteParams(host: { id: string; unidentifiedKey?: string }): { id: string; key?: string } {
+	return host.id === "" && host.unidentifiedKey ? { id: UNIDENTIFIED_MACHINE_ROUTE_ID, key: host.unidentifiedKey } : { id: machineRouteId(host.id) };
+}
+
 /** The saved machine id a page's segment names; null when it names none. */
 export function hostIdFromMachineRoute(segment: string | undefined): string | null {
 	if (!segment) return null;

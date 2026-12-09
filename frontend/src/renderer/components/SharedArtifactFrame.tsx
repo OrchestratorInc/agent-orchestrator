@@ -1,10 +1,13 @@
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { isSharedLinkUnavailable } from "../lib/artifacts";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { fileMediaKind } from "../lib/file-media";
+import { readRenderLinkRequest } from "../lib/render-frame";
+import { AppBrowserLinkContext } from "./AppLink";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 
 /**
@@ -15,6 +18,13 @@ import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
  * host's own Content-Security-Policy sandboxes the page and blocks its network
  * requests. A token outlives the frame's load, so an open page keeps showing;
  * reopening takes a fresh one.
+ *
+ * Links: the file host's sandbox gives the page no popups, so the control
+ * plane's comment bridge in the page asks this frame to open a link to another
+ * site ("ui/open-link", readRenderLinkRequest). The page can ask with any URL,
+ * so only an http or https link opens, only from this frame's own window and
+ * only right after the reader clicked in it. Someone else's page asks first,
+ * naming the site; the link's owner's opens at once.
  *
  * A video plays in a video element, as on the link's web page: its file host
  * redirects to a signed URL on the video host, and a frame would load that as
@@ -76,6 +86,34 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 	onViewedRef.current = onViewed;
 	const onFailedRef = useRef(onFailed);
 	onFailedRef.current = onFailed;
+	// The page's frame, here and for the caller's comments bridge.
+	const ownFrame = useRef<HTMLIFrameElement | null>(null);
+	const setFrame = useCallback((frame: HTMLIFrameElement | null) => {
+		ownFrame.current = frame;
+		if (typeof frameRef === "function") frameRef(frame);
+		else if (frameRef) frameRef.current = frame;
+	}, [frameRef]);
+	const openInAppBrowser = useContext(AppBrowserLinkContext);
+	const openLink = useCallback((url: string) => {
+		if (openInAppBrowser) openInAppBrowser(url);
+		else window.open(url, "_blank", "noopener,noreferrer");
+	}, [openInAppBrowser]);
+	const [pendingLink, setPendingLink] = useState<URL>();
+	const owner = view.data?.you?.owner === true;
+	useEffect(() => {
+		const onMessage = (event: MessageEvent) => {
+			const frame = ownFrame.current;
+			if (!frame || event.source !== frame.contentWindow) return;
+			const url = readRenderLinkRequest(event.data);
+			if (!url) return;
+			// Only while the reader is using this frame: a page can post on load.
+			if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
+			if (owner) openLink(url);
+			else setPendingLink((current) => current ?? new URL(url));
+		};
+		window.addEventListener("message", onMessage);
+		return () => window.removeEventListener("message", onMessage);
+	}, [owner, openLink]);
 	// Each is said once per link shown: a refetch for a fresh token is not another open.
 	const viewed = view.data;
 	const viewedSaid = useRef(false);
@@ -126,16 +164,40 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 		);
 	}
 	return (
-		<iframe
-			className="h-full w-full border-0 bg-background"
-			key={view.data.contentUrl}
-			onLoad={() => onShownRef.current?.()}
-			ref={frameRef}
-			referrerPolicy="no-referrer"
-			sandbox="allow-scripts allow-forms"
-			src={view.data.contentUrl}
-			title={title}
-		/>
+		<>
+			<iframe
+				className="h-full w-full border-0 bg-background"
+				key={view.data.contentUrl}
+				onLoad={() => onShownRef.current?.()}
+				ref={setFrame}
+				referrerPolicy="no-referrer"
+				sandbox="allow-scripts allow-forms"
+				src={view.data.contentUrl}
+				title={title}
+			/>
+			<ConfirmDialog
+				confirmLabel={t("artifacts.openLinkConfirm")}
+				description={pendingLink ? (
+					<>
+						<span className="block font-medium text-foreground [overflow-wrap:anywhere]" data-testid="shared-link-host">{pendingLink.hostname}</span>
+						<span className="mt-1 block max-h-24 overflow-auto font-mono text-caption [overflow-wrap:anywhere]" data-testid="shared-link-url">{pendingLink.href}</span>
+						<span className="mt-2 block">{t("artifacts.openLinkDescription")}</span>
+					</>
+				) : null}
+				initialFocus="cancel"
+				// Never back to the frame: the click that closed this is a user
+				// gesture, so a frame holding focus again could ask straight away,
+				// over and over. Only the reader clicking into the page asks again.
+				onCloseAutoFocus={(event) => event.preventDefault()}
+				onConfirm={() => {
+					if (pendingLink) openLink(pendingLink.href);
+					setPendingLink(undefined);
+				}}
+				onOpenChange={(open) => { if (!open) setPendingLink(undefined); }}
+				open={pendingLink !== undefined}
+				title={t("artifacts.openLinkTitle")}
+			/>
+		</>
 	);
 }
 

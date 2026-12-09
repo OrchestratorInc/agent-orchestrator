@@ -22,6 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -1335,13 +1336,9 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 				step.Detail += fmt.Sprintf(" with worker %s and orchestrator %s", res.Agent.Worker, res.Agent.Orchestrator)
 			}
 			res.Project = &setupProject{Path: path}
-			// Preview the base-branch rule the real run applies after
+			// Preview the base-branch rule the real run applies when
 			// registering, so the preview needs the same person the run does.
-			preview := projectDetails{Path: path}
-			if origin, err := c.deps.CommandOutputInDir(ctx, path, "git", "remote", "get-url", "origin"); err == nil {
-				preview.Repo = strings.TrimSpace(string(origin))
-			}
-			if plan := c.setupBaseBranch(ctx, preview); plan.why != "" {
+			if plan := c.setupNewProjectBranch(ctx, path); plan.why != "" {
 				if plan.branch == "" {
 					step.Status = setupNeedsHuman
 					step.Detail = fmt.Sprintf("%s is not registered; %s, so Orchestrator could not pick a base branch", path, plan.why)
@@ -1363,6 +1360,13 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 				Worker:       roleOverride{Agent: res.Agent.Worker},
 				Orchestrator: roleOverride{Agent: res.Agent.Orchestrator},
 			}
+		}
+		plan := c.setupNewProjectBranch(ctx, path)
+		if plan.branch != "" {
+			if req.Config == nil {
+				req.Config = &projectConfig{}
+			}
+			req.Config.DefaultBranch = plan.branch
 		}
 		var added projectResult
 		err := c.postJSON(ctx, "projects", req, &added)
@@ -1397,6 +1401,9 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 		default:
 			project = added.Project
 			actions = append(actions, fmt.Sprintf("registered %s as project %s", project.Path, project.ID))
+			if plan.branch != "" && project.DefaultBranch == plan.branch {
+				actions = append(actions, fmt.Sprintf("set default branch to %s (%s)", plan.branch, plan.why))
+			}
 		}
 	}
 
@@ -1760,6 +1767,15 @@ func (p setupBranchPlan) manual(projectID string) string {
 		return ""
 	}
 	return fmt.Sprintf("; if %s is unreachable, set the base yourself with `ao project set-config %s --default-branch <branch>`", p.remote, projectID)
+}
+
+// setupNewProjectBranch is the base branch a first registration saves: none
+// when the daemon resolves one from the repository's own metadata.
+func (c *commandContext) setupNewProjectBranch(ctx context.Context, path string) setupBranchPlan {
+	if found, err := gitdefault.New("git", nil).Inspect(ctx, path); err == nil && found.Branch != "" {
+		return setupBranchPlan{}
+	}
+	return c.setupBaseBranch(ctx, projectDetails{Path: path})
 }
 
 // setupBaseBranch decides the base branch for an "auto" default branch, which

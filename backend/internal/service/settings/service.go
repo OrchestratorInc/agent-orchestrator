@@ -7,13 +7,14 @@ package settings
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -30,6 +31,7 @@ type Store interface {
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
+	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 }
@@ -52,6 +54,10 @@ type Snapshot struct {
 	// SkillSharing gives every agent the user's skills it does not load itself
 	// (Settings, General). Off by default.
 	SkillSharing bool
+	// Canvas is the design canvas (Settings, General, in Developer mode): new
+	// chat sessions get the canvas tools and the app shows the Canvas tab. Off
+	// by default.
+	Canvas bool
 	// BotsExperience shows the bot UI in the app (Settings, Advanced, in
 	// Developer mode). Off by default. It gates nothing in the daemon: bots,
 	// their API and the CLI work either way, and their data is kept.
@@ -261,6 +267,22 @@ func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, 
 	return s.Get(ctx)
 }
 
+// CanvasEnabled reports whether new chat sessions get the design canvas. It is
+// read at each spawn; a read failure counts as off.
+func (s *Service) CanvasEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.Canvas
+}
+
+// SetCanvas switches the design canvas. Sessions already running keep the
+// tools they started with.
+func (s *Service) SetCanvas(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetCanvas(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
 // BotsExperienceStore persists the Bots Experience switch. It is separate
 // from Store so stores that predate bots need not implement it.
 type BotsExperienceStore interface {
@@ -300,7 +322,7 @@ func (s *Service) DefaultSessionMode(ctx context.Context) domain.SessionMode {
 // is a preference for future sessions, not an implicit migration of the present.
 func (s *Service) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (Snapshot, error) {
 	if !mode.Valid() {
-		return Snapshot{}, fmt.Errorf("%w: %q", ports.ErrChatUnsupported, mode)
+		return Snapshot{}, errors.Errorf("%w: %q", ports.ErrChatUnsupported, mode)
 	}
 	if err := s.store.SetDefaultSessionMode(ctx, mode, s.now()); err != nil {
 		return Snapshot{}, err
@@ -397,11 +419,11 @@ var ErrUnknownHarness = errors.New("unknown harness")
 // harnesses are kept.
 func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (Snapshot, error) {
 	if !slices.Contains(domain.AllHarnesses, agent) {
-		return Snapshot{}, fmt.Errorf("%w %q", ErrUnknownHarness, agent)
+		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
 	disabled, ok := normalizeDisabledModels(value.DisabledModels)
 	if !ok {
-		return Snapshot{}, fmt.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+		return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
 	}
 	value.DisabledModels = disabled
 	if err := s.store.SetHarnessDefault(ctx, agent, value, s.now()); err != nil {

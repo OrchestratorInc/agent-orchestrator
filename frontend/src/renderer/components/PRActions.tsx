@@ -1,6 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpFromLine, ArrowUpRight, ChevronDown, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, ListEnd, ListX, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
+import { ArrowDownUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, ListEnd, ListX, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { prStackQueryKey, usePRStack } from "../hooks/usePRStack";
@@ -44,6 +44,7 @@ export function resetPRMergeMethods() {
 const gitIcon: Record<SessionGitActionKind, LucideIcon> = {
 	commitPush: ArrowUpFromLine,
 	push: ArrowUpFromLine,
+	syncRemote: ArrowDownUp,
 	commit: GitCommitHorizontal,
 	updateBase: RefreshCw,
 	resolveConflicts: GitMerge,
@@ -372,7 +373,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					<DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-2rem)]">
 						{gitMenu.length > 0 ? (
 							<>
-								<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">{t("pr.actions.branch")}</DropdownMenuLabel>
+								<DropdownMenuLabel className="text-caption font-medium text-muted-foreground">{t("pr.actions.branch")}</DropdownMenuLabel>
 								{gitMenu.map((step) => {
 									const Icon = gitIcon[step.kind];
 									return <DropdownMenuItem key={step.kind} onSelect={() => git?.run(step.kind)}><Icon aria-hidden="true" />{step.label}</DropdownMenuItem>;
@@ -389,10 +390,10 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 									</DropdownMenuItem>
 								) : viaQueue && pr.state === "open" ? (
 									// The queue's own settings pick how its entries merge.
-									<DropdownMenuLabel className="text-micro font-normal text-muted-foreground">{t("pr.queue.methodNote")}</DropdownMenuLabel>
+									<DropdownMenuLabel className="text-caption font-normal text-muted-foreground">{t("pr.queue.methodNote")}</DropdownMenuLabel>
 								) : (
 									<>
-										<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">{t("pr.merge.methodTitle")}</DropdownMenuLabel>
+										<DropdownMenuLabel className="text-caption font-medium text-muted-foreground">{t("pr.merge.methodTitle")}</DropdownMenuLabel>
 										<DropdownMenuRadioGroup onValueChange={choose} value={method}>
 											{MERGE_METHODS.map((value) => (
 												<DropdownMenuRadioItem key={value} value={value}>{t(`pr.merge.method.${value}`)}</DropdownMenuRadioItem>

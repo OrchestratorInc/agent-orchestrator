@@ -1,6 +1,9 @@
 package chat
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // SetNativeHistoryLoadAttemptLimit shortens the per-attempt provider load bound
 // for tests and returns a restore function.
@@ -44,3 +47,9 @@ var (
 	ContinuedRequest = continuedRequest
 	HasAttachments   = hasAttachments
 )
+
+// HeldQueueMayStay exposes the cold provider switch's read of whether the chat's
+// queued messages wait on a failed turn and so go on with the chat.
+func (s *Service) HeldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
+	return s.heldQueueMayStay(ctx, conversationID)
+}

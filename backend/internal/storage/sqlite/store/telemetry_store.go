@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -41,7 +42,7 @@ func (s *Store) CreateTelemetryEvent(ctx context.Context, rec TelemetryEventReco
 		arg.SessionID = sql.NullString{String: string(*rec.SessionID), Valid: true}
 	}
 	if err := s.qw.CreateTelemetryEvent(ctx, arg); err != nil {
-		return fmt.Errorf("create telemetry event %s: %w", rec.ID, err)
+		return errors.Errorf("create telemetry event %s: %w", rec.ID, err)
 	}
 	return nil
 }
@@ -54,7 +55,7 @@ func (s *Store) ListTelemetryEventsSince(ctx context.Context, since time.Time, l
 		Limit:      limit,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list telemetry events since %s: %w", since.UTC().Format(time.RFC3339), err)
+		return nil, errors.Errorf("list telemetry events since %s: %w", since.UTC().Format(time.RFC3339), err)
 	}
 	return rows, nil
 }
@@ -67,7 +68,7 @@ func (s *Store) PruneTelemetryEventsBefore(ctx context.Context, before time.Time
 		Limit:      limit,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("prune telemetry events before %s: %w", before.UTC().Format(time.RFC3339), err)
+		return 0, errors.Errorf("prune telemetry events before %s: %w", before.UTC().Format(time.RFC3339), err)
 	}
 	return n, nil
 }
@@ -76,7 +77,7 @@ func (s *Store) PruneTelemetryEventsBefore(ctx context.Context, before time.Time
 func (s *Store) FreelistCount(ctx context.Context) (int64, error) {
 	var n int64
 	if err := s.writeDB.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&n); err != nil {
-		return 0, fmt.Errorf("freelist_count: %w", err)
+		return 0, errors.Errorf("freelist_count: %w", err)
 	}
 	return n, nil
 }
@@ -84,7 +85,7 @@ func (s *Store) FreelistCount(ctx context.Context) (int64, error) {
 // IncrementalVacuum reclaims up to pages free pages from the database file.
 func (s *Store) IncrementalVacuum(ctx context.Context, pages int64) error {
 	if _, err := s.writeDB.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages)); err != nil {
-		return fmt.Errorf("incremental_vacuum: %w", err)
+		return errors.Errorf("incremental_vacuum: %w", err)
 	}
 	return nil
 }

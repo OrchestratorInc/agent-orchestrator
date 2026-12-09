@@ -2,10 +2,11 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -86,6 +87,10 @@ var (
 	// no enforced mapping in this provider. Drivers must return it instead of
 	// silently running with a different permission policy.
 	ErrChatPermissionModeUnsupported = errors.New("chat permission mode is unsupported")
+	// ErrMCPSignInUnsupported reports a provider that cannot sign in to its own tool servers.
+	ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
+	// ErrMCPToggleUnsupported reports a provider that cannot turn its own tool servers on or off.
+	ErrMCPToggleUnsupported = errors.New("chat driver cannot turn MCP servers on or off")
 	// ErrChatHistoryUnsettled means the native conversation history is not safe
 	// to project as complete. Only a ChatHistoryRefresher promises that another
 	// provider observation may make progress; rereading a snapshot need not.
@@ -237,6 +242,8 @@ const (
 	ChatCapabilityMCPReload ChatCapability = "mcp_reload"
 	// ChatCapabilityMCPSignIn means the provider can sign in to one of its own tool servers.
 	ChatCapabilityMCPSignIn ChatCapability = "mcp_sign_in"
+	// ChatCapabilityMCPToggle means the provider can turn one of its own tool servers on or off.
+	ChatCapabilityMCPToggle ChatCapability = "mcp_toggle"
 	// ChatCapabilityImages means the provider accepts native image content in a
 	// prompt. AO may still stage a worktree copy for durable/local context, but it
 	// must not reduce an image to a path when this capability is available.
@@ -532,6 +539,10 @@ type ChatUserMessage struct {
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// QueuedProviderSwitch is the switch this message waits for in the queue: it
+	// was sent to another agent while the current one was working. It is internal,
+	// never supplied by a client.
+	QueuedProviderSwitch string
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the
@@ -540,6 +551,7 @@ type MessageDeliveryOptions struct {
 	InteractionAt time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
+	SenderName      string
 	AuthoredByUser  bool
 }
 
@@ -886,6 +898,11 @@ type (
 	// and returns the page the user opens.
 	ChatMCPSigner interface {
 		SignInMCPServer(ctx context.Context, name string) (string, error)
+	}
+	// ChatMCPToggler turns one of the provider's own tool servers on or off the
+	// way the provider's own settings do.
+	ChatMCPToggler interface {
+		SetMCPServerEnabled(ctx context.Context, name string, enabled bool) error
 	}
 )
 

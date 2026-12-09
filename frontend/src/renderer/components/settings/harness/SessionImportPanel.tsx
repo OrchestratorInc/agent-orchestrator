@@ -176,7 +176,7 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 				</p>
 				{preview.isFetching ? (
 					<p role="status" className="flex items-center gap-2 text-sm">
-						<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+						<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 						{t("sessionImport.reading")}
 					</p>
 				) : null}

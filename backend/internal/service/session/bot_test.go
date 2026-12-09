@@ -24,13 +24,12 @@ func TestIsBotSpawnLiftsHarnessRequirementOnlyForBotSessions(t *testing.T) {
 		want bool
 	}{
 		{"home session", ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1"}, true},
-		{"worker naming repos", ports.SpawnConfig{Kind: domain.KindWorker, BotRepoNames: []string{"web"}}, true},
 		{"worker of a bot session", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: "home-1"}, true},
 		{"worker of a plain session", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: "plain-1"}, false},
 		{"worker of a project session", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: "proj-1"}, false},
 		{"unknown parent", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: "gone"}, false},
 		{"standalone worker", ports.SpawnConfig{Kind: domain.KindWorker}, false},
-		{"project worker", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "p", BotRepoNames: []string{"web"}}, false},
+		{"project worker", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "p"}, false},
 	}
 	for _, tc := range cases {
 		if got := svc.isBotSpawn(context.Background(), tc.cfg); got != tc.want {
@@ -70,8 +69,7 @@ func TestBotSpawnErrorsMapToAPIErrors(t *testing.T) {
 		err  error
 		code string
 	}{
-		{fmt.Errorf("%w: docs (bot repos: web)", sessionmanager.ErrBotRepoNotAllowed), "BOT_REPO_NOT_ALLOWED"},
-		{sessionmanager.ErrBotRepoOutsideBot, "BOT_REPO_OUTSIDE_BOT"},
+		{fmt.Errorf("%w: \"web\" is missing", sessionmanager.ErrBotRepoBroken), "BOT_REPO_BROKEN"},
 		{fmt.Errorf("%w: no bot named", sessionmanager.ErrBotSpawnInvalid), "BOT_SPAWN_INVALID"},
 		{sessionmanager.ErrBotNeedsAgent, "BOT_AGENT_REQUIRED"},
 		{fmt.Errorf("fork: %w", sessionmanager.ErrBotSessionUnsupported), "BOT_SESSION_UNSUPPORTED"},
@@ -84,9 +82,5 @@ func TestBotSpawnErrorsMapToAPIErrors(t *testing.T) {
 		if mapped := toSpawnAPIError(tc.err); !errors.As(mapped, &apiErr) || apiErr.Code != tc.code {
 			t.Errorf("%v => %v, want %s", tc.err, mapped, tc.code)
 		}
-	}
-	var apiErr *apierr.Error
-	if errors.As(toSpawnAPIError(fmt.Errorf("%w: docs (bot repos: web)", sessionmanager.ErrBotRepoNotAllowed)), &apiErr) && apiErr.Message != "repo is not one of this bot's repos: docs (bot repos: web)" {
-		t.Errorf("message = %q, want the bot's repos named", apiErr.Message)
 	}
 }

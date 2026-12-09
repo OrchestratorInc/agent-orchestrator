@@ -44,6 +44,12 @@ export type SessionInterfaceTransition = {
 	/** Set when the transition moves the session to another subscription account. */
 	sourceAccountId?: string;
 	targetAccountId?: string;
+	/** Set (by Cloud) when the transition switches the session's agent; absent on a switch of interface only. */
+	sourceHarness?: string;
+	targetHarness?: string;
+	sourceModel?: string;
+	targetModel?: string;
+	targetReasoningEffort?: string;
 	phase:
 		| "requested"
 		| "preflighting"
@@ -185,8 +191,12 @@ export async function sendConversationMessage(
 	return (await res.json()) as SendMessageResult;
 }
 
-/** Which agent the next message switches to, and on which model. */
-export type ProviderSwitchInput = { targetHarness: string; model?: string };
+/**
+ * Which agent the next message switches to, and on which model. `resumeTurnId`
+ * names the usage-limited turn a Resume hands over: the daemon puts that request
+ * in the switch's handoff note, which leaves a failed turn out otherwise.
+ */
+export type ProviderSwitchInput = { targetHarness: string; model?: string; resumeTurnId?: string };
 
 /**
  * Switch the chat's agent and send the message to the new one, in one request
@@ -206,6 +216,7 @@ export async function switchProviderAndSend(
 		body: JSON.stringify({
 			targetHarness: providerSwitch.targetHarness,
 			...(providerSwitch.model ? { model: providerSwitch.model } : {}),
+			...(providerSwitch.resumeTurnId ? { resumeTurnId: providerSwitch.resumeTurnId } : {}),
 			idempotencyKey: message.clientMessageId,
 			message,
 		}),
@@ -239,6 +250,27 @@ export async function recoverSentConversationMessage(cfg: ServerConfig, sessionI
 	});
 	const result = (await res.json()) as { outcome: "sent" | "steered" };
 	if (result.outcome !== "sent") throw new Error("Could not confirm this message was delivered. Check history, then discard and reattach the files before sending again.");
+}
+
+/**
+ * What the machine holds under a send's id: "received" (as a message or a
+ * steer), "missing" when it never arrived, so sending it again cannot deliver
+ * it twice, and "unknown" when the machine cannot say (an older one answers
+ * every miss as uncertain). Never sends anything.
+ */
+export async function conversationMessageStatus(cfg: ServerConfig, sessionId: string, clientMessageId: string): Promise<"received" | "missing" | "unknown"> {
+	try {
+		await apiRequest(cfg, conversationPath(sessionId, "/steer-or-send"), {
+			method: "POST",
+			body: JSON.stringify({ clientMessageId, recoverOnly: true }),
+		});
+		return "received";
+	} catch (cause) {
+		if (!(cause instanceof ApiError)) throw cause;
+		if (cause.code === "CHAT_MESSAGE_NOT_RECEIVED") return "missing";
+		if (cause.code === "CHAT_STEER_UNCERTAIN") return "unknown";
+		throw cause;
+	}
 }
 
 export async function steerConversation(cfg: ServerConfig, sessionId: string, text: string, clientMessageId: string) {

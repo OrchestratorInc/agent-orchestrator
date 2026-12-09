@@ -63,8 +63,9 @@ export function observeEdgeFade(element: HTMLElement, axis: EdgeFadeAxis = "y"):
 	}, INSTANT_FADE_LIMIT_MS);
 	let settling = false;
 	const sync = () => {
-		// Hidden (display: none) reads no overflow; keep the fades it had until it is back.
-		if (notRendered(element)) return;
+		// Hidden (display: none) collapses box dimensions to 0; skip the expensive
+		// checkVisibility() style/layout walk whenever both dimensions are non-zero.
+		if ((element.clientHeight === 0 || element.clientWidth === 0) && notRendered(element)) return;
 		const overflows = syncEdgeFade(element, axis);
 		if (!overflows || settling || !element.hasAttribute("data-fade-instant")) return;
 		settling = true;

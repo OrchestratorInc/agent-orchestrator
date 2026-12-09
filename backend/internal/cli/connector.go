@@ -174,7 +174,7 @@ func newConnectorAddCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&auth, "auth", "", "Sign-in of a server URL: oauth, header or none (default: header with --header, else oauth)")
 	cmd.Flags().StringArrayVar(&headers, "header", nil, "Request header as Name=value; repeat for more")
 	cmd.Flags().StringArrayVar(&env, "env", nil, "Environment value of the command as NAME=value; repeat for more")
-	cmd.Flags().StringVar(&project, "project", "", "Only this project gets the connector (default: all projects)")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Only this project gets the connector (default: all projects)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }

@@ -20,13 +20,20 @@ import { createCloudSession } from "./cloud-session-create";
 import {
 	clearSignInSource,
 	instrumentCloudClient,
+	noteCheckoutSource,
 	noteCloudSession,
 	noteCloudSignInCompleted,
 	noteSignInSource,
+	noteUpgradeSource,
 	observeCloudSessions,
 	reportCloudOffering,
+	reportFreeCloudCardShown,
 	reportPlanRefusal,
+	reportProjectPlacementBackedOut,
+	reportProjectPlacementChosen,
+	reportProjectPlacementShown,
 	resetCloudTelemetryForTest,
+	takeUpgradeSource,
 } from "./cloud-telemetry";
 import { hashedTelemetryID } from "./telemetry";
 
@@ -238,6 +245,54 @@ describe("cloud funnel telemetry", () => {
 		await client.createGitHubProject("org-1", { githubRepositoryId: "42", displayName: "acme/secret-repo" });
 		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_project_created", properties: { provider: "freestyle", project_id: "project-9" } });
 		expect(JSON.stringify(captured.at(-1))).not.toContain("secret-repo");
+	});
+
+	it("says where Plans was opened from only for a visit right after the note, once", () => {
+		expect(takeUpgradeSource(0)).toBe("settings");
+		noteUpgradeSource("free_cloud_used", 0);
+		expect(takeUpgradeSource(5_000)).toBe("free_cloud_used");
+		// Used up: the next visit is the Settings rail's.
+		expect(takeUpgradeSource(5_000)).toBe("settings");
+		noteUpgradeSource("artifact_limit", 0);
+		expect(takeUpgradeSource(11_000)).toBe("settings");
+	});
+
+	it("reports a trial started from the free-hour card, apart from one started on Plans", async () => {
+		const plans = [{ name: "starter", id: "price_1", trialDays: 7 }];
+		let summary = { enabled: true, exempt: false, plan: "free", entitled: false, plans } as Record<string, unknown>;
+		const client = instrumentCloudClient(fakeClient({ getBilling: vi.fn(async () => summary) } as unknown as Partial<CloudCpClient>));
+		await client.getBilling("org-1");
+		noteCheckoutSource("free_cloud_used");
+		await client.createBillingCheckout("org-1", "starter");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_started", properties: { plan: "starter", trial: true, source: "free_cloud_used" } });
+		summary = { enabled: true, exempt: false, plan: "starter", entitled: true, subscriptionStatus: "trialing", plans: [] };
+		await client.getBilling("org-1");
+		expect(events()).toContain("ao.renderer.cloud_trial_started_from_free");
+		expect(captured.find((entry) => entry.event === "ao.renderer.cloud_checkout_completed")?.properties).toMatchObject({ trial: true, source: "free_cloud_used" });
+		expect(captured.find((entry) => entry.event === "ao.renderer.cloud_trial_started_from_free")?.properties).toMatchObject({ plan: "starter", interval: "month" });
+
+		// A Checkout from Plans is not from the free hour.
+		captured.length = 0;
+		summary = { enabled: true, exempt: false, plan: "free", entitled: false, plans } as Record<string, unknown>;
+		await client.createBillingCheckout("org-1", "starter");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_started", properties: { source: "settings" } });
+		summary = { enabled: true, exempt: false, plan: "starter", entitled: true, subscriptionStatus: "trialing", plans: [] };
+		await client.getBilling("org-1");
+		expect(events()).not.toContain("ao.renderer.cloud_trial_started_from_free");
+	});
+
+	it("reports the free-hour card and the placement step with their variant and badge", () => {
+		reportFreeCloudCardShown({ reason: "paused", manager: false, moveHere: true });
+		const context = { variant: "benefit", badge: "free", signedIn: true } as const;
+		reportProjectPlacementShown(context);
+		reportProjectPlacementChosen(context, "cloud");
+		reportProjectPlacementBackedOut({ ...context, variant: "control", badge: "none" });
+		expect(captured).toEqual([
+			{ event: "ao.renderer.cloud_free_card_shown", properties: { reason: "paused", manager: false, move_here: true } },
+			{ event: "ao.renderer.project_placement_shown", properties: { variant: "benefit", badge: "free", signed_in: true } },
+			{ event: "ao.renderer.project_placement_chosen", properties: { variant: "benefit", badge: "free", signed_in: true, placement: "cloud" } },
+			{ event: "ao.renderer.project_placement_backed_out", properties: { variant: "control", badge: "none", signed_in: true } },
+		]);
 	});
 
 	it("splits plan refusals from limits", () => {

@@ -224,6 +224,21 @@ func TestCommitLogCapsLeaveOutWholeCommitsOnly(t *testing.T) {
 	}
 }
 
+func TestCommitLogReadsUTF8WhateverLogOutputEncoding(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "config", "i18n.logOutputEncoding", "GBK")
+	runGit(t, repo, "-c", "user.name=张三", "commit", "--allow-empty", "-m", "修复登录")
+
+	commits, _, _, _, err := gitCommitLogChanges(context.Background(), repo, base+"..HEAD", maxCommitLogCommits, maxCommitLogBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 1 || commits[0].Subject != "修复登录" || commits[0].Author != "张三" {
+		t.Fatalf("commits = %#v, want subject 修复登录 by 张三", commits)
+	}
+}
+
 func TestGetPRFileScopesRenameMetadataToSelectedPaths(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	runGit(t, repo, "remote", "add", "origin", "https://example.test/acme/repo.git")

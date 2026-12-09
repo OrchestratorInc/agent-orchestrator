@@ -11,6 +11,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -22,8 +26,10 @@ const (
 type catalogTool struct {
 	name, title, desc                  string
 	act, ungated, notSelf, destructive bool
+	session, noToken                   bool
 	props                              map[string]any
 	required                           []string
+	preserveEmpty                      []string
 	call                               func(ctx context.Context, s *server, args map[string]any) (any, error)
 	route                              *routeTool
 }
@@ -37,7 +43,7 @@ type routeTool struct {
 	pick         func(map[string]any) any
 }
 
-func (t catalogTool) definition() map[string]any {
+func (t catalogTool) definition() *mcp.Tool {
 	props := t.props
 	if props == nil {
 		props = map[string]any{}
@@ -46,30 +52,37 @@ func (t catalogTool) definition() map[string]any {
 	if len(t.required) > 0 {
 		schema["required"] = t.required
 	}
-	return map[string]any{
-		"name": t.name, "title": t.title, "description": t.desc, "inputSchema": schema,
-		"annotations": map[string]any{"title": t.title, "readOnlyHint": !t.act, "destructiveHint": t.destructive, "openWorldHint": false},
+	tool := &mcp.Tool{
+		Name: t.name, Title: t.title, Description: t.desc, InputSchema: schema,
+		Annotations: &mcp.ToolAnnotations{
+			Title: t.title, ReadOnlyHint: !t.act, DestructiveHint: &t.destructive, OpenWorldHint: new(false),
+		},
 	}
+	if output, ok := toolOutputs[t.name]; ok {
+		tool.OutputSchema = output
+	}
+	return tool
 }
 
-func catalogDefinitions() []map[string]any {
-	defs := make([]map[string]any, 0, len(catalog))
+// addCatalogTools lists the catalog tools. The SDK passes their arguments
+// through unchecked; callCatalog validates them against props itself.
+func (s *server) addCatalogTools() {
+	inSession, withToken := callerSession() != "", agentToken() != ""
 	for _, t := range catalog {
-		defs = append(defs, t.definition())
-	}
-	return defs
-}
-
-func findCatalogTool(name string) (catalogTool, bool) {
-	for _, t := range catalog {
-		if t.name == name {
-			return t, true
+		if t.session && !inSession || t.noToken && withToken {
+			continue
 		}
+		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return s.callCatalog(ctx, t, req.Params.Arguments), nil
+		})
 	}
-	return catalogTool{}, false
 }
 
-func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) map[string]any {
+func isCatalogTool(name string) bool {
+	return slices.ContainsFunc(catalog, func(t catalogTool) bool { return t.name == name })
+}
+
+func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) *mcp.CallToolResult {
 	args := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -90,7 +103,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 		switch kind {
 		case "string":
 			var text string
-			if text, valid = value.(string); valid && strings.TrimSpace(text) == "" {
+			if text, valid = value.(string); valid && strings.TrimSpace(text) == "" && !slices.Contains(t.preserveEmpty, name) {
 				delete(args, name)
 				continue
 			}
@@ -134,15 +147,26 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	if err != nil {
 		return mcpToolError(err)
 	}
+	write := t.act
+	if read, ok := result.(readOnly); ok {
+		result, write = read.result, false
+	}
 	encoded, err := encodeResult(result)
 	if err != nil {
 		return mcpToolError(err)
 	}
-	text := string(encoded)
-	if len(text) > maxToolResultChars {
-		text = strings.ToValidUTF8(text[:maxToolResultChars], "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
+	if len(encoded) > maxToolResultChars && write {
+		encoded = fitWrite(encoded)
 	}
-	return map[string]any{"content": []any{mcpText(text)}}
+	if len(encoded) > maxToolResultChars {
+		text := strings.ToValidUTF8(string(encoded[:maxToolResultChars]), "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{mcpText(text)}}
+	}
+	out := &mcp.CallToolResult{Content: []mcp.Content{mcpText(string(encoded))}}
+	if bytes.HasPrefix(encoded, []byte("{")) {
+		out.StructuredContent = json.RawMessage(encoded)
+	}
+	return out
 }
 
 func (s *server) requireFullAccess(ctx context.Context) error {
@@ -154,6 +178,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		return errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
 	var conversation struct {
+		Harness  string `json:"harness"`
 		Settings struct {
 			ApprovalMode string `json:"approvalMode"`
 			PlanMode     bool   `json:"planMode"`
@@ -162,7 +187,8 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &conversation); err != nil {
 		return fmt.Errorf("could not read this session's permission mode: %w", err)
 	}
-	if mode := conversation.Settings.ApprovalMode; mode != fullAccessMode {
+	// Codex's default is full access, and the mode picker shows it as such.
+	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
 		if mode == "" {
 			mode = "not set"
 		}
@@ -267,8 +293,8 @@ func each(value any, pick func(map[string]any) map[string]any) []any {
 }
 
 func sessionSummary(session map[string]any) map[string]any {
-	out := keep(session, "id", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
-		"isTerminated", "provisionState", "provisionError", "lastEventAt")
+	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
+		"isTerminated", "provisionState", "provisionError", "lastTurnError", "lastEventAt")
 	if readiness, _ := session["statusReadiness"].(string); readiness != "" && readiness != "ready" {
 		out["statusReadiness"] = readiness
 	}
@@ -285,6 +311,85 @@ func clip(text string, limit int) string {
 		return text
 	}
 	return strings.ToValidUTF8(text[:limit], "") + fmt.Sprintf(" [cut: %d more bytes]", len(text)-limit)
+}
+
+type readOnly struct{ result any }
+
+func fitWrite(encoded []byte) []byte {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return encoded
+	}
+	note := fmt.Sprintf("The action completed. Its %d-byte result is cut to fit.", len(encoded))
+	for limit := maxTurnTextChars; limit >= 64 && len(encoded) > maxToolResultChars; limit /= 2 {
+		encoded = encodeCut(clipStrings(value, limit), note)
+	}
+	if len(encoded) > maxToolResultChars {
+		encoded = encodeCut(acknowledgement(value), note)
+	}
+	if len(encoded) > maxToolResultChars {
+		encoded = encodeCut(map[string]any{}, note)
+	}
+	return encoded
+}
+
+func encodeCut(value any, note string) []byte {
+	if object, ok := value.(map[string]any); ok {
+		object["cut"] = note
+	}
+	encoded, _ := encodeResult(value)
+	return encoded
+}
+
+func clipStrings(value any, limit int) any {
+	switch v := value.(type) {
+	case string:
+		return clip(v, limit)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = clipStrings(item, limit)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			if isID(key) {
+				out[key] = item
+			} else {
+				out[key] = clipStrings(item, limit)
+			}
+		}
+		return out
+	}
+	return value
+}
+
+func isID(key string) bool {
+	return key == "id" || strings.HasSuffix(key, "Id")
+}
+
+func acknowledgement(value any) map[string]any {
+	ack := map[string]any{}
+	object, _ := value.(map[string]any)
+	for key, item := range object {
+		switch v := item.(type) {
+		case string:
+			if !isID(key) {
+				v = clip(v, 64)
+			}
+			ack[key] = v
+		case json.Number, bool:
+			ack[key] = v
+		case map[string]any:
+			if id, ok := v["id"].(string); ok {
+				ack[key] = map[string]any{"id": id}
+			}
+		}
+	}
+	return ack
 }
 
 func stringProp(desc string) map[string]any {
@@ -310,7 +415,7 @@ func routed(name, title, desc string, act bool, props map[string]any, required [
 }
 
 func ownSession(t catalogTool) catalogTool {
-	t.ungated = true
+	t.ungated, t.session = true, true
 	return t
 }
 
@@ -357,6 +462,27 @@ var catalog = []catalogTool{
 				return keep(p, "id", "name", "path", "kind", "orchestratorAgent")
 			})}
 		}}),
+	{
+		name: "project_instructions_get", title: "Get project instructions",
+		desc: "Reads a project's standing worker and orchestrator instructions (also referred to as project rules, worker rules, or orchestrator rules). " +
+			"Read these before making a partial edit.",
+		props: map[string]any{
+			"projectId": stringProp("Project id. Defaults to this session's project."),
+		},
+		call: callProjectInstructionsGet,
+	},
+	{
+		name: "project_instructions_update", title: "Update project instructions", act: true,
+		desc: "Updates a project's standing worker and/or orchestrator instructions (also referred to as project rules, worker rules, or orchestrator rules) while preserving all other project settings. " +
+			"Each provided field replaces its full text; omit a field to leave it unchanged, or pass an empty string to clear it.",
+		props: map[string]any{
+			"projectId":                stringProp("Project id. Defaults to this session's project."),
+			"workerInstructions":       stringProp("New standing instructions (rules) for worker sessions. Omit to leave unchanged; pass \"\" to clear."),
+			"orchestratorInstructions": stringProp("New standing instructions (rules) for orchestrator sessions. Omit to leave unchanged; pass \"\" to clear."),
+		},
+		preserveEmpty: []string{"workerInstructions", "orchestratorInstructions"},
+		call:          callProjectInstructionsUpdate,
+	},
 	routed("session_list", "List sessions",
 		"Lists sessions with status, agent, branch and project. Read it before you start new work, so you do not duplicate a session that exists.", false,
 		map[string]any{
@@ -370,7 +496,14 @@ var catalog = []catalogTool{
 			rename: map[string]string{"projectId": "project"}, defaults: map[string]any{"limit": 50},
 			pick: func(m map[string]any) any {
 				out := keep(m, "nextCursor", "total")
-				out["sessions"] = each(m["sessions"], sessionSummary)
+				out["sessions"] = each(m["sessions"], func(session map[string]any) map[string]any {
+					row := sessionSummary(session)
+					if row["isTerminated"] == true {
+						delete(row, "lastTurnError")
+						delete(row, "provisionError")
+					}
+					return row
+				})
 				return out
 			}}),
 	routed("session_get", "Get a session", "Returns one session's status, activity, agent, model and branch.", false,
@@ -396,7 +529,21 @@ var catalog = []catalogTool{
 			"projectId": stringProp("Only sessions of this project."),
 			"limit":     intProp("Results to return.", 1, 50),
 		}, []string{"query"},
-		routeTool{method: http.MethodGet, path: "search/sessions", query: []string{"query", "projectId", "limit"}, rename: map[string]string{"query": "q"}}),
+		routeTool{method: http.MethodGet, path: "search/sessions", query: []string{"query", "projectId", "limit"}, rename: map[string]string{"query": "q"},
+			pick: func(m map[string]any) any {
+				out := keep(m, "total")
+				out["results"] = each(m["results"], func(hit map[string]any) map[string]any {
+					fields := []string{"sessionId", "sessionName", "projectId", "harness", "sessionState", "snippet", "createdAt", "reviewId"}
+					if hit["reviewId"] != nil {
+						fields = append(fields, "messageId")
+					}
+					return keep(hit, fields...)
+				})
+				if coverage, ok := m["coverage"].(map[string]any); ok && (coverage["state"] != "ready" || coverage["unsupportedSources"] != 0.0 || coverage["unavailableSources"] != 0.0) {
+					out["coverage"] = coverage
+				}
+				return out
+			}}),
 	{
 		name: "session_wait", title: "Wait for sessions",
 		desc: "Waits until every listed session stops working: it is idle, needs input, has exited, or failed to start. " +
@@ -441,7 +588,8 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings.",
+			"The project, agent and model default to this session's project and that project's settings. " +
+			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),
@@ -470,15 +618,13 @@ var catalog = []catalogTool{
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/kill",
 			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"callerSessionId": caller} }}))),
-	otherSession(routed("session_restore", "Restore a session", "Restores a terminated session, or resumes an agent that exited.", true,
-		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/restore", pick: func(m map[string]any) any {
-			out := keep(m, "ok", "restoreMode", "sessionId")
-			if session, ok := m["session"].(map[string]any); ok {
-				out["session"] = sessionSummary(session)
-			}
-			return out
-		}})),
+	{
+		name: "session_restore", title: "Restore a session", act: true, notSelf: true,
+		desc:     "Restores a terminated session, or resumes an agent that exited.",
+		props:    map[string]any{"sessionId": otherSessionProp},
+		required: []string{"sessionId"},
+		call:     callSessionRestore,
+	},
 	ownSession(routed("session_rename", "Rename this session", "Sets the name this session shows in the sidebar.", true,
 		map[string]any{"displayName": stringProp("The new name.")}, []string{"displayName"},
 		routeTool{method: http.MethodPatch, path: "sessions/{sessionId}"})),
@@ -519,7 +665,11 @@ var catalog = []catalogTool{
 			body: func(string, map[string]any) map[string]any { return map[string]any{"allowTakeover": false} },
 			pick: func(m map[string]any) any { return keep(m, "ok", "sessionId", "branchChanged", "takenOverFrom") }})),
 	routed("review_trigger", "Start a code review", "Starts Orchestrator's code reviewer on a worker session's pull request.", true,
-		map[string]any{"sessionId": sessionProp, "rerun": map[string]any{"type": "boolean", "description": "Review the same commit again."}}, nil,
+		map[string]any{
+			"sessionId": sessionProp,
+			"rerun":     map[string]any{"type": "boolean", "description": "Review the same commit again."},
+			"prUrl":     stringProp("URL of the pull request to review, when Orchestrator does not track it yet."),
+		}, nil,
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/reviews/trigger", body: reviewTriggerBody,
 			pick: func(m map[string]any) any { return keep(m, "created", "reviews", "runs") }}),
 	destructive(routed("review_cancel", "Cancel code reviews", "Cancels every running review of a worker session's pull request.", true,
@@ -553,7 +703,7 @@ var catalog = []catalogTool{
 		}, []string{"automationId"},
 		routeTool{method: http.MethodPatch, path: "automations/{automationId}"})),
 	{
-		name: "report", title: "Report progress", act: true, ungated: true,
+		name: "report", title: "Report progress", act: true, ungated: true, session: true,
 		desc: "Records this worker's progress for the project's orchestrator: a checkpoint, a need for input, a blocker, or completion.",
 		props: map[string]any{
 			"state":   enumProp("What kind of report this is.", "checkpoint", "needs_input", "stuck", "done"),
