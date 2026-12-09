@@ -278,7 +278,7 @@ describe("render activity", () => {
 		}
 	});
 
-	it("expands the page into a borderless dialog sized to it, in fullscreen display mode", async () => {
+	it("expands the page into a dialog sized to it, in fullscreen display mode", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={renderActivity()} />);
 		const inline = frame();
@@ -286,13 +286,13 @@ describe("render activity", () => {
 		const frames = await screen.findAllByTitle("Turns by day");
 		expect(frames).toHaveLength(2);
 		const expanded = frames.find((f) => f !== inline) as HTMLIFrameElement;
-		// The dialog is a reading column wide, with no border and no fixed height;
-		// the frame fits the page, up to the window, and the page centers itself.
+		// The dialog is a reading column wide in the shared dialog frame, with no
+		// fixed height; the frame fits the page, up to the window, and the page centers itself.
 		const dialog = expanded.parentElement!;
 		expect(dialog.getAttribute("role")).toBe("dialog");
+		expect(dialog).toHaveAttribute("data-dialog-surface", "frame");
 		expect(dialog.className).toContain("w-[min(64rem,calc(100vw-4rem))]");
-		expect(dialog.className).toContain("border-0");
-		expect(dialog.className).not.toMatch(/(^|\s)(border|h-\S+)(\s|$)/);
+		expect(dialog.className).not.toMatch(/(^|\s)h-\S+(\s|$)/);
 		expect(expanded.className).toContain("w-full");
 		expect(expanded.className).toContain("max-h-[calc(100svh-8rem)]");
 		expect(expanded.style.width).toBe("");
