@@ -27,11 +27,16 @@ vi.mock("../../hooks/useBotReturnPlace", () => ({ useLeaveBot: () => leaveBot })
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	isBotNotFound: (await importOriginal<typeof import("../../hooks/useBots")>()).isBotNotFound,
 	useBot: (id?: string) => ({ data: id ? state.bot : undefined, isLoading: false, error: state.error }),
-	useBotLastMessage: () => state.last,
 	useBotSessions: () => ({ data: state.sessions }),
 	useUpdateBot: () => ({ mutate: update, isPending: false }),
+	useReplaceBotRepos: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
+	useBots: () => ({ data: [] }),
 }));
-vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceSession: () => ({ data: state.home, isLoading: state.homeLoading }) }));
+vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => state.last }));
+vi.mock("../../hooks/useWorkspaceQuery", async (importOriginal) => ({
+	toWorkspaceSession: (await importOriginal<typeof import("../../hooks/useWorkspaceQuery")>()).toWorkspaceSession,
+	useWorkspaceSession: () => ({ data: state.home, isLoading: state.homeLoading }),
+}));
 vi.mock("../chat/SessionChatSurface", async () => {
 	const { useContext } = await import("react");
 	const { BubbleReplies, HideLiveStartup } = await import("../chat/ChatTimelineItems");

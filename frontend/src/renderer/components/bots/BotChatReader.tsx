@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, useUpdateBot } from "../../hooks/useBots";
 import { isBotChatItemVisible } from "../../lib/bot-chat";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -9,9 +8,12 @@ import { SessionChatSurface } from "../chat/SessionChatSurface";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotMascot } from "./BotMascot";
 import { BotRepoTray } from "./BotRepoTray";
+import { type BotView, useBotOps } from "./bot-ops";
 
 export type BotChatReaderProps = {
-	bot: Bot;
+	bot: BotView;
+	/** The host the home session runs on, for a self-hosted project's orchestrator. */
+	hostId?: string;
 	/** The bot's home session: the conversation every style reads. */
 	home: WorkspaceSession;
 	/** Setup's question or answers, drawn at the top of the thread. */
@@ -26,9 +28,9 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, home, timelineStart, setupActive, hideStartup }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
+	const ops = useBotOps();
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
 		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} size="sm" />}>
@@ -39,9 +41,10 @@ export function BotChatReader({ style, bot, home, timelineStart, setupActive, hi
 						<SessionChatSurface
 							key={home.id}
 							session={home}
+							hostId={hostId}
 							itemFilter={isBotChatItemVisible}
-							welcomeHeading={t("bots.page.title")}
-							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={update.isPending} onChange={(color) => update.mutate({ botId: bot.id, color })} />}
+							welcomeHeading={bot.objective || t("bots.page.title")}
+							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />}
 							welcomePrompts={false}
 							composerTray={<BotRepoTray bot={bot} />}
 							timelineStart={timelineStart}

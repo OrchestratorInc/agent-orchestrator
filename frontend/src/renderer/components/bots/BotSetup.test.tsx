@@ -14,9 +14,14 @@ const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	botRepoInputs: (await importOriginal<typeof import("../../hooks/useBots")>()).botRepoInputs,
-	checkBotRepo: checkRepo,
 	useBots: () => ({ data: state.bots }),
 	useReplaceBotRepos: () => ({ mutateAsync: replaceRepos, isPending: false }),
+	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+	useBotSessions: () => ({ data: [] }),
+}));
+vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
+	checkRepo,
 }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: state.workspaces }) }));
 vi.mock("./BotRepoAdder", () => ({
@@ -42,6 +47,7 @@ vi.mock("./BotRepoSetup", () => ({
 
 import { TooltipProvider } from "../ui/tooltip";
 import { BubbleReplies } from "../chat/ChatTimelineItems";
+import { StandaloneBotOpsProvider } from "./bot-ops";
 import { BotSetup, BotSetupReady } from "./BotSetup";
 
 const bot: Bot = {
@@ -62,7 +68,7 @@ let latest: BotSetupRecord = {};
 function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; withBot?: Bot }) {
 	const [record, setRecord] = useState<BotSetupRecord>(initial);
 	latest = record;
-	return <TooltipProvider><BotSetup bot={withBot} record={record} onRecord={setRecord} /></TooltipProvider>;
+	return <TooltipProvider><StandaloneBotOpsProvider bot={withBot}><BotSetup bot={withBot} record={record} onRecord={setRecord} /></StandaloneBotOpsProvider></TooltipProvider>;
 }
 
 const REPOS_QUESTION = "Which repos should I coordinate?";

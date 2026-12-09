@@ -1,7 +1,7 @@
 import { Check, ExternalLink, FolderOpen, GitFork, TriangleAlert } from "@/components/app-icons";
 import { type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, botRepoInputs, checkBotRepo, useBots, useReplaceBotRepos } from "../../hooks/useBots";
+import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
@@ -25,6 +25,7 @@ import { Input } from "../ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
+import { type BotView, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
@@ -51,7 +52,7 @@ function LetterBadge({ letter, color, picked, children }: { letter?: string; col
 const SETUP_QUESTION_KEYS = { repos: "bots.setup.reposQuestion" } as const satisfies Record<BotSetupStep, string>;
 
 function SetupRecord({ bot, record, step, onChange, disabled }: {
-	bot: Bot;
+	bot: BotView;
 	record: BotSetupRecord;
 	step: BotSetupStep;
 	onChange?: () => void;
@@ -117,7 +118,7 @@ function SetupRecord({ bot, record, step, onChange, disabled }: {
  * given. Shown in the thread only; none of it is sent to the bot.
  */
 export function BotSetupRecords({ bot, record, onChange, disabled }: {
-	bot: Bot;
+	bot: BotView;
 	record: BotSetupRecord;
 	/** Reopens a question; absent once setup is done. */
 	onChange?: (step: BotSetupStep) => void;
@@ -353,7 +354,7 @@ function createdLabel(iso: string, language: string): string {
 }
 
 /** One thing the bot says in its setup: a bubble like its replies in a bubbles chat, otherwise its face and the words. */
-function BotLine({ bot, children, ...rest }: { bot: Bot; children: ReactNode; "data-setup-ready"?: string }) {
+function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode; "data-setup-ready"?: string }) {
 	if (useContext(BubbleReplies)) {
 		// Each setup line is a response of its own, so each has the face, as the bot's replies do.
 		return (
@@ -372,18 +373,18 @@ function BotLine({ bot, children, ...rest }: { bot: Bot; children: ReactNode; "d
 }
 
 /** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello. */
-export function BotSetupGreeting({ bot }: { bot: Bot }) {
+export function BotSetupGreeting({ bot }: { bot: BotView }) {
 	const { t, i18n } = useTranslation();
 	return (
 		<>
-			<p className="self-center text-xs tabular-nums text-muted-foreground">{createdLabel(bot.createdAt, i18n.language)}</p>
+			<p className="self-center text-xs tabular-nums text-muted-foreground">{bot.createdAt ? createdLabel(bot.createdAt, i18n.language) : null}</p>
 			<BotLine bot={bot}>{t("bots.setup.intro", { name: bot.name })}</BotLine>
 		</>
 	);
 }
 
 /** The bot's line once its setup is done, under the setup answers: with repos or with Add later. */
-export function BotSetupReady({ bot }: { bot: Bot }) {
+export function BotSetupReady({ bot }: { bot: BotView }) {
 	const { t } = useTranslation();
 	return (
 		<BotLine bot={bot} data-setup-ready="">
@@ -400,14 +401,13 @@ export function BotSetupReady({ bot }: { bot: Bot }) {
  * last answer marks the setup done; the chat stays as it is.
  */
 export function BotSetup({ bot, record, onRecord }: {
-	bot: Bot;
+	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
 }) {
 	const { t } = useTranslation();
 	const bubble = useContext(BubbleReplies);
-	const replaceRepos = useReplaceBotRepos();
-	const { data: bots = [] } = useBots();
+	const ops = useBotOps();
 	const { data: workspaces = [] } = useWorkspaceQuery();
 	const [error, setError] = useState<string>();
 	// Picked folders that aren't Git repos on a remote yet, set up one at a time before the repos are saved.
@@ -420,7 +420,7 @@ export function BotSetup({ bot, record, onRecord }: {
 	// Folders already set up on GitHub, kept until the repos are saved so a retry still names where they went.
 	const [setUpDone, setSetUpDone] = useState<Record<string, BotRepoSetUp>>({});
 	const step = openSetupStep(record);
-	const busy = replaceRepos.isPending || checking;
+	const busy = ops.savingRepos || checking;
 
 	const projects = useMemo(
 		() => workspaces
@@ -428,7 +428,7 @@ export function BotSetup({ bot, record, onRecord }: {
 			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
 		[workspaces],
 	);
-	const candidates = useMemo(() => botRepoCandidates(bots, projects), [bots, projects]);
+	const candidates = useMemo(() => botRepoCandidates(ops.recentRepos, projects), [ops.recentRepos, projects]);
 	// Repos picked before Continue; it starts from the bot's own.
 	const [picked, setPicked] = useState<string[]>(() => bot.repos.map((repo) => repo.path));
 	const [added, setAdded] = useState<{ path: string; name: string }[]>([]);
@@ -450,10 +450,7 @@ export function BotSetup({ bot, record, onRecord }: {
 		?? (path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path);
 	const setRepos = (paths: string[], setUp: BotRepoSetUp[] = []) =>
 		save(
-			() => replaceRepos.mutateAsync({
-				botId: bot.id,
-				repos: paths.map((path) => botRepoInputs(bot.repos).find((repo) => repo.path === path) ?? { path }),
-			}),
+			() => ops.saveRepos(paths),
 			() => answerSetup(record, "repos", {
 				names: paths.map(nameOf),
 				paths,
@@ -474,15 +471,15 @@ export function BotSetup({ bot, record, onRecord }: {
 		const id = (checkIds.current[path] ?? 0) + 1;
 		checkIds.current[path] = id;
 		const current = () => checkIds.current[path] === id;
-		void checkBotRepo(path).then(
+		void checkRepo(path).then(
 			() => {
 				if (current()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
 			},
 			(err: unknown) => {
 				if (!current()) return;
-				// Only a refusal about the folder itself (a BOT_FOLDER_* or BOT_REPO_* code) blocks it. Anything
+				// Only a refusal about the folder itself (a REPO_FOLDER_* or REPO_SETUP_* code) blocks it. Anything
 				// else (the daemon restarting, a dropped request) leaves it to Continue, which checks again.
-				if (/^BOT_(FOLDER|REPO)_/.test(apiErrorCode(err) ?? "")) {
+				if (isRepoFolderRefusal(apiErrorCode(err))) {
 					setBlocked((blockedNow) => ({ ...blockedNow, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
 				} else {
 					setBlocked(({ [path]: _cleared, ...rest }) => rest);
@@ -497,7 +494,7 @@ export function BotSetup({ bot, record, onRecord }: {
 		let pending: BotRepoToSetUp[];
 		try {
 			const fresh = paths.filter((path) => !bot.repos.some((repo) => repo.path === path));
-			const checks = await Promise.all(fresh.map(async (path) => ({ path, check: await checkBotRepo(path) })));
+			const checks = await Promise.all(fresh.map(async (path) => ({ path, check: await checkRepo(path) })));
 			pending = checks.filter((item) => !item.check.ready);
 		} catch (err) {
 			setError(apiErrorMessage(err, t("bots.repos.addFailed")));
@@ -511,7 +508,7 @@ export function BotSetup({ bot, record, onRecord }: {
 	// Add later leaves the bot with no repo, clearing ones picked before a Change.
 	const reposLater = () =>
 		save(
-			() => (bot.repos.length > 0 ? replaceRepos.mutateAsync({ botId: bot.id, repos: [] }) : Promise.resolve()),
+			() => (bot.repos.length > 0 ? ops.saveRepos([]) : Promise.resolve()),
 			() => answerSetup(record, "repos", { later: true }),
 		);
 	const addRepo = (path: string) => {

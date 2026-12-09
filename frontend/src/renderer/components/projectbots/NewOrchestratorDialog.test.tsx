@@ -34,7 +34,7 @@ describe("NewOrchestratorDialog", () => {
 		render(<NewOrchestratorDialog open onOpenChange={onOpenChange} />);
 		expect(screen.getByRole("dialog", { name: "New orchestrator" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "On this computer" }));
-		const name = screen.getByRole("textbox", { name: "Bot name" });
+		const name = screen.getByRole("textbox", { name: "Name" });
 		expect(name).toHaveValue("Orchestrator 3");
 		await userEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
@@ -56,7 +56,7 @@ describe("NewOrchestratorDialog", () => {
 	it("opens on the look and name when Cloud is off", () => {
 		state.cloud = false;
 		render(<NewOrchestratorDialog open onOpenChange={() => undefined} />);
-		expect(screen.getByRole("textbox", { name: "Bot name" })).toBeInTheDocument();
+		expect(screen.getByRole("textbox", { name: "Name" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Cloud" })).toBeNull();
 	});
 
