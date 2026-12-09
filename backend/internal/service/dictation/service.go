@@ -7,8 +7,6 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"math"
@@ -19,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -590,7 +589,7 @@ func (s *Service) run(ctx context.Context, name string, args ...string) error {
 	process.ConfigureTreeCancellation(cmd)
 	cmd.Env = s.env(false)
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s failed: %w", filepath.Base(name), err)
+		return errors.Errorf("%s failed: %w", filepath.Base(name), err)
 	}
 	return nil
 }

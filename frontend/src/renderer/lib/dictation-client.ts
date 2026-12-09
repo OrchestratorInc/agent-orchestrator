@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
@@ -41,16 +42,16 @@ export const dictationClient = {
 		finishRequested = false;
 		const base = new URL(getApiBaseUrl() || window.location.origin);
 		if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname))
-			throw new Error("Dictation requires the local desktop daemon.");
+			throw new AoError("DICTATION_LOCAL_DAEMON_REQUIRED", "Dictation requires the local desktop daemon.");
 		const { data, error } = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
-		if (error || !data) throw new Error("Could not load dictation settings.");
+		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
 		if (data.selected === "native-macos") {
 			if (!nativeDictationAvailable())
-				throw new Error("macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
+				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
 			const access = await aoBridge.dictation.authorize();
 			if (started !== generation) return;
-			if (!access.granted) throw new Error(access.message ?? "Dictation is not available.");
+			if (!access.granted) throw new AoError("DICTATION_ACCESS_DENIED", access.message ?? "Dictation is not available.");
 			active = {
 				nativeRun: started,
 				stop: () => aoBridge.dictation.stop(),
@@ -60,12 +61,12 @@ export const dictationClient = {
 			};
 			const accepted = await aoBridge.dictation.start(started);
 			if (started !== generation) return;
-			if (!accepted) throw new Error("Dictation is not available.");
+			if (!accepted) throw new AoError("DICTATION_START_FAILED", "Dictation is not available.");
 			if (finishRequested) await active?.stop();
 			return;
 		}
 		if (!data.models.some((model) => model.id === data.selected && model.installed))
-			throw new Error("Install a model in Settings → Dictation first.");
+			throw new AoError("DICTATION_MODEL_REQUIRED", "Install a model in Settings → Dictation first.");
 		base.pathname = "/api/v1/dictation/stream";
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";
@@ -141,7 +142,7 @@ export const dictationClient = {
 				if (node)
 					await new Promise<void>((resolve, reject) => {
 						const timeout = window.setTimeout(
-							() => reject(new Error("The microphone did not finish. Try recording again.")),
+							() => reject(new AoError("DICTATION_FINISH_TIMEOUT", "The microphone did not finish. Try recording again.")),
 							1000,
 						);
 						flush = () => {
@@ -186,7 +187,7 @@ export const dictationClient = {
 				return;
 			}
 			context = new AudioContext({ sampleRate: 16000 });
-			if (context.sampleRate !== 16000) throw new Error("This microphone does not support 16 kHz recording.");
+			if (context.sampleRate !== 16000) throw new AoError("DICTATION_UNSUPPORTED_SAMPLE_RATE", "This microphone does not support 16 kHz recording.");
 			await context.audioWorklet.addModule(workletURL);
 			if (finished || stopping || started !== generation) {
 				releaseMicrophone();

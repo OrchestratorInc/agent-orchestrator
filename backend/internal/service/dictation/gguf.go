@@ -4,14 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const ggufVersion = "0.4.1"
@@ -106,7 +106,7 @@ func downloadVerified(ctx context.Context, url, dest string, size int64, checksu
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("model download returned HTTP %d", response.StatusCode)
+		return errors.Errorf("model download returned HTTP %d", response.StatusCode)
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err

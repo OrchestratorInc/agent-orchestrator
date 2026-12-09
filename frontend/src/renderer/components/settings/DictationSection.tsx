@@ -1,3 +1,4 @@
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { Input } from "../ui/input";
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
@@ -35,7 +36,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 		queryKey: ["dictation"],
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/dictation");
-			if (error || !data) throw new Error(t("dictation.loadFailed"));
+			if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", t("dictation.loadFailed"));
 			// Keeps the composer's mic button in step with a download started here.
 			publishDictationStatus(data);
 			return data;
@@ -51,14 +52,14 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 				// turns macOS dictation on. If access was already granted this returns at once.
 				setAuthorizing(true);
 				const access = await dictationClient.authorize().finally(() => setAuthorizing(false));
-				if (!access.granted) throw new Error(access.message ?? t("dictation.updateFailed"));
+				if (!access.granted) throw new AoError("DICTATION_ACCESS_DENIED", access.message ?? t("dictation.updateFailed"));
 			}
 			let data;
 			if (action === "cancel") {
 				data = await cancelDictationInstall();
 			} else {
 				const response = await apiClient.POST("/api/v1/dictation", { body: { action, model } });
-				if (response.error || !response.data) throw new Error(response.error?.message ?? t("dictation.updateFailed"));
+				if (response.error || !response.data) throw new AoError("DICTATION_UPDATE_FAILED", response.error?.message ?? t("dictation.updateFailed"));
 				data = response.data;
 				publishDictationStatus(data);
 			}

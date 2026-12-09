@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import { apiClient } from "./api-client";
@@ -48,7 +49,7 @@ export function publishDictationStatus(status: DictationStatus) {
 	for (const waiter of [...waiters]) {
 		if (status.installing && status.installing !== waiter.model) {
 			waiters.delete(waiter);
-			waiter.reject(new Error(waiter.updateFailed));
+			waiter.reject(new AoError("DICTATION_INSTALL_SUPERSEDED", waiter.updateFailed));
 		} else if (!status.installing) {
 			waiters.delete(waiter);
 			if (cancelling) waiter.reject(new DictationInstallCancelled());
@@ -71,7 +72,7 @@ function stopTracking(failure: string) {
 	setInstall(idle);
 	for (const waiter of [...waiters]) {
 		waiters.delete(waiter);
-		waiter.reject(new Error(failure || waiter.loadFailed));
+		waiter.reject(new AoError("DICTATION_STATUS_LOAD_FAILED", failure || waiter.loadFailed));
 	}
 	cancelling = false;
 }
@@ -117,10 +118,10 @@ export function installDictationModel(
 		publishDictationStatus(initial);
 	}).then(async (status) => {
 		if (!status.models.some((entry) => entry.id === model && entry.installed)) {
-			throw new Error(status.error || texts.updateFailed);
+			throw new AoError("DICTATION_INSTALL_FAILED", status.error || texts.updateFailed);
 		}
 		const { data, error } = await apiClient.POST("/api/v1/dictation", { body: { action: "select", model } });
-		if (error || !data) throw new Error(error?.message ?? texts.updateFailed);
+		if (error || !data) throw new AoError("DICTATION_MODEL_SELECT_FAILED", error?.message ?? texts.updateFailed);
 		publishDictationStatus(data);
 		acknowledgeDictationChoice();
 		await untilModelLoaded();
@@ -156,7 +157,7 @@ export async function cancelDictationInstall(): Promise<DictationStatus> {
 	cancelling = true;
 	try {
 		const { data, error } = await apiClient.POST("/api/v1/dictation", { body: { action: "cancel", model: "" } });
-		if (error || !data) throw new Error(error?.message ?? "Could not cancel the download.");
+		if (error || !data) throw new AoError("DICTATION_INSTALL_CANCEL_FAILED", error?.message ?? "Could not cancel the download.");
 		publishDictationStatus(data);
 		return data;
 	} finally {

@@ -1,3 +1,4 @@
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, ChevronRight, Download, Laptop, Search } from "lucide-react";
@@ -112,7 +113,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 		try {
 			const { data, error } = await apiClient.GET("/api/v1/dictation");
 			if (current !== generation.current) return;
-			if (error || !data) throw new Error(t("dictation.loadFailed"));
+			if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", t("dictation.loadFailed"));
 			publishDictationStatus(data);
 			// Dictation cannot start while a model downloads; the mic button shows how far along it is.
 			if (data.installing) return;
@@ -155,7 +156,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 		const { data, error } = await apiClient.POST("/api/v1/dictation", {
 			body: { action, model },
 		});
-		if (error || !data) throw new Error(error?.message ?? t("dictation.updateFailed"));
+		if (error || !data) throw new AoError("DICTATION_UPDATE_FAILED", error?.message ?? t("dictation.updateFailed"));
 		return data;
 	};
 	const choose = async (model: string) => {
@@ -171,7 +172,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 				// interrupt the first dictation. When access was already granted this returns at once.
 				const access = await dictationClient.authorize();
 				if (!valid()) return;
-				if (!access.granted) throw new Error(access.message ?? t("dictation.updateFailed"));
+				if (!access.granted) throw new AoError("DICTATION_ACCESS_DENIED", access.message ?? t("dictation.updateFailed"));
 			}
 			if (needsInstall) {
 				const initial = await change("install", model);

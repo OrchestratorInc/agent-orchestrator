@@ -7,8 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -16,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type asset struct{ name, checksum string }
@@ -196,7 +196,7 @@ func (s *Service) ensureUV(ctx context.Context) (string, error) {
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("runtime download returned HTTP %d", response.StatusCode)
+		return "", errors.Errorf("runtime download returned HTTP %d", response.StatusCode)
 	}
 	archive, err := os.CreateTemp(filepath.Dir(dest), "download-*")
 	if err != nil {
