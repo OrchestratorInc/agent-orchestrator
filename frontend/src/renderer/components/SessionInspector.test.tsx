@@ -6748,7 +6748,7 @@ describe("SessionInspector Cloud reviews", () => {
     const cloudSession = session([], { cloud: { orgId: "org-1" } });
     const view = renderWithQuery(<SessionInspector session={cloudSession} />);
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
-    await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+    await openReviewerMenu("Agent");
     await userEvent.click(await screen.findByRole("menuitemradio", { name: /^AGY$/ }));
     await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("org-1", "sess-1", { reviewerHarness: "agy" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: AGY"));
@@ -6760,7 +6760,7 @@ describe("SessionInspector Cloud reviews", () => {
     renderWithQuery(<SessionInspector session={{ ...cloudSession, reviewerHarness: "agy" }} />);
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: AGY"));
-    await userEvent.click(screen.getByRole("button", { name: /Select reviewer agent/ }));
+    await openReviewerMenu("Agent");
     expect(await screen.findByRole("menuitemradio", { name: /^AGY$/ })).toHaveAttribute("aria-checked", "true");
   });
 
@@ -6774,7 +6774,7 @@ describe("SessionInspector Cloud reviews", () => {
     });
     renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
-    await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+    await openReviewerMenu("Agent");
     expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).toBeInTheDocument();
     expect(screen.queryByRole("menuitemradio", { name: /^AGY/ })).not.toBeInTheDocument();
     expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
