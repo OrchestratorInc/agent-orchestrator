@@ -141,6 +141,27 @@ func TestClineProviderAuthStatusFollowsClineDir(t *testing.T) {
 	}
 }
 
+// Chat resolves a relative profile against the session workspace; readiness
+// has none, so a valid file relative to the daemon must not be certified.
+func TestClineProviderAuthStatusLeavesRelativeProfileInconclusive(t *testing.T) {
+	writeClineProvidersFile(t, `{"lastUsedProvider":"openai","providers":{"openai":{"settings":{"provider":"openai","apiKey":"sk-home"}}}}`)
+	dir := t.TempDir()
+	content := `{"lastUsedProvider":"moonshot","providers":{"moonshot":{"settings":{"provider":"moonshot","apiKey":"sk-relative"}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for key, value := range map[string]string{"CLINE_PROVIDER_SETTINGS_PATH": "profile.json", "CLINE_DIR": "relative-profile"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, value)
+			status, ok, err := clineProviderAuthStatus(context.Background())
+			if err != nil || ok || status != ports.AgentAuthStatusUnknown {
+				t.Fatalf("status = (%q, %v), error=%v, want inconclusive", status, ok, err)
+			}
+		})
+	}
+}
+
 func writeClineProvidersFile(t *testing.T, content string) {
 	t.Helper()
 	home := t.TempDir()

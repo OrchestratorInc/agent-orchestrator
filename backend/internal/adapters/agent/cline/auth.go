@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -67,6 +68,12 @@ func clineProviderAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, 
 	path, err := providerSettingsPath("", launchEnv(nil))
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, false, err
+	}
+	// A relative profile resolves against each session's workspace at launch.
+	// Readiness has no workspace, so it stays inconclusive rather than vouching
+	// for a file relative to the daemon's working directory.
+	if !filepath.IsAbs(path) {
+		return ports.AgentAuthStatusUnknown, false, nil
 	}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
