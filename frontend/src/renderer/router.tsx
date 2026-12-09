@@ -1,11 +1,10 @@
 import { createHashHistory, createRouter, ErrorComponent, useRouterState } from "@tanstack/react-router";
 import type { ErrorComponentProps } from "@tanstack/react-router";
-import { isCancelledError } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { DaemonStartupLoader } from "./components/DaemonStartupLoader";
 import { dismissHoverCards } from "./components/ui/hover-card";
 import { routeTree } from "./routeTree.gen";
-import { reportRouteError } from "./components/RouteErrorCapture";
+import { reportRouteError, isRouteCancellation } from "./components/RouteErrorCapture";
 
 export function AppPendingFallback() {
 	const isInitialLoad = useRouterState({ select: (state) => state.resolvedLocation === undefined });
@@ -17,7 +16,7 @@ export function AppPendingFallback() {
 // blank the whole window over a benign cancellation. Render nothing instead —
 // the boundary's resetKey clears the error state on the next navigation.
 export function RouteErrorFallback({ error }: ErrorComponentProps) {
-	if (isCancelledError(error) || (error instanceof Error && error.name === "AbortError")) {
+	if (isRouteCancellation(error)) {
 		return null;
 	}
 	return <ErrorComponent error={error} />;

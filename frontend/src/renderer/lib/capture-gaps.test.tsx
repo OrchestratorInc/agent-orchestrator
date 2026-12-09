@@ -2,6 +2,7 @@ import { sentryErrorCode } from "../../../../packages/shared/telemetry/ao-error"
 import { StrictMode } from "react";
 import { render, waitFor } from "@testing-library/react";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, notFound, redirect, RouterProvider } from "@tanstack/react-router";
+import { CancelledError } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { queryClient } from "./query-client";
 import { apiClient, setApiBaseUrl } from "./api-client";
@@ -92,6 +93,13 @@ it("deduplicates a non-JSON API error body while preserving its UI message", asy
 
 it("does not report intentional router redirects or not-found results", async () => {
 	reportRouteError(notFound()); reportRouteError(redirect({ href: "/" }));
+	await Promise.resolve();
+	expect(capture).not.toHaveBeenCalled();
+});
+
+it("does not report benign query cancellations through the route error path", async () => {
+	reportRouteError(new CancelledError());
+	reportRouteError(new DOMException("cancelled", "AbortError"));
 	await Promise.resolve();
 	expect(capture).not.toHaveBeenCalled();
 });
