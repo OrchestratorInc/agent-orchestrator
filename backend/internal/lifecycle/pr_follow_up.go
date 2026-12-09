@@ -288,7 +288,16 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 				}
 			}
 		}
-		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil, settling.Number != 0)
+		// One-time notices not sent yet are open work: a stopped agent started
+		// for one keeps that start counted until it is told.
+		pending := make([]string, 0, len(news)+1)
+		for _, n := range news {
+			pending = append(pending, n.key)
+		}
+		if baseFixed != nil {
+			pending = append(pending, baseFixed.key)
+		}
+		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil, settling.Number != 0, pending...)
 		if err != nil {
 			return err
 		}
@@ -503,7 +512,7 @@ func movePlanOn(plans map[string]domain.FollowUpPlan, later map[string]time.Time
 
 // prOpenWork lists a PR's open work: a merge conflict never raised on its
 // head, and the items AO may remind the agent about.
-func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, skipCI, skipConflict bool) (*conflictToRaise, []followUpItem, error) {
+func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, skipCI, skipConflict bool, pendingNotices ...string) (*conflictToRaise, []followUpItem, error) {
 	if err := m.loadPRNudges(ctx, pr.URL); err != nil {
 		return nil, nil, err
 	}
@@ -519,6 +528,9 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	// being checked again (mergeability recomputing, CI rerunning) is not
 	// gone until the provider says so.
 	open := map[string]bool{}
+	for _, key := range pendingNotices {
+		open[key] = true
+	}
 	if !mergeabilityClearsConflict(pr.Mergeability) {
 		open[mergeConflictKey(pr.URL)] = true
 	}
