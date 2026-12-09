@@ -2059,7 +2059,8 @@ export function CloudSessionChatSurface({
 	const catalogAgent = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider);
 	const catalogQuery = useQuery({
 		queryKey: ["cloud-agent-models", baseUrl, userId, cloud?.orgId ?? "", session.provider],
-		enabled: Boolean(cloud && ready && catalogAgent && session.isTerminated !== true && !modelsQuery.data),
+		enabled: Boolean(cloud && ready && catalogAgent && session.isTerminated !== true &&
+			(!modelsQuery.data || (session.provider === "agy" && !modelsQuery.data.accountListed))),
 		staleTime: 5 * 60_000,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
@@ -2082,11 +2083,12 @@ export function CloudSessionChatSurface({
 		(!eventsQuery.data || (!lastChosen && catalogQuery.isPending && catalogQuery.fetchStatus !== "idle"));
 	// Named from the session's own list, as New Task names Cloud's catalog: Claude's
 	// "haiku" is the model its description names, which this worker's CLI runs.
-	const listedModels = useMemo(() => (modelsQuery.data?.models ?? catalogQuery.data?.models ?? []).map((model) => ({
+	const agyFallbackCatalog = session.provider === "agy" && modelsQuery.data && !modelsQuery.data.accountListed && (catalogQuery.data?.models.length ?? 0) > 0;
+	const listedModels = useMemo(() => ((agyFallbackCatalog ? catalogQuery.data?.models : modelsQuery.data?.models) ?? catalogQuery.data?.models ?? []).map((model) => ({
 		...model,
 		displayName: cloudModelLabel(session.provider, model),
 		...(catalogDefaultUnknown && model.default ? { default: false } : {}),
-	})), [catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
+	})), [agyFallbackCatalog, catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
 	const pendingSettings: Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined =
 		modelsQuery.data || !eventsQuery.data ? undefined
 			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
