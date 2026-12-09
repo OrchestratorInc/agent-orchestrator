@@ -112,6 +112,7 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 				Pending: pr.FollowUp.BaseFailure.Pending,
 			},
 			WaitingOn:          kanbanDependencies(pr.FollowUp.WaitingOn),
+			ParentSettling:     contract.KanbanParentSettling{Number: pr.FollowUp.ParentSettling.Number, Reason: pr.FollowUp.ParentSettling.Reason},
 			Blocks:             kanbanPRRefs(pr.FollowUp.Blocks),
 			FollowUpsExhausted: pr.FollowUpsExhausted,
 			HasChecks:          pr.HasChecks,

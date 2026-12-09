@@ -173,12 +173,14 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	if err != nil {
 		errs = append(errs, err)
 	}
+	parents := stackParents(all)
+	m.recordStackParents(parents)
 	for _, rec := range recs {
 		listed, ok := listedBy[rec.ID]
 		if !ok {
 			continue
 		}
-		if err := m.followUpSession(ctx, rec, listed, all, deps, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume); err != nil {
+		if err := m.followUpSession(ctx, rec, listed, all, deps, parents, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume); err != nil {
 			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
 	}
@@ -200,7 +202,7 @@ func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
 	return plan, ok
 }
 
-func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, deps map[string]prDeps, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, deps map[string]prDeps, parents map[string]domain.PullRequest, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
 	// A working agent, and one waiting on its person (asking on screen, or
 	// in a question or stuck report it has not moved past), is left alone,
 	// and so is a session whose move to AO Cloud is still pending (a person's
@@ -274,7 +276,19 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			case baseOwn:
 			}
 		}
-		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil)
+		// A stacked PR's conflict with a parent still moving is not raised:
+		// it would have to rebase again. What was spent on it meanwhile is
+		// given back, and it is told once the parent settles.
+		var settling domain.ParentSettling
+		if parent, stacked := parents[pr.URL]; stacked && pr.Mergeability == domain.MergeConflicting {
+			if reason := m.parentMoving(parent, now); reason != "" {
+				settling = domain.ParentSettling{Number: parent.Number, URL: parent.URL, Reason: reason}
+				if err := m.forgetConflictRaised(ctx, pr.URL); err != nil {
+					return err
+				}
+			}
+		}
+		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil, settling.Number != 0)
 		if err != nil {
 			return err
 		}
@@ -288,7 +302,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			}
 			continue
 		}
-		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited, BaseFailure: inherited}
+		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited, BaseFailure: inherited, ParentSettling: settling}
 		if inherited.Check != "" && !inherited.Pending {
 			plan.BaseFailure.FixPR = m.fixingPR(ctx, all, pr, inherited)
 		}
@@ -317,7 +331,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if dueNow {
 			plan.DueAt = now
 		}
-		if !plan.DueAt.IsZero() || plan.BaseFailure.Check != "" {
+		if !plan.DueAt.IsZero() || plan.BaseFailure.Check != "" || plan.ParentSettling.Number != 0 {
 			plans[pr.URL] = plan
 		}
 	}
@@ -486,7 +500,7 @@ func movePlanOn(plans map[string]domain.FollowUpPlan, later map[string]time.Time
 
 // prOpenWork lists a PR's open work: a merge conflict never raised on its
 // head, and the items AO may remind the agent about.
-func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, skipCI bool) (*conflictToRaise, []followUpItem, error) {
+func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, skipCI, skipConflict bool) (*conflictToRaise, []followUpItem, error) {
 	if err := m.loadPRNudges(ctx, pr.URL); err != nil {
 		return nil, nil, err
 	}
@@ -510,7 +524,7 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	}
 	// A PR stacked on another open PR included: its conflict is with the
 	// parent's branch, and rebasing onto that branch clears it.
-	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting {
+	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting && !skipConflict {
 		key, sig := mergeConflictKey(pr.URL), mergeConflictSignature(domain.MergeConflicting, pr.HeadSHA)
 		switch {
 		case m.followUpsRanOut(key, pr.HeadSHA):

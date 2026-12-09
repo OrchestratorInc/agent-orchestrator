@@ -54,6 +54,18 @@ type FollowUpPlan struct {
 	WaitingOn []PRDependency
 	// Blocks are the open PRs waiting on this one to merge.
 	Blocks []PRRef
+	// ParentSettling is set while the PR conflicts with the branch of the PR
+	// it is stacked on and that parent is still moving: AO asks for no rebase
+	// until it settles.
+	ParentSettling ParentSettling
+}
+
+// ParentSettling is a stacked PR's parent that is still moving: its number,
+// URL, and why ("CI running", "just pushed").
+type ParentSettling struct {
+	Number int
+	URL    string
+	Reason string
 }
 
 // BaseFailure is a PR's CI failure that its base branch's current head fails

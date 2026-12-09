@@ -233,6 +233,17 @@ type KanbanPRFacts struct {
 	WaitingOn []KanbanDependency
 	// Blocks are the open PRs waiting on this one to merge.
 	Blocks []KanbanPRRef
+	// ParentSettling is set while the PR conflicts with the branch of the PR it
+	// is stacked on and that parent is still moving: AO asks for no rebase
+	// until it settles.
+	ParentSettling KanbanParentSettling
+}
+
+// KanbanParentSettling is a stacked PR's parent that is still moving: its
+// number and why ("CI running", "just pushed").
+type KanbanParentSettling struct {
+	Number int
+	Reason string
 }
 
 // KanbanDependency is an unmerged PR another waits on: its number, URL, the
@@ -666,6 +677,8 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 		return "Waiting on your answer to the agent"
 	case len(pr.WaitingOn) > 0:
 		return dependencyStep(pr.WaitingOn)
+	case pr.ParentSettling.Number > 0:
+		return fmt.Sprintf("Waiting on #%d to settle (%s), then rebase", pr.ParentSettling.Number, pr.ParentSettling.Reason)
 	case pr.ReviewRun.Running:
 		return "Orchestrator is reviewing it"
 	case inheritsCIFailure(pr):
