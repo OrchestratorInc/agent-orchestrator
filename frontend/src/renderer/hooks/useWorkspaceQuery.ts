@@ -109,10 +109,13 @@ export function toSessionArtifact(artifact: components["schemas"]["SessionArtifa
  * Sessions without a bot get none of these keys.
  */
 export function botSessionFields(
-	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId">,
+	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId" | "ownerName">,
 	botHomeIds?: ReadonlySet<string>,
-): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId"> {
-	const parent = session.parentSessionId ? { parentSessionId: session.parentSessionId } : {};
+): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId" | "ownerName"> {
+	const parent = {
+		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+	};
 	if (session.kind === "bot") return { ...parent, botHome: true };
 	return {
 		...parent,
@@ -703,6 +706,7 @@ export function toCloudWorkspaceSession(
 		autoInjectCI: session.autoInjectCI ?? true,
 		autoInjectReview: session.autoInjectReview ?? true,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? true,
+		...(session.ownerName ? { ownerName: session.ownerName } : {}),
 		runtimeConnected: session.runtimeConnected,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
