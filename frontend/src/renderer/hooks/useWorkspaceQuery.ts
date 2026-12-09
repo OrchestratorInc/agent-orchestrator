@@ -932,12 +932,13 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		queries: withFiles.map((session) => ({
 			queryKey: cloudArtifactFilesQueryKey(baseUrl, orgId ?? "", session.id, cloudArtifactVersion(session)),
 			enabled: orgId !== undefined && options.enabled !== false,
-			subscribed: options.subscribed,
 			staleTime: Infinity,
 			retry: 1,
 			queryFn: ({ signal }: { signal: AbortSignal }) =>
 				withCloudArtifactListSlot(async () => (await client.listSessionArtifacts(orgId ?? "", session.id, { signal })).artifacts),
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 		combine: queryResultsData,
 	});
 	// A session keeps its last good list while a new version loads or after a
@@ -1115,8 +1116,9 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	const sessions = useQueries({
 		queries: hostIds.map((hostId) => ({
@@ -1126,8 +1128,9 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	// Pins removed here that the host has not confirmed yet (it may be offline).
 	const unpins = useRemoteUnpinStore((state) => state.unpins);

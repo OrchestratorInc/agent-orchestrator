@@ -68,15 +68,41 @@ export function rankArtifacts(items: readonly PickerArtifact[], context: PickerC
 }
 
 /**
- * Every place a query appears in a text, case-insensitively, as offsets into
- * the text itself (so one whose lower case is longer, such as "İ", never
- * shifts them).
+ * A text in lower case, with where each of its UTF-16 units came from in the
+ * original, so a match in it maps back even where lower case is longer ("İ"
+ * lowers to "i" plus a combining dot).
+ */
+function lowered(text: string): { lower: string; from: number[] } {
+	let lower = "";
+	const from: number[] = [];
+	let at = 0;
+	for (const char of text) {
+		const part = char.toLowerCase();
+		lower += part;
+		for (let unit = 0; unit < part.length; unit += 1) from.push(at);
+		at += char.length;
+	}
+	from.push(text.length);
+	return { lower, from };
+}
+
+/**
+ * Every place a query appears in a text, case-insensitively (as lower case
+ * compares), overlapping ones included, as offsets into the text itself.
  */
 function queryMatches(text: string, query: string): [number, number][] {
-	const needle = query.trim();
+	const needle = query.trim().toLowerCase();
 	if (!needle) return [];
-	const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
-	return [...text.matchAll(pattern)].flatMap((match) => match[0] ? [[match.index, match.index + match[0].length] as [number, number]] : []);
+	const { lower, from } = lowered(text);
+	const matches: [number, number][] = [];
+	for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + 1)) {
+		const start = from[at]!;
+		// The end of the original character the match's last unit came from.
+		const lastFrom = from[at + needle.length - 1]!;
+		const end = lastFrom + (text.codePointAt(lastFrom)! > 0xffff ? 2 : 1);
+		if (matches.at(-1)?.[0] !== start) matches.push([start, end]);
+	}
+	return matches;
 }
 
 /** Whether a match at `at` starts a word: after a separator, or a capital after a lower-case letter. */

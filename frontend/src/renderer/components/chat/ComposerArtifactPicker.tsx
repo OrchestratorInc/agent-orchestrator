@@ -431,6 +431,8 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 						})}
 					</div>
 				)}
+				{/* Rows already in stay; the sources still loading add theirs. */}
+				{more && entries.length > 0 ? <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{t("common.loading")}</p> : null}
 			</div>
 			<div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-2.5">
 				<span role={tooMany ? "alert" : undefined} className={cn("min-w-0 flex-1 truncate text-xs text-muted-foreground", tooMany && "text-destructive")}>{status}</span>
