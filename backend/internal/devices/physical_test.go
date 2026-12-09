@@ -194,6 +194,61 @@ func TestUnpluggedPhoneKeepsItsLease(t *testing.T) {
 	}
 }
 
+// A phone missing from a list whose Android half failed (adb erroring while
+// simulators still list) is not called unplugged: viewers see it connecting,
+// and a reopen says the list failed and keeps the lease.
+func TestPhoneUnseenWhileAdbFailsIsNotUnplugged(t *testing.T) {
+	p := phoneFleet()
+	svc, clock := budgetService(t, platformListFails{fakeProvider: p, failing: ports.DevicePlatformAndroid}, 3*iosDeviceMemory)
+	ctx := context.Background()
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+		t.Fatal(err)
+	}
+	p.removeDevice("69101XEA33V537")
+	clock.advance(liveListTTL + time.Second)
+
+	for range 50 {
+		live := svc.LiveLeases(ctx, "s-1")
+		if len(live) != 1 || live[0].Device.Booted || live[0].Device.Problem != "" {
+			t.Fatalf("live leases = %+v, want the phone held and connecting", live)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); apiCode(err) != "DEVICE_LIST_FAILED" {
+		t.Fatalf("reopen err = %v, want DEVICE_LIST_FAILED", err)
+	}
+	if held, ok := svc.Lease("s-1", ""); !ok || held.Device.ID != "69101XEA33V537" {
+		t.Fatalf("lease = %+v (held %v), want it kept", held, ok)
+	}
+}
+
+// Once Android lists cleanly without it, a held phone reads as unplugged.
+func TestPhoneMissingFromACleanAndroidListIsUnplugged(t *testing.T) {
+	p := phoneFleet()
+	svc, clock := budgetService(t, platformListFails{fakeProvider: p, failing: ports.DevicePlatformIOS}, 3*iosDeviceMemory)
+	ctx := context.Background()
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+		t.Fatal(err)
+	}
+	p.removeDevice("69101XEA33V537")
+	clock.advance(liveListTTL + time.Second)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		live := svc.LiveLeases(ctx, "s-1")
+		if len(live) == 1 && !live[0].Device.Booted && live[0].Device.Problem == ports.DeviceProblemDisconnected {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("live leases = %+v, want the phone disconnected", live)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); apiCode(err) != "DEVICE_NOT_READY" {
+		t.Fatalf("reopen err = %v, want DEVICE_NOT_READY", err)
+	}
+}
+
 // A phone named like an AVD is still a different device: holding one does not
 // take the other.
 func TestPhoneAndEmulatorOfTheSameNameAreDistinct(t *testing.T) {
