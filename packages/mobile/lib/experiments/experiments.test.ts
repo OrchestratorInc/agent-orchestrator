@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	activeExperimentIds,
 	availableExperiments,
@@ -18,6 +18,16 @@ const B: ExperimentDefinition = { id: "beta-two", title: "Beta", description: "S
 const IOS_ONLY: ExperimentDefinition = { id: "ios-only", title: "iOS", description: "iOS.", platforms: ["ios"], addedIn: "2.5.0" };
 const NATIVE: ExperimentDefinition = { id: "native", title: "Native", description: "Native.", nativeModule: "AONative", addedIn: "2.5.0" };
 const DEV: ExperimentDefinition = { id: "dev", title: "Dev", description: "Dev.", devOnly: true, addedIn: "2.5.0" };
+
+// The saved switches arrive only when a test releases them.
+const storage = vi.hoisted(() => {
+	let release: (raw: string | null) => void = () => {};
+	const saved = new Promise<string | null>((resolve) => { release = resolve; });
+	return { saved, release: (raw: string | null) => release(raw) };
+});
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: () => storage.saved, setItem: async () => {} } }));
+vi.mock("react-native", () => ({ NativeModules: {}, Platform: { OS: "ios" } }));
+vi.mock("expo-modules-core", () => ({ requireOptionalNativeModule: () => null }));
 
 const release: ExperimentEnvironment = { platform: "android", dev: false, hasNativeModule: () => false };
 const ids = [A.id, B.id];
@@ -56,6 +66,18 @@ describe("experiments", () => {
 			.toEqual([A, IOS_ONLY, NATIVE, DEV]);
 		const chosen = withExperiment(withMasterSwitch(INITIAL_EXPERIMENTS, true), IOS_ONLY.id, true);
 		expect(isExperimentOn(chosen, IOS_ONLY.id, availableExperiments([IOS_ONLY], release))).toBe(false);
+	});
+
+	// Start-up code runs before the saved switches arrive, when everything reads off.
+	it("wait for the saved switches when asked, instead of reading off", async () => {
+		vi.stubGlobal("__DEV__", true);
+		const { experimentOn, experimentOnWhenLoaded } = await import("./store");
+		const answer = experimentOnWhenLoaded("sample");
+		expect(experimentOn("sample")).toBe(false);
+		storage.release(JSON.stringify({ enabled: true, chosen: { sample: true } }));
+		await expect(answer).resolves.toBe(true);
+		expect(experimentOn("sample")).toBe(true);
+		vi.unstubAllGlobals();
 	});
 
 	// Ids become telemetry property names (experiment_<id>) and a Sentry tag, so

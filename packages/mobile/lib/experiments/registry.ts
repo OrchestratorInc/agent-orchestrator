@@ -5,10 +5,36 @@
 // telemetry allowlist (events.ts) can all read it.
 //
 // Adding one: give it a new id (it becomes the telemetry property
-// `experiment_<id>` and part of the Sentry tag), read it with
-// useExperiment(id), and record the release it first ships in. Remove the
+// `experiment_<id>` and part of the Sentry tag) and record the release it
+// first ships in. Leave out devOnly, or store builds never list it. Remove the
 // entry, and every check of it, once the feature ships to everyone or is
 // dropped.
+//
+// Checking one (store.ts):
+// - In a component, useExperiment(id). It follows the switches as they change.
+// - In code that runs at start-up, await experimentOnWhenLoaded(id). The
+//   saved switches arrive a moment after launch, and until then every
+//   experiment reads off.
+// - Elsewhere outside React, experimentOn(id), read each time it matters.
+//   An answer kept from earlier misses a switch turned on or off since.
+//
+// Native code: the switches gate only what JS reaches, so native code must
+// run only when JS calls it while the experiment is on. Set nativeModule so
+// an over-the-air update reaching an older store build hides the experiment
+// rather than calling a module that is not there. Some native changes take
+// effect as soon as a build contains them, whatever the switches say, so they
+// reach everyone on that build:
+// - permissions and their Info.plist or AndroidManifest entries, which can
+//   prompt the person or show in the store listing
+// - entitlements and capabilities
+// - widgets, extensions and Live Activities
+// - background tasks and app delegate or lifecycle hooks
+// - config plugin changes to the native projects
+// Keep those out of an experiment, or make the native side off by default
+// until JS turns it on.
+//
+// The switches live on the phone only. An experiment that needs something
+// new from the daemon or Cloud still copes with ones that lack it.
 
 export type ExperimentPlatform = "ios" | "android";
 
@@ -22,7 +48,8 @@ export type ExperimentDefinition = {
 	readonly platforms?: readonly ExperimentPlatform[];
 	/**
 	 * The native module it needs. A build without that module, an older store
-	 * build or the other platform, does not list it.
+	 * build or the other platform, does not list it. See "Native code" above
+	 * for what this does not cover.
 	 */
 	readonly nativeModule?: string;
 	/** Listed in development builds only. */

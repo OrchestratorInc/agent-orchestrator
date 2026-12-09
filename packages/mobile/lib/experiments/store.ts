@@ -72,9 +72,20 @@ export function setExperiment(id: string, on: boolean): void {
 	save(withExperiment(state, id, on));
 }
 
-/** For code outside React: whether an experiment is running now. */
+/**
+ * For code outside React: whether an experiment is running now. Reads off
+ * until the saved switches arrive, so code that runs at start-up uses
+ * experimentOnWhenLoaded instead. Read it each time, not once: the switches can
+ * change at any moment.
+ */
 export function experimentOn(id: string): boolean {
 	return isExperimentOn(state, id, experimentsAvailable());
+}
+
+/** Whether an experiment is running, once the saved switches have arrived. For code that runs at start-up. */
+export async function experimentOnWhenLoaded(id: string): Promise<boolean> {
+	await loadExperiments();
+	return experimentOn(id);
 }
 
 /** The ids of the experiments running now, for telemetry. */
