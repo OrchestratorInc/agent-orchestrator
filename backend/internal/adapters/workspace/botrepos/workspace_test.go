@@ -888,3 +888,48 @@ func TestWriteReposFileFailureKeepsAnEarlierClaim(t *testing.T) {
 		t.Fatalf("Destroy of the home folder: %v", err)
 	}
 }
+
+func TestObjectiveFileIsOrchestratorsOnlyWhereItWroteIt(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+
+	home, _ := w.SessionDir("bot-1", "home")
+	if err := w.WriteObjectiveFile(home, []byte("# Objective\n\nShip v1\n")); err != nil {
+		t.Fatalf("WriteObjectiveFile: %v", err)
+	}
+	path := filepath.Join(home, ObjectiveFile)
+	if err := os.WriteFile(path, []byte("edited by the agent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteObjectiveFile(home, []byte("# Objective\n\nShip v2\n")); err != nil {
+		t.Fatalf("WriteObjectiveFile again: %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# Objective\n\nShip v2\n" {
+		t.Fatalf("OBJECTIVE.md = %q after a rewrite", got)
+	}
+	if err := os.WriteFile(filepath.Join(home, objectiveFileTemp+"1"), []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, home, false); err != nil {
+		t.Fatalf("Destroy with OBJECTIVE.md: %v", err)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatalf("home folder still there: %v", err)
+	}
+
+	worker, _ := w.SessionDir("bot-1", "worker")
+	if _, err := w.Ensure(ctx, worker, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "w-objective"}}); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	mine := filepath.Join(worker, ObjectiveFile)
+	if err := os.WriteFile(mine, []byte("my notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, worker, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy with a worker's OBJECTIVE.md: err = %v, want ErrDirty", err)
+	}
+	if got, err := os.ReadFile(mine); err != nil || string(got) != "my notes\n" {
+		t.Fatalf("worker's OBJECTIVE.md = %q, %v; want it kept", got, err)
+	}
+}

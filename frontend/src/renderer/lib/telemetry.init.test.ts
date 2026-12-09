@@ -421,6 +421,59 @@ describe("PostHog identity and opt-out", () => {
 		await vi.waitFor(() => expect(withTelemetryContext({})).toHaveProperty("lifetime_sessions", 1));
 	});
 
+	it("reports project_click_opens_orchestrator on ao.app.loaded and ao.app.active", async () => {
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const first = await import("./telemetry");
+		expect(await first.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: true }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: true }),
+			);
+		});
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		localStorage.setItem("ao.openOrchestratorOnProjectClick", "false");
+		mockBridge(async () => bootstrap);
+		const second = await import("./telemetry");
+		expect(await second.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: false }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: false }),
+			);
+		});
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const third = await import("./telemetry");
+		third.setProjectClickOpensOrchestratorSnapshot(false);
+		expect(await third.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: false }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: false }),
+			);
+		});
+	});
+
 	it("refreshes install age on captures from a long-lived renderer", async () => {
 		localStorage.clear();
 		vi.useFakeTimers();

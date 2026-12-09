@@ -41,6 +41,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zsh fish
 
+      # Pre-build the content-addressed sqlitetest template once without -race
+      # (~3s) into an ephemeral directory shared across all packages in this
+      # shard that import sqlitetest (22 packages across backend-core).
+      - name: Pre-warm SQLite test template
+        run: |
+          cache_dir="$(mktemp -d)"
+          echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
+
       - name: Test
         env:
           skip_global_compinit: "1"

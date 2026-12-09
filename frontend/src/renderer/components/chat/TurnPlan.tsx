@@ -157,7 +157,7 @@ export const TurnPlan = memo(function TurnPlan({
 				<ChevronDown
 					aria-hidden="true"
 					className={cn(
-						"size-3.5 shrink-0 text-muted-foreground/60 transition-[transform,color] duration-moderate ease-out group-hover/plan:text-foreground motion-reduce:transition-none",
+						"size-icon-sm shrink-0 text-passive transition-[transform,color] duration-moderate ease-out group-hover/plan:text-foreground motion-reduce:transition-none",
 						expanded && "rotate-180",
 					)}
 				/>
@@ -210,7 +210,7 @@ export const TurnPlan = memo(function TurnPlan({
 										<div
 											className={cn(
 												"min-w-0 flex-1 text-sm leading-5 transition-colors duration-slow ease-out motion-reduce:transition-none",
-												step.status === "completed" && "text-muted-foreground/55",
+												step.status === "completed" && "text-passive",
 												step.status === "in_progress" && "text-foreground",
 												step.status === "pending" && "text-muted-foreground",
 											)}
@@ -248,7 +248,7 @@ function PlanProgress({ done, total }: { done: number; total: number }) {
 					allDone ? "scale-75 opacity-0" : "scale-100 opacity-100",
 				)}
 			>
-				<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-muted-foreground/25" />
+				<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-passive" />
 				<circle
 					cx="8"
 					cy="8"
@@ -270,7 +270,7 @@ function PlanProgress({ done, total }: { done: number; total: number }) {
 				className={cn(
 					// A finished plan is completed work, not an actionable success, so the
 					// tick takes the success hue at reduced strength rather than full ready green.
-					"absolute size-4 text-success/70 transition-[opacity,scale] duration-moderate ease-out motion-reduce:transition-none",
+					"absolute size-4 text-success transition-[opacity,scale] duration-moderate ease-out motion-reduce:transition-none",
 					allDone ? "scale-100 opacity-100" : "scale-75 opacity-0",
 				)}
 			>
@@ -336,7 +336,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 	const turning = useTrailing(status === "in_progress" && live, ARC_FADE_MS);
 	return (
 		<span aria-hidden="true" className="flex h-5 w-4 shrink-0 items-center justify-center">
-			<svg viewBox="0 0 16 16" className="size-3.5 overflow-visible">
+			<svg viewBox="0 0 16 16" className="size-icon-sm overflow-visible">
 				{/* Not started: a thin ring, present but quiet. */}
 				<circle
 					cx="8"
@@ -345,7 +345,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 					fill="none"
 					stroke="currentColor"
 					strokeWidth="1.25"
-					className={cn("text-muted-foreground/40", shown("pending"))}
+					className={cn("text-passive", shown("pending"))}
 				/>
 				{/* In progress: a faint ring with an arc turning round it, neutral like the
 				    chat's own Working spinner. Unfinished once the turn settles: the ring alone. */}
@@ -370,7 +370,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 				</g>
 				{/* Done: a soft filled disc whose tick draws itself in as the step finishes. */}
 				<g className={shown("completed")}>
-					<circle cx="8" cy="8" r="7.5" fill="currentColor" className="text-muted-foreground/30" />
+					<circle cx="8" cy="8" r="7.5" fill="currentColor" className="text-passive" />
 					<path
 						d="M5 8.2 7.1 10.3 11 6.1"
 						pathLength={1}
@@ -381,7 +381,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 						strokeLinejoin="round"
 						strokeDasharray={1}
 						strokeDashoffset={status === "completed" ? 0 : 1}
-						className="text-foreground/80 transition-[stroke-dashoffset] delay-75 duration-slow ease-out motion-reduce:transition-none"
+						className="text-foreground transition-[stroke-dashoffset] delay-75 duration-slow ease-out motion-reduce:transition-none"
 					/>
 				</g>
 			</svg>

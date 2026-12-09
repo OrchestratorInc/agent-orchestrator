@@ -36,7 +36,7 @@ function LetterBadge({ letter, color, picked, children }: { letter?: string; col
 		<span
 			aria-hidden="true"
 			className={cn(
-				"flex size-[1.375rem] shrink-0 items-center justify-center rounded-md text-[0.6875rem] font-semibold",
+				"flex size-[1.375rem] shrink-0 items-center justify-center rounded-md text-caption font-semibold",
 				picked ? "text-neutral-950" : "text-muted-foreground ring-1 ring-inset ring-foreground/10",
 			)}
 			style={picked ? { backgroundColor: botColorVar(color) } : undefined}
@@ -81,7 +81,7 @@ function SetupRecord({ bot, record, step, onChange, disabled }: {
 			const url = github?.url;
 			return (
 				<div key={`${index}:${name}`} className={rowClass}>
-					<LetterBadge color={bot.color} picked><Check className="size-3" /></LetterBadge>
+					<LetterBadge color={bot.color} picked><Check className="size-icon-xs" /></LetterBadge>
 					<span className="flex min-w-0 flex-1 flex-col">
 						<span className="truncate">{name}</span>
 						{github ? (
@@ -165,7 +165,7 @@ function ChoiceBody({ letter, choice, color }: { letter: string; choice: Choice;
 
 const choiceClass = (active: boolean) =>
 	cn(
-		"flex min-h-10 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-[0.625rem] px-2.5 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
+		"flex min-h-10 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-lg px-2.5 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
 		// A picked row keeps no fill of its own: only its letter fills.
 		"aria-pressed:before:opacity-0 aria-pressed:hover:before:opacity-100 aria-pressed:before:bg-interactive-hover",
 		active && "bg-accent/50",
@@ -315,7 +315,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 											className="absolute top-1/2 right-2.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-status-needs-you ring-1 ring-inset ring-status-needs-you hover:bg-transparent"
 											data-setup-warning=""
 										>
-											<TriangleAlert aria-hidden="true" className="size-3.5" />
+											<TriangleAlert aria-hidden="true" className="size-icon-sm" />
 										</Button>
 									</TooltipTrigger>
 									<TooltipContent className="max-w-64">{choice.warning}</TooltipContent>

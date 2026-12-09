@@ -354,3 +354,50 @@ func TestBotCreateSendsNoRole(t *testing.T) {
 		t.Fatalf("settings = %v, want no role sent", raw["settings"])
 	}
 }
+
+func TestBotObjectiveShowsSetsAndResets(t *testing.T) {
+	var requests []string
+	var bodies []string
+	botDaemon(t, &requests, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPut || r.URL.Path != "/api/v1/bots/bot-1/objective" {
+			return false
+		}
+		var req struct {
+			Objective string `json:"objective"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		bodies = append(bodies, req.Objective)
+		effective := req.Objective
+		if effective == "" {
+			effective = "The default"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"bot": map[string]any{"id": "bot-1", "name": "Ship", "objective": effective, "settings": map[string]any{"objective": req.Objective}}})
+		return true
+	})
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, _, err := executeCLI(t, deps, "bot", "objective", "Ship", "--set", "Keep main green")
+	if err != nil || strings.TrimSpace(out) != "Keep main green" {
+		t.Fatalf("set: out=%q err=%v", out, err)
+	}
+	out, _, err = executeCLI(t, deps, "bot", "objective", "bot-1", "--default", "--json")
+	if err != nil || !strings.Contains(out, `"default": true`) || !strings.Contains(out, "The default") {
+		t.Fatalf("reset: out=%q err=%v", out, err)
+	}
+	if want := []string{"Keep main green", ""}; !reflect.DeepEqual(bodies, want) {
+		t.Fatalf("PUT bodies = %q, want %q", bodies, want)
+	}
+
+	requests = nil
+	for _, args := range [][]string{
+		{"bot", "objective", "Ship", "--set", "x", "--default"},
+		{"bot", "objective", "Ship", "--set", "  "},
+	} {
+		if _, _, err := executeCLI(t, deps, args...); err == nil || ExitCode(err) != 2 {
+			t.Fatalf("%v: err=%v exit=%d, want a usage error", args, err, ExitCode(err))
+		}
+	}
+	if len(requests) != 0 {
+		t.Fatalf("usage errors reached the daemon: %v", requests)
+	}
+}
