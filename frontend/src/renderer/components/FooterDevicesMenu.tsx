@@ -197,11 +197,12 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 					</>
 				) : listed.length === 0 ? (
 					<>
-						{/* A rendered phone, inset on the top and sides, closed off by a border at its foot. */}
-						<div className="px-1 pt-1">
+						{/* A rendered phone, edge to edge across the top of the menu (its
+						    corners clip the image), closed off by a border at its foot. */}
+						<div className="-mx-1 -mt-1">
 							<img
 								alt=""
-								className="block aspect-[496/360] w-full rounded-t-sm border-b border-border object-cover"
+								className="block aspect-[496/360] w-full border-b border-border object-cover"
 								data-devices-empty=""
 								draggable={false}
 								src={devicesEmptyIphone}
