@@ -30,8 +30,10 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 | `artifact` | Register files in the artifact directory as deliverables | Making a finished file appear as one of the session's artifacts | [commands/artifact.md](commands/artifact.md) |
 | `preview` | Start a session-owned app or open an exact URL/file | Running and showing the worker's relevant app, Markdown, HTML, PDF, or image | [commands/preview.md](commands/preview.md) |
 | `cloud` | Check whether this computer is strained and ask the desktop app to suggest Orchestrator Cloud | Before starting several workers or one long task (orchestrators) | [commands/cloud.md](commands/cloud.md) |
+| `app highlight` | Outline a named part of the desktop app (add project, new session, new chat, board, agent settings, mobile pairing, sign in) for 10 seconds | Showing the user where something is instead of describing it | [commands/app.md](commands/app.md) |
 | `pane` | Split this session's tabs in the desktop window and run commands in its terminal tabs (Developer Mode preview) | Putting a terminal, file or reviewer beside the chat, or running a command in a terminal the user can see | [commands/pane.md](commands/pane.md) |
-| `render` | Show a self-contained HTML page inline in a chat thread | Answering with a chart, table, diagram, or mockup | [commands/render.md](commands/render.md) |
+| `render` | Show a self-contained HTML page inline in a chat thread | Answering with a chart, table, diagram, mockup, or visual/UI options instead of text questions | [commands/render.md](commands/render.md) |
+| `media` | Post a photo or video inline in a chat thread | Showing a screenshot, photo, or video recording in chat | [commands/media.md](commands/media.md) |
 | `browser` | Inspect and control the session's shared live browser | Verifying a web app through snapshots, interactions, waits, screenshots, console, and errors; `batch` runs a known multi-step flow in one call | [commands/browser.md](commands/browser.md) |
 | `browser` (remote host) | Drive the host's shared remote Chromium, used when `AO_AGENT_BROWSER_URL` is set | Same browser verification on a self-hosted remote host; one browser is shared across sessions | [commands/browser-remote.md](commands/browser-remote.md) |
 | `login`, `hosts`, `remote` | Sign in to the user's Orchestrator account, list its machines and run commands on one with `--host`, or turn this machine's remote access on or off | Setting up a VM or other headless machine so the user's desktops and phones can use it, or working on another of the user's machines | [commands/hosts.md](commands/hosts.md) |
@@ -56,12 +58,15 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 - While Developer mode is on in Orchestrator's Settings > General, the `ao` tool server gives a Chat session commands as tools: `session_spawn`, `session_wait`, `session_read`, `session_send`, `session_list`, `pending_list`, `pending_respond`, `pr_status`, `report`, and others. Each does what the matching `ao` command does, and works when the shell cannot reach the daemon. The `actions` and `call` tools reach the catalog actions that have no named tool, as `ao actions` and `ao call` do. After `session_spawn`, call `session_wait` rather than polling `ao session ls`. A tool that starts or changes another session runs only when this session has full access and is not in plan mode. When one refuses, run the matching `ao` command if the shell can reach the daemon; it asks the user for approval as any command does. Otherwise ask the user to do that step in Orchestrator, or to set this session to full access.
 - To wait for another session, run `ao session wait <id>` once after `ao spawn`, not a loop of `ao session get`. To message a session and wait for its reply, run `ao send --wait --json` on a session that is idle (the result holds the reply): if the session is in the middle of a turn, the command refuses with exit 1 and sends nothing, so run `ao session wait <id>` first or add `--steer`. Exit 3 means the session waits for an answer, 4 that it is still working when the wait ended, and 1 that it failed or was terminated.
 - Exit 5 with `GRANT_REFUSED` means your grant does not allow the call. Do not retry it and do not look for another route: tell the user what was refused. `ao whoami` shows the grant.
-- `-p / --project` scopes session subcommand lookups to one project.
+- `-p` is short for `--project` on every command that takes it; on session subcommands it scopes the lookup to one project.
 - Session and project ids are shown by `ao session ls` and `ao project ls`.
 - To refer to a session in Orchestrator Chat or the Orchestrator terminal, use the canonical in-app
   link `ao://sessions/{project-id}/{session-id}`. Read
   [commands/session.md](commands/session.md) for identity, encoding, and safety
   rules before constructing one.
+- To point the user at a place in the app (a Settings page, Artifacts, Automations,
+  a project's board or settings, or one section of a page), link it, for example
+  `ao://settings/mobile`. Read [commands/links.md](commands/links.md) for every link.
 - When the user asks to bring a repository's Conductor settings (scripts, environment variables, prompt) into Orchestrator, read [commands/conductor.md](commands/conductor.md) first.
 - `--agent` is an alias for `--harness` on `ao spawn`.
 - Every command accepts `-h / --help` for the full flag list.

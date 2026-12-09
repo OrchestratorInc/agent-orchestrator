@@ -125,7 +125,7 @@ function CommandInput({
 }) {
 	return (
 		<CommandBar data-slot="command-input-wrapper" cmdk-input-wrapper="">
-			{leading ?? <Search className="size-icon-base shrink-0 text-muted-foreground" aria-hidden="true" />}
+			{leading ?? <Search className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />}
 			<CommandPrimitive.Input
 				data-slot="command-input"
 				className={cn(commandInputClassName, className)}
@@ -179,7 +179,7 @@ function CommandItem({ className, ...props }: React.ComponentProps<typeof Comman
 				"group/command-item relative mx-[var(--size-command-item-inset)] flex min-h-control-md cursor-default select-none items-center gap-2.5 rounded-md py-1 pr-2.5 pl-2.5 text-sm leading-body-md text-foreground outline-none",
 				"data-[selected=true]:bg-[var(--color-bg-command-item-active)]",
 				"data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50",
-				"[&_svg]:size-icon-base [&_svg]:shrink-0 [&_svg]:text-muted-foreground data-[selected=true]:[&_svg]:text-foreground",
+				"[&_svg]:size-icon-md [&_svg]:shrink-0 [&_svg]:text-muted-foreground data-[selected=true]:[&_svg]:text-foreground",
 				className,
 			)}
 			{...props}
@@ -196,7 +196,7 @@ function CommandShortcut({ keys, variant = "glyphs", className }: { keys: readon
 		return (
 			<span
 				data-slot="command-shortcut"
-				className={cn("shrink-0 font-sans text-control tracking-wide text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75", className)}
+				className={cn("shrink-0 font-sans text-control tracking-wide text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground", className)}
 				aria-hidden="true"
 			>
 				{keys.every((key) => key.length === 1) ? keys.join("") : keys.join("+")}

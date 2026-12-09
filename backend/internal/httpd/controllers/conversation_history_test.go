@@ -201,6 +201,10 @@ func (f *fakeChatService) SignInMCPServer(context.Context, domain.SessionID, str
 	return chatsvc.MCPSignIn{}, nil
 }
 
+func (f *fakeChatService) SetMCPServerEnabled(context.Context, domain.SessionID, string, bool) error {
+	return nil
+}
+
 func (f *fakeChatService) FinishMCPSignIn(context.Context, domain.SessionID, string, string) error {
 	return nil
 }

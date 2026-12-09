@@ -71,6 +71,7 @@ type Service struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	prCreated              func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
@@ -79,6 +80,7 @@ type Service struct {
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
 	renders          RenderFiles
+	media            MediaFiles
 	dataDir          string
 	skillSharing     func(context.Context) bool
 	reconcileOutput  func(context.Context, domain.SessionID) error
@@ -131,6 +133,8 @@ type Service struct {
 
 	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)
 	promptSuggestionSlots chan struct{}
+	// promptSuggestions holds each session's last promptSuggestionMemo.
+	promptSuggestions sync.Map
 
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller
@@ -248,6 +252,9 @@ type Options struct {
 	StopProviderHost func(context.Context, domain.SessionID) error
 	// Renders stores agent HTML renders. Nil refuses PublishRender.
 	Renders RenderFiles
+	// Media stores agent inline photos and videos. Defaults to Renders when it
+	// also satisfies MediaFiles. Nil refuses PublishMedia.
+	Media MediaFiles
 	// DataDir locates a session's artifact directory when its record names
 	// none, for a render kept as an artifact.
 	DataDir string
@@ -260,6 +267,11 @@ type Options struct {
 	// session's pull request (`gh pr merge`, `git push`), so the SCM observer
 	// can re-read it early. Nil leaves it to the regular poll.
 	PRChanged func(domain.SessionID)
+	// PRCreated is told the pull requests a finished agent command opened
+	// (`gh pr create`, `glab mr create`), so they are attached to the session
+	// without the agent claiming them. It must not block. Nil leaves them to
+	// branch attribution and the agent's own claim.
+	PRCreated func(domain.SessionID, []string)
 	// ReconcileOutputType updates a session's output type at once after a
 	// render is kept as an artifact. Nil leaves it to the artifact observer.
 	ReconcileOutputType func(context.Context, domain.SessionID) error
@@ -281,6 +293,10 @@ func New(opts Options) *Service {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
+	media := opts.Media
+	if media == nil {
+		media, _ = opts.Renders.(MediaFiles)
+	}
 	svc := &Service{
 		store:                  opts.Store,
 		reader:                 opts.Reader,
@@ -294,11 +310,13 @@ func New(opts Options) *Service {
 		onAccountChanged:       opts.OnAccountChanged,
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
+		prCreated:              opts.PRCreated,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
 		onEffortChanged:        opts.OnEffortChanged,
 		stopProviderHost:       opts.StopProviderHost,
 		renders:                opts.Renders,
+		media:                  media,
 		dataDir:                opts.DataDir,
 		skillSharing:           opts.SkillSharingEnabled,
 		reconcileOutput:        opts.ReconcileOutputType,
@@ -538,6 +556,12 @@ func (s *Service) settleOrphanedWork(ctx context.Context, session domain.Session
 	if err := s.store.SettleOrphanedTurns(ctx, session, now); err != nil {
 		s.log.Error("chat start: settle orphaned turns", "session", session, "error", err)
 	}
+	s.failOrphanedRequests(ctx, session, conversationID, now)
+}
+
+// failOrphanedRequests closes the approvals and questions a previous controller
+// left pending. Best-effort, like settleOrphanedWork.
+func (s *Service) failOrphanedRequests(ctx context.Context, session domain.SessionID, conversationID string, now time.Time) {
 	// An approval left pending can never be answered: the provider call it was
 	// blocking died with the process that was holding it.
 	if err := s.store.FailPendingApprovals(ctx, conversationID, now); err != nil {
@@ -922,7 +946,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// switch says when they are not that: they are what a failed turn's queue hold
 	// kept waiting (a usage limit), and they go on to the new agent with the chat.
 	// Only the switch decides this, after reading the hold; no other start does.
-	if sessionFound && cfg.ProviderSwitch != nil && cfg.ProviderSwitch.KeepQueue {
+	switchKeepsQueue := sessionFound && cfg.ProviderSwitch != nil && cfg.ProviderSwitch.KeepQueue
+	if switchKeepsQueue {
 		preserveUndispatchedQueue = true
 	}
 	providerBoundaryID := ""
@@ -1057,6 +1082,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	var conv ports.ChatConversation
 	hostID := providerHostID(cfg)
 	freshIfMissing := cfg.FreshIfProviderConversationMissing
+	nativeSuggestions := s.providerWritesSuggestions(ctx, cfg)
 	if cfg.ProviderConversationID != "" {
 		// A target that has not answered yet still needs its standing context, though
 		// the source's turns come before it.
@@ -1080,6 +1106,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			ProviderIDsScoped:      providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
 			AdditionalDirectories:  cfg.AdditionalDirectories,
 			MCPServers:             cfg.MCPServers,
+			PromptSuggestions:      nativeSuggestions,
 		})
 	} else {
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
@@ -1097,6 +1124,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			ProviderScopeID:       providerScopeID,
 			AdditionalDirectories: cfg.AdditionalDirectories,
 			MCPServers:            cfg.MCPServers,
+			PromptSuggestions:     nativeSuggestions,
 		})
 	}
 	if err != nil {
@@ -1278,6 +1306,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		owner.Kind != domain.ConversationOwnerReview &&
 		!queuedBeforeFirstController && !preserveUndispatchedQueue {
 		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID)
+	} else if switchKeepsQueue {
+		// The queued messages go on to the new agent, but the approvals and
+		// questions the old one left cannot be answered there. A forced switch
+		// reports them as failed, so they must not stay open.
+		s.failOrphanedRequests(ctx, cfg.SessionID, conversation.ID, s.now())
 	}
 	// Unlike orphaned work, rows stranded on settled turns are never a live
 	// controller's, so a live reconnect cleans them too. The whole conversation:
@@ -1286,7 +1319,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A fresh generation per launch, so events from the controller this one
 	// replaced can be told apart from the current one's.
 	controller := newController(
-		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	// A live host kept the options it was launched with.
+	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath

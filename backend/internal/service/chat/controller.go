@@ -103,6 +103,7 @@ type Store interface {
 	RecordRateLimits(ctx context.Context, conversationID string, limits domain.ConversationRateLimits) error
 
 	NextQueuedTurn(ctx context.Context, conversationID string) (domain.QueuedTurn, error)
+	ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error
 	ListQueuedBatch(ctx context.Context, conversationID string, limit int) ([]domain.QueuedTurn, error)
 	ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error)
 	MarkQueuedBatchStarted(ctx context.Context, conversationID string, turnIDs []string, now time.Time) error
@@ -254,7 +255,11 @@ type Controller struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	prCreated              func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
+	// queuedSwitch asks for the switch the message at the head of the queue waits
+	// for. It returns at once; the switch drains the queue again when it is done.
+	queuedSwitch func(domain.SessionID)
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -269,6 +274,10 @@ type Controller struct {
 	configMu sync.Mutex
 
 	mu sync.Mutex
+	// nativeSuggestions: the provider writes its own next-message suggestion
+	// after each turn. nativeSuggestion is the one for the latest settled turn.
+	nativeSuggestions bool
+	nativeSuggestion  string
 	// suppressStoppedActivity marks a deliberate branch-controller retirement.
 	// The replacement generation owns lifecycle state; publishing an exited fact
 	// from the source would make that replacement unable to report active work.
@@ -339,6 +348,9 @@ type Controller struct {
 	// this controller's end must not settle them as work it left behind. Edits and
 	// branch activation never set it: they refuse a chat with queued messages.
 	keepQueuedThroughHandoff bool
+	// queuedSwitchAsked is set when the last drain asked for the switch the head of
+	// the queue waits for. A child turn that ends later asks again.
+	queuedSwitchAsked bool
 	// preserveProviderOnStop is set before deliberate daemon detach. It prevents
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
@@ -346,6 +358,7 @@ type Controller struct {
 	transportInterrupted   bool
 	explicitClose          bool
 	quitStop               bool
+	failedWorkOnStop       bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -453,7 +466,9 @@ func newController(
 	onAccountChanged func(domain.SessionID, string, domain.AgentHarness),
 	recheckAccount func(domain.SessionID, domain.AgentHarness),
 	prChanged func(domain.SessionID),
+	prCreated func(domain.SessionID, []string),
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation),
+	queuedSwitch func(domain.SessionID),
 	reader SnapshotReader,
 ) *Controller {
 	c := &Controller{
@@ -473,7 +488,9 @@ func newController(
 		onAccountChanged:       onAccountChanged,
 		recheckAccount:         recheckAccount,
 		prChanged:              prChanged,
+		prCreated:              prCreated,
 		onCodexCapacityChanged: onCodexCapacityChanged,
+		queuedSwitch:           queuedSwitch,
 		state:                  ports.ChatControllerReady,
 		settings:               conversation.Settings,
 		mcpServers:             map[string]domain.ConversationMCPServer{},
@@ -1073,6 +1090,7 @@ func nativeHistorySettleDelay(refresh int) time.Duration {
 // Re-running it is safe because history events carry stable identities and
 // ProjectProviderEvent deduplicates archive+projection together.
 func (c *Controller) projectNativeHistory(ctx context.Context, events []ports.ChatEvent) error {
+	ctx = context.WithValue(ctx, nativeHistoryImportKey{}, true)
 	for _, event := range events {
 		if _, _, err := c.projectEvent(ctx, event); err != nil {
 			return errors.Errorf("import native history event %s: %w", event.Kind, err)
@@ -1080,6 +1098,11 @@ func (c *Controller) projectNativeHistory(ctx context.Context, events []ports.Ch
 	}
 	return nil
 }
+
+// nativeHistoryImportKey marks the context of a provider's replay of earlier
+// history. Its commands ran before this import, perhaps in another session, so
+// they must not act as though the agent had just run them.
+type nativeHistoryImportKey struct{}
 
 // nativeHistoryTurn is the durable identity AO already assigned to one native
 // turn. ProviderTurnID is the value every replay event must use before it reaches
@@ -1679,6 +1702,20 @@ func (c *Controller) ConversationID() string { return c.conversation.ID }
 // Generation fences events from a controller that has been replaced.
 func (c *Controller) Generation() string { return c.generation }
 
+// writesSuggestions reports whether the provider writes its own next-message suggestion.
+func (c *Controller) writesSuggestions() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nativeSuggestions
+}
+
+// promptSuggestion is the provider's suggestion for the latest settled turn.
+func (c *Controller) promptSuggestion() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nativeSuggestion
+}
+
 // State reports controller health.
 func (c *Controller) State() ports.ChatControllerState {
 	c.mu.Lock()
@@ -1752,7 +1789,10 @@ func (c *Controller) sendLocked(
 			}
 		}
 	}
-	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead)
+	// A message sent to another agent waits in the queue even with nothing running:
+	// drain runs its switch first.
+	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
+	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch)
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -1790,6 +1830,9 @@ func (c *Controller) sendLocked(
 		Continuation:        msg.Continuation,
 		InteractionAt:       msg.InteractionAt,
 	}
+	if waitsForSwitch {
+		record.ProviderSwitchJSON = msg.QueuedProviderSwitch
+	}
 
 	var created bool
 	if c.reviewID == "" {
@@ -1824,7 +1867,7 @@ func (c *Controller) sendLocked(
 			State:              domain.TurnStateQueued,
 			RequestedAt:        now,
 		}
-		if queuedAhead && !c.busy() {
+		if (queuedAhead || waitsForSwitch) && !c.busy() {
 			if err := c.drainLocked(ctx, true); err != nil {
 				return queuedTurn, err
 			}
@@ -2436,6 +2479,35 @@ func (c *Controller) drainOne(ctx context.Context) error {
 	return c.drainLockedWithLimit(ctx, true, 1)
 }
 
+// drainAfterQueuedSwitch drains once the switch the queued message turnID waited
+// for has run. The switch is marked as run only while that message is still next:
+// one moved back in the queue meanwhile keeps it for when its turn comes.
+func (c *Controller) drainAfterQueuedSwitch(ctx context.Context, turnID string) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil && next.TurnID == turnID {
+		if err := c.store.ClearQueuedTurnProviderSwitch(ctx, c.conversation.ID, turnID); err != nil {
+			return err
+		}
+	}
+	return c.drainLocked(ctx, true)
+}
+
+// failQueuedSwitch fails the queued message turnID, whose switch cannot run, and
+// drains the rest. It takes the lock a cancel or a reorder takes and fails the
+// message only while it is still next, so one the user cancelled or moved
+// meanwhile is left as it is.
+func (c *Controller) failQueuedSwitch(ctx context.Context, turnID, reason string) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil && next.TurnID == turnID {
+		if err := c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, reason, c.now()); err != nil {
+			return err
+		}
+	}
+	return c.drainLocked(ctx, true)
+}
+
 // drainLocked is drain with the dispatch lock already held. Turn completion
 // uses it so committing the completion, clearing primary ownership, and claiming
 // the next queued request are one serialized lifecycle transition.
@@ -2452,6 +2524,7 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	c.cancelQueuedAt = time.Time{}
 	busy := c.pendingTurnID != ""
 	handoff := c.handoff
+	c.queuedSwitchAsked = false
 	c.mu.Unlock()
 
 	if busy {
@@ -2486,6 +2559,22 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		}
 		if err != nil {
 			return err
+		}
+		if preview[0].ProviderSwitchJSON != "" {
+			// The message was sent to another agent. A chat that is moving to another
+			// interface cannot switch agents on the way, so the message fails where
+			// the user can send it again.
+			if handoff == controllerHandoffInterfaceDrain || c.queuedSwitch == nil {
+				if err := c.store.SettleTurnByID(ctx, preview[0].TurnID, domain.TurnStateFailed, queuedSwitchInterrupted, c.now()); err != nil {
+					return err
+				}
+				continue
+			}
+			c.mu.Lock()
+			c.queuedSwitchAsked = true
+			c.mu.Unlock()
+			c.queuedSwitch(c.sessionID)
+			return nil
 		}
 		if limit == 0 {
 			preview = preview[:drainRun(preview)]
@@ -2525,6 +2614,10 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	}
 	return nil
 }
+
+// queuedSwitchInterrupted is why a message sent to another agent failed when the
+// chat moved to another interface before its switch could run.
+const queuedSwitchInterrupted = "The chat moved before this message could switch agents. Send it again."
 
 // ArmHandoff is the linearization point for an interface transition. It closes
 // source intake and queue dispatch synchronously while sendMu makes promotion
@@ -2676,7 +2769,7 @@ func (c *Controller) BeginHandoff(
 // or interrupts accepted work: branch changes (an edit, a branch activation) are
 // refused until the user stops the active turn and the durable queue is empty.
 func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
-	return c.beginIdleBranchHandoff(ctx, false)
+	return c.beginIdleBranchHandoff(ctx, false, "")
 }
 
 // BeginIdleProviderSwitchHandoff is BeginIdleBranchHandoff for a switch to another
@@ -2687,11 +2780,19 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 // switch, and the next message sent to the new agent releases them. Queued
 // messages the queue hold does not explain are work the source would still do, and
 // refuse the switch as they do any other branch change.
-func (c *Controller) BeginIdleProviderSwitchHandoff(ctx context.Context) error {
-	return c.beginIdleBranchHandoff(ctx, true)
+//
+// forQueuedTurn names the queued message the switch runs for, when it runs for
+// one. The queue can change while that switch is prepared, so it is refused with
+// errQueuedSwitchMoved unless the message is still next.
+func (c *Controller) BeginIdleProviderSwitchHandoff(ctx context.Context, forQueuedTurn string) error {
+	return c.beginIdleBranchHandoff(ctx, true, forQueuedTurn)
 }
 
-func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMayStay bool) error {
+// errQueuedSwitchMoved refuses a switch run for a queued message that is no
+// longer next in the queue.
+var errQueuedSwitchMoved = errors.New("the queue changed before the switch for a queued message")
+
+func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMayStay bool, forQueuedTurn string) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 
@@ -2704,13 +2805,36 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 		return ErrTurnRunning
 	}
 	keepQueued := false
-	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
+	next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	if forQueuedTurn != "" && (errors.Is(err, domain.ErrNoQueuedTurn) || (err == nil && next.TurnID != forQueuedTurn)) {
+		return errQueuedSwitchMoved
+	}
+	if err == nil {
 		// Read the hold itself, not just that messages wait: queued rows with
-		// nothing holding them are about to dispatch.
+		// nothing holding them are about to dispatch. A failed latest turn holds
+		// them too, with or without the stored usage-limit hold.
 		held := false
 		if queueHoldMayStay {
-			if held, err = c.queueHeld(ctx); err != nil {
-				return errors.Errorf("check queue hold before provider switch: %w", err)
+			// A turn can still run with nothing pending here: a Codex child keeps
+			// working after its parent completes. Closing the source for the switch
+			// would kill it, so neither hold, stored or failed-turn, counts while a
+			// turn runs, as heldQueueMayStay requires for the cold switch.
+			running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+			if err != nil {
+				return errors.Errorf("read running chat turns before provider switch: %w", err)
+			}
+			// A message sent to another agent is waiting for a switch itself, and
+			// goes on with the chat as a held queue does.
+			held = len(running) == 0 && next.ProviderSwitchJSON != ""
+			if len(running) == 0 && !held {
+				if held, err = c.queueHeld(ctx); err != nil {
+					return errors.Errorf("check queue hold before provider switch: %w", err)
+				}
+				if !held {
+					if held, err = queueHeldByFailedTurn(ctx, c.store, c.conversation.ID); err != nil {
+						return errors.Errorf("check failed turn before provider switch: %w", err)
+					}
+				}
 			}
 		}
 		if !held {
@@ -3473,6 +3597,13 @@ func (c *Controller) reportFailedBranchHandoff(ctx context.Context) {
 	c.reportActivity(reportCtx, domain.ActivityExited, "chat.controller.stopped", c.now())
 }
 
+func stoppedEvent(explicitClose bool) string {
+	if explicitClose {
+		return "chat.controller.stopped"
+	}
+	return "chat.controller.failed"
+}
+
 // Wait blocks until the controller's event stream has ended.
 func (c *Controller) Wait() { <-c.stopped }
 
@@ -3498,6 +3629,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	suppressStoppedActivity := c.suppressStoppedActivity
 	preserveProvider := c.preserveProviderOnStop
 	hibernating := c.handoff == controllerHandoffHibernate
+	explicitClose := c.explicitClose
 	c.mu.Unlock()
 	// Hibernate admitted no running work, but Send can append an optimistic
 	// message during shutdown. Keep that queue for the replacement controller.
@@ -3521,7 +3653,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	// does not remain durably active, idle, or blocked after its controller died.
 	// ControllerGeneration fences this write from a replacement controller.
 	if !suppressStoppedActivity {
-		c.reportActivity(ctx, domain.ActivityExited, "chat.controller.stopped", now)
+		c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 	}
 	if err := c.cleanupOwnedControllerWork(ctx, now); err != nil {
 		c.log.Error("failed to clean up stopped controller work", "session", c.sessionID, "error", err)
@@ -3641,8 +3773,40 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 		return err
 	}
-	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	hadRunningWork := c.hasUnexpectedRunningWorkOnStop(ctx)
+	owned, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	if err == nil && owned && hadRunningWork {
+		c.mu.Lock()
+		c.failedWorkOnStop = true
+		c.mu.Unlock()
+	}
 	return err
+}
+
+// hasUnexpectedRunningWorkOnStop reports whether an unplanned stop is ending
+// active work (tracked on this controller or still running in the store, such
+// as a Codex child turn) so the exited signal bumps updated_at and surfaces
+// the failure as unread instead of preserving an older read timestamp.
+func (c *Controller) hasUnexpectedRunningWorkOnStop(ctx context.Context) bool {
+	c.mu.Lock()
+	if c.failedWorkOnStop {
+		c.mu.Unlock()
+		return true
+	}
+	if c.explicitClose || c.quitStop || c.keepQueuedThroughHandoff {
+		c.mu.Unlock()
+		return false
+	}
+	inFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending
+	c.mu.Unlock()
+	if inFlight {
+		return true
+	}
+	if c.store == nil || c.reviewID != "" {
+		return false
+	}
+	running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+	return err == nil && len(running) > 0
 }
 
 // projectEvent archives one normalized provider event and applies its durable
@@ -3777,6 +3941,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 	case ports.ChatEventTurnStarted:
 		c.mu.Lock()
 		dispatchingTurnID := c.dispatchingTurnID
+		c.nativeSuggestion = ""
 		c.mu.Unlock()
 		if event.ProviderTurnID != "" {
 			rootConversation := event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()
@@ -3974,9 +4139,18 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}, now); err != nil {
 			return err
 		}
-		if event.Kind == ports.ChatEventActivityCompleted && event.ActivityStatus == domain.ActivityStatusCompleted &&
-			event.ActivityKind == domain.ActivityKindCommand && c.prChanged != nil && commandDetailMayChangePR(event.Detail) {
-			c.prChanged(c.sessionID)
+		if event.Kind == ports.ChatEventActivityCompleted && event.ActivityKind == domain.ActivityKindCommand &&
+			ctx.Value(nativeHistoryImportKey{}) == nil {
+			// A worktree merge like `gh pr merge --delete-branch` can succeed on
+			// the provider before exiting non-zero on local branch cleanup.
+			if c.prChanged != nil && event.ActivityStatus != domain.ActivityStatusCancelled && commandDetailMayChangePR(event.Detail) {
+				c.prChanged(c.sessionID)
+			}
+			if c.prCreated != nil && event.ActivityStatus == domain.ActivityStatusCompleted && c.reviewID == "" {
+				if urls := commandDetailCreatedPRs(event.Detail); len(urls) > 0 {
+					c.prCreated(c.sessionID, urls)
+				}
+			}
 		}
 		// After the upsert, so the row exists to settle. Only when the provider
 		// actually settled something: an empty settle would erase an accumulation the
@@ -4139,6 +4313,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 	case ports.ChatEventThreadRenamed:
 		return c.applyThreadTitle(ctx, event.Title, now)
 
+	case ports.ChatEventPromptSuggestion:
+		c.mu.Lock()
+		c.nativeSuggestion = event.Text
+		c.mu.Unlock()
+		return nil
+
 	case ports.ChatEventApprovalResolved:
 		// The provider resolved it, possibly through another client. Mark it so a
 		// card still on screen elsewhere stops being actionable.
@@ -4265,10 +4445,24 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			c.onAccountChanged(c.sessionID, c.generation, c.harness)
 		}
 		if !primaryTurn {
+			// A switch refused while a child turn ran is asked for again when the
+			// child ends: its completion releases nothing else.
+			c.mu.Lock()
+			asked := c.queuedSwitchAsked
+			c.mu.Unlock()
+			if asked {
+				_ = c.drainLocked(ctx, true) // drain logs failures.
+			}
 			return
 		}
 		activityState := domain.ActivityIdle
 		activityEvent := "chat.turn.completed"
+		switch settledTurnState(event) {
+		case domain.TurnStateFailed:
+			activityEvent = "chat.turn.failed"
+		case domain.TurnStateInterrupted:
+			activityEvent = "chat.turn.interrupted"
+		}
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"
@@ -4322,9 +4516,10 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			c.state = event.ControllerState
 		}
 		suppressStoppedActivity := c.suppressStoppedActivity
+		explicitClose := c.explicitClose
 		c.mu.Unlock()
 		if event.ControllerState == ports.ChatControllerStopped && !suppressStoppedActivity {
-			c.reportActivity(ctx, domain.ActivityExited, "chat.controller.stopped", now)
+			c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 		}
 	case ports.ChatEventAccountChanged:
 		if event.Account != nil && event.Account.ReauthRequired {
@@ -4985,12 +5180,17 @@ func (c *Controller) reportActivity(
 	if c.activity == nil || c.reviewID != "" {
 		return
 	}
+	preserveUpdatedAt := false
+	if state == domain.ActivityExited {
+		preserveUpdatedAt = event == "chat.controller.disconnected" || !c.hasUnexpectedRunningWorkOnStop(ctx)
+	}
 	if err := c.activity.ApplyActivitySignal(ctx, c.sessionID, ports.ActivitySignal{
 		Valid:                true,
 		State:                state,
 		Timestamp:            now,
 		Event:                event,
 		ControllerGeneration: c.generation,
+		PreserveUpdatedAt:    preserveUpdatedAt,
 	}); err != nil {
 		c.log.Debug("chat activity signal rejected",
 			"session", c.sessionID, "event", event, "error", err)
@@ -5007,4 +5207,23 @@ func commandDetailMayChangePR(detail []byte) bool {
 		return false
 	}
 	return domain.CommandMayChangePR(d.Command)
+}
+
+// commandDetailCreatedPRs returns the pull requests a finished command activity
+// opened, read from the output in its normalized detail. The caller passes only
+// an activity the provider reported as completed; an exit code the detail
+// carries must also be zero, and one that cannot be read counts as a failure.
+func commandDetailCreatedPRs(detail []byte) []string {
+	var d struct {
+		Command  string `json:"command"`
+		Output   string `json:"output"`
+		ExitCode any    `json:"exitCode"`
+	}
+	if json.Unmarshal(detail, &d) != nil {
+		return nil
+	}
+	if code, ok := d.ExitCode.(float64); d.ExitCode != nil && (!ok || code != 0) {
+		return nil
+	}
+	return domain.CreatedPRURLs(d.Command, d.Output)
 }

@@ -1,4 +1,5 @@
 import type posthogModule from "posthog-js/dist/module.full.no-external";
+import { bindSessionReplay, stopSessionReplay, sanitizeReplaySnapshot } from "./session-replay";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import { aoBridge } from "./bridge";
 import {
@@ -16,9 +17,12 @@ import {
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
+import { CHAT_FIRST_KILL_SWITCH_FLAG, onboardingVariant } from "./onboarding-experiment";
+import { APP_HIGHLIGHT_TARGETS } from "../../shared/app-highlight";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
-import { isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
+import { isUiControl, isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
+import { isUiSurface } from "./ui-surfaces";
 import { isCloudSuggestionEvent, sanitizeCloudSuggestionProperties } from "./cloud-suggestions/telemetry";
 import { isNudgeEvent, sanitizeNudgeProperties } from "./nudges/telemetry-schema";
 import { isWebDistinctId } from "../../shared/cloud-account";
@@ -44,6 +48,10 @@ const TELEMETRY_SCHEMA_VERSION = 3;
 const ACTIVE_STORAGE_KEY = "ao.telemetry.activeSlotsByDate";
 const ROUTE_VIEW_STORAGE_KEY = "ao.telemetry.routeViewsByDate";
 const UPDATE_FAILURE_STORAGE_KEY = "ao.telemetry.updateFailures.v1";
+// Mirrors openOrchestratorOnProjectClickStorageKey in stores/ui-store.ts
+// without introducing a telemetry -> ui-store -> ui-usage-telemetry cycle.
+const PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY = "ao.openOrchestratorOnProjectClick";
+const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as const;
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -309,12 +317,12 @@ export function releaseChannelFrom(settings: { channel?: unknown; feature?: unkn
  * choose". The two disagree exactly when someone switched channels but has not
  * updated yet, and that gap is the adoption-lag signal.
  */
-export type VersionChannel = "stable" | "nightly" | "unknown";
+export type VersionChannel = "stable" | "nightly" | "rc" | "unknown";
 
 export function versionChannelFrom(appVersion: string): VersionChannel {
 	const v = appVersion.trim();
 	if (!v || v === "unknown") return "unknown";
-	return /-nightly\./i.test(v) ? "nightly" : "stable";
+	return /-rc\./i.test(v) ? "rc" : /-nightly\./i.test(v) ? "nightly" : "stable";
 }
 
 export function buildTelemetryContext(
@@ -341,6 +349,7 @@ export function buildTelemetryContext(
 					...(install.installedAt ? { installed_at: install.installedAt } : {}),
 					is_ci: install.isCi,
 					is_container: install.isContainer,
+					...(install.machineIdHash ? { machine_id_hash: install.machineIdHash } : {}),
 				}
 			: {}),
 		// Classifies this install as the desktop app across every event, so a
@@ -356,6 +365,7 @@ export function buildTelemetryContext(
 		// What they are actually running.
 		version_channel: versionChannelFrom(version),
 		build_mode: import.meta.env.DEV ? "dev" : "packaged",
+		...(import.meta.env.VITE_AO_OFFICIAL_BUILD === "true" ? { official_build: true } : {}),
 		telemetry_schema_version: TELEMETRY_SCHEMA_VERSION,
 	};
 }
@@ -377,6 +387,37 @@ async function readUpdateSettingsForTelemetry(): Promise<{ channel?: unknown; fe
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * `onboarding_variant` on every onboarding event and on ao.projects.added once
+ * the install was exposed to the chat-first test, so each insight splits by
+ * variant with no join. Read from local storage, never from the caller.
+ */
+export function withOnboardingVariant(event: string, properties: TelemetryProperties): TelemetryProperties {
+	if (!event.startsWith("ao.onboarding.") && event !== "ao.projects.added") return properties;
+	const variant = onboardingVariant();
+	return variant ? { ...properties, onboarding_variant: variant } : properties;
+}
+
+/**
+ * The chat-first test's off switch: true only when PostHog has loaded the
+ * `onboarding-chat-first` flag and it is off. A missing flag, flags not loaded
+ * yet, or no client at all leave the choice to the cohort.
+ */
+export function onboardingChatKillSwitchOff(): boolean {
+	if (!posthogReady || analyticsOptedOut) return false;
+	try {
+		return posthog.getFeatureFlag(CHAT_FIRST_KILL_SWITCH_FLAG) === false;
+	} catch {
+		return false;
+	}
+}
+
+/** The install's 0-99 experiment bucket, once telemetry has started. */
+export function experimentCohort(): number | undefined {
+	const cohort = telemetryContext.experiment_cohort;
+	return typeof cohort === "number" ? cohort : undefined;
 }
 
 export function withTelemetryContext(properties: TelemetryProperties): TelemetryProperties {
@@ -512,7 +553,7 @@ export function clearCloudUser(): void {
  * the next launch chooses an install ID or a fresh anonymous ID from the
  * durable binding state.
  */
-type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing" | "opt_in_capturing" | "reset" | "reloadFeatureFlags">;
+type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing" | "opt_in_capturing" | "reset" | "reloadFeatureFlags" | "stopSessionRecording">;
 
 /**
  * Stops capture and flag requests for an in-session opt-out. reset() reloads
@@ -520,6 +561,7 @@ type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing
  * disabled through configuration first.
  */
 export function stopPostHogForOptOut(client: PostHogFlagControls): void {
+	stopSessionReplay(client);
 	client.set_config({ advanced_disable_flags: true });
 	client.opt_out_capturing();
 	client.reset();
@@ -662,6 +704,24 @@ async function initialDaemonVersion(): Promise<boolean> {
 		]);
 	} finally {
 		clearTimeout(timer);
+	}
+}
+
+let liveProjectClickOpensOrchestrator: boolean | undefined;
+
+export function setProjectClickOpensOrchestratorSnapshot(value: boolean): void {
+	liveProjectClickOpensOrchestrator = value;
+}
+
+/** Reads whether clicking a project row opens its orchestrator (default on). */
+function readProjectClickOpensOrchestrator(storage: DailyActiveStorage | undefined): boolean {
+	if (typeof liveProjectClickOpensOrchestrator === "boolean") {
+		return liveProjectClickOpensOrchestrator;
+	}
+	try {
+		return storage?.getItem(PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY) !== "false";
+	} catch {
+		return true;
 	}
 }
 
@@ -1308,6 +1368,9 @@ export async function sanitizeRendererProperties(
 	switch (event) {
 		case "ao.app.active":
 			if (properties?.channel === "renderer") safe.channel = "renderer";
+			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
+				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
+			}
 			// Live sessions per display status (ao.sessions.state_snapshot keys).
 			for (const key of SESSION_STATE_COUNT_KEYS) {
 				const value = nonNegativeNumber(properties?.[key]);
@@ -1320,6 +1383,22 @@ export async function sanitizeRendererProperties(
 			}
 			break;
 		case "ao.app.loaded":
+			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
+				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
+			}
+			break;
+		case "ao.projects.click_target_changed": {
+			if (typeof properties?.opens_orchestrator === "boolean") {
+				safe.opens_orchestrator = properties.opens_orchestrator;
+			}
+			const source = oneOf(properties?.source, PROJECT_CLICK_CHANGE_SOURCES);
+			if (source) safe.source = source;
+			break;
+		}
+		case "ao.app.highlight_shown":
+			if (typeof properties?.target === "string" && (APP_HIGHLIGHT_TARGETS as readonly string[]).includes(properties.target)) safe.target = properties.target;
+			if (properties?.source === "onboarding_chat" || properties?.source === "session") safe.source = properties.source;
+			if (properties?.outcome === "clicked" || properties?.outcome === "timed_out" || properties?.outcome === "not_visible") safe.outcome = properties.outcome;
 			break;
 		case "ao.exit_feedback.shown":
 		case "ao.exit_feedback.answered":
@@ -1676,7 +1755,16 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		autocapture: false,
+		// UI content stays masked. before_send adds the clicked control's existing
+		// data-telemetry-id as control_id; there is no second label system.
+		autocapture: {
+			dom_event_allowlist: ["click", "submit", "change"],
+			capture_copied_text: false,
+		},
+		mask_all_text: true,
+		mask_all_element_attributes: true,
+		rageclick: true,
+		capture_dead_clicks: false,
 		capture_pageview: false,
 		capture_exceptions: false,
 		capture_performance: false,
@@ -1685,11 +1773,10 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		// window that reads the document's scroll size on every scroll of every
 		// list in the app (chat, sidebar, menus).
 		disable_scroll_properties: true,
-		// Session replay is billed per recording, not per event, so it bypasses
-		// every limiter in this file. AO never watches replays, so keep the
-		// recorder off in the client instead of relying on the project-side
-		// toggle staying off.
+		// Default off, including while flags load. Only the explicit replay flag
+		// can start the recorder, in an official release build with analytics enabled.
 		disable_session_recording: true,
+		enable_recording_console_log: false,
 		// Feature flags load (the SDK default) so experiments can target
 		// installs. advanced_disable_flags is deliberately left out: an explicit
 		// init value would override the set_config an in-session opt-out uses to
@@ -1719,10 +1806,47 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		},
 		before_send: (event) => {
 			if (!event) return event;
+			// The kill switch also covers SDK-generated events ($autocapture,
+			// $rageclick, $snapshot), not just the ones AO captures by hand.
+			if (typeof event.event === "string" && isDeniedEvent(event.event)) return null;
+			if (event.event === "$snapshot") return analyticsOptedOut ? null : sanitizeReplaySnapshot(event);
+			if (event.event === "$autocapture" || event.event === "$rageclick") {
+				// The SDK keeps a link's href even with attribute masking on, and a
+				// PR or artifact link names private repos and paths. Drop it.
+				delete event.properties.$external_click_url;
+				// The structured form (the SDK default) carries it as attr__href.
+				const elements: unknown = event.properties.$elements;
+				if (Array.isArray(elements)) for (const element of elements) if (element && typeof element === "object") delete (element as Record<string, unknown>).attr__href;
+				const chain = event.properties.$elements_chain;
+				if (typeof chain === "string") event.properties.$elements_chain = chain.replace(/(?:attr__)?href="(?:[^"\\]|\\.)*"/g, "");
+				// Attribute masking hides data-telemetry-id too. Autocapture runs
+				// inside the DOM event, so the event being dispatched is the click.
+				// ponytail: window.event is undefined inside shadow DOM, which AO
+				// does not use; switch to a capture listener if that changes.
+				const target = globalThis.event?.target;
+				const id = target instanceof Element ? target.closest("[data-telemetry-id]")?.getAttribute("data-telemetry-id") : undefined;
+				if (isUiControl(id)) event.properties.control_id = id;
+				// The nearest marked UI area, so an unnamed click still says where.
+				const surface = target instanceof Element ? target.closest("[data-telemetry-surface]")?.getAttribute("data-telemetry-surface") : undefined;
+				if (isUiSurface(surface)) event.properties.surface = surface;
+			}
 			const safe = sanitizePostHogCaptureResult(event);
 			return handOffExitFeedbackEvent(safe as unknown as Record<string, unknown>) ? null : safe;
 		},
 		session_recording: {
+			sampleRate: 0.1,
+			maskAllInputs: true,
+			maskTextSelector: "*",
+			// Replay has its own attribute policy, separate from autocapture.
+			maskAllElementAttributes: true,
+			recordHeaders: false,
+			recordBody: false,
+			recordCrossOriginIframes: false,
+			// Canvas frames are pixels, so text masking cannot reach them, and the
+			// terminal, PDF previews, device mirror and pairing QR codes all draw
+			// into canvases. The SDK lets a PostHog project setting turn canvas
+			// recording on unless the client pins it, so pin it off here.
+			captureCanvas: { recordCanvas: false },
 			maskCapturedNetworkRequestFn: (request) => {
 				if (request.name) {
 					request.name = sanitizeReplayRequestName(request.name);
@@ -1810,6 +1934,7 @@ export async function initTelemetry(): Promise<boolean> {
 		// source of truth and the bootstrap is only handed out when it is absent.
 		posthog.opt_in_capturing({ captureEventName: false });
 		posthogReady = true;
+		bindSessionReplay(posthog, import.meta.env.VITE_AO_OFFICIAL_BUILD === "true", () => !analyticsOptedOut && !isDeniedEvent("$snapshot"));
 		registerBaseProperties();
 		void syncGithubLogin();
 		if (bootstrap.lifetimeSessions === undefined) void syncLifetimeSessions();
@@ -1841,14 +1966,24 @@ export async function initTelemetry(): Promise<boolean> {
 					: Boolean(
 					posthog.capture(
 						postHogEventName("ao.app.active"),
-						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", ...(await heartbeatSessionStates()) })),
+						withTelemetryContext(
+							await sanitizeRendererProperties("ao.app.active", {
+								channel: "renderer",
+								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+								...(await heartbeatSessionStates()),
+							}),
+						),
 					),
 				),
 		});
 		if (!isDeniedEvent("ao.app.loaded")) {
 			posthog.capture(
 				postHogEventName("ao.app.loaded"),
-				withTelemetryContext(await sanitizeRendererProperties("ao.app.loaded")),
+				withTelemetryContext(
+					await sanitizeRendererProperties("ao.app.loaded", {
+						project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+					}),
+				),
 			);
 		}
 		// Launch timings are their own event, sent once the window is usable, so a
@@ -1900,7 +2035,7 @@ export function captureRendererEventOnUnload(event: string, properties?: Record<
 	const sanitizedProperties = isPerformanceEvent ? sanitizePerformanceProperties(event, properties) : sanitizeOnboardingProperties(event, properties);
 	if (!reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) return false;
 	try {
-		return Boolean(posthog.capture(postHogEventName(event), withTelemetryContext(sanitizedProperties), { send_instantly: true, transport: "sendBeacon" }));
+		return Boolean(posthog.capture(postHogEventName(event), withTelemetryContext(withOnboardingVariant(event, sanitizedProperties)), { send_instantly: true, transport: "sendBeacon" }));
 	} catch {
 		return false;
 	}
@@ -1964,7 +2099,7 @@ export async function captureRendererEvent(event: string, properties?: Record<st
 		}
 	}
 	if (storage && event === "ao.updates.downloaded") clearUpdateFailures(storage, sanitizedProperties.to_version);
-	const safeProperties = withTelemetryContext(sanitizedProperties);
+	const safeProperties = withTelemetryContext(withOnboardingVariant(event, sanitizedProperties));
 	let captured = false;
 	try {
 		exitFeedbackHandedOff = false;

@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	clampRenderHeight,
 	measuredRenderHeight,
+	mediaFileName,
 	readArtifactRef,
+	readMediaRef,
 	readRenderContentHeight,
 	readRenderImageRequest,
 	readRenderLinkRequest,
@@ -28,6 +30,28 @@ describe("render-frame helpers", () => {
 		expect(readRenderRef({ event: "render" as const, render: { ...ok.render, path: "https://evil.example/x" } })).toBeUndefined();
 		expect(readRenderRef({ event: "steer" as const })).toBeUndefined();
 		expect(clampRenderHeight(3)).toBe(80);
+	});
+
+	it("accepts only a well-formed media reference with a media route path", () => {
+		const ok = {
+			event: "media" as const,
+			media: {
+				id: "m1.mp4",
+				kind: "video" as const,
+				mimeType: "video/mp4",
+				title: "Login demo",
+				caption: "After fix",
+				filename: "demo.mp4",
+				bytes: 4096,
+				path: "/api/v1/sessions/p-1/media/m1.mp4",
+			},
+		};
+		expect(readMediaRef(ok)).toEqual(ok.media);
+		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, path: "https://evil.example/x.mp4" } })).toBeUndefined();
+		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, kind: "audio" as never } })).toBeUndefined();
+		expect(readMediaRef({ event: "render" as const })).toBeUndefined();
+		expect(mediaFileName({ id: "m1.mp4", title: "Login demo.mp4", filename: "demo.mp4" })).toBe("Login demo.mp4");
+		expect(mediaFileName({ id: "m2.png", title: "Before / After", filename: "shot.png" })).toBe("Before After.png");
 	});
 
 	it("accepts only a relative artifact path and a name, and keeps only those", () => {
@@ -190,7 +214,8 @@ describe("render-frame helpers", () => {
 	});
 });
 
-const bootstrapSource = readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8");
+// The bootstrap runs after comment mode (pagecomments.Core), as renderpage embeds them.
+const bootstrapSource = `${readFileSync("../backend/pkg/pagecomments/comment_mode.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8")}`;
 
 function bootPage(fragment = "") {
 	const location = new URL(`https://reports.example/review.html?view=chart${fragment}`);

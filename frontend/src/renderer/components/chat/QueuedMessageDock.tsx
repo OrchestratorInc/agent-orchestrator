@@ -254,7 +254,7 @@ function QueuedMessageRowContent({
 		<div className="queue-dock-row-content flex h-10 w-full min-w-0 items-center gap-2.5 overflow-hidden px-3">
 			<Circle
 				aria-hidden="true"
-				className="size-3 shrink-0 text-muted-foreground/60"
+				className="size-icon-xs shrink-0 text-passive"
 			/>
 			<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
 				{imageSource ? (
@@ -333,7 +333,7 @@ function QueuedMessageRowContent({
 							)}
 							data-enter-steers={enterSteers ? "true" : undefined}
 						>
-							<CornerDownLeft aria-hidden="true" className="size-3.5 shrink-0" />
+							<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
 						</span>
 						Steer
 					</Button>
@@ -365,7 +365,7 @@ function QueuedMessageRowContent({
 						aria-label="Edit queued message"
 						title="Edit"
 					>
-						<Pencil aria-hidden="true" className="size-3.5 shrink-0" />
+						<Pencil aria-hidden="true" className="size-icon-sm shrink-0" />
 					</Button>
 				) : null}
 				{onCancelQueuedTurn && (canCancelMessage?.(message) ?? true) ? (
@@ -381,7 +381,7 @@ function QueuedMessageRowContent({
 						aria-label="Delete queued message"
 						title="Delete"
 					>
-						<Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
+						<Trash2 aria-hidden="true" className="size-icon-sm shrink-0" />
 					</Button>
 				) : null}
 				{showGrip ? (
@@ -393,7 +393,7 @@ function QueuedMessageRowContent({
 						aria-label="Drag to reorder queued message"
 						title="Drag to reorder"
 					>
-						<GripVertical aria-hidden="true" className="size-3.5 shrink-0" />
+						<GripVertical aria-hidden="true" className="size-icon-sm shrink-0" />
 					</Pressable>
 				) : null}
 			</div>
@@ -808,7 +808,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 				>
 					<ChevronDown
 						className={cn(
-							"size-3.5 shrink-0 text-muted-foreground",
+							"size-icon-sm shrink-0 text-muted-foreground",
 							expanded ? "rotate-0" : "-rotate-90",
 						)}
 					/>
