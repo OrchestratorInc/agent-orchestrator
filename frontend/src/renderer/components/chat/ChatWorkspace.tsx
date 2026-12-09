@@ -1,4 +1,4 @@
-import { useTelemetrySurface } from "../../lib/ui-usage-telemetry";
+import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
@@ -62,9 +62,10 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Presentation, Route, ScanSearch, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
+import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, Route, ScanSearch, ShieldCheck, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { ChatSelectionActions } from "./ChatSelectionActions";
 import { COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS, CommentMarkersContext, CommentTarget } from "./AsideMarker";
 import { ChatAnnotationMarkers, DraftAnnotationMarkers, numberedReferences } from "./ChatAnnotationMarkers";
@@ -113,6 +114,7 @@ import {
 } from "../../lib/chat-drafts";
 import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
+import { reconcileIntroChatFollowUps, trackIntroChatFollowUp } from "../../lib/intro-chat";
 import { sameContent, useStableList } from "../../lib/stable-list";
 import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
@@ -177,6 +179,8 @@ import {
 	stepInProgress,
 	type TurnOutcomeLogin,
 	type TurnOutcomeRetryControl,
+	BubbleLeadReply,
+	BubbleReplies,
 	ChatHostId,
 } from "./ChatTimelineItems";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
@@ -203,6 +207,7 @@ import {
 	terminatedBy,
 	useEndedSpawns,
 	useWorkerUpdateIndex,
+	useWorkingSpawns,
 	waitingSpawns,
 	WorkerUpdateIndexContext,
 	BatchedReportsContext,
@@ -219,6 +224,7 @@ import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequest
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
+import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
@@ -227,6 +233,7 @@ import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
 import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type StoredComposerAttachment } from "./ChatComposer";
+import type { ComposerReferenceSource } from "./composerSuggest";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
@@ -236,7 +243,7 @@ import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, sta
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
-import { isSubagentLaunch, partitionSubagentSteps, readSubagent, type SubagentRef } from "./subagent-team";
+import { isSubagentLaunch, partitionSubagentSteps, readSubagent, withLaunchHarness, withSpawnedSessions, type SubagentRef } from "./subagent-team";
 import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
@@ -248,6 +255,7 @@ import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { UsageLimitNotice } from "./UsageLimitNotice";
+import { UsageLimitSwitchHint } from "./UsageLimitSwitchHint";
 import { ArtifactCommentsChip, releaseCarriedArtifactComments, remarkCarriedArtifactComments, settleCarriedArtifactComments, takeFocusedArtifactComments, useFocusedArtifactComments, type CarriedArtifactComments } from "./ArtifactCommentsChip";
 import {
 	activeTurn,
@@ -574,6 +582,8 @@ export interface ChatWorkspaceProps {
 	) => void | Promise<unknown>;
 	/** People and teams in the composer's @ menu (a shared Cloud session). */
 	composerMentions?: ComposerMentionSource;
+	/** Sessions, pull requests and changed files in the composer's @ menu (a local session). */
+	composerReferences?: ComposerReferenceSource;
 	/** Shown beside the conversation, under the tabs: a shared Cloud chat's open aside. */
 	sidePane?: ReactNode;
 	/**
@@ -703,6 +713,8 @@ export interface ChatWorkspaceProps {
 	onOpenFiles?: () => void;
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
+	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
+	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
@@ -878,6 +890,7 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const scopeKey = chatDraftScopeKey(draftScope);
 	const [activation, setActivation] = useState<ChatWorkspaceActivation>();
 	const [activationAttempt, setActivationAttempt] = useState(0);
+	const [welcomeHeadingSeed] = useState(() => Math.random());
 	const retryDraftPersistence = useCallback(() => setActivationAttempt((attempt) => attempt + 1), []);
 
 	useLayoutEffect(() => {
@@ -924,6 +937,7 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 			draftScope={draftScope}
 			draftPersistenceAvailable={draftPersistenceAvailable}
 			onRetryDraftPersistence={draftPersistenceAvailable ? undefined : retryDraftPersistence}
+			welcomeHeadingSeed={welcomeHeadingSeed}
 		/>
 	);
 }
@@ -1029,6 +1043,7 @@ function ChatWorkspaceContent({
 	settingsLocked = false,
 	onComposerInput,
 	composerMentions,
+	composerReferences,
 	sidePane,
 	focusMessage,
 	onFocusMessageDone,
@@ -1053,6 +1068,7 @@ function ChatWorkspaceContent({
 	rollbackError,
 	onOpenFiles,
 	onOpenFile,
+	onOpenFileDefault,
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	fileAnnotationResolver,
@@ -1112,10 +1128,12 @@ function ChatWorkspaceContent({
 	draftScope,
 	draftPersistenceAvailable,
 	onRetryDraftPersistence,
+	welcomeHeadingSeed,
 }: ChatWorkspaceProps & {
 	draftScope: ChatDraftScope;
 	draftPersistenceAvailable: boolean;
 	onRetryDraftPersistence?: () => void;
+	welcomeHeadingSeed: number;
 }) {
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
@@ -1675,7 +1693,10 @@ function ChatWorkspaceContent({
 			if (wasConversationEmpty.current && composerBoxRef.current) {
 				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
 			}
-			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
+			if (clientMessageId) {
+				if (session?.requestedOutput === "onboarding") trackIntroChatFollowUp(session.id, clientMessageId);
+				else tourAwaitedIds.current.add(clientMessageId);
+			}
 			// The open artifact's unsent comments go in this message, ahead of the text, so the
 			// agent reads them, and what was typed about them, in one turn.
 			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
@@ -1745,6 +1766,7 @@ function ChatWorkspaceContent({
 			setSteerStartedAt((current) => new Map(current).set(turnId, new Date().toISOString()));
 			try {
 				await stablePromoteQueuedTurn(turnId);
+				uiUsage.queuedMessageSteered();
 			} catch (error) {
 				setSteerStartedAt((current) => {
 					const next = new Map(current);
@@ -1763,6 +1785,7 @@ function ChatWorkspaceContent({
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
+	const onboardingSession = session?.requestedOutput === "onboarding";
 	const steer = useCallback(
 		async (
 			text: string,
@@ -1772,10 +1795,15 @@ function ChatWorkspaceContent({
 			mentions?: ComposerMention[],
 		) => {
 			const id = clientMessageId ?? crypto.randomUUID();
-			tourAwaitedIds.current.add(id);
+			const sessionId = steerSessionId();
+			if (onboardingSession) {
+				if (!recoverOnly) trackIntroChatFollowUp(sessionId, id);
+			} else {
+				tourAwaitedIds.current.add(id);
+			}
 			// The open artifact's unsent comments go in the steer itself, ahead of the text; a
 			// recovery re-asks about the steer, and with it the comments it carried.
-			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(steerSessionId(), text, id);
+			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(sessionId, text, id);
 			const steerText = carried && !recoverOnly ? carried.text : text;
 			const target = recoverOnly ? undefined : steerEchoTarget();
 			if (target) {
@@ -1804,7 +1832,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[carryComments, latestSequence, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[carryComments, latestSequence, onboardingSession, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -1829,6 +1857,10 @@ function ChatWorkspaceContent({
 	// its answer came back, was lost and recovered, or it went in as a steer.
 	// A send the chat never shows (a refused steer, a bare /btw) doesn't count.
 	useEffect(() => {
+		if (session?.requestedOutput === "onboarding") {
+			reconcileIntroChatFollowUps(session.id, acceptedClientMessageIds);
+			return;
+		}
 		const awaited = tourAwaitedIds.current;
 		let arrived = false;
 		for (const id of awaited) {
@@ -1837,7 +1869,7 @@ function ChatWorkspaceContent({
 			arrived = true;
 		}
 		if (arrived) notifyComposerSent();
-	}, [acceptedClientMessageIds]);
+	}, [acceptedClientMessageIds, session?.id, session?.requestedOutput]);
 	// The turn a confirmation is open for. Undo is not reversible and it changes what
 	// the agent knows, so it is never one click.
 	const [confirming, setConfirming] = useState<string | undefined>(undefined);
@@ -2178,10 +2210,6 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning],
 	);
-	const composerTrayBand = useMemo(
-		() => (chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : undefined),
-		[chatLogin.band],
-	);
 	const composerContextChip = useMemo(
 		() => (artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined),
 		[artifactComments],
@@ -2365,10 +2393,12 @@ function ChatWorkspaceContent({
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
 	// An orchestrator's empty chat asks in orchestration terms; its surface says
 	// "first task" instead while the project has no workers (welcomeHeading).
+	// The random seed is chosen once on ChatWorkspace mount so re-renders never
+	// shuffle the heading underneath the user.
 	const emptyChatHeading = welcomeHeading ?? t(
 		welcomeKind === "artifact" ? "chat.welcome.artifactHeading"
-		: welcomeKind === "orchestrator" ? "chat.welcome.orchestratorHeading"
-		: "chat.welcome.heading",
+		: welcomeKind === "orchestrator" ? pickWelcomeHeading(ORCHESTRATOR_WELCOME_HEADINGS, welcomeHeadingSeed)
+		: pickWelcomeHeading(CHAT_WELCOME_HEADINGS, welcomeHeadingSeed),
 	);
 	const composerDockRef = useRef<HTMLDivElement>(null);
 	// The composer itself, not the dock: the dock also holds the welcome heading, which
@@ -2382,6 +2412,46 @@ function ChatWorkspaceContent({
 	const composerCenteredTopRef = useRef<number | null>(null);
 	const composerFlipDyRef = useRef<number | null>(null);
 	const composerSessionRef = useRef(uiSessionId);
+
+	// Mirror whether an in-flow notice sits above the composer stack onto the
+	// placement ancestor so CSS avoids `[data-composer-placement="dock"]:has(...)`
+	// invalidations across the chat container on every streaming chunk.
+	useLayoutEffect(() => {
+		const box = composerBoxRef.current;
+		const column = box?.parentElement;
+		const placement = box?.closest<HTMLElement>("[data-composer-placement]");
+		if (!box || !column || !placement) return;
+		const sync = () => {
+			let inFlow = false;
+			for (let node = box.previousElementSibling; node; node = node.previousElementSibling) {
+				if (!node.hasAttribute("data-chat-composer-box")) {
+					inFlow = true;
+					break;
+				}
+			}
+			if (!inFlow) {
+				const stack = box.querySelector<HTMLElement>(":scope > [data-chat-composer-stack]");
+				if (stack) {
+					for (let node = stack.previousElementSibling; node; node = node.previousElementSibling) {
+						if (!node.hasAttribute("data-chat-composer-stack") && !node.classList.contains("chat-welcome-leaving")) {
+							inFlow = true;
+							break;
+						}
+					}
+				}
+			}
+			placement.toggleAttribute("data-composer-in-flow-notice", inFlow);
+		};
+		sync();
+		if (typeof MutationObserver === "undefined") return () => placement.removeAttribute("data-composer-in-flow-notice");
+		const obs = new MutationObserver(sync);
+		obs.observe(column, { childList: true });
+		obs.observe(box, { childList: true });
+		return () => {
+			obs.disconnect();
+			placement.removeAttribute("data-composer-in-flow-notice");
+		};
+	}, [conversationEmpty, uiSessionId]);
 
 	useLayoutEffect(() => {
 		const dock = composerDockRef.current;
@@ -2451,6 +2521,51 @@ function ChatWorkspaceContent({
 		const timer = window.setTimeout(() => setWelcomeLeaving(false), WELCOME_FADE_MS);
 		return () => window.clearTimeout(timer);
 	}, [conversationEmpty]);
+
+	const markdownFileSource = useMemo(
+		() => markdownFilePreviewSource(snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId),
+		[snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId],
+	);
+
+	const controllerInput: ControllerNoticeInput = {
+		controller: snapshot.controller,
+		quietConnect: Boolean(openingStartedAt) && !firstTurnSettled(snapshot),
+		provisionState: orchestratorStarting ? "provisioning" : session?.provisionState,
+		needsResume: session?.needsResume,
+		transitioning: controllerTransitioning || agentResuming,
+		automaticWakePending: suppressStopped,
+		reconnecting: startupReconnecting,
+		// A hidden notice must not keep re-checking: that would resume an archived chat unasked.
+		onResume: newWorkDisabled || resumeHidden ? undefined : onResumeAgent,
+		resuming: resumingAgent,
+		resumeError: resumeError,
+		resumeOpenElsewhere: resumeOpenElsewhere,
+		harness: snapshot.harness,
+		onOpenShell: onOpenShell,
+		openingShell: openingShell,
+		shellError: shellError,
+		signInRequired: signInRequired,
+	};
+	useOpenElsewhereRecheck(controllerInput);
+	// An archived chat reads as an ordinary one: sending to it restores it, and the
+	// composer, not a notice, says so until the agent is back.
+	const controllerState = resumeHidden ? null : controllerNotice(controllerInput, t);
+	// Rebuilt only when what it shows or calls changes, so the memoized composer is
+	// not redrawn on every render. The notice's handlers close over only these two.
+	const controllerKey = controllerState && JSON.stringify(controllerState);
+	const controllerBand = useMemo(
+		() => (controllerState ? <ControllerBand notice={controllerState} /> : undefined),
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[controllerKey, onResumeAgent, onOpenShell],
+	);
+	const composerTrayBand = useMemo(
+		() => (chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : controllerBand),
+		[chatLogin.band, controllerBand],
+	);
+	// Where there is no chat box to hang it on, the same band stands as its own card.
+	const standaloneBand = composerTrayBand
+		? <div className="rounded-[var(--radius-chat-composer)] border border-border bg-surface">{composerTrayBand}</div>
+		: null;
 
 	return (
  <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" && !fileAnnotationResolver ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver }}>
@@ -2580,32 +2695,14 @@ function ChatWorkspaceContent({
 					) : null}
 					{!draftPersistenceAvailable ? (
 						<div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs text-muted-foreground">
-							<TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+							<TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-warning" />
 							{t("chat.draft.storageUnavailable")}
 						</div>
 					) : null}
 					{/* An archived chat reads as an ordinary one: sending to it restores it, and the
 					    composer, not a banner, says so until the agent is back. */}
-					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : resumeHidden ? null : (
-						<ControllerBanner
-							controller={snapshot.controller}
-							quietConnect={Boolean(openingStartedAt) && !firstTurnSettled(snapshot)}
-							provisionState={orchestratorStarting ? "provisioning" : session?.provisionState}
-							needsResume={session?.needsResume}
-							transitioning={controllerTransitioning || agentResuming}
-							automaticWakePending={suppressStopped}
-							reconnecting={startupReconnecting}
-							onResume={newWorkDisabled ? undefined : onResumeAgent}
-							resuming={resumingAgent}
-							resumeError={resumeError}
-							resumeOpenElsewhere={resumeOpenElsewhere}
-							harness={snapshot.harness}
-							onOpenShell={onOpenShell}
-							openingShell={openingShell}
-							shellError={shellError}
-							signInRequired={signInRequired}
-						/>
-					)}
+					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
+					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
@@ -2615,12 +2712,14 @@ function ChatWorkspaceContent({
 							sessionId={snapshot.sessionId}
 							onLinkOpen={onLinkOpen}
 							onFileOpen={onOpenFile}
+							onFileOpenDefault={onOpenFileDefault}
 							onSessionLinkOpen={onSessionLinkOpen}
 							onPullRequestOpen={onPullRequestOpen}
 							remoteHost={Boolean(activeRemoteHostId)}
 							hostLocalLinks={hostLocalLinks}
 							sessionLinkHostId={activeRemoteHostId}
 							sessionLinkSourceKind={session?.cloud ? "cloud" : undefined}
+							markdownFileSource={markdownFileSource}
 							workspacePaths={filePaths}
 						>
 							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
@@ -2710,6 +2809,8 @@ function ChatWorkspaceContent({
 						    prompts stand in a stack above it. The top padding is that stack's
 						    room, measured with the prompts shown so it holds while they come and
 						    go, and so the composer sits where the centered group used to put it. */}
+						{/* A hidden chat box (a bot's setup) still shows what blocks the chat. */}
+						{hideComposer && standaloneBand ? <div className="shrink-0 px-4 pb-3"><div className="mx-auto w-full max-w-3xl">{standaloneBand}</div></div> : null}
 						<div
 							ref={composerDockRef}
 							hidden={hideComposer}
@@ -2737,6 +2838,11 @@ function ChatWorkspaceContent({
 										disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming)}
 										error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 											(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
+										// Until an agent is picked, say that picking one is a way on. A Cloud
+										// chat's agents are the account's, which this computer's readiness does not cover.
+										hint={agentSwitch && !agentSwitch.disabled && !agentSwitch.pending && !agentSwitch.cloudOrgId
+											? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} />
+											: undefined}
 									/>
 								) : null}
 								<div
@@ -2780,7 +2886,11 @@ function ChatWorkspaceContent({
 									{importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
-										<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
+										<>
+											{/* No chat box to hang it on: the band stands on its own. */}
+											{standaloneBand}
+											<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
+										</>
 									) : <ChatComposer
 										notice={composerNotice}
 										trayBand={composerTrayBand}
@@ -2793,6 +2903,7 @@ function ChatWorkspaceContent({
 										elicitation={composerElicitation}
 										onSend={handleComposerSend}
 										mentions={composerMentions}
+										references={composerReferences}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
 						fileReferenceDelivery={fileReferenceDelivery}
 						messageByteLimit={messageByteLimit}
@@ -3051,7 +3162,7 @@ function RollbackConfirmation({
 				<ul aria-label="Files that will change" className="max-h-40 overflow-y-auto rounded-md bg-surface py-1">
 					{restore.files.map((file) => (
 						<li key={file.path} className="flex items-center gap-2 px-2.5 py-1 text-xs">
-							<span className="min-w-0 flex-1 truncate font-mono text-foreground/80" title={file.path}>
+							<span className="min-w-0 flex-1 truncate font-mono text-foreground" title={file.path}>
 								{file.path}
 							</span>
 							<span className="shrink-0 text-muted-foreground">{rollbackChangeLabels[file.change]}</span>
@@ -3069,7 +3180,7 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 	return (
 		<div data-testid="orchestrator-startup-status" className="px-2 text-xs text-muted-foreground">
 			<div role="alert" className="flex items-center gap-2">
-				<TriangleAlert aria-hidden="true" className="size-3.5 text-destructive" />
+				<TriangleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
 				<span>{t("chat.startup.failed")}</span>
 				<div className="ml-auto flex items-center gap-2">
 					{defaultBranchUnresolved && onOpenProjectSettings ? (
@@ -3089,7 +3200,7 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 			) : null}
 			{error ? (
 				<details className="mt-2">
-					<summary className="cursor-pointer">Error details</summary>
+					<summary>Error details</summary>
 					<p className="mt-1 break-words">{error}</p>
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} className="mt-1" /> : null}
 				</details>
@@ -3111,7 +3222,7 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 function RolledBackNotice({ count }: { count: number }) {
 	return (
 		<p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-			<Undo2 aria-hidden="true" className="size-3 shrink-0" />
+			<Undo2 aria-hidden="true" className="size-icon-xs shrink-0" />
 			{count === 1
 				? "1 turn was rolled back. The agent no longer remembers it."
 				: `${count} turns were rolled back. The agent no longer remembers them.`}
@@ -3182,6 +3293,49 @@ function withoutRepeatedTerminations(groups: TimelineGroup[]): TimelineGroup[] {
 	return groups.map((group) => {
 		const items = dropRepeatedTerminations(group.items, group.turnId ? turns.get(group.turnId) : group.items);
 		return items === group.items ? group : { ...group, items };
+	});
+}
+
+/** A group's own compactions: a subagent child's are its steps, drawn on its subagent. */
+function ownCompactions(group: TimelineGroup): ConversationActivity[] {
+	return group.items.filter(
+		(item): item is ConversationActivity => item.kind === "activity" && isCompaction(item) && !group.subagents?.stepIds.has(item.id),
+	);
+}
+
+type TurnCompactions = {
+	items: ConversationActivity[];
+	/** The running compaction the turn's live row shows, in whichever group is live. */
+	onLiveRow?: string;
+	/** The group whose live row that is. Setup can still take it over when the row draws. */
+	liveRowGroup?: string;
+};
+
+/**
+ * An AO turn draws its compactions as one row. A steer splits a turn into several
+ * groups, so each group of the turn is given every compaction the turn made, and
+ * which one, if any, the turn's live row is showing.
+ */
+function withTurnCompactions(groups: TimelineGroup[]): TimelineGroup[] {
+	const turns = new Map<string, TurnCompactions>();
+	for (const group of groups) {
+		if (!group.turnId) continue;
+		const own = ownCompactions(group);
+		const turn = turns.get(group.turnId) ?? { items: [] };
+		turn.items.push(...own);
+		// The live row shows a running compaction unless setup or a provider retry holds it.
+		const running = group.live && !group.liveStartupLabel && !group.liveProviderFailure
+			? own.findLast((item) => item.status === "running")
+			: undefined;
+		if (running) {
+			turn.onLiveRow = running.id;
+			turn.liveRowGroup = group.key;
+		}
+		turns.set(group.turnId, turn);
+	}
+	return groups.map((group) => {
+		const turnCompactions = group.turnId ? turns.get(group.turnId) : undefined;
+		return turnCompactions?.items.length ? { ...group, turnCompactions } : group;
 	});
 }
 
@@ -3407,6 +3561,7 @@ function ChatHeader({
 			tabs={
 					<div
 						data-tab-strip=""
+						data-tab-dock-strip="center"
 						className="flex h-full min-w-0 items-stretch"
 						onKeyDown={onTabsKeyDown ?? handleTerminalTabListKeyDown}
 						ref={tabListRef}
@@ -3443,6 +3598,7 @@ function ChatHeader({
 									as="div"
 									axis="x"
 									className="flex items-stretch self-stretch"
+									data-tab-dock-items=""
 									onReorder={onReorderAuxiliaryTabs}
 									values={orderedAuxiliaryTabs.map((tab) => tab.key)}
 								>
@@ -3492,30 +3648,9 @@ function ChatHeader({
 
 const OPEN_ELSEWHERE_RECHECK_MS = 30_000;
 
-/**
- * Controller health and hibernation. A silent surface is indistinguishable from
- * an agent that is simply thinking.
- */
-function ControllerBanner({
-	controller,
-	provisionState,
-	needsResume,
-	transitioning,
-	automaticWakePending,
-	reconnecting,
-	onResume,
-	resuming,
-	resumeError,
-	resumeOpenElsewhere,
-	harness,
-	onOpenShell,
-	openingShell,
-	shellError,
-	quietConnect = false,
-	signInRequired = false,
-}: {
+type ControllerNoticeInput = {
 	controller: { state: ControllerState; error?: string };
-	/** The chat already shows the opening brief as working; connecting needs no banner. */
+	/** The chat already shows the opening brief as working; connecting needs no notice. */
 	quietConnect?: boolean;
 	provisionState?: WorkspaceSession["provisionState"];
 	needsResume?: boolean;
@@ -3532,34 +3667,37 @@ function ControllerBanner({
 	openingShell?: boolean;
 	shellError?: string;
 	signInRequired?: boolean;
-}) {
-	const { t } = useTranslation();
+};
+
+type ControllerNotice = {
+	kind: "loading" | "recovering" | "stopped" | "error";
+	/** Stopped and waiting on the user: announced as an alert, with its actions. */
+	actionable: boolean;
+	title: string;
+	detail?: string;
+	/** What the controller reported, under the sentence. */
+	reason?: string;
+	/** Why the last Resume or Open shell failed. */
+	failure?: string;
+	resume?: { label: string; pending: boolean; onClick: () => void };
+	shell?: { label: string; pending: boolean; onClick: () => void };
+};
+
+/**
+ * Controller health and hibernation, or nothing when there is nothing to say. A
+ * silent chat is indistinguishable from an agent that is simply thinking.
+ */
+function controllerNotice(input: ControllerNoticeInput, t: TFunction): ControllerNotice | null {
+	const { controller, provisionState, needsResume, transitioning, automaticWakePending, reconnecting, onResume, resuming,
+		resumeError, harness, onOpenShell, openingShell, shellError, quietConnect = false, signInRequired = false } = input;
 	// An earlier failure can outlive a later successful resume; only a stopped agent is still held elsewhere.
-	const openElsewhere = Boolean(resumeOpenElsewhere) && controller.state === "stopped";
-	const resumeRef = useRef(onResume);
-	resumeRef.current = onResume;
-	// The other app releases the chat without telling AO (Codex can hold a closed
-	// one for many minutes), so keep checking instead of waiting for Retry; but
-	// not while a handoff, restart or startup owns the agent.
-	const recheck = openElsewhere && Boolean(onResume) && !resuming && !transitioning && !reconnecting &&
-		provisionState !== "provisioning" && provisionState !== "failed";
-	useEffect(() => {
-		if (!recheck) return;
-		const timer = window.setTimeout(() => {
-			void Promise.resolve().then(() => resumeRef.current?.()).catch(() => {});
-		}, OPEN_ELSEWHERE_RECHECK_MS);
-		return () => window.clearTimeout(timer);
-	}, [recheck]);
+	const openElsewhere = Boolean(input.resumeOpenElsewhere) && controller.state === "stopped";
 	// Startup failures use the checklist's Retry action.
 	if (provisionState === "provisioning" || provisionState === "failed") return null;
 	const waking = Boolean(resuming && controller.state === "stopped");
 	// Nothing to act on yet: offering Resume here invites a click the daemon is
 	// about to make unnecessary.
 	if (reconnecting && controller.state === "stopped" && !waking) return null;
-	const resumeClick = () => {
-		void Promise.resolve().then(() => onResume?.()).catch(() => {});
-	};
-
 	// The transition coordinator intentionally stops one controller before it
 	// starts the other. The top-bar handoff state already explains that interval;
 	// presenting its intermediate snapshot as a crash produces a red false alarm.
@@ -3567,97 +3705,121 @@ function ControllerBanner({
 	if (controller.state === "stopped" && (transitioning || automaticWakePending)) return null;
 	if (controller.state === "connecting" && quietConnect) return null;
 
-	const copy: Partial<Record<ControllerState, { title: string; tone: string }>> = {
-		connecting: {
-			title: "Connecting to the agent…",
-			tone: "text-muted-foreground",
-		},
-		recovering: {
-			title: "Reconnecting to the agent",
-			tone: "text-warning",
-		},
-		stopped: {
-			title: waking
-				? "Waking agent…"
-				: openElsewhere
-					? t("chat.controller.openElsewhere")
-					: needsResume
-						? t("chat.controller.couldNotConnect")
-						: "The agent controller stopped",
-			tone: waking || needsResume ? "text-muted-foreground" : "text-destructive",
-		},
-	};
-	const shown = copy[controller.state];
-	if (!shown) return null;
-	const loading = controller.state === "connecting" || waking;
-	const actionable = controller.state === "stopped" && !waking;
-	if (actionable && signInRequired) return null;
+	if (controller.state === "connecting" || waking) {
+		return {
+			kind: "loading",
+			actionable: false,
+			title: waking ? "Waking agent…" : "Connecting to the agent…",
+			detail: waking ? "Restoring the agent. You can keep typing." : undefined,
+			reason: waking ? undefined : controller.error,
+		};
+	}
+	if (controller.state === "recovering") {
+		return { kind: "recovering", actionable: false, title: "Reconnecting to the agent", reason: controller.error };
+	}
+	if (controller.state !== "stopped" || signInRequired) return null;
 
+	const failure = openElsewhere ? undefined : resumeError ?? shellError;
+	return {
+		kind: failure || (controller.error && !needsResume && !openElsewhere) ? "error" : "stopped",
+		actionable: true,
+		title: openElsewhere
+			? t("chat.controller.openElsewhere")
+			: needsResume
+				? t("chat.controller.couldNotConnect")
+				: "The agent controller stopped",
+		detail: openElsewhere
+			? [
+				t("chat.controller.openElsewhereBody"),
+				harness === "codex" ? t("chat.controller.openElsewhereCodex") : "",
+				t("chat.controller.openElsewhereRecheck", { seconds: OPEN_ELSEWHERE_RECHECK_MS / 1000 }),
+			].filter(Boolean).join(" ")
+			: needsResume ? t("chat.controller.retryBody") : "History is kept.",
+		reason: controller.error,
+		failure,
+		resume: onResume
+			? {
+				label: resuming ? "Resuming…" : needsResume || openElsewhere ? t("chat.controller.retry") : "Resume agent",
+				pending: Boolean(resuming),
+				onClick: () => {
+					void Promise.resolve().then(() => onResume()).catch(() => {});
+				},
+			}
+			: undefined,
+		// Once the worktree is gone a shell would open in the project root.
+		shell: onOpenShell && !needsResume
+			? { label: openingShell ? "Opening shell…" : "Open shell", pending: Boolean(openingShell), onClick: onOpenShell }
+			: undefined,
+	};
+}
+
+/**
+ * The other app releases a chat held open elsewhere without telling AO (Codex can
+ * hold a closed one for many minutes), so keep checking instead of waiting for
+ * Retry; but not while a handoff, restart or startup owns the agent.
+ */
+function useOpenElsewhereRecheck({ controller, resumeOpenElsewhere, onResume, resuming, transitioning, reconnecting, provisionState }: ControllerNoticeInput) {
+	const resumeRef = useRef(onResume);
+	resumeRef.current = onResume;
+	const recheck = Boolean(resumeOpenElsewhere) && controller.state === "stopped" && Boolean(onResume) && !resuming &&
+		!transitioning && !reconnecting && provisionState !== "provisioning" && provisionState !== "failed";
+	useEffect(() => {
+		if (!recheck) return;
+		const timer = window.setTimeout(() => {
+			void Promise.resolve().then(() => resumeRef.current?.()).catch(() => {});
+		}, OPEN_ELSEWHERE_RECHECK_MS);
+		return () => window.clearTimeout(timer);
+	}, [recheck]);
+}
+
+/**
+ * The controller notice as a band over the chat box, like a refused login's: it
+ * sits where the user was about to write, which is what it blocks, instead of
+ * as a strip across the top of the conversation.
+ */
+function ControllerBand({ notice }: { notice: ControllerNotice }) {
+	const mark = notice.kind === "loading"
+		? <Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin text-muted-foreground" />
+		: notice.kind === "stopped"
+			? <Pause aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
+			: <TriangleAlert aria-hidden="true" className={cn("size-icon-md shrink-0", notice.kind === "recovering" ? "text-warning" : "text-destructive")} />;
 	return (
 		<div
-			role={actionable ? "alert" : "status"}
+			role={notice.actionable ? "alert" : "status"}
 			aria-atomic="true"
-			className="flex shrink-0 items-start gap-2.5 border-b border-border bg-surface px-4 py-2.5"
+			data-testid="controller-band"
+			className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-1.5 pr-2.5 pl-3 text-sm leading-5"
 		>
-			{loading ? (
-				<Loader2
-					aria-hidden="true"
-					className="mt-px size-3.5 shrink-0 animate-spin text-muted-foreground"
-				/>
-			) : (
-				<TriangleAlert aria-hidden="true" className={cn("mt-px size-3.5 shrink-0", shown.tone)} />
-			)}
-			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<strong className={cn("text-xs font-medium", shown.tone)}>{shown.title}</strong>
-				{controller.state === "stopped" && waking ? (
-					<span className="text-xs leading-snug text-muted-foreground">Restoring the agent. You can keep typing.</span>
-				) : controller.error ? (
-					<span className="text-xs leading-snug text-muted-foreground">{controller.error}</span>
-				) : null}
-				{actionable ? (
-					<>
-						<span className="text-xs leading-snug text-muted-foreground">
-							{openElsewhere
-								? [
-									t("chat.controller.openElsewhereBody"),
-									harness === "codex" ? t("chat.controller.openElsewhereCodex") : "",
-									t("chat.controller.openElsewhereRecheck", { seconds: OPEN_ELSEWHERE_RECHECK_MS / 1000 }),
-								].filter(Boolean).join(" ")
-								: needsResume ? t("chat.controller.retryBody") : "History is kept. Resume the agent or open a shell in the same worktree."}
-						</span>
-						{!openElsewhere && (resumeError || shellError) ? (
-							<span className="text-xs leading-snug text-destructive">
-								{resumeError ?? shellError}
-							</span>
-						) : null}
-						<div className="mt-1.5 flex flex-wrap gap-2">
-							{onResume ? (
-								<Button
-									type="button"
-									size="sm"
-									variant="secondary"
-									onClick={resumeClick}
-									disabled={resuming}
-								>
-									{resuming ? "Resuming…" : needsResume || openElsewhere ? t("chat.controller.retry") : "Resume agent"}
-								</Button>
-							) : null}
-							{/* Once the worktree is gone a shell would open in the project root. */}
-							{onOpenShell && !needsResume ? (
-								<Button
-									type="button"
-									size="sm"
-									variant="ghost"
-									onClick={onOpenShell}
-									disabled={openingShell}
-								>
-									{openingShell ? "Opening shell…" : "Open shell"}
-								</Button>
-							) : null}
-						</div>
-					</>
-				) : null}
+			{mark}
+			{/* The sentence keeps room to be read: on a narrow chat, actions that would
+			    squeeze it move under it instead. */}
+			<div className="min-w-48 flex-1 text-pretty">
+				<p>
+					<span className="text-foreground">{notice.title}</span>
+					{notice.detail ? (
+						<>
+							<span className="text-muted-foreground"> · </span>
+							<span className="text-muted-foreground">{notice.detail}</span>
+						</>
+					) : null}
+				</p>
+				{notice.reason ? <p className="line-clamp-2 text-xs text-muted-foreground" title={notice.reason}>{notice.reason}</p> : null}
+				{notice.failure ? <p className="text-xs text-destructive">{notice.failure}</p> : null}
 			</div>
+			{notice.resume || notice.shell ? (
+				<div className="ml-auto flex shrink-0 items-center gap-1">
+					{notice.shell ? (
+						<Button type="button" variant="ghost" size="sm" className="px-3" onClick={notice.shell.onClick} disabled={notice.shell.pending}>
+							{notice.shell.label}
+						</Button>
+					) : null}
+					{notice.resume ? (
+						<Button type="button" variant="primary" size="sm" className="px-3" onClick={notice.resume.onClick} disabled={notice.resume.pending}>
+							{notice.resume.label}
+						</Button>
+					) : null}
+				</div>
+			) : null}
 		</div>
 	);
 }
@@ -4595,7 +4757,6 @@ export function Timeline({
 				track.dataset.crowded = String(crowded);
 				track.setAttribute("aria-hidden", String(crowded));
 				track.tabIndex = minimapEnabled && !crowded ? 0 : -1;
-				track.classList.toggle("cursor-pointer", minimapEnabled && !crowded);
 				track.classList.toggle("pointer-events-none", !minimapEnabled || crowded);
 				track.classList.toggle("opacity-100", minimapEnabled && !crowded);
 				track.classList.toggle("opacity-0", !minimapEnabled || crowded);
@@ -4615,12 +4776,21 @@ export function Timeline({
 		setCrowded(crowdsText());
 		const node = scroller.current;
 		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		let lastWidth: number | undefined;
+		const syncCrowded: ResizeObserverCallback = (entries) => {
+			const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? entries[0]?.contentRect?.width;
+			if (width !== undefined) {
+				if (width === lastWidth) return;
+				lastWidth = width;
+			}
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
-		});
+		};
+		const observer = new ResizeObserver(syncCrowded);
 		observer.observe(node);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [minimapEnabled, minimapSide]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
@@ -5055,6 +5225,8 @@ export function Timeline({
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(workerUpdates ? snapshot.items : undefined);
 	const endedSpawns = useEndedSpawns(workerUpdates ? snapshot.items : undefined);
+	const childReports = useWorkerUpdateIndex(workerUpdates ? undefined : snapshot.items);
+	const workingChildren = useWorkingSpawns(workerUpdates ? undefined : snapshot.items);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
 	const developerMode = useUiStore((state) => state.developerMode);
 	const grouped = useMemo(() => {
@@ -5065,18 +5237,20 @@ export function Timeline({
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
-		const items = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
+		const carried = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
+		const items = withLaunchHarness(childReports ? withSpawnedSessions(carried, workingChildren, childReports.latest) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
 		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
-		const groups = (developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
+		// After the live labels are set, since a label takes the live row a compaction would show on.
+		const groups = withTurnCompactions((developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
 				? { ...group, live: true, liveStartedAt: openingStartedAt, liveStartupLabel: openingStartupLabel }
 				: group)
 			.map((group) => group.live && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
 				? { ...group, liveStartupLabel: pendingTurnLabel }
-				: group);
+				: group));
 		if (!workerUpdates) return groups;
 		const placed = batchedReports.moved.size > 0 ? groups.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : groups;
 		// A worker this chat spawned is drawn by its spawn tree row and then by its reports,
@@ -5098,7 +5272,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
-	}, [batchedReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, childReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, timelineItems, workerUpdateIndex, workerUpdates, workingChildren]);
 	const groups = useStableList(grouped, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -6094,9 +6268,9 @@ export function Timeline({
 		hiddenAway.current = false;
 		syncScrollLayout();
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		const runResize = () => {
 			const node = scroller.current;
-			if (node && notRendered(node)) {
+			if (node && (node.clientHeight === 0 || node.clientWidth === 0) && notRendered(node)) {
 				hiddenAway.current = true;
 				return;
 			}
@@ -6111,10 +6285,13 @@ export function Timeline({
 			captureViewportResize(virtualizer);
 			onContentResize.current();
 			loadOlderToFill();
-		});
+		};
+		const observer = new ResizeObserver(runResize);
 		if (scroller.current) observer.observe(scroller.current);
 		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
 
 	// Opening a mention lands on its message, before the first paint when the
@@ -6581,7 +6758,7 @@ export function Timeline({
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
-			className="relative flex min-h-0 flex-1 flex-col"
+			className="relative flex min-h-0 flex-1 flex-col [--edge-fade-end-size:var(--space-3)] [--edge-fade-surface:var(--color-bg-primary)]"
 			data-testid="chat-timeline"
 			// The timeline is a fixed-size flex item with its own scroll viewport.
 			// Isolating its layout and paint means Lexical selection/composer updates
@@ -6615,7 +6792,7 @@ export function Timeline({
 				}}
 				onKeyDown={onViewportKeyDown}
 				onPointerDown={onViewportPointerDown}
-				className="chat-scroll-viewport cursor-chat-timeline edge-fade [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
+				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
 				aria-live="polite"
 				aria-label="Conversation"
@@ -6637,7 +6814,7 @@ export function Timeline({
 								onClick={onLoadOlder}
 							>
 								{loadingOlder ? (
-									<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+									<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 								) : null}
 								Load earlier messages
 							</Button>
@@ -6680,6 +6857,7 @@ export function Timeline({
 										: undefined}
 									workerUpdates={workerUpdates}
 									startup={turn.key === startupGroupKey ? rowStartup : undefined}
+									setupHoldsLiveRow={Boolean(startupGroupKey) && turn.turnCompactions?.liveRowGroup === startupGroupKey}
 									onSelectAnnotation={selectAnnotation}
 									activityDisclosureOverrides={disclosureOverridesForTurn(turn)}
 									onActivityDisclosureChange={onActivityDisclosureChange}
@@ -6735,7 +6913,7 @@ export function Timeline({
 								style={row ? {
 									position: "absolute", top: 0, left: 0, width: "100%",
 									transform: `translateY(${row.start - virtualScrollMargin}px)`,
-								} : undefined}
+								} : !group.live ? { contain: "layout style" } : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) ? "" : undefined}
 								data-chat-turn={group.key}
 							>
@@ -6816,6 +6994,8 @@ export function Timeline({
 					/>
 				</div>
 			</div>
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--start" />
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--end" />
 
 				<div
 					ref={scrollTrack}
@@ -6852,7 +7032,7 @@ export function Timeline({
 						minimapSide === "left" ? "left-1" : "right-1",
 						minimapRevealed && "transition-opacity",
 						minimapEnabled && !minimapCrowdedRef.current
-							? "cursor-pointer opacity-100"
+							? "opacity-100"
 							: "pointer-events-none opacity-0",
 						"data-[crowded=true]:pointer-events-none data-[crowded=true]:opacity-0",
 					)}
@@ -6930,7 +7110,7 @@ export function Timeline({
 					onClick={requestGlideToEnd}
 					className="chat-jump-to-latest absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
 				>
-					<ArrowDown aria-hidden="true" className="size-5" />
+					<ArrowDown aria-hidden="true" className="size-icon-lg" />
 				</Button>
 			) : null}
 		</div>
@@ -7108,6 +7288,7 @@ const TurnGroup = memo(function TurnGroup({
 	queued,
 	newHumanMessageIds,
 	startup,
+	setupHoldsLiveRow = false,
 	onSelectAnnotation,
 	workerUpdates = false,
 }: {
@@ -7156,6 +7337,8 @@ const TurnGroup = memo(function TurnGroup({
 	newHumanMessageIds: ReadonlySet<string>;
 	/** The opening turn of a starting session: its setup checklist. */
 	startup?: ComponentProps<typeof SessionStartup> & { label?: string };
+	/** Setup holds the live row of this turn's live group, so it shows no compaction there. */
+	setupHoldsLiveRow?: boolean;
 	onSelectAnnotation?: (annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number }) => void;
 	workerUpdates?: boolean;
 }) {
@@ -7163,18 +7346,27 @@ const TurnGroup = memo(function TurnGroup({
 	const batched = useContext(BatchedReportsContext);
 	const updateIndex = useContext(WorkerUpdateIndexContext);
 	const endedSpawns = useContext(EndedSpawnsContext);
+	// A chat drawn as bubbles keeps only the replies: no "Worked for" over them.
+	const bubbleReplies = useContext(BubbleReplies);
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const { steps: subagentSteps, live: subagentsLive, stopped: subagentsStopped } = groupSubagents(group);
+	// The turn's own compactions, in every group a steer split it into. Only an AO turn
+	// merges them: a loose group can hold several provider cycles, and each cycle's
+	// compaction keeps its own row.
+	const turnCompactions = group.turnId ? group.turnCompactions?.items ?? ownCompactions(group) : undefined;
+	const firstCompactionId = turnCompactions?.[0]?.id;
 	const runs = useMemo(
-		() =>
-			runsOf(
-				// A worker the turn spawned draws under the turn as its own row, not as a step,
-				// until it has ended without answering and the row is gone.
-				workerUpdates ? turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)) : turnFlowItems(group),
-			),
+		() => {
+			// A worker the turn spawned draws under the turn as its own row, not as a step,
+			// until it has ended without answering and the row is gone.
+			const flowItems = workerUpdates ? turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)) : turnFlowItems(group);
+			// A turn's later compactions leave its flow before it is cut into runs, so the
+			// steps between them still read as one run.
+			return runsOf(group.turnId ? flowItems.filter((item) => !(item.kind === "activity" && isCompaction(item)) || item.id === firstCompactionId) : flowItems);
+		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- turnFlowItems reads only these fields of the group.
-		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, workerUpdates, endedSpawns],
+		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, group.turnId, firstCompactionId, workerUpdates, endedSpawns],
 	);
 	// A review round arrives as one message per comment; it draws as one event, or in
 	// Developer Mode, a PR's comments and failing CI draw as one line.
@@ -7199,14 +7391,15 @@ const TurnGroup = memo(function TurnGroup({
 	// the answer's row (or the tool-only fallback) like a finished one.
 	// A compaction that could not run says why on its own row ("Couldn't compact
 	// conversation · reason"), so the turn does not tell the same failure again.
+	// The turn's one compaction row shows its newest compaction, so only that one can have told it.
+	const lastCompaction = (turnCompactions ?? ownCompactions(group)).at(-1);
 	const compactionToldFailure = group.outcome?.state === "failed" && Boolean(group.outcome.error?.trim()) &&
-		group.items.some((item) =>
-			item.kind === "activity" && isCompaction(item) && item.status === "failed" &&
-			item.detail?.error?.trim() === group.outcome?.error?.trim());
+		lastCompaction?.status === "failed" &&
+		lastCompaction.detail?.error?.trim() === group.outcome?.error?.trim();
 	// So does a stopped /compact ("Couldn't compact conversation · Stopped"), when
 	// compacting was all the turn did.
 	const compactionToldStop = group.outcome?.state === "interrupted" &&
-		group.items.some((item) => item.kind === "activity" && isCompaction(item) && item.status === "cancelled") &&
+		lastCompaction?.status === "cancelled" &&
 		group.items.every((item) => (item.kind === "activity" && isCompaction(item)) || (item.kind === "message" && item.role === "user"));
 	const compactionToldOutcome = compactionToldFailure || compactionToldStop;
 	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !compactionToldOutcome);
@@ -7256,7 +7449,8 @@ const TurnGroup = memo(function TurnGroup({
 		run.kind === "subagents" &&
 		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
 	const noticeRuns = group.outcome
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run))
+		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -7294,6 +7488,15 @@ const TurnGroup = memo(function TurnGroup({
 	// is done and has had its moment on the live row. While a compaction holds the
 	// live row, the step keeps its own row.
 	const liveStep = useLiveRowStep(group, liveRowTaken || Boolean(liveCompaction));
+	// An agent can compact many times in one long turn. The turn keeps one row for
+	// them, where the first happened, and its figures follow the newest one the live
+	// row is not already showing, so a new compaction changes the numbers in place.
+	// One running after a steer shows on the later group's live row, unless setup or a
+	// retry holds that row.
+	const onTurnLiveRow = setupHoldsLiveRow ? undefined : group.turnCompactions?.onLiveRow;
+	const shownCompaction = turnCompactions
+		? [...turnCompactions].reverse().find((item) => item.id !== liveCompaction?.id && item.id !== onTurnLiveRow)
+		: undefined;
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
 	const renderRun = (run: TimelineRun) => {
@@ -7311,6 +7514,10 @@ const TurnGroup = memo(function TurnGroup({
 					onDisclosureChange={onActivityDisclosureChange}
 				/>
 			);
+		}
+		if (run.kind === "single" && group.turnId && isCompaction(run.items[0]!)) {
+			// Nothing settled yet: the only compaction is on the live row.
+			return shownCompaction ? renderSingleRun({ ...run, items: [shownCompaction] }) : null;
 		}
 		if (run.kind === "single" && liveCompaction && run.items[0]?.id === liveCompaction.id) return null;
 		if (run.kind !== "activities") return renderSingleRun(run);
@@ -7491,11 +7698,13 @@ const TurnGroup = memo(function TurnGroup({
 	// The tree goes with its last waiting worker, so the reply keeps no empty space for it.
 	const waitingWorkers = waitingSpawns(recordedSpawns, commandSpawns, updateIndex, endedSpawns);
 	const spawnTree = waitingWorkers.length > 0 ? <SpawnedAgents key="spawned" spawns={waitingWorkers} /> : null;
+	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
-		outcome && !onlyRead && !loginNoteMessageId && (hasFoldedWork || workedDurationMs !== undefined),
+		// A bubbles chat leaves it out, unless the turn closed with no reply: its work would have nowhere to show.
+		outcome && !onlyRead && !loginNoteMessageId && (!bubbleReplies || !finalReply) && (hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
@@ -7524,17 +7733,26 @@ const TurnGroup = memo(function TurnGroup({
 	// with no scroll box of their own. They go straight into the turn's flat list, so
 	// a step keeps its element as later ones land under it and an image the reader
 	// opened from it stays open. Once the turn settles they fold beneath "Worked for".
-	if (!outcome) body.push(...renderWorkerRuns(workedRuns));
+	// A bubbles chat keeps the steps out of it: the live row names the one under way,
+	// and only what is said (replies, steers, questions and errors) shows while it works.
+	if (!outcome) body.push(...renderWorkerRuns(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || isReplyRun(run)) : workedRuns));
 	// Settled steers still carry the reports they delivered.
 	if (outcome) body.push(...renderWorkerRuns(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
-	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	if (finalRun) body.push(finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
+	// A bubbles chat shows one face per response, beside its first bubble. It is picked
+	// from the replies drawn above, so the face always has a bubble to sit beside.
+	const leadReplyId = !bubbleReplies
+		? undefined
+		: [...workedRuns.filter(isReplyRun), ...(finalReply && finalRun ? [finalRun] : [])]
+			.map((run) => run.items[0])
+			.find((item) => item?.kind === "message" && item.text.trim() !== "")?.id;
 	return (
-		// Positioned, so the live row that popLayout lifts out of the flow as the turn
-		// settles fades where it was rather than against some outer ancestor.
+		<BubbleLeadReply.Provider value={leadReplyId}>
+		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
+		    settles fades where it was rather than against some outer ancestor. */}
 		<div className="relative flex min-w-0 flex-col gap-2.5">
 			{body}
 			{/* The live row comes straight after the steps, so the step it names sits
@@ -7607,6 +7825,7 @@ const TurnGroup = memo(function TurnGroup({
 				/>
 			) : null}
 		</div>
+		</BubbleLeadReply.Provider>
 	);
 });
 
@@ -7984,6 +8203,10 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
 		sameSubagents(a.subagents, b.subagents) &&
+		a.turnCompactions?.onLiveRow === b.turnCompactions?.onLiveRow &&
+		a.turnCompactions?.liveRowGroup === b.turnCompactions?.liveRowGroup &&
+		a.turnCompactions?.items.length === b.turnCompactions?.items.length &&
+		(a.turnCompactions?.items.every((item, index) => item === b.turnCompactions!.items[index]) ?? true) &&
 		a.items.length === b.items.length &&
 		// The items are already identity-stable by the time a group is compared, so a
 		// reference check here is exact and avoids walking their contents twice.
@@ -8330,6 +8553,8 @@ type TimelineGroup = {
 	accountSwitched?: boolean;
 	/** Subagents' steps, read from the whole conversation. See `withSubagentSteps`. */
 	subagents?: GroupSubagents;
+	/** Every compaction of this group's AO turn, across its groups. See `withTurnCompactions`. */
+	turnCompactions?: TurnCompactions;
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
 };
@@ -9326,6 +9551,12 @@ function isHumanRun(item: ConversationItem | undefined): boolean {
 }
 
 /** Conversation records that stay readable outside a settled turn's folded work. */
+/** A run of the agent's own words: what a bubbles chat keeps of a turn's work. */
+function isReplyRun(run: TimelineRun): boolean {
+	const item = run.items[0];
+	return run.kind === "single" && item?.kind === "message" && item.role === "assistant";
+}
+
 function isNoticeRun(run: TimelineRun): boolean {
 	// Read as the run draws them: a failed spawn's call carries the daemon's reason once merged.
 	const items: readonly ConversationItem[] = run.items;
@@ -9437,6 +9668,48 @@ function rendersNothing(run: TimelineRun): boolean {
 	return (item.activityKind === "user_input" || item.activityKind === "approval") && item.status === "pending";
 }
 
+export const CHAT_WELCOME_HEADINGS = [
+	"chat.welcome.heading",
+	"chat.welcome.heading.2",
+	"chat.welcome.heading.3",
+	"chat.welcome.heading.4",
+	"chat.welcome.heading.5",
+	"chat.welcome.heading.6",
+	"chat.welcome.heading.7",
+	"chat.welcome.heading.8",
+	"chat.welcome.heading.9",
+	"chat.welcome.heading.10",
+	"chat.welcome.heading.11",
+	"chat.welcome.heading.12",
+	"chat.welcome.heading.13",
+	"chat.welcome.heading.14",
+	"chat.welcome.heading.15",
+] as const;
+
+export const ORCHESTRATOR_WELCOME_HEADINGS = [
+	"chat.welcome.orchestratorHeading",
+	"chat.welcome.orchestratorHeading.2",
+	"chat.welcome.orchestratorHeading.3",
+	"chat.welcome.orchestratorHeading.4",
+	"chat.welcome.orchestratorHeading.5",
+	"chat.welcome.orchestratorHeading.6",
+	"chat.welcome.orchestratorHeading.7",
+	"chat.welcome.orchestratorHeading.8",
+	"chat.welcome.orchestratorHeading.9",
+	"chat.welcome.orchestratorHeading.10",
+	"chat.welcome.orchestratorHeading.11",
+	"chat.welcome.orchestratorHeading.12",
+	"chat.welcome.orchestratorHeading.13",
+	"chat.welcome.orchestratorHeading.14",
+	"chat.welcome.orchestratorHeading.15",
+] as const;
+
+function pickWelcomeHeading<T extends readonly [string, ...string[]]>(headings: T, seed: number): T[number] {
+	const raw = Math.floor(seed * headings.length);
+	const index = Math.min(Math.max(raw, 0), headings.length - 1);
+	return headings[index] ?? headings[0];
+}
+
 // Each chip names its request in a few words; picking it fills in the whole request.
 const ARTIFACT_PROMPTS = [
 	{ prompt: "chat.welcome.artifactPrompt.plan", chip: "chat.welcome.chip.plan", icon: ListTodo },
@@ -9457,6 +9730,7 @@ const ORCHESTRATOR_PROMPTS = [
 	{ prompt: "chat.welcome.orchestratorPrompt.refine", chip: "chat.welcome.chip.refine", icon: Wrench },
 	{ prompt: "chat.welcome.orchestratorPrompt.bug", chip: "chat.welcome.chip.bug", icon: Bug },
 	{ prompt: "chat.welcome.orchestratorPrompt.tests", chip: "chat.welcome.chip.tests", icon: FlaskConical },
+	{ prompt: "chat.welcome.orchestratorPrompt.audit", chip: "chat.welcome.chip.audit", icon: ShieldCheck },
 ] as const;
 
 const WELCOME_PROMPTS = {
@@ -9515,7 +9789,9 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 		observer.observe(heading);
 		if (ghost) observer.observe(ghost);
 		if (leadBox) observer.observe(leadBox);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [hasLead, onRoom, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>

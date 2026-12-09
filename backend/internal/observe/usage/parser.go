@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -72,7 +73,7 @@ func parseRecordsWithState(
 	}
 	encoded, err := json.Marshal(state)
 	if err != nil {
-		result.err = fmt.Errorf("encode parser state: %w", err)
+		result.err = errors.Errorf("encode parser state: %w", err)
 		return result
 	}
 	result.Cursor.ParserStateJSON = string(encoded)
@@ -194,10 +195,10 @@ func decodeParserState(source domain.UsageSourceRecord) (*parserStateEnvelope, e
 		return nil, err
 	}
 	if state.Version != parserStateVersion {
-		return nil, fmt.Errorf("unsupported version %d", state.Version)
+		return nil, errors.Errorf("unsupported version %d", state.Version)
 	}
 	if state.SourceKind != source.Kind {
-		return nil, fmt.Errorf("source kind %q does not match %q", state.SourceKind, source.Kind)
+		return nil, errors.Errorf("source kind %q does not match %q", state.SourceKind, source.Kind)
 	}
 	if state.Integrity == nil {
 		state.Integrity = &parserIntegrityStateV1{}
@@ -230,7 +231,7 @@ func decodeParserState(source domain.UsageSourceRecord) (*parserStateEnvelope, e
 		}
 	default:
 		if !source.Kind.IsKnown() {
-			return nil, fmt.Errorf("unsupported source kind %q", source.Kind)
+			return nil, errors.Errorf("unsupported source kind %q", source.Kind)
 		}
 		if state.Claude != nil || state.Codex != nil {
 			return nil, errors.New("append-only state has invalid parser payload")
@@ -254,7 +255,7 @@ func newParserState(kind domain.UsageSourceKind) (*parserStateEnvelope, error) {
 		}
 	default:
 		if !kind.IsKnown() {
-			return nil, fmt.Errorf("unsupported source kind %q", kind)
+			return nil, errors.Errorf("unsupported source kind %q", kind)
 		}
 	}
 	return state, nil
@@ -527,11 +528,11 @@ func parseCodexResponseItem(raw json.RawMessage, state *codexParserStateV1, resu
 func normalizeCodexParserState(state *codexParserStateV1) error {
 	pending, err := normalizeCodexIDs(state.PendingSpawnCallIDs, validCodexCallID)
 	if err != nil {
-		return fmt.Errorf("invalid pending spawn call ids: %w", err)
+		return errors.Errorf("invalid pending spawn call ids: %w", err)
 	}
 	discovered, err := normalizeCodexIDs(state.DiscoveredChildIDs, validCodexAgentID)
 	if err != nil {
-		return fmt.Errorf("invalid discovered child ids: %w", err)
+		return errors.Errorf("invalid discovered child ids: %w", err)
 	}
 	state.PendingSpawnCallIDs = pending
 	state.DiscoveredChildIDs = discovered

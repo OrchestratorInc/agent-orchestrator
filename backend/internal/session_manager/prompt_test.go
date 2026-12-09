@@ -124,6 +124,10 @@ func TestBuildSystemPrompt_OrchestratorRequiresConfirmationAndAOOnlyDelegation(t
 		"project_instructions_get",
 		"project_instructions_update",
 		`ao project set-config mer --orchestrator-rules "<text>" --agent-rules "<text>"`,
+		"`ao://settings/{section}`",
+		"`ao://projects/{project-id}/settings`",
+		"`#{section-name}`",
+		"`commands/links.md`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)
@@ -295,6 +299,25 @@ func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("worker prompt missing report instruction %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestBuildSystemPrompt_WorkerStartedByAnotherSessionReportsToIt(t *testing.T) {
+	got := buildSystemPromptText(systemPromptConfig{
+		Role:            sessionPromptRoleWorker,
+		Project:         promptProject{ID: "mer", Name: "Mercury"},
+		ParentSessionID: "mer-7",
+	})
+	for _, want := range []string{
+		"Use `ao report` to persist meaningful progress for the session that started you (`mer-7`).",
+		"send your final report (`ao report --done`)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("worker prompt missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "for the active project orchestrator") {
+		t.Fatalf("worker started by another session still reports to the orchestrator:\n%s", got)
 	}
 }
 

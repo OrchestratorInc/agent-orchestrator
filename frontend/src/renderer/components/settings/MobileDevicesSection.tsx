@@ -190,7 +190,7 @@ export function MobileDevicesSection() {
 			{query.isLoading ? (
 				<div className="settings-row-bar text-caption text-settings-muted">
 					<span className="flex items-center gap-2">
-						<Loader2 className="size-3 animate-spin" /> {t("mobile.devices.loading")}
+						<Loader2 className="size-icon-xs animate-spin" /> {t("mobile.devices.loading")}
 					</span>
 				</div>
 			) : registryUnavailable ? (
@@ -258,7 +258,7 @@ export function MobileDevicesSection() {
 									title={t("mobile.devices.removeAria", { name })}
 									onClick={() => startRemoval(device.id)}
 								>
-									<Trash2 className="size-4" />
+									<Trash2 className="size-icon-md" />
 								</Button>
 							</SettingsRow>
 						);

@@ -4,11 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -22,19 +21,19 @@ func writePRDetails(ctx context.Context, q *gen.Queries, prURL string, providerU
 	}
 	labels, err := json.Marshal(nonNilSlice(details.Labels))
 	if err != nil {
-		return fmt.Errorf("encode pr labels %s: %w", prURL, err)
+		return errors.Errorf("encode pr labels %s: %w", prURL, err)
 	}
 	reviewers, err := json.Marshal(nonNilSlice(details.RequestedReviewers))
 	if err != nil {
-		return fmt.Errorf("encode pr requested reviewers %s: %w", prURL, err)
+		return errors.Errorf("encode pr requested reviewers %s: %w", prURL, err)
 	}
 	commits, err := json.Marshal(nonNilSlice(details.Commits))
 	if err != nil {
-		return fmt.Errorf("encode pr commits %s: %w", prURL, err)
+		return errors.Errorf("encode pr commits %s: %w", prURL, err)
 	}
 	conversation, err := json.Marshal(nonNilSlice(details.Conversation))
 	if err != nil {
-		return fmt.Errorf("encode pr conversation %s: %w", prURL, err)
+		return errors.Errorf("encode pr conversation %s: %w", prURL, err)
 	}
 	if err := q.UpsertPRDetails(ctx, gen.UpsertPRDetailsParams{
 		PRURL:                prURL,
@@ -48,7 +47,7 @@ func writePRDetails(ctx context.Context, q *gen.Queries, prURL string, providerU
 		ObservedAt:           details.ObservedAt,
 		ProviderUpdatedAt:    nullTime(providerUpdatedAt),
 	}); err != nil {
-		return fmt.Errorf("write pr details %s: %w", prURL, err)
+		return errors.Errorf("write pr details %s: %w", prURL, err)
 	}
 	return nil
 }
@@ -70,7 +69,7 @@ func (s *Store) GetPRDetails(ctx context.Context, prURL string) (domain.PullRequ
 		return domain.PullRequestDetails{}, false, nil
 	}
 	if err != nil {
-		return domain.PullRequestDetails{}, false, fmt.Errorf("get pr details %s: %w", prURL, err)
+		return domain.PullRequestDetails{}, false, errors.Errorf("get pr details %s: %w", prURL, err)
 	}
 	details := domain.PullRequestDetails{
 		Description:          row.Description,
@@ -98,7 +97,7 @@ func (s *Store) PRDetailsUpdatedAt(ctx context.Context, prURL string) (time.Time
 		return time.Time{}, false, nil
 	}
 	if err != nil {
-		return time.Time{}, false, fmt.Errorf("get pr details updated at %s: %w", prURL, err)
+		return time.Time{}, false, errors.Errorf("get pr details updated at %s: %w", prURL, err)
 	}
 	if !updatedAt.Valid || updatedAt.Time.IsZero() {
 		return time.Time{}, false, nil
@@ -121,7 +120,7 @@ func (s *Store) AppendPRConversationComment(ctx context.Context, prURL string, c
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("get pr details %s: %w", prURL, err)
+			return errors.Errorf("get pr details %s: %w", prURL, err)
 		}
 		var conversation []domain.PullRequestConversationComment
 		_ = json.Unmarshal([]byte(row.Conversation), &conversation)
@@ -137,10 +136,10 @@ func (s *Store) AppendPRConversationComment(ctx context.Context, prURL string, c
 		}
 		encoded, err := json.Marshal(conversation)
 		if err != nil {
-			return fmt.Errorf("encode pr conversation %s: %w", prURL, err)
+			return errors.Errorf("encode pr conversation %s: %w", prURL, err)
 		}
 		if _, err := q.SetPRDetailsConversation(ctx, gen.SetPRDetailsConversationParams{Conversation: string(encoded), PRURL: prURL}); err != nil {
-			return fmt.Errorf("write pr conversation %s: %w", prURL, err)
+			return errors.Errorf("write pr conversation %s: %w", prURL, err)
 		}
 		appended = true
 		return nil

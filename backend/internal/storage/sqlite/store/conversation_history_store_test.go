@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -32,7 +33,20 @@ var histClock = time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
 // conversationFixture seeds a project, a chat session and a conversation.
 func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string) {
 	t.Helper()
-	return conversationFixtureIn(t, newTestStore(t))
+	s, session, conversation, _ := guardedConversationFixture(t)
+	return s, session, conversation
+}
+
+// guardedConversationFixture is conversationFixture plus its database path. The database
+// refuses any conversation row change that keeps the row's revision (installRowRevisionGuard).
+func guardedConversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	dbPath := filepath.Join(dir, "ao.db")
+	installRowRevisionGuard(t, dbPath)
+	s, session, conversation := conversationFixtureIn(t, s)
+	return s, session, conversation, dbPath
 }
 
 func conversationFixtureIn(t *testing.T, s *sqlite.Store) (*sqlite.Store, domain.SessionID, string) {
@@ -1450,9 +1464,12 @@ func TestReorderQueuedTurnsRejectsInvalidOrder(t *testing.T) {
 		}
 	}
 
-	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"queued-1", "missing"}); !errors.Is(err, store.ErrInvalidQueuedTurnOrder) {
+	err := s.ReorderQueuedTurns(ctx, conversation, []string{"queued-1", "missing"})
+	if !errors.Is(err, store.ErrInvalidQueuedTurnOrder) {
 		t.Fatalf("invalid reorder error = %v, want ErrInvalidQueuedTurnOrder", err)
 	}
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+	errorstest.RequireStackless(t, store.ErrInvalidQueuedTurnOrder)
 }
 
 func TestUpdateQueuedTurnMessage(t *testing.T) {
@@ -1849,6 +1866,35 @@ func TestApplyProviderTitleReplacesTheTitleAOAppliedBefore(t *testing.T) {
 	}
 	if rec.DisplayName != "Better Second Guess" {
 		t.Errorf("display name = %q, want the newer provider title", rec.DisplayName)
+	}
+}
+
+func TestApplyProviderTitleNoOpPreservesSessionUpdatedAt(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+
+	if _, err := s.ApplyProviderTitle(ctx, conversation, session, "Saved Title", histClock); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	before, ok, err := s.GetSession(ctx, session)
+	if err != nil || !ok {
+		t.Fatalf("get session before: ok=%v err=%v", ok, err)
+	}
+
+	applied, err := s.ApplyProviderTitle(ctx, conversation, session, "Saved Title", histClock.Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	if !applied {
+		t.Fatal("expected repeated identical title to report applied")
+	}
+
+	after, ok, err := s.GetSession(ctx, session)
+	if err != nil || !ok {
+		t.Fatalf("get session after: ok=%v err=%v", ok, err)
+	}
+	if !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("repeating unchanged provider title bumped UpdatedAt from %v to %v", before.UpdatedAt, after.UpdatedAt)
 	}
 }
 

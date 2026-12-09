@@ -102,7 +102,6 @@ async function installRetryConversation(page: Page, running: boolean) {
 		await route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
 	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
-	// A cold renderer on CI can take several seconds to show the chat, as in chat-turn-settle.
 	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible({ timeout: 15_000 });
 }
 
@@ -115,7 +114,8 @@ test("retry stays disabled while another turn is running @T0", async ({ page }) 
 	await installRetryConversation(page, true);
 	const retry = page.getByRole("button", { name: "Retry this turn" });
 	await capture(page, "retry-while-running");
-	await expect(retry).toBeDisabled();
+	// aria-disabled rather than disabled, so its "Wait for the current turn" tooltip stays reachable.
+	await expect(retry).toHaveAttribute("aria-disabled", "true");
 });
 
 test("retry refusal is visible beside the failed turn @T0", async ({ page }) => {

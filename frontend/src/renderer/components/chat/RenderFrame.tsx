@@ -257,7 +257,7 @@ function RenderSource({ url }: { url: string }) {
 	if (source === undefined) {
 		return (
 			<div aria-busy="true" className="flex h-20 items-center justify-center">
-				<Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
+				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
 			</div>
 		);
 	}
@@ -328,7 +328,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 			className="aria-pressed:bg-muted"
 			onClick={() => setWrapContent((current) => !current)}
 		>
-			<WrapText aria-hidden="true" className="size-3.5" />
+			<WrapText aria-hidden="true" className="size-icon-sm" />
 		</RenderAction>
 	);
 	// The page on its own, as a tab opens it: from its render route, whose
@@ -345,7 +345,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 				openStandalone(openInBrowserPanel);
 			}}
 		>
-			<BrowserIcon aria-hidden="true" className="size-3.5" />
+			<BrowserIcon aria-hidden="true" className="size-icon-sm" />
 		</RenderAction>
 	) : null;
 	return (
@@ -361,7 +361,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 						setExpanded(true);
 					}}
 				>
-					<Maximize2 className="size-3.5" />
+					<Maximize2 className="size-icon-sm" />
 				</RenderAction>
 			</div>
 			<Dialog open={expanded} onOpenChange={setExpanded}>
@@ -386,18 +386,18 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 							className="aria-pressed:bg-muted"
 							onClick={() => setShowSource((current) => !current)}
 						>
-							<Code2 className="size-3.5" />
+							<Code2 className="size-icon-sm" />
 						</RenderAction>
 						<RenderAction
 							label={t("chat.render.save")}
 							disabled={saving}
 							onClick={save}
 						>
-							<Download className="size-3.5" />
+							<Download className="size-icon-sm" />
 						</RenderAction>
 						{!remoteHost ? (
 							<RenderAction label={t("chat.render.saveAsArtifact")} disabled={savingArtifact} onClick={() => saveArtifact(render)}>
-								<FilePlus className="size-3.5" />
+								<FilePlus className="size-icon-sm" />
 							</RenderAction>
 						) : null}
 						{browserPanelAction}
@@ -406,7 +406,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 								label={t("chat.render.openInBrowser")}
 								onClick={() => openStandalone((url) => window.open(url, "_blank", "noopener,noreferrer"))}
 							>
-								<ExternalLink className="size-3.5" />
+								<ExternalLink className="size-icon-sm" />
 							</RenderAction>
 						) : null}
 					</div>

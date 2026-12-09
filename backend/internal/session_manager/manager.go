@@ -1387,10 +1387,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	// Resolve inherited effort too, so a harness that cannot use it stores the
 	// provider default instead of advertising a level it never launched with.
-	// OMP already accepts inherited --thinking in its TUI adapter, but does not
-	// yet expose effort in the model catalog. Explicit effort still goes through
-	// validation, as it does for other harnesses.
-	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || strings.TrimSpace(cfg.AgentConfig.Effort) != "" || (cfg.Harness != domain.HarnessOMP && strings.TrimSpace(agentConfig.Effort) != "")) {
+	// Pi, Prime Agent, and OMP also validate against the model catalog so a
+	// stale level is cleared instead of reaching --thinking.
+	// The effort conditions apply to all harnesses: resolveTUIAgentConfig calls
+	// resolveAgentConfig which clears effort for harnesses that do not support it,
+	// so non-effort harnesses with an inherited effort reach this gate, resolve
+	// it to empty, and store the corrected config durably.
+	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || strings.TrimSpace(cfg.AgentConfig.Effort) != "" || strings.TrimSpace(agentConfig.Effort) != "") {
 		checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
 		checked(err)
@@ -1442,6 +1445,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		seed := m.seedRecord(cfg, project.Config, m.clock())
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
+		if cfg.ParentSessionID != "" {
+			_, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: read parent %s: %w", cfg.ParentSessionID, err)
+			}
+			if found {
+				seed.ParentSessionID = cfg.ParentSessionID
+			}
+		}
 		// Visible from its first row: without this, a view that opens the session
 		// before beginAsyncChatSpawn reads a ready session with no controller.
 		if asyncChat {
@@ -2051,11 +2063,11 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 // validates the resulting effort against the harness. Harnesses without effort
 // support clear it (or reject a flagged explicit override); command-code and
 // hermes forward the level raw for the CLI to check; the catalog-backed
-// harnesses (codex, claude-code, pi, prime-agent) confirm the selected model
+// harnesses (codex, claude-code, pi, prime-agent, omp) confirm the selected model
 // advertises the level. It returns ErrUnsupportedEffort when a model does not
 // offer an explicitly requested level and ErrModelCapabilitiesUnavailable when
-// the catalog cannot confirm the launch. Unsupported inherited Pi or Prime
-// Agent effort is cleared. Terminals leave unconfirmed inherited levels to the
+// the catalog cannot confirm the launch. Unsupported inherited Pi, Prime
+// Agent, or OMP effort is cleared. Terminals leave unconfirmed inherited levels to the
 // CLI; chat clears them.
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
@@ -2077,14 +2089,14 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	resolved := applySpawnAgentConfig(base, requested)
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
-	// Role or project settings may carry a stale Pi, Prime Agent, or Open
+	// Role or project settings may carry a stale Pi, Prime Agent, OMP, or Open
 	// Interpreter effort that the selected model does not advertise. Clear it instead of failing
 	// the launch; terminals let the CLI judge levels the catalog cannot confirm.
 	// A level the request carries itself (a flagged override, or a nonempty effort
 	// in the spawn request) is explicit and still validated, so an unsupported
 	// choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
-		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOpenInterpreter)
+		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP || cfg.Harness == domain.HarnessOpenInterpreter)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {
@@ -4156,9 +4168,10 @@ func (m *Manager) stopSourceRuntime(ctx context.Context, ref ports.FencedRuntime
 
 func (m *Manager) recordAgentExited(ctx context.Context, rec domain.SessionRecord) error {
 	signal := ports.ActivitySignal{
-		Valid:     true,
-		State:     domain.ActivityExited,
-		Timestamp: m.clock(),
+		Valid:             true,
+		State:             domain.ActivityExited,
+		Timestamp:         m.clock(),
+		PreserveUpdatedAt: true,
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		signal.Event = "chat.controller.stopped"
@@ -4523,6 +4536,10 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		(meta.Branch == "" && projectKindForSession(project, rec.ProjectID) != domain.ProjectKindScratch) {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
+	chatMode := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+	if chatMode && !forceFresh && strings.TrimSpace(meta.ProviderConversationID) == "" {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+	}
 	ws := ports.WorkspaceInfo{
 		Path:      meta.WorkspacePath,
 		RepoPath:  meta.WorkspaceRepoPath,
@@ -4530,7 +4547,42 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		SessionID: rec.ID,
 		ProjectID: rec.ProjectID,
 	}
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || meta.RuntimeHandleID == "" {
+	prepOwed := false
+	if chatMode && !rec.NeedsImportResume() {
+		var prepErr error
+		prepOwed, prepErr = m.workspacePrepOwed(rec.ID)
+		if prepErr != nil {
+			return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, prepErr))
+		}
+	}
+	if m.workspace != nil {
+		needsRestore, statErr := m.resumeNeedsWorkspaceRestore(ctx, project, rec)
+		if statErr != nil {
+			return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: inspect workspace: %w", operation, rec.ID, statErr))
+		}
+		if needsRestore {
+			if chatMode && !rec.NeedsImportResume() {
+				if err := m.noteWorkspacePrepOwed(rec.ID); err != nil {
+					return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, err))
+				}
+			}
+			restoredWS, restoreErr := m.restoreMissingResumeWorkspace(ctx, project, rec)
+			if restoreErr != nil {
+				return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, restoreErr))
+			}
+			ws = restoredWS
+			prepOwed = true
+		}
+	}
+	if chatMode {
+		if forceFresh {
+			rec.Metadata.ProviderConversationID = ""
+		}
+		return m.resumeChatControllerWithWorkspace(
+			ctx, operation, rec, project, ws, requireNativeHistory, false, prepOwed, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict,
+		)
+	}
+	if meta.RuntimeHandleID == "" {
 		return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, project, ws, nil, forceFresh, requireNativeHistory, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict, nil)
 	}
 	handle := ports.RuntimeHandle{ID: meta.RuntimeHandleID}
@@ -5281,9 +5333,10 @@ func (m *Manager) preserveFailedReconcileRelaunch(ctx context.Context, before do
 		}
 
 		signal := ports.ActivitySignal{
-			Valid:            true,
-			State:            domain.ActivityExited,
-			ExpectedRevision: &current.Revision,
+			Valid:             true,
+			State:             domain.ActivityExited,
+			ExpectedRevision:  &current.Revision,
+			PreserveUpdatedAt: true,
 		}
 		if domain.NormalizeSessionMode(current.Mode) == domain.SessionModeChat {
 			signal.ControllerGeneration = current.Metadata.ControllerGeneration
@@ -5922,6 +5975,39 @@ func workspacePathMissing(path string) (bool, error) {
 		return true, nil
 	}
 	return false, err
+}
+
+func (m *Manager) resumeNeedsWorkspaceRestore(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (bool, error) {
+	missing, err := workspacePathMissing(rec.Metadata.WorkspacePath)
+	if err != nil || missing {
+		return missing, err
+	}
+	if projectKindForSession(project, rec.ProjectID) == domain.ProjectKindWorkspace {
+		rows, err := m.workspaceProjectRestoreRows(ctx, project, rec)
+		if err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			missing, err := workspacePathMissing(row.Path)
+			if err != nil || missing {
+				return missing, err
+			}
+		}
+	}
+	return m.setupOwed(rec.ID, false)
+}
+
+func (m *Manager) restoreMissingResumeWorkspace(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
+	releaseWorkspaceGate := m.acquireWorkspaceGate(rec.ProjectID)
+	defer releaseWorkspaceGate()
+	ws, err := m.restoreSessionWorkspace(ctx, project, rec)
+	if err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
+	if ws.RepoPath == "" {
+		ws.RepoPath = rec.Metadata.WorkspaceRepoPath
+	}
+	return ws, nil
 }
 
 func (m *Manager) workspaceProjectRestoreRows(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) ([]ports.WorkspaceRepoInfo, error) {
@@ -7511,9 +7597,14 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if err != nil {
 		return "", err
 	}
+	// The first-run chat's agent answers questions and may add a first
+	// project; it gets the onboarding guide instead of the worker role and none
+	// of the artifact or computer-use guidance.
+	onboarding := kind == domain.KindWorker && projectID == "" && requestedOutput == domain.RequestedOutputOnboarding
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
+		Onboarding: onboarding,
 		Project:    promptProjectContext(projectID, project),
 	}
 
@@ -7539,6 +7630,11 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 				cfg.OrchestratorSessionID = string(orchestratorID)
 			}
 		}
+		parentID, err := m.reportingParent(ctx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		cfg.ParentSessionID = string(parentID)
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,
@@ -7573,7 +7669,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
 	}
-	if chat && m.computerUseEnabled(ctx) {
+	if chat && !onboarding && m.computerUseEnabled(ctx) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, sessionID)))
 	} else if chat {
 		m.dropComputerUseTarget(sessionID)
@@ -7584,7 +7680,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if projectID != "" && m.sessionPRFooter(ctx, project, sessionID) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, prAttributionPrompt())
 	}
-	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
+	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" && !onboarding {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
@@ -7626,6 +7722,7 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	browserRemoteFile := filepath.ToSlash(filepath.Join(dir, "commands", "browser-remote.md"))
 	previewFile := filepath.ToSlash(filepath.Join(dir, "commands", "preview.md"))
 	renderFile := filepath.ToSlash(filepath.Join(dir, "commands", "render.md"))
+	mediaFile := filepath.ToSlash(filepath.Join(dir, "commands", "media.md"))
 	previewSection := "For frontend work, read `" + previewFile + "` before previewing or starting an app. Static file targets passed to `ao preview` are relative to the session workspace root, regardless of the shell's current directory: use `ao preview README.md`, not `../README.md`. Orchestrator serves workspace files through its existing confined loopback preview; do not use `file://` or start a server just to display static files. Never create or modify `package.json` or install dependencies solely to display static files. Do not create `.ao/launch.json` unless the user asks. Never open an artifact with `ao preview`, whatever its file type, unless the user asks: `ao artifact add` shows it in the session's Artifacts tab. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		previewSection +
@@ -7659,10 +7756,10 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	}
 	return pointer + "\n\n" +
 		"## Showing pages in chat\n\n" +
-		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. " +
-		"If you cannot see them, search your tools for them. " +
-		"If you find nothing, read `" + renderFile + "` and use `ao render`. " +
-		"Do not use a built-in visualize skill."
+		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
+		"call `html_preview` then `html_render` (search tools if hidden; else read `" + renderFile + "` and run `ao render`). " +
+		"Do not use a built-in visualize skill. " +
+		"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `" + mediaFile + "`)."
 }
 
 func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (string, error) {
@@ -7698,6 +7795,18 @@ func (m *Manager) activeOrchestratorSessionID(ctx context.Context, project domai
 		}
 	}
 	return "", false, nil
+}
+
+func (m *Manager) reportingParent(ctx context.Context, id domain.SessionID) (domain.SessionID, error) {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil || !found || rec.ParentSessionID == "" {
+		return "", err
+	}
+	parent, found, err := m.store.GetSession(ctx, rec.ParentSessionID)
+	if err != nil || !found || parent.Kind == domain.KindOrchestrator || parent.IsTerminated {
+		return "", err
+	}
+	return parent.ID, nil
 }
 
 func (m *Manager) writeSystemPromptFile(id domain.SessionID, systemPrompt string) (string, error) {

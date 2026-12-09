@@ -7,7 +7,8 @@ import { filterCommands, type CommandItem } from "./command-palette";
 import { APP_LOCALES, type AppLocale } from "../i18n/locales";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
-import { useUiStore, type ChatSendKeyMode } from "../stores/ui-store";
+import { captureRendererEvent } from "./telemetry";
+import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../stores/ui-store";
 import type { ThemePreference, ThemeStyle } from "./theme";
 import { THEMES } from "./theme-palettes";
 import type { TerminalClickMode } from "./terminal-mouse";
@@ -106,6 +107,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "color-theme", section: "general", label: "settings.colorTheme", keywords: ["colors", "accent", "palette", "scheme"] },
 	{ id: "transparency", section: "general", label: "settings.windowTranslucency", keywords: ["translucency", "vibrancy", "blur"], when: "mac" },
 	{ id: "interface-v2", section: "general", label: "settings.newDesktopUi", keywords: ["interface", "v2", "desktop ui", "layout"] },
+	{ id: "pointer-cursor", section: "general", label: "settings.pointerCursor", keywords: ["cursor", "pointer", "hand", "arrow", "mouse"] },
 	{ id: "project-avatars", section: "general", label: "settings.projectAvatars", keywords: ["repo icons", "project icons", "github avatars"] },
 	{ id: "language", section: "general", label: "settings.language", keywords: ["locale", "translation", "chinese", "japanese", "spanish"] },
 	{ id: "render-math", section: "general", label: "settings.renderMath", keywords: ["latex", "katex", "equations", "formulas", "tex"] },
@@ -114,6 +116,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "session-interface", section: "general", label: "settings.sessionInterface.label", keywords: ["chat or terminal", "default view"] },
 	{ id: "default-editor", section: "general", label: "settings.defaultEditor.label", keywords: ["preferred editor", "ide", "vscode"] },
 	{ id: "chat-send-key", section: "general", label: "settings.chatSendKey.label", keywords: ["enter to send", "newline", "submit"] },
+	{ id: "chat-follow-up", section: "general", label: "settings.chatFollowUp.label", keywords: ["steer", "queue", "follow up", "mid-turn", "running turn"] },
 	{ id: "version-refresh", section: "general", label: "settings.versionRefresh.label", keywords: ["auto upgrade sessions"] },
 	{ id: "session-retention", section: "general", label: "settings.sessionRetention.label", keywords: ["retention", "cleanup", "purge"] },
 	{ id: "terminal-shell", section: "general", label: "settings.terminalShell.label", keywords: ["zsh", "bash", "fish", "powershell", "shell path"] },
@@ -161,6 +164,7 @@ export type PalettePreferences = {
 	locale: AppLocale;
 	terminalClickMode: TerminalClickMode;
 	chatSendKeyMode: ChatSendKeyMode;
+	chatFollowUpMode: ChatFollowUpMode;
 	toggles: Partial<Record<ToggleId, boolean>>;
 };
 
@@ -168,9 +172,16 @@ export type PalettePreferences = {
 const TOGGLES = {
 	transparency: (on: boolean) => useUiStore.getState().setWindowTranslucency(on),
 	"interface-v2": (on: boolean) => useUiStore.getState().setNewDesktopUi(on),
+	"pointer-cursor": (on: boolean) => useUiStore.getState().setPointerCursor(on),
 	"project-avatars": (on: boolean) => useUiStore.getState().setProjectAvatars(on),
 	"render-math": (on: boolean) => useUiStore.getState().setRenderMath(on),
-	"open-orchestrator-on-project-click": (on: boolean) => useUiStore.getState().setOpenOrchestratorOnProjectClick(on),
+	"open-orchestrator-on-project-click": (on: boolean) => {
+		useUiStore.getState().setOpenOrchestratorOnProjectClick(on);
+		void captureRendererEvent("ao.projects.click_target_changed", {
+			opens_orchestrator: on,
+			source: "cmdk",
+		});
+	},
 	"navigation-gestures": (on: boolean) => useUiStore.getState().setNavigationGestures(on),
 	"copy-on-select": (on: boolean) => useUiStore.getState().setTerminalCopyOnSelect(on),
 	sound: (on: boolean) => void useSoundNotificationsStore.getState().setEnabled(on),
@@ -207,6 +218,11 @@ const CHOICES: Record<string, { options: (t: TFunction) => Choice[]; current: (p
 		options: (t) => [{ value: "enter", label: t("settings.chatSendKey.enter") }, { value: "mod-enter", label: t("settings.chatSendKey.modEnter") }],
 		current: (prefs) => prefs.chatSendKeyMode,
 		apply: (value) => useUiStore.getState().setChatSendKeyMode(value as ChatSendKeyMode),
+	},
+	"chat-follow-up": {
+		options: (t) => [{ value: "queue", label: t("settings.chatFollowUp.queue") }, { value: "steer", label: t("settings.chatFollowUp.steer") }],
+		current: (prefs) => prefs.chatFollowUpMode,
+		apply: (value) => useUiStore.getState().setChatFollowUpMode(value as ChatFollowUpMode),
 	},
 };
 

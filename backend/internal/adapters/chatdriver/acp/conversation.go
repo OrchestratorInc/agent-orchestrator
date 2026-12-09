@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -23,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -91,7 +91,8 @@ type toolState struct {
 	terminalOutput string
 	// parentID is the native id of the subagent launch this tool ran under,
 	// for a provider that names it outside the tool's own metadata.
-	parentID string
+	parentID  string
+	startedAt time.Time
 }
 
 type nestedMessageState struct {
@@ -253,6 +254,10 @@ type conversation struct {
 	thoughtSegment     int
 	openUnnamedMessage string
 	openUnnamedThought string
+	// textStreams holds the item each stream is writing; settledText holds items
+	// completed early, which settleOpenItems must not complete again.
+	textStreams map[string]*textStream
+	settledText map[textItem]bool
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.
 	turnCtx context.Context
@@ -661,10 +666,10 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	durableBusy := strings.TrimSpace(providerTurnID) != ""
 	switch {
 	case c.liveState.ActivePrompt && !durableBusy:
-		return fmt.Errorf("%w: ACP host has an active prompt but no durable running turn",
+		return errors.Errorf("%w: ACP host has an active prompt but no durable running turn",
 			ports.ErrChatRecoveryInconclusive)
 	case durableBusy && !c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "":
-		return fmt.Errorf("%w: durable turn %q is running but the ACP host is idle",
+		return errors.Errorf("%w: durable turn %q is running but the ACP host is idle",
 			ports.ErrChatRecoveryInconclusive, providerTurnID)
 	case c.liveState.PendingResultEventID != "" && !durableBusy:
 		// The old controller committed the terminal event but died before its ACK.
@@ -677,7 +682,7 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 		if err := c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
 			"eventId": c.liveState.PendingResultEventID,
 		}); err != nil {
-			return fmt.Errorf("acknowledge committed persistent ACP result: %w", err)
+			return errors.Errorf("acknowledge committed persistent ACP result: %w", err)
 		}
 	}
 	c.mu.Lock()
@@ -769,7 +774,7 @@ func (c *conversation) checkModelSwitch(ctx context.Context, model string) error
 	}
 	if c.validateModel != nil {
 		if err := c.validateModel(ctx, model); err != nil {
-			return fmt.Errorf("%w: %w", ports.ErrChatConfigOptionInvalid, err)
+			return errors.Errorf("%w: %w", ports.ErrChatConfigOptionInvalid, err)
 		}
 	}
 	return c.checkOptionalModelOffered(model)
@@ -805,7 +810,7 @@ func (c *conversation) checkOptionalModelOffered(model string) error {
 		}
 		// A new chat on this model would not run it either: the agent keeps its
 		// own model there too, so the message points only at the models it lists.
-		return fmt.Errorf("%w: this chat can't switch to %q because its agent doesn't offer that model; pick one it lists",
+		return errors.Errorf("%w: this chat can't switch to %q because its agent doesn't offer that model; pick one it lists",
 			ports.ErrChatConfigOptionInvalid, model)
 	}
 	return nil
@@ -996,13 +1001,13 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				}
 			}
 			if !ok && !modelOptional {
-				return fmt.Errorf("%w: ACP session model does not offer %q", ports.ErrChatConfigOptionInvalid, model)
+				return errors.Errorf("%w: ACP session model does not offer %q", ports.ErrChatConfigOptionInvalid, model)
 			}
 			model, modelSkipped = resolved, !ok
 			break
 		}
 		if !modelOptionFound {
-			return fmt.Errorf("%w: ACP session does not advertise a model option", ports.ErrChatConfigOptionInvalid)
+			return errors.Errorf("%w: ACP session does not advertise a model option", ports.ErrChatConfigOptionInvalid)
 		}
 		switch {
 		case modelSkipped:
@@ -1012,9 +1017,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		default:
 			if err := c.legacyWire.setModel(ctx, sessionID, model); err != nil {
 				if isACPMethodNotFound(err) {
-					return fmt.Errorf("%w: session/set_model %q", ErrACPSetterUnsupported, model)
+					return errors.Errorf("%w: session/set_model %q", ErrACPSetterUnsupported, model)
 				}
-				return fmt.Errorf("set ACP session model %q: %w", model, err)
+				return errors.Errorf("set ACP session model %q: %w", model, err)
 			}
 			catalogStale = true
 			c.applyAcceptedConfigOption("model", ports.ChatConfigOptionValue{Select: model})
@@ -1091,9 +1096,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
 			}); err != nil {
 				if isACPMethodNotFound(err) {
-					return fmt.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 				}
-				return fmt.Errorf("set ACP session mode %q: %w", mode, err)
+				return errors.Errorf("set ACP session mode %q: %w", mode, err)
 			}
 		}
 	}
@@ -1146,11 +1151,11 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 		// it, which would leave the user believing a choice took effect.
 		offered, known := c.configOptionOffers(option.ID, option.Value)
 		if !known {
-			return fmt.Errorf("%w: ACP session does not advertise option %q",
+			return errors.Errorf("%w: ACP session does not advertise option %q",
 				ports.ErrChatConfigOptionInvalid, option.ID)
 		}
 		if !offered {
-			return fmt.Errorf("%w: ACP session option %q does not offer %q",
+			return errors.Errorf("%w: ACP session option %q does not offer %q",
 				ports.ErrChatConfigOptionInvalid, option.ID, option.Value)
 		}
 	}
@@ -1168,9 +1173,9 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 			return nil
 		}
 		if isACPMethodNotFound(err) {
-			return fmt.Errorf("%w: session/set_config_option %q", ErrACPSetterUnsupported, option.ID)
+			return errors.Errorf("%w: session/set_config_option %q", ErrACPSetterUnsupported, option.ID)
 		}
-		return fmt.Errorf("set ACP session option %q: %w", option.ID, err)
+		return errors.Errorf("set ACP session option %q: %w", option.ID, err)
 	}
 	if len(resp.ConfigOptions) == 0 {
 		c.applyAcceptedConfigOption(option.ID, ports.ChatConfigOptionValue{Select: option.Value})
@@ -1348,7 +1353,7 @@ func (c *conversation) finishPrompt(
 			// bring the session back, and reading the turn as interrupted would
 			// leave the dead provider attached.
 			state = domain.TurnStateFailed
-			turnErr = c.markSessionLost(fmt.Errorf("ACP session/prompt: %w", err))
+			turnErr = c.markSessionLost(errors.Errorf("ACP session/prompt: %w", err))
 			sessionLost = true
 		} else if interruptedLocally || errors.Is(err, context.Canceled) || isACPRequestCancelled(err) {
 			state = domain.TurnStateInterrupted
@@ -2088,7 +2093,7 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		err := prior.err
 		c.mu.Unlock()
 		if err != nil {
-			return fmt.Errorf("ACP session/cancel: %w", err)
+			return errors.Errorf("ACP session/cancel: %w", err)
 		}
 		return nil
 	}
@@ -2107,7 +2112,7 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	}
 	c.mu.Unlock()
 	if err != nil {
-		return fmt.Errorf("ACP session/cancel: %w", err)
+		return errors.Errorf("ACP session/cancel: %w", err)
 	}
 	// Not every provider withdraws its open questions on session/cancel (ACP
 	// leaves answering them to the client), so close them here: otherwise
@@ -2249,7 +2254,7 @@ func (c *conversation) providerSessionLost(err error) error {
 	}
 	lost := c.markSessionLost(err)
 	if stopErr := c.stopLostProvider(); stopErr != nil {
-		return fmt.Errorf("%w; stopping the provider failed: %w", lost, stopErr)
+		return errors.Errorf("%w; stopping the provider failed: %w", lost, stopErr)
 	}
 	return lost
 }
@@ -2264,7 +2269,7 @@ func (c *conversation) markSessionLost(err error) error {
 	c.mu.Unlock()
 	c.log.Warn("chat: ACP provider no longer holds the session; stopping it so the session can be resumed",
 		"providerSession", sessionID, "reconnected", c.proc.reconnected, "error", err)
-	return fmt.Errorf("%w: %w", ports.ErrChatProviderSessionLost, err)
+	return errors.Errorf("%w: %w", ports.ErrChatProviderSessionLost, err)
 }
 
 // stopLostProvider stops the provider without session/close: the agent has no
@@ -2442,6 +2447,16 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	thoughts := maps.Clone(c.thoughts)
 	thoughtParents := maps.Clone(c.thoughtParents)
 	nestedMessages := maps.Clone(c.nestedMessages)
+	for item := range c.settledText {
+		switch item.kind {
+		case itemMessage:
+			delete(messages, item.id)
+		case itemThought:
+			delete(thoughts, item.id)
+		case itemNested:
+			delete(nestedMessages, item.id)
+		}
+	}
 	liveTools := c.tools
 	tools := make(map[string]toolState, len(liveTools))
 	for id, tool := range liveTools {
@@ -2455,8 +2470,7 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	}
 	messageIDs := sortedKeys(messages)
 	for _, id := range messageIDs {
-		text := messages[id]
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: turnID, ProviderItemID: id, Text: text})
+		c.emit(messageCompletedEvent(turnID, id, messages[id]))
 	}
 	thoughtIDs := sortedKeys(thoughts)
 	for _, id := range thoughtIDs {
@@ -2473,11 +2487,7 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	nestedIDs := sortedKeys(nestedMessages)
 	for _, id := range nestedIDs {
 		item := nestedMessages[id]
-		detail, _ := json.Marshal(map[string]any{"parentProviderItemId": item.parentID, "nestedAgent": true})
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
-			ProviderItemID: id, ActivityKind: domain.ActivityKindMCPTool,
-			ActivityStatus: activityStatus, Summary: "Subagent response",
-			Text: item.text, Detail: detail})
+		c.emit(nestedMessageCompletedEvent(turnID, id, item.text, item.parentID, activityStatus))
 	}
 	toolIDs := sortedKeys(tools)
 	for _, id := range toolIDs {
@@ -2583,7 +2593,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 		switch item.Type {
 		case "image":
 			if !caps.Has(ports.ChatCapabilityImages) {
-				return nil, fmt.Errorf("ACP agent does not support image prompts")
+				return nil, errors.Errorf("ACP agent does not support image prompts")
 			}
 			if item.Data == "" || item.MIMEType == "" {
 				return nil, errors.New("image content requires data and MIME type")
@@ -2596,7 +2606,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 			prompt = append(prompt, acpsdk.ResourceLinkBlock(item.Name, item.URI))
 		case "resource":
 			if !caps.Has(ports.ChatCapabilityEmbeddedContext) {
-				return nil, fmt.Errorf("ACP agent does not support embedded context")
+				return nil, errors.Errorf("ACP agent does not support embedded context")
 			}
 			if item.URI == "" {
 				return nil, errors.New("embedded resource requires a URI")
@@ -2615,7 +2625,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 				TextResourceContents: resource,
 			}))
 		default:
-			return nil, fmt.Errorf("unsupported chat content type %q", item.Type)
+			return nil, errors.Errorf("unsupported chat content type %q", item.Type)
 		}
 	}
 	if len(prompt) == 0 {
