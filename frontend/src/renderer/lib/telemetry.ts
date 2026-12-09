@@ -1215,7 +1215,7 @@ const COMPUTE_EVENTS = new Set([
 	"ao.compute_connections.prepared",
 	"ao.compute_connections.failed",
 ]);
-const COMPUTE_PROVIDER_TYPES = new Set(["freestyle", "daytona", "e2b", "boat", "coder"]);
+const COMPUTE_PROVIDER_TYPES = new Set(["freestyle", "daytona", "e2b", "boat", "agent37", "nodeops", "coder"]);
 const COMPUTE_VALIDATION_RESULTS = new Set(["valid", "invalid"]);
 const COMPUTE_FAILURE_STAGES = new Set(["add", "validate", "prepare", "rotate", "delete"]);
 

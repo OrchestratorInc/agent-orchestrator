@@ -4921,7 +4921,7 @@ export interface components {
         ComputeProviderList: {
             providers: components["schemas"]["ComputeProvider"][];
         };
-        /** @description A compute provider an organization may connect its own account of. type is a stable key: freestyle (Freestyle, the customer's own account), daytona, e2b or boat (boat.dev). Clients must tolerate types added later and show them by label. */
+        /** @description A compute provider an organization may connect its own account of. type is a stable key: boat (boat.dev), freestyle (Freestyle, the customer's own account), agent37 (Agent37) or nodeops (NodeOps); a deployment may also still list daytona or e2b for connections made before. Clients must tolerate types added later and show them by label. */
         ComputeProvider: {
             type: string;
             /** @description The provider's display name, e.g. "Daytona". */
