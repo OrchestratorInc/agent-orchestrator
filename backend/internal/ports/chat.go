@@ -2,10 +2,11 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -387,6 +388,9 @@ type ChatStartConfig struct {
 	// MCPServers are client-supplied tool servers for this provider conversation.
 	// User/provider configuration still loads normally; these are additive.
 	MCPServers []ChatMCPServerConfig
+	// PromptSuggestions asks a provider that writes its own next-message
+	// suggestion after each turn to report it as ChatEventPromptSuggestion.
+	PromptSuggestions bool
 }
 
 // ChatResumeConfig reattaches to a provider conversation after a restart.
@@ -427,6 +431,8 @@ type ChatResumeConfig struct {
 	// See ChatStartConfig.SkillSessionID.
 	SkillSessionID domain.SessionID
 	MCPServers     []ChatMCPServerConfig
+	// See ChatStartConfig.PromptSuggestions.
+	PromptSuggestions bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -538,6 +544,10 @@ type ChatUserMessage struct {
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// QueuedProviderSwitch is the switch this message waits for in the queue: it
+	// was sent to another agent while the current one was working. It is internal,
+	// never supplied by a client.
+	QueuedProviderSwitch string
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the
@@ -850,6 +860,11 @@ type (
 	ChatNativeTurnID interface {
 		NativeTurnID(providerTurnID string) string
 	}
+	// ChatPromptSampler asks the provider for a one-off answer after a settled
+	// turn without adding anything to the conversation.
+	ChatPromptSampler interface {
+		SamplePrompt(ctx context.Context, providerTurnID, prompt string) (string, error)
+	}
 	// ChatForkDeleter removes only a provider fork ID positively registered to
 	// an AO side conversation. The caller must never pass a main thread ID.
 	ChatForkDeleter interface {
@@ -1103,6 +1118,9 @@ const (
 	// conversation can reach, which is what explains a tool call that failed for a
 	// reason the agent had no part in.
 	ChatEventMCPServers ChatEventKind = "mcp.servers"
+	// ChatEventPromptSuggestion carries, in Text, the provider's suggested next
+	// message for the turn that just settled.
+	ChatEventPromptSuggestion ChatEventKind = "prompt.suggestion"
 )
 
 // ChatControllerState is the health of the driver's connection to the provider.

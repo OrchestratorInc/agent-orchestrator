@@ -24,6 +24,7 @@
 			"channel": "preview"
 		},
 		"production": {
+			"environment": "production",
 			"env": { "SENTRY_DISABLE_AUTO_UPLOAD": "true" },
 			"autoIncrement": true,
 			"channel": "production"

@@ -1,5 +1,5 @@
 import { markApiError } from "../lib/reported-errors";
-import { type QueryClient, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { cleanUpLegacyPreparedCloudSessions } from "../lib/cloud-session-prestart";
 import type { TraySessionEntry } from "../../shared/tray";
@@ -480,9 +480,118 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 // and timers started at different mount times do not dedupe. With ~18
 // subscribers that meant several /projects + /sessions fetches per tick.
 // useWorkspacePolling() is the single owner of the interval.
+/**
+ * Structural sharing for workspace snapshots that also preserves identity
+ * across sub-minute heartbeat timestamp ticks (`updatedAt` / `lastActivityAt`)
+ * on already-working worker sessions when every other field and session order
+ * are unchanged. Without this, working agents ticking activity timestamps every
+ * second force ShellLayout, Sidebar, SessionView, and every subscriber to
+ * re-render even though nothing user-visible changed.
+ */
+/** Whether two session activities match on every field except `lastActivityAt`. */
+export function sameActivityIgnoringClock(
+	prev: WorkspaceSession["activity"],
+	next: WorkspaceSession["activity"],
+): boolean {
+	if (prev === next) return true;
+	if (!prev || !next) return false;
+	const prevKeys = Object.keys(prev) as (keyof NonNullable<WorkspaceSession["activity"]>)[];
+	const nextKeys = Object.keys(next) as (keyof NonNullable<WorkspaceSession["activity"]>)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "lastActivityAt") continue;
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
+// Sessions with a pending Stop request need fresh `activity.lastActivityAt`
+// updates immediately (even within the same `updatedAt` minute) so the Stop
+// control re-enables as soon as new activity arrives after a stop attempt.
+const stopRequestedSessions = new Set<string>();
+
+export function noteSessionStopRequested(sessionId: string): void {
+	stopRequestedSessions.add(sessionId);
+}
+
+function sameWorkingSessionWithinMinute(prev: WorkspaceSession, next: WorkspaceSession): boolean {
+	if (prev === next) return true;
+	if (prev.id !== next.id || prev.kind !== "worker" || next.kind !== "worker") return false;
+	if (prev.status !== "working" || next.status !== "working") {
+		stopRequestedSessions.delete(next.id);
+		return false;
+	}
+	if (stopRequestedSessions.has(next.id) && prev.activity?.lastActivityAt !== next.activity?.lastActivityAt) {
+		stopRequestedSessions.delete(next.id);
+		return false;
+	}
+	const prevMin = Math.floor((Date.parse(prev.updatedAt) || 0) / 60_000);
+	const nextMin = Math.floor((Date.parse(next.updatedAt) || 0) / 60_000);
+	if (prevMin !== nextMin) return false;
+	const prevKeys = Object.keys(prev) as (keyof WorkspaceSession)[];
+	const nextKeys = Object.keys(next) as (keyof WorkspaceSession)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "updatedAt") continue;
+		if (key === "activity") {
+			if (!sameActivityIgnoringClock(prev.activity, next.activity)) return false;
+			continue;
+		}
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
+function isWorkspaceSummary(value: unknown): value is WorkspaceSummary {
+	return typeof value === "object" && value !== null && Array.isArray((value as WorkspaceSummary).sessions);
+}
+
+function sameWorkspaceShell(prev: WorkspaceSummary, next: WorkspaceSummary): boolean {
+	const prevKeys = Object.keys(prev) as (keyof WorkspaceSummary)[];
+	const nextKeys = Object.keys(next) as (keyof WorkspaceSummary)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "sessions") continue;
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
+function keepStableWorkspaces(oldData: unknown, newData: unknown): unknown {
+	const shared = replaceEqualDeep(oldData, newData);
+	if (!Array.isArray(oldData) || !Array.isArray(shared) || oldData.length !== shared.length) {
+		return shared;
+	}
+	let anyWorkspaceChanged = false;
+	const nextWorkspaces = shared.map((nextWs: unknown, wi: number) => {
+		const prevWs = oldData[wi];
+		if (prevWs === nextWs) return nextWs;
+		if (!isWorkspaceSummary(prevWs) || !isWorkspaceSummary(nextWs)) {
+			anyWorkspaceChanged = true;
+			return nextWs;
+		}
+		if (!sameWorkspaceShell(prevWs, nextWs) || prevWs.sessions.length !== nextWs.sessions.length) {
+			anyWorkspaceChanged = true;
+			return nextWs;
+		}
+		let anySessionChanged = false;
+		const nextSessions = nextWs.sessions.map((nextSess, si) => {
+			const prevSess = prevWs.sessions[si];
+			if (prevSess && sameWorkingSessionWithinMinute(prevSess, nextSess)) return prevSess;
+			anySessionChanged = true;
+			return nextSess;
+		});
+		if (!anySessionChanged) return prevWs;
+		anyWorkspaceChanged = true;
+		return { ...nextWs, sessions: nextSessions };
+	});
+	return anyWorkspaceChanged ? nextWorkspaces : oldData;
+}
+
 export const workspaceQueryOptions = {
 	queryKey: workspaceQueryKey,
 	queryFn: fetchWorkspaces,
+	structuralSharing: keepStableWorkspaces,
 	// Retrying before the daemon is up only parks the query in a 1s backoff.
 	// Fetches started meanwhile (the ready-time invalidation, the shell's startup
 	// fetch) join that backoff instead of running, which held the first
@@ -823,12 +932,13 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		queries: withFiles.map((session) => ({
 			queryKey: cloudArtifactFilesQueryKey(baseUrl, orgId ?? "", session.id, cloudArtifactVersion(session)),
 			enabled: orgId !== undefined && options.enabled !== false,
-			subscribed: options.subscribed,
 			staleTime: Infinity,
 			retry: 1,
 			queryFn: ({ signal }: { signal: AbortSignal }) =>
 				withCloudArtifactListSlot(async () => (await client.listSessionArtifacts(orgId ?? "", session.id, { signal })).artifacts),
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 		combine: queryResultsData,
 	});
 	// A session keeps its last good list while a new version loads or after a
@@ -847,7 +957,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		// renameVersion is read outside React by applyOptimisticCloudSessionTitles.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [list.data, fileData, renameVersion]);
-	return { ...list, data };
+	return withQueryFields(list, { data });
 }
 
 /** Who shared a project and its sessions, how, and through which team. */
@@ -1002,21 +1112,25 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteProjectsQueryKey(hostId),
 			queryFn: () => fetchRemoteProjects(hostId),
-			enabled: connected.includes(hostId),
+			// Off (a hidden surface), this reader neither fetches nor polls; others keep the cache fresh.
+			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	const sessions = useQueries({
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteSessionsQueryKey(hostId),
 			queryFn: () => fetchRemoteSessions(hostId),
-			enabled: connected.includes(hostId),
+			// Off (a hidden surface), this reader neither fetches nor polls; others keep the cache fresh.
+			enabled: options.enabled !== false && connected.includes(hostId),
 			retry: 1,
 			refetchInterval: 15_000,
-			subscribed: options.subscribed,
 		})),
+		// useQueries reads subscribed here, beside queries, never per query.
+		subscribed: options.subscribed,
 	});
 	// Pins removed here that the host has not confirmed yet (it may be offline).
 	const unpins = useRemoteUnpinStore((state) => state.unpins);
@@ -1053,11 +1167,14 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 	const loadedProjectHostIds = useStableArray(live((index) => projects[index]?.data !== undefined));
 	const loadedSessionHostIds = useStableArray(live((index) => sessions[index]?.data !== undefined));
 	const failedHostIds = useStableArray(live((index) => Boolean(projects[index]?.isError || sessions[index]?.isError)));
+	// Connected hosts whose first read is still on its way.
+	const pendingHostIds = useStableArray(live((index) => Boolean(projects[index]?.isLoading || sessions[index]?.isLoading)));
 	return {
 		data,
 		loadedProjectHostIds,
 		loadedSessionHostIds,
 		failedHostIds,
+		pendingHostIds,
 		refetch: () => Promise.all([...projects, ...sessions].map((query) => query.refetch())),
 	};
 }

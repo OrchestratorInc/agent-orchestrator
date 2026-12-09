@@ -3260,6 +3260,7 @@ func newHarnessInWorkspace(
 	wrapStore func(*sqlite.Store) chatsvc.Store,
 	agentHarness domain.AgentHarness,
 	workspace string,
+	startOptions ...func(*chatsvc.StartConfig),
 ) *harness {
 	t.Helper()
 	st := openStore(t)
@@ -3280,6 +3281,8 @@ func newHarnessInWorkspace(
 		base = recorder.fakeConversation
 	} else if recorder, ok := conv.(*historyRecorder); ok {
 		base = recorder.fakeConversation
+	} else if sampler, ok := conv.(*samplingConversation); ok {
+		base = sampler.fakeConversation
 	}
 	h := &harness{
 		st:       st,
@@ -3333,12 +3336,16 @@ func newHarnessInWorkspace(
 	})
 
 	h.workspace = workspace
-	ctrl, err := svc.Start(context.Background(), chatsvc.StartConfig{
+	startCfg := chatsvc.StartConfig{
 		SessionID:     testSession,
 		ProjectID:     testProject,
 		Harness:       agentHarness,
 		WorkspacePath: workspace,
-	})
+	}
+	for _, option := range startOptions {
+		option(&startCfg)
+	}
+	ctrl, err := svc.Start(context.Background(), startCfg)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -4093,6 +4100,118 @@ func TestControllerDeathSettlesInFlightWork(t *testing.T) {
 	if got := findActivity(t, snapshot, "exec-1").Status; got != domain.ActivityStatusFailed {
 		t.Errorf("running activity after controller death = %q, want failed", got)
 	}
+	foundExited := false
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
+			foundExited = true
+			if signal.PreserveUpdatedAt {
+				t.Errorf("unexpected mid-turn stop must bump UpdatedAt so the failure shows unread: %+v", signal)
+			}
+		}
+	}
+	if !foundExited {
+		t.Fatalf("expected chat.controller.failed lifecycle signal after mid-turn crash: %+v", h.activity.snapshot())
+	}
+}
+
+func TestControllerStopPreservesUpdatedAtOnlyForNonFailureStops(t *testing.T) {
+	t.Run("unexpected controller stopped event during running turn marks unread", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+		})
+
+		h.conv.emit(ports.ChatEvent{
+			Kind:            ports.ChatEventControllerState,
+			ControllerState: ports.ChatControllerStopped,
+		})
+		_ = h.conv.Close()
+		h.ctrl.Wait()
+
+		found := false
+		for _, signal := range h.activity.snapshot() {
+			if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
+				found = true
+				if signal.PreserveUpdatedAt {
+					t.Fatalf("unexpected stopped event during running turn must bump UpdatedAt: %+v", signal)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected chat.controller.failed signal: %+v", h.activity.snapshot())
+		}
+	})
+
+	t.Run("quit during running turn preserves updated_at", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+		})
+
+		if err := h.svc.TerminateAll(ctx); err != nil {
+			t.Fatalf("TerminateAll: %v", err)
+		}
+		h.ctrl.Wait()
+
+		found := false
+		for _, signal := range h.activity.snapshot() {
+			if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+				found = true
+				if !signal.PreserveUpdatedAt {
+					t.Fatalf("quit stop must preserve UpdatedAt: %+v", signal)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected chat.controller.stopped signal on quit: %+v", h.activity.snapshot())
+		}
+	})
+
+	t.Run("disconnect during running turn preserves updated_at", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+		})
+
+		h.conv.emit(ports.ChatEvent{
+			Kind:            ports.ChatEventControllerState,
+			ControllerState: ports.ChatControllerStopped,
+			Err:             ports.ErrChatRecoveryInconclusive,
+		})
+		_ = h.conv.Close()
+		h.ctrl.Wait()
+
+		found := false
+		for _, signal := range h.activity.snapshot() {
+			if signal.State == domain.ActivityExited && signal.Event == "chat.controller.disconnected" {
+				found = true
+				if !signal.PreserveUpdatedAt {
+					t.Fatalf("disconnect must preserve UpdatedAt: %+v", signal)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected chat.controller.disconnected signal: %+v", h.activity.snapshot())
+		}
+	})
 }
 
 func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
@@ -4106,11 +4225,34 @@ func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
 	h.ctrl.Wait()
 
 	for _, signal := range h.activity.snapshot() {
-		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
+			if !signal.PreserveUpdatedAt {
+				t.Fatalf("idle chat.controller.failed must preserve UpdatedAt: %+v", signal)
+			}
 			return
 		}
 	}
 	t.Fatalf("controller stream ended without an exited lifecycle signal: %+v", h.activity.snapshot())
+}
+
+func TestControllerTerminateReportsADeliberateStop(t *testing.T) {
+	h := newHarness(t)
+
+	if err := h.ctrl.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate: %v", err)
+	}
+	h.ctrl.Wait()
+
+	stopped := false
+	for _, signal := range h.activity.snapshot() {
+		if signal.Event == "chat.controller.failed" {
+			t.Fatalf("a terminated controller was reported as failed: %+v", h.activity.snapshot())
+		}
+		stopped = stopped || (signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped")
+	}
+	if !stopped {
+		t.Fatalf("terminated controller reported no stop: %+v", h.activity.snapshot())
+	}
 }
 
 func TestControllerReadyRunsBeforeStreamProjection(t *testing.T) {
@@ -4151,7 +4293,7 @@ func TestControllerReadyRunsBeforeStreamProjection(t *testing.T) {
 		t.Fatal("controller-ready callback was not called")
 	}
 	for _, signal := range activity.snapshot() {
-		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
 			return
 		}
 	}

@@ -3,11 +3,11 @@ package persistenthost
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"strings"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 

@@ -255,9 +255,13 @@ type Manager struct {
 	// nudges become no-ops but the reducer still runs.
 	guard         *sessionguard.Guard
 	notifications notificationSink
+	agentEvents   ports.AgentEvents
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
+	deferredWG           sync.WaitGroup
+	deferredRetryDelay   time.Duration
+	teardownAdmitted     map[domain.SessionID]bool
 	// reviewThreads is late-bound because the SCM observer itself depends on
 	// this lifecycle reducer. Nil relays review feedback from the stored threads.
 	reviewThreads reviewThreadReader
@@ -486,10 +490,11 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		return currentLaunch == "" || f.LaunchID == currentLaunch
 	}
 	var (
-		finalizer           sessionUsageFinalizer
-		terminationLaunch   string
-		terminationRevision int64
-		shouldTerminate     bool
+		finalizer             sessionUsageFinalizer
+		terminationLaunch     string
+		terminationRevision   int64
+		shouldTerminate       bool
+		exitedWithMergePolicy bool
 	)
 	if err := m.mutate(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
 		if cur.IsTerminated || !matchesLaunch(cur) {
@@ -503,6 +508,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			next := cur
 			next.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: timeOr(f.ObservedAt, now)}
 			delete(m.flights, id)
+			exitedWithMergePolicy = cur.TerminateOnPRMerge && m.completionTerminator != nil
 			return next, true
 		}
 		// AO destroyed this launch's terminal on purpose and kept the session
@@ -521,8 +527,16 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		terminationRevision = cur.Revision
 		shouldTerminate = true
 		return cur, false
-	}); err != nil || !shouldTerminate {
+	}); err != nil {
 		return err
+	}
+	if exitedWithMergePolicy {
+		if done, err := m.sessionComplete(ctx, id); err != nil || done {
+			m.scheduleDeferredMerge(ctx, id)
+		}
+	}
+	if !shouldTerminate {
+		return nil
 	}
 
 	finalizeSessionUsage(ctx, id, terminationLaunch, terminationRevision, finalizer)
@@ -555,6 +569,9 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	}
 	if terminated {
 		m.delivery.SessionEnded(ctx, beforeEnd, deliverytelemetry.EndRuntimeDied)
+		if m.agentEvents != nil && beforeEnd.Activity.State != domain.ActivityExited {
+			m.agentEvents.SessionDied(beforeEnd)
+		}
 		// Route reaper-observed death through the same container-reap hook as
 		// every other terminal path (#2652): a crash/SIGKILL detected by the
 		// runtime reaper must not leave the session's Docker containers behind
@@ -758,6 +775,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	kimiBeforeProjection, kimiTracked := m.kimiChildren[id]
 	kimiChild := m.kimiChildSignalLocked(rec, s, now)
 	if kimiChild.consumed {
 		m.mu.Unlock()
@@ -958,7 +976,11 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
-	s, subagentFacts, err := reduceSubagentActivity(rec, s, now)
+	if m.teardownAdmitted[id] && s.Valid && s.State == domain.ActivityActive {
+		m.mu.Unlock()
+		return nil
+	}
+	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
 		return err
@@ -1046,10 +1068,25 @@ retryProjection:
 			applied, err = m.store.UpdateSessionFromActivitySignal(ctx, next, observedRevision)
 		}
 		if applied {
+			if parentEnd.held != "" {
+				ended := next
+				ended.Activity.LastActivityAt = parentEnd.heldAt
+				m.reportTurnEnd(ended, parentEnd.held, false)
+			}
+			if lateSignal && parentEnd.event != "" {
+				ended := next
+				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
+				m.reportTurnEnd(ended, parentEnd.event, false)
+			}
 			return applied, false, err
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)
 		m.restoreStepsLocked(id, stepsBeforeProjection)
+		if kimiTracked {
+			m.kimiChildren[id] = kimiBeforeProjection
+		} else {
+			delete(m.kimiChildren, id)
+		}
 		if err != nil {
 			return false, false, err
 		}
@@ -1066,10 +1103,13 @@ retryProjection:
 		projectionAttempts++
 		return false, true, nil
 	}
+	preserveUpdatedAt := s.PreserveUpdatedAt || isNonActivityStartOrProbe(s, false)
 	if !s.Valid {
 		rec.Metadata = checkpoint
 		applyActivityMetadata(&rec.Metadata, s)
-		rec.UpdatedAt = now
+		if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
 		_, retry, err := project(rec)
 		if err != nil {
 			m.mu.Unlock()
@@ -1094,6 +1134,7 @@ retryProjection:
 	prevAt := rec.Activity.LastActivityAt
 	act := domain.Activity{State: s.State, LastActivityAt: timeOr(s.Timestamp, now)}
 	sameState := sameActivity(rec.Activity, act)
+	preserveUpdatedAt = s.PreserveUpdatedAt || isNonActivityStartOrProbe(s, sameState)
 	// A same-state repeat is still a write when it is the FIRST signal for
 	// this spawn: the receipt itself is a durable fact (it clears the
 	// no_signal display status). Hook deliveries are best-effort, so the
@@ -1113,7 +1154,9 @@ retryProjection:
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
 	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
 		if metadataChanged || s.Event == "user-prompt-submit" {
-			rec.UpdatedAt = now
+			if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
+				rec.UpdatedAt = now
+			}
 			applied, retry, err := project(rec)
 			if err != nil {
 				m.mu.Unlock()
@@ -1147,7 +1190,9 @@ retryProjection:
 		// fact. No tool/permission correlation survives an agent process exit.
 		delete(m.flights, id)
 	}
-	next.UpdatedAt = now
+	if !preserveUpdatedAt || next.UpdatedAt.IsZero() {
+		next.UpdatedAt = now
+	}
 	applied, retry, err := project(next)
 	if err != nil {
 		m.mu.Unlock()
@@ -1176,6 +1221,11 @@ retryProjection:
 	// that pinged them has nothing left to resolve.
 	resolutions := needsInputResolutions(rec, next, now)
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
+	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
+		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
+	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
+		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited) &&
+		!next.IsTerminated && next.TerminateOnPRMerge && m.completionTerminator != nil
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1190,12 +1240,98 @@ retryProjection:
 			ender.SessionTurnEnded(next)
 		}
 	}
+	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
+		switch {
+		case !parentEnd.reduced:
+			m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+		case parentEnd.event != "":
+			m.reportTurnEnd(next, parentEnd.event, false)
+		}
+	}
+	if died {
+		m.agentEvents.SessionDied(next)
+	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)
 	}
 	m.emitNotification(ctx, intent)
 	m.resolveNotifications(ctx, resolutions...)
+	if quiescedWithMergePolicy {
+		if done, err := m.sessionComplete(ctx, id); err != nil || done {
+			m.scheduleDeferredMerge(ctx, id)
+		}
+	}
 	return nil
+}
+
+func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID) {
+	m.deferredWG.Add(1)
+	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id)
+}
+
+func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID) (admitted, retry bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.teardownAdmitted[id] {
+		return false, false
+	}
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return false, true
+	}
+	if !ok || rec.IsTerminated || !rec.TerminateOnPRMerge {
+		return false, false
+	}
+	if rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
+		return false, false
+	}
+	if m.sessionMutationInProgress(id) {
+		return false, true
+	}
+	done, err := m.sessionComplete(ctx, id)
+	if err != nil {
+		return false, true
+	}
+	if !done {
+		return false, false
+	}
+	if m.teardownAdmitted == nil {
+		m.teardownAdmitted = map[domain.SessionID]bool{}
+	}
+	m.teardownAdmitted[id] = true
+	return true, false
+}
+
+func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID) {
+	defer m.deferredWG.Done()
+	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	admitted, retry := m.admitDeferredMergeTeardown(checkCtx, id)
+	if !admitted && retry {
+		delay := m.deferredRetryDelay
+		if delay <= 0 {
+			delay = time.Second
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-checkCtx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		admitted, _ = m.admitDeferredMergeTeardown(checkCtx, id)
+	}
+	if !admitted {
+		return
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.teardownAdmitted, id)
+		m.mu.Unlock()
+	}()
+	if err := m.terminateCompletedSession(checkCtx, id); err != nil {
+		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)
+	}
 }
 
 // toolFlight tracks one session's in-flight tool executions and the pending
@@ -1329,8 +1465,27 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 // session. Generic active/tool events remain insufficient to clear blocked.
 func isTurnBoundaryEvent(event string) bool {
 	return event == "user-prompt-submit" || event == "stop" || event == "stop-failure" || event == "interrupt" || event == "session-end" ||
-		event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
+		event == "process-exited" || event == "process-failed" || event == "chat.controller.stopped" || event == "chat.controller.failed" ||
+		event == "permission-resolved" ||
 		event == "liveness-probe"
+}
+
+// isNonActivityStartOrProbe reports signals that only establish hook/provider
+// liveness or native session identity without representing new user-visible
+// work (SessionStart on resume, initial idle announcement on connect, or a
+// liveness probe). An active -> idle chat.provider.idle still bumps UpdatedAt
+// because it marks finished background work.
+func isNonActivityStartOrProbe(s ports.ActivitySignal, sameState bool) bool {
+	switch s.Event {
+	case "session-start":
+		return !s.Valid || s.State == domain.ActivityIdle
+	case "liveness-probe":
+		return s.State == domain.ActivityIdle
+	case "chat.provider.idle":
+		return sameState
+	default:
+		return false
+	}
 }
 
 // applyToolPrecedenceLocked folds an event-tagged activity signal through the
@@ -1700,6 +1855,13 @@ func (m *Manager) markSpawned(
 			return nil, errors.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
 		}
 		now := m.clock()
+		// Resuming a stopped or hibernated process (for example on sidebar hover
+		// warm-up, wake from sleep, or after an app restart) is not new
+		// user-visible session activity.
+		resumingExisting := !rec.IsTerminated && !rec.ProvisionState.IsProvisioning() &&
+			(rec.Activity.State == domain.ActivityExited ||
+				strings.TrimSpace(rec.Metadata.ProviderConversationID) != "" ||
+				strings.TrimSpace(rec.Metadata.RuntimeLaunchID) != "")
 		if rec.IsTerminated {
 			rec.CleanupGeneration++
 		}
@@ -1718,7 +1880,9 @@ func (m *Manager) markSpawned(
 			rec.Metadata.RuntimeHandleID = ""
 			rec.Metadata.RuntimeLaunchID = ""
 		}
-		rec.UpdatedAt = now
+		if !resumingExisting || rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
 		if boundary == nil {
 			if err := m.store.UpdateSession(ctx, rec); err != nil {
 				return nil, err
@@ -1959,6 +2123,9 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		}
 		switch outcome {
 		case terminationApplied, terminationAlreadyApplied:
+			if outcome == terminationApplied && m.agentEvents != nil && ports.StopReported(ctx) {
+				m.agentEvents.SessionStopped(rec)
+			}
 			m.reapSessionContainers(ctx, id)
 			return nil
 		case terminationLaunchChanged:

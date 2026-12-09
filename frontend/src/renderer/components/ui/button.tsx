@@ -46,11 +46,11 @@ const buttonVariants = cva(
 				/** Transparent, foreground text, growing hover pill. */
 				ghost: `border-0 text-foreground ${GHOST_PILL_CLASS}`,
 				/** Ghost that rests muted and brightens on hover — toolbar and row actions. */
-				quiet: `border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground ${GHOST_PILL_CLASS}`,
+				quiet: `border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground active:text-foreground ${GHOST_PILL_CLASS}`,
 				/** Danger fill for irreversible actions. */
 				destructive: "button-raised button-classic button-emphasis [--button-color:var(--color-danger-strong)] text-white",
 				/** Quiet action with a red-tinted hover pill — remove, delete, kill. */
-				"destructive-ghost": `border-0 text-muted-foreground hover:text-destructive focus-visible:text-destructive ${GHOST_PILL_CLASS} before:bg-destructive/12 active:before:bg-destructive/20 aria-pressed:before:bg-destructive/20 data-[state=open]:before:bg-destructive/20 data-[active=true]:before:bg-destructive/20`,
+				"destructive-ghost": `border-0 text-muted-foreground hover:text-destructive focus-visible:text-destructive active:text-destructive ${GHOST_PILL_CLASS} before:bg-destructive/12 active:before:bg-destructive/20 aria-pressed:before:bg-destructive/20 data-[state=open]:before:bg-destructive/20 data-[active=true]:before:bg-destructive/20`,
 				/** Inline text action. Inherits color and font size; ignores size. */
 				link: "h-auto border-transparent rounded-sm p-0 text-[length:inherit] text-inherit underline underline-offset-2 hover:text-foreground",
 			},

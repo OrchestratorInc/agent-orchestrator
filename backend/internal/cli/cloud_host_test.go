@@ -37,6 +37,7 @@ type cloudFake struct {
 	projects  []map[string]any
 	providers string
 	files     map[string]string
+	keys      []map[string]any
 	refresh   string
 	access    string
 	refreshes int
@@ -48,6 +49,10 @@ type cloudFake struct {
 func newCloudFake(t *testing.T) *cloudFake {
 	t.Helper()
 	setConfigEnv(t)
+	for _, name := range []string{cloudKeyEnv, "AO_CLOUD_CONTROL_PLANE_URL"} {
+		t.Setenv(name, "")
+		_ = os.Unsetenv(name)
+	}
 	f := &cloudFake{
 		me:        `{"organizations":[{"id":"org_personal","offering":{"kind":"b2c"}},{"id":"org_team","offering":{"kind":"b2b"}}]}`,
 		sessions:  map[string]map[string]any{},
@@ -103,7 +108,8 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, content)
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer "+f.access {
+	byKey := r.Header.Get("Authorization") == "Bearer aok_test"
+	if !byKey && r.Header.Get("Authorization") != "Bearer "+f.access {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -127,6 +133,20 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, f.providers)
 	case !inOrg:
 		w.WriteHeader(http.StatusForbidden)
+	case byKey && (parts[0] == "service-keys" || r.Method != http.MethodGet):
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"code":"SERVICE_KEY_FORBIDDEN","message":"This key cannot do that."}`)
+	case r.Method == http.MethodGet && orgPath == "/service-keys":
+		write(map[string]any{"keys": f.keys})
+	case r.Method == http.MethodPost && orgPath == "/service-keys":
+		write(map[string]any{"key": map[string]any{"id": "k2", "name": req.body["name"], "level": req.body["level"], "last4": "new1", "createdAt": "2026-12-05T10:00:00Z", "expiresAt": nil}, "secret": "aok_new"})
+	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "service-keys":
+		for _, key := range f.keys {
+			if key["id"] == parts[1] && key["revokedAt"] == nil {
+				key["revokedAt"] = "2026-12-05T11:00:00Z"
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && orgPath == "/projects":
 		write(map[string]any{"items": f.projects, "page": map[string]any{"hasMore": false}})
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "projects":
