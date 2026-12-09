@@ -8,14 +8,10 @@ import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { onboardingPanelDescriptionClass, onboardingPanelTitleClass } from "../../lib/onboarding-ui";
-import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
-import { BotCharacterPicker } from "../bots/BotCharacterPicker";
-import { BotColorPicker } from "../bots/BotColorPicker";
+import { BotIdentityContent } from "../bots/BotIdentityContent";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 import { Pressable } from "../ui/pressable";
 
 type Step = "placement" | "identity";
@@ -88,7 +84,6 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
 	const shownName = name ?? defaultName;
-	const nameRef = useRef<HTMLInputElement>(null);
 
 	const submit = async () => {
 		const value = shownName.trim();
@@ -114,10 +109,7 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 						icon={<Laptop className="size-icon-display" aria-hidden="true" />}
 						label={t("createProject.placementLocal")}
 						hint={t("createProject.placementLocalDesc")}
-						onClick={() => {
-							setStep("identity");
-							requestAnimationFrame(() => nameRef.current?.focus());
-						}}
+						onClick={() => setStep("identity")}
 					/>
 					<Tile
 						icon={<Cloud className="size-icon-display" aria-hidden="true" />}
@@ -133,42 +125,25 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 		);
 	}
 	return (
-		<DialogContent className="max-w-[min(440px,calc(100vw-24px))] gap-0 p-0" data-new-orchestrator-step="identity">
-			{cloudEnabled ? (
+		<BotIdentityContent
+			title={t("projectBots.create.identityTitle")}
+			name={shownName}
+			onNameChange={setName}
+			color={color}
+			onColorChange={setColor}
+			character={character}
+			onCharacterChange={setCharacter}
+			submitLabel={t("projectBots.create.submit")}
+			busy={create.isPending}
+			error={create.error ? apiErrorMessage(create.error, t("projectBots.create.failed")) : undefined}
+			onSubmit={() => void submit()}
+			onClose={onClose}
+			leading={cloudEnabled ? (
 				<Button type="button" variant="ghost" size="icon" className="absolute left-2.5 top-2.5" aria-label={t("createProject.backToPlacement")} onClick={() => setStep("placement")}>
 					<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 				</Button>
 			) : null}
-			<DialogTitle className={cn(onboardingPanelTitleClass, "pt-12 text-center")}>{t("projectBots.create.identityTitle")}</DialogTitle>
-			<DialogDescription className={cn(onboardingPanelDescriptionClass, "text-center")}>{t("projectBots.create.identityHint")}</DialogDescription>
-			<form
-				className="flex flex-col gap-5 px-4 pb-4"
-				onSubmit={(event) => {
-					event.preventDefault();
-					void submit();
-				}}
-			>
-				<div className="flex flex-col items-center gap-4">
-					<BotCharacterPicker color={look} value={character} onChange={setCharacter} size="md" disabled={create.isPending} />
-					<BotColorPicker value={color} onChange={setColor} disabled={create.isPending} label={t("projectBots.look")} />
-				</div>
-				<div className="flex flex-col gap-1.5">
-					<Label htmlFor="new-orchestrator-name">{t("projectBots.name")}</Label>
-					<Input
-						id="new-orchestrator-name"
-						ref={nameRef}
-						value={shownName}
-						maxLength={64}
-						disabled={create.isPending}
-						onChange={(event) => setName(event.target.value)}
-					/>
-					{create.error ? <p role="alert" className="text-label leading-5 text-destructive">{apiErrorMessage(create.error, t("projectBots.create.failed"))}</p> : null}
-				</div>
-				<div className="flex justify-end">
-					<Button type="submit" variant="primary" disabled={create.isPending || !shownName.trim()}>{t("projectBots.create.submit")}</Button>
-				</div>
-			</form>
-		</DialogContent>
+		/>
 	);
 }
 

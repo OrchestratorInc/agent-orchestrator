@@ -6,15 +6,11 @@ import { useBots, useCreateBot } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { botAgentSettings, useDefaultBotAgent } from "../../hooks/useDefaultBotAgent";
 import { apiErrorMessage } from "../../lib/api-client";
-import { BOT_CHARACTERS, type BotCharacter, DEFAULT_BOT_CHARACTER, botLookToken, nextBotColor } from "../../lib/bot-palette";
+import { type BotCharacter, DEFAULT_BOT_CHARACTER, botLookToken, nextBotColor } from "../../lib/bot-palette";
 import { nextBotName } from "../../lib/bots";
 import { closeBotOnboarding, useBotOnboardingStore } from "../../stores/bot-onboarding-store";
-import { Button } from "../ui/button";
-import { CloseButton } from "../ui/close-button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { BotCharacterPicker } from "./BotCharacterPicker";
-import { BotColorPicker } from "./BotColorPicker";
+import { Dialog } from "../ui/dialog";
+import { BotIdentityContent } from "./BotIdentityContent";
 
 /**
  * The first bot starts here: a pop-up over whatever the user was on, with the
@@ -79,35 +75,23 @@ function BotOnboardingDialog() {
 	};
 
 	return (
-		<DialogContent showCloseButton={false} className="max-w-[32rem] gap-4 rounded-(--radius-panel) bg-popover px-4 pt-4 pb-4 text-popover-foreground">
-			<CloseButton floating aria-label={t("common.close")} onClick={closeBotOnboarding} />
-			<DialogHeader className="items-center text-center">
-				<DialogTitle className="text-lg">{t("bots.onboarding.identityTitle")}</DialogTitle>
-				<p className="text-xs tabular-nums text-muted-foreground">{t("bots.character.count", { current: BOT_CHARACTERS.indexOf(character) + 1, total: BOT_CHARACTERS.length })}</p>
-			</DialogHeader>
-			<div className="rounded-2xl bg-black/60 px-3 pt-10 pb-6">
-				<BotCharacterPicker color={look} value={character} onChange={setCharacter} />
-			</div>
-			<div className="flex justify-center">
-				<BotColorPicker value={color} onChange={setColor} />
-			</div>
-			<div className="flex items-center gap-2">
-				<Input
-					aria-label={t("bots.name")}
-					value={name}
-					maxLength={64}
-					autoFocus
-					onChange={(event) => {
-						setNameEdited(true);
-						setName(event.target.value);
-					}}
-					// Out of the shared field style: no edge at rest, a thin focus ring while typing.
-					data-field="none"
-					className="h-9 flex-1 border-0 shadow-none focus-visible:ring-1 focus-visible:ring-ring/55"
-				/>
-				<Button variant="primary" disabled={busy || agentLoading || !name.trim()} onClick={() => void submit()}>{t("bots.onboarding.create")}</Button>
-			</div>
-			{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
-		</DialogContent>
+		<BotIdentityContent
+			title={t("bots.onboarding.identityTitle")}
+			name={name}
+			onNameChange={(next) => {
+				setNameEdited(true);
+				setName(next);
+			}}
+			color={color}
+			onColorChange={setColor}
+			character={character}
+			onCharacterChange={setCharacter}
+			submitLabel={t("bots.onboarding.create")}
+			submitDisabled={agentLoading}
+			busy={busy}
+			error={error}
+			onSubmit={() => void submit()}
+			onClose={closeBotOnboarding}
+		/>
 	);
 }
