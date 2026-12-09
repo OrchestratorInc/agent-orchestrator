@@ -36,7 +36,7 @@ export function pickLastRequest({ sent, pendingEcho, server, wholeHistoryLoaded 
 }): LastRequest | undefined {
 	const echoText = pendingEcho && !pendingEcho.continuation ? userRequestBody(pendingEcho.text) : "";
 	if (pendingEcho && echoText.trim()) return { text: echoText, at: pendingEcho.createdAt, opening: Boolean(pendingEcho.opening) };
-	const requests = sent.filter((item) => !(item.kind === "message" && item.continuation) && userRequestBody(sentItemText(item)).trim());
+	const requests = sent.filter((item) => !(item.kind === "message" ? item.continuation : item.detail?.continuation) && userRequestBody(sentItemText(item)).trim());
 	const loaded = requests.at(-1);
 	const serverText = server ? userRequestBody(server.text) : "";
 	if (server && serverText.trim() && (!loaded || server.sequence > loaded.sequence)) {

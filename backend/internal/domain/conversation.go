@@ -777,6 +777,7 @@ type QueuedTurn struct {
 	// Edited is whether its text was changed while it waited. Only
 	// ReserveQueuedTurnForPromotion reads it.
 	Edited            bool
+	Continuation      bool
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string

@@ -807,6 +807,7 @@ export interface SystemEventDetail {
 	slackPlace?: string;
 	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
 	authorName?: string;
+	continuation?: boolean;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	/** steer: an answer to a question, edited in the queue before it went in. */
