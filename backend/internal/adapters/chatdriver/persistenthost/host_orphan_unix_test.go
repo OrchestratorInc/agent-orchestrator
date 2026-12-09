@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
@@ -106,6 +107,24 @@ func TestStopHostTreeSkipsAReusedPID(t *testing.T) {
 	}
 	if !processalive.Alive(host) || !processalive.Alive(provider) {
 		t.Fatal("signalled a process whose start identity does not match the listed host")
+	}
+}
+
+func TestAwaitProvidersExitWaitsForTheProviderToExit(t *testing.T) {
+	cmd := aoprocess.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	providers := map[int]string{cmd.Process.Pid: processStart(t, cmd.Process.Pid)}
+
+	if err := awaitProvidersExit(providers, 50*time.Millisecond); err == nil {
+		t.Fatal("reported a running provider as exited")
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if err := awaitProvidersExit(providers, 2*time.Second); err != nil {
+		t.Fatal(err)
 	}
 }
 

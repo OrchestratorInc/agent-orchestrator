@@ -80,10 +80,10 @@ func stopHostTree(h hostProcess) error {
 	if id, ok := ids[pid]; !ok || !id.Known() || id.Start != h.start {
 		return nil
 	}
-	var providers []int
+	providers := map[int]string{}
 	for child, id := range ids {
 		if id.PPID == pid && child > 1 {
-			providers = append(providers, child)
+			providers[child] = id.Start
 		}
 	}
 	// Kill the host before its provider: a host whose provider exits removes
@@ -93,8 +93,37 @@ func stopHostTree(h hostProcess) error {
 		return err
 	}
 	var errs []error
-	for _, provider := range providers {
+	for provider := range providers {
 		errs = append(errs, aoprocess.TerminateGroup(provider, 2*time.Second))
 	}
+	// TerminateGroup returns as soon as it sends SIGKILL, but a provider keeps
+	// its session's conversation until it has exited: a Codex app-server keeps
+	// the thread's writer. A replacement must not start before then.
+	errs = append(errs, awaitProvidersExit(providers, 2*time.Second))
 	return errors.Join(errs...)
+}
+
+// awaitProvidersExit waits up to limit until none of providers (pid to start
+// identity) is running, and fails if one still is.
+func awaitProvidersExit(providers map[int]string, limit time.Duration) error {
+	deadline := time.Now().Add(limit)
+	for {
+		ids, err := procmem.Identities(context.Background())
+		if err != nil {
+			return err
+		}
+		var running []int
+		for pid, start := range providers {
+			if id, ok := ids[pid]; ok && id.Start == start {
+				running = append(running, pid)
+			}
+		}
+		if len(running) == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.Errorf("chat host providers %v still running after SIGKILL", running)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
