@@ -590,9 +590,9 @@ function ArtifactViewerBody({
 				{showingPage && page && noFeedback ? (
 					<ArtifactZoomContext.Provider value={zoomController}>
 						{remotePage ? (
-							<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} key={`${page}:${artifact.updatedAt}`} title={artifact.name} url={page} />
+							<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
 						) : (
-							<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} revision={artifact.updatedAt} src={page} title={artifact.name} />
+							<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} owner={{ sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />
 						)}
 					</ArtifactZoomContext.Provider>
 				) : showingPage && page ? (
@@ -610,9 +610,9 @@ function ArtifactViewerBody({
 							sessionId={sessionId}
 						>
 							{remotePage ? (
-								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} key={`${page}:${artifact.updatedAt}`} title={artifact.name} url={page} />
+								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
 							) : (
-								<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} revision={artifact.updatedAt} src={page} title={artifact.name} />
+								<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} owner={{ sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />
 							)}
 						</ArtifactPageFeedback>
 					</ArtifactZoomContext.Provider>
@@ -716,9 +716,9 @@ function ArtifactPageFeedback({
  * A remote host's HTML artifact, framed from its loopback proxy's artifact origin in an opaque
  * sandbox, as a Cloud page is. The frame zooms itself, from the viewer's buttons and shortcuts.
  */
-function HostArtifactPageFrame({ cacheGroup, cacheKey, title, url }: { cacheGroup: string; cacheKey: string; title: string; url: string }) {
+function HostArtifactPageFrame({ cacheGroup, cacheKey, hostId, path, sessionId, title, url }: { cacheGroup: string; cacheKey: string; hostId?: string; path: string; sessionId: string; title: string; url: string }) {
 	const { zoom } = useArtifactZoomTarget();
-	return <CloudArtifactFrame cacheGroup={cacheGroup} cacheKey={cacheKey} source="host" title={title} url={url} zoom={zoom} />;
+	return <CloudArtifactFrame cacheGroup={cacheGroup} cacheKey={cacheKey} owner={{ sessionId, path, hostId }} source="host" title={title} url={url} zoom={zoom} />;
 }
 
 /** A cloud session's HTML artifact, framed from the control plane. */
@@ -770,7 +770,7 @@ function CloudHtmlArtifactView({
 			sendMessage={sendMessage}
 			sessionId={sessionId}
 		>
-			<CloudArtifactFrame cacheGroup={`cloud:${sessionId}:${artifact.path}`} cacheKey={`cloud:${sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={onAccessRefused} onNavigate={onNavigate} title={artifact.name} url={url} zoom={zoom} />
+			<CloudArtifactFrame cacheGroup={`cloud:${sessionId}:${artifact.path}`} cacheKey={`cloud:${sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={onAccessRefused} onNavigate={onNavigate} owner={{ sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={url} zoom={zoom} />
 		</ArtifactPageFeedback>
 	);
 }

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { acquireArtifactFrame, commitArtifactFramesInside } from "../lib/artifact-frame-cache";
+import { acquireArtifactFrame, commitArtifactFramesInside, type ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { useArtifactScrollMemory } from "../lib/artifact-scroll-memory";
 import { useArtifactZoomTarget, wheelZoomFactor, ZOOM_CONTROLS_REVEAL_PX } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
@@ -37,7 +37,7 @@ function readScrollReport(data: unknown): { x: number; y: number } | undefined {
  * artifact viewer the page reports where it is scrolled, and a page shown
  * again (on a return to its session or tab) is scrolled back there.
  */
-export function ArtifactPageFrame({ src, title, revision = "", className = "absolute inset-0 h-full w-full border-0 bg-background" }: { src: string; title: string; revision?: string; className?: string }) {
+export function ArtifactPageFrame({ src, title, revision = "", owner, className = "absolute inset-0 h-full w-full border-0 bg-background" }: { src: string; title: string; revision?: string; owner?: ArtifactFrameOwner; className?: string }) {
 	const slotRef = useRef<HTMLDivElement>(null);
 	const [frameState, setFrameState] = useState<{ frame: HTMLIFrameElement; reused: boolean } | null>(null);
 	const frame = frameState?.frame ?? null;
@@ -46,6 +46,8 @@ export function ArtifactPageFrame({ src, title, revision = "", className = "abso
 	titleRef.current = title;
 	const classNameRef = useRef(className);
 	classNameRef.current = className;
+	const ownerRef = useRef(owner);
+	ownerRef.current = owner;
 	const { controller } = useArtifactZoomTarget();
 	const scrollMemory = useArtifactScrollMemory();
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
@@ -63,6 +65,7 @@ export function ArtifactPageFrame({ src, title, revision = "", className = "abso
 			className: classNameRef.current,
 			sandbox: "allow-scripts allow-same-origin",
 			allow: "clipboard-write",
+			owner: ownerRef.current,
 		});
 		setFrameState({ frame: acquired.frame, reused: acquired.reused });
 		return () => {

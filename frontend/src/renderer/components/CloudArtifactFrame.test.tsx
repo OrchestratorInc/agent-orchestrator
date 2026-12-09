@@ -120,6 +120,33 @@ describe("CloudArtifactFrame", () => {
 		expect(onAccessRefused).not.toHaveBeenCalled();
 		expect(onNavigate).not.toHaveBeenCalled();
 	});
+
+	it("answers guarded ao/clipboard-write fallback requests for remote-host frames", async () => {
+		const proxied = "http://ao-preview-abc123.localhost:4100/studio.html?raw=true";
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<CloudArtifactFrame source="host" title="studio.html" url={proxied} />
+				</QueryClientProvider>,
+			);
+			const iframe = (await screen.findByTitle("studio.html")) as HTMLIFrameElement;
+			const reply = vi.spyOn(iframe.contentWindow!, "postMessage");
+			act(() => iframe.focus());
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", {
+					source: iframe.contentWindow,
+					data: { jsonrpc: "2.0", id: "ao-copy-host-1", method: "ao/clipboard-write", params: { text: "remote-settings" } },
+				}));
+			});
+			await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("remote-settings"));
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-host-1", result: {} }, "*");
+		} finally {
+			writeText.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
 });
 
 describe("artifactPathUnder", () => {

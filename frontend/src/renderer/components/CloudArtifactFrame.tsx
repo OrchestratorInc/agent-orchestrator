@@ -1,16 +1,31 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup, invalidateArtifactFrame } from "../lib/artifact-frame-cache";
+import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup, invalidateArtifactFrame, type ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
+import { handleRenderClipboardWrite } from "../lib/render-frame";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 
-function CachedCloudIframe({ cacheGroup, cacheKey, onFrameName, onLoad, title, url, zoom }: {
+function useFrameClipboardFallback(frame: HTMLIFrameElement | null, enabled: boolean): void {
+	useEffect(() => {
+		if (!frame || !enabled) return;
+		const onMessage = (event: MessageEvent) => {
+			if (event.source !== frame.contentWindow) return;
+			const active = document.activeElement === frame && navigator.userActivation?.isActive !== false && document.hasFocus();
+			handleRenderClipboardWrite(event.data, frame, active, (text) => aoBridge.clipboard.writeText(text));
+		};
+		window.addEventListener("message", onMessage);
+		return () => window.removeEventListener("message", onMessage);
+	}, [enabled, frame]);
+}
+
+function CachedCloudIframe({ cacheGroup, cacheKey, onFrameName, onLoad, owner, title, url, zoom }: {
 	cacheGroup: string;
 	cacheKey: string;
 	onFrameName?: (name: string | undefined) => void;
 	onLoad: () => void;
+	owner?: ArtifactFrameOwner;
 	title: string;
 	url: string;
 	zoom: number;
@@ -27,6 +42,8 @@ function CachedCloudIframe({ cacheGroup, cacheKey, onFrameName, onLoad, title, u
 	onLoadRef.current = onLoad;
 	const onFrameNameRef = useRef(onFrameName);
 	onFrameNameRef.current = onFrameName;
+	const ownerRef = useRef(owner);
+	ownerRef.current = owner;
 
 	useLayoutEffect(() => {
 		const slot = slotRef.current;
@@ -40,6 +57,7 @@ function CachedCloudIframe({ cacheGroup, cacheKey, onFrameName, onLoad, title, u
 			sandbox: "allow-scripts allow-forms",
 			allow: "clipboard-write *",
 			referrerPolicy: "no-referrer",
+			owner: ownerRef.current,
 		});
 		onFrameNameRef.current?.(acquired.frame.name || undefined);
 		setFrameState({ frame: acquired.frame, reused: acquired.reused });
@@ -48,6 +66,8 @@ function CachedCloudIframe({ cacheGroup, cacheKey, onFrameName, onLoad, title, u
 			acquired.release();
 		};
 	}, [cacheGroup, cacheKey]);
+
+	useFrameClipboardFallback(frame, true);
 
 	useLayoutEffect(() => {
 		if (!frame) return;
@@ -95,13 +115,14 @@ function CachedCloudIframe({ cacheGroup, cacheKey, onFrameName, onLoad, title, u
  * policy for its preview origins, so this frame's sandbox is what keeps the
  * page in an opaque origin, as for a Cloud page.
  */
-export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cacheGroup, onAccessRefused, onAccessGranted, onNavigate, onThumbnailState, thumbnail, zoom = 1 }: {
+export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cacheGroup, owner, onAccessRefused, onAccessGranted, onNavigate, onThumbnailState, thumbnail, zoom = 1 }: {
 	title: string;
 	url: string;
 	/** Where the page is read from: the control plane, or a remote host's loopback proxy. */
 	source?: "cloud" | "host";
 	cacheKey?: string;
 	cacheGroup?: string;
+	owner?: ArtifactFrameOwner;
 	onAccessRefused?: () => void;
 	onAccessGranted?: () => void;
 	onNavigate?: (path: string) => void;
@@ -115,9 +136,15 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 	const { t } = useTranslation();
 	// The URL whose page has finished loading, so a new URL starts over.
 	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const [uncachedFrame, setUncachedFrame] = useState<HTMLIFrameElement | null>(null);
 	const isThumbnail = Boolean(thumbnail);
 	const uncachedFrameName = `ao-cloud-frame-${useId()}`;
 	const frameNameRef = useRef<string | undefined>(undefined);
+	const setUncachedFrameNode = useCallback((node: HTMLIFrameElement | null) => {
+		frameNameRef.current = node?.name || undefined;
+		setUncachedFrame(node);
+	}, []);
+	useFrameClipboardFallback(uncachedFrame, !isThumbnail && !cacheKey);
 	useEffect(() => {
 		const prefix = source === "cloud" ? artifactFilesPrefix(url) : undefined;
 		if (!prefix) return;
@@ -175,6 +202,7 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 				cacheKey={cacheKey}
 				onFrameName={(name) => { frameNameRef.current = name; }}
 				onLoad={() => setLoadedUrl(url)}
+				owner={owner}
 				title={title}
 				url={url}
 				zoom={zoom}
@@ -186,7 +214,7 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 			allow={thumbnail ? undefined : "clipboard-write *"}
 			className={thumbnail ? "absolute left-0 top-0 origin-top-left border-0 bg-white" : "block h-full w-full border-0 bg-white"}
 			name={uncachedFrameName}
-			ref={(node) => { frameNameRef.current = node?.name || undefined; }}
+			ref={setUncachedFrameNode}
 			style={thumbnail
 				? { width: 1000, height: thumbnail.height ?? 625, transform: `scale(${thumbnail.width / 1000})` }
 				: zoom !== 1 ? { width: `${100 / zoom}%`, height: `${100 / zoom}%`, transform: `scale(${zoom})`, transformOrigin: "0 0" } : undefined}

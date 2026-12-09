@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { blocksRenderFrameNavigation } from "./render-frame-guard";
+import { blocksRenderFrameNavigation, createCloudArtifactFrameRegistry } from "./render-frame-guard";
 
 const page = "http://127.0.0.1:3001/api/v1/sessions/p-1/renders/r1";
 
@@ -54,5 +54,22 @@ describe("blocksRenderFrameNavigation", () => {
 
 	it("leaves every other frame alone", () => {
 		expect(blocksRenderFrameNavigation("https://docs.example/", "https://elsewhere.example/")).toBe(false);
+	});
+});
+
+describe("createCloudArtifactFrameRegistry", () => {
+	it("pins each frameTreeNodeId to its initial tracked name and blocks spoofing", () => {
+		const registry = createCloudArtifactFrameRegistry();
+		expect(registry.pin(10, "ao-artifact-frame-1")).toBe("ao-artifact-frame-1");
+		// Page mutating window.name cannot overwrite the pinned name.
+		expect(registry.pin(10, "ao-artifact-frame-2")).toBe("ao-artifact-frame-1");
+		expect(registry.resolve(10)).toBe("ao-artifact-frame-1");
+		// Another frame cannot claim an already-pinned name or an untracked name.
+		expect(registry.pin(11, "ao-artifact-frame-1")).toBeUndefined();
+		expect(registry.pin(11, "custom-name")).toBeUndefined();
+		expect(registry.resolve(11)).toBeUndefined();
+		expect(registry.pin(12, "ao-cloud-frame-r1")).toBe("ao-cloud-frame-r1");
+		registry.clear();
+		expect(registry.resolve(10)).toBeUndefined();
 	});
 });

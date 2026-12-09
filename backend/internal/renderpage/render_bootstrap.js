@@ -225,14 +225,59 @@
     window.clearTimeout(restoreTimer);
     scheduleScrollReport();
   }
+  var audioContexts = [];
+  var suspendedAudio = typeof WeakSet === "function" ? new WeakSet() : null;
+  if (framed && typeof window.WeakRef === "function") {
+    ["AudioContext", "webkitAudioContext"].forEach(function (ctorName) {
+      var Orig = window[ctorName];
+      if (typeof Orig !== "function") return;
+      try {
+        var Wrapped = function () {
+          var ctx = Reflect.construct(Orig, arguments, new.target || Orig);
+          audioContexts.push(new window.WeakRef(ctx));
+          return ctx;
+        };
+        Wrapped.prototype = Orig.prototype;
+        Object.setPrototypeOf(Wrapped, Orig);
+        window[ctorName] = Wrapped;
+      } catch (e) {}
+    });
+  }
+  function setParked(parked) {
+    if (parked) {
+      try {
+        var media = document.querySelectorAll("audio, video");
+        for (var i = 0; i < media.length; i++) {
+          if (!media[i].paused) media[i].pause();
+        }
+      } catch (e) {}
+    }
+    if (!audioContexts.length) return;
+    var alive = [];
+    for (var j = 0; j < audioContexts.length; j++) {
+      var ctx = audioContexts[j].deref();
+      if (!ctx) continue;
+      alive.push(audioContexts[j]);
+      try {
+        if (parked && ctx.state === "running" && typeof ctx.suspend === "function") {
+          if (suspendedAudio) suspendedAudio.add(ctx);
+          void ctx.suspend().catch(function () {});
+        } else if (!parked && suspendedAudio && suspendedAudio.has(ctx) && typeof ctx.resume === "function") {
+          suspendedAudio.delete(ctx);
+          void ctx.resume().catch(function () {});
+        }
+      } catch (e) {}
+    }
+    audioContexts = alive;
+  }
   var pendingCopies = Object.create(null);
   window.addEventListener("message", function (e) {
     var d = e.data;
-    if (e.source === window.parent && d && d.jsonrpc === "2.0" && typeof d.id === "string" && pendingCopies[d.id]) {
+    if (e.source === window.parent && d && d.jsonrpc === "2.0" && d.method === undefined && typeof d.id === "string" && pendingCopies[d.id] && (d.error !== undefined || "result" in d)) {
       var pending = pendingCopies[d.id];
       delete pendingCopies[d.id];
       window.clearTimeout(pending.timer);
-      if (d.error) pending.reject(pending.error);
+      if (d.error !== undefined) pending.reject(pending.error);
       else pending.resolve();
       return;
     }
@@ -247,6 +292,7 @@
     if (typeof p.zoomRevealPx === "number" && p.zoomRevealPx >= 0) revealPx = p.zoomRevealPx;
     if (p.zoom !== undefined) setZoom(p.zoom, p.zoomAnchor);
     if (p.scrollReport !== undefined) scrollReport = p.scrollReport === true;
+    if (p.parked !== undefined) setParked(p.parked === true);
     // The artifact viewer's comments (see commentMode below); only a framed page has them.
     if (p.comments && framed) commentMode.apply(p.comments);
     var to = p.scrollTo;

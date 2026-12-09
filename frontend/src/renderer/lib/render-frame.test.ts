@@ -591,8 +591,26 @@ describe("render page bootstrap", () => {
 		const request = call![0] as { id: string; params: { text: string } };
 		expect(request.params.text).toBe("settings=ok");
 
+		// Echoed request (carries method, no result) must not resolve the copy promise.
+		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, method: "ao/clipboard-write", params: { text: "settings=ok" } } });
+		let settled = false;
+		void copyPromise.then(() => { settled = true; });
+		await Promise.resolve();
+		expect(settled).toBe(false);
+
 		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, result: {} } });
 		await expect(copyPromise).resolves.toBeUndefined();
 		frame.remove();
+	});
+
+	it("pauses playing media elements when notified that the frame was parked", () => {
+		const page = bootPage();
+		const audio = page.page.createElement("audio");
+		Object.defineProperty(audio, "paused", { configurable: true, value: false });
+		const pause = vi.spyOn(audio, "pause").mockImplementation(() => {});
+		page.page.body.append(audio);
+
+		page.context({ parked: true });
+		expect(pause).toHaveBeenCalledTimes(1);
 	});
 });

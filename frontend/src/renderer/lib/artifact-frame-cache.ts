@@ -4,6 +4,13 @@ type AtomicMoveElement = Element & {
 	moveBefore?: (node: Node, child: Node | null) => void;
 };
 
+export interface ArtifactFrameOwner {
+	sessionId: string;
+	path: string;
+	hostId?: string;
+	cloud?: boolean;
+}
+
 export interface ArtifactFrameSpec {
 	key: string;
 	group: string;
@@ -13,6 +20,7 @@ export interface ArtifactFrameSpec {
 	sandbox: string;
 	allow?: string;
 	referrerPolicy?: string;
+	owner?: ArtifactFrameOwner;
 }
 
 export interface AcquiredArtifactFrame {
@@ -27,9 +35,12 @@ interface FrameEntry {
 	frame: HTMLIFrameElement;
 	holder: HTMLDivElement | null;
 	active: boolean;
+	evictTimer: number | null;
+	owner?: ArtifactFrameOwner;
 }
 
-const MAX_PARKED_FRAMES = 8;
+export const MAX_PARKED_FRAMES = 4;
+export const PARKED_FRAME_TTL_MS = 15 * 60_000;
 const DEFAULT_PARKED_WIDTH = 1000;
 const DEFAULT_PARKED_HEIGHT = 700;
 
@@ -39,6 +50,21 @@ const pendingMoves = new Map<Element, FrameEntry>();
 let parkingDock: HTMLDivElement | null = null;
 let nextFrameId = 0;
 let stopParkedNavWatch: (() => void) | null = null;
+
+function postParkedState(frame: HTMLIFrameElement, parked: boolean): void {
+	frame.contentWindow?.postMessage({
+		jsonrpc: "2.0",
+		method: "ui/notifications/host-context-changed",
+		params: { parked },
+	}, "*");
+}
+
+function clearEvictTimer(entry: FrameEntry): void {
+	if (entry.evictTimer !== null) {
+		window.clearTimeout(entry.evictTimer);
+		entry.evictTimer = null;
+	}
+}
 
 function syncParkedNavWatch(): void {
 	let hasParked = false;
@@ -101,6 +127,7 @@ function ensureParkingDock(): HTMLDivElement {
 }
 
 function dropEntry(entry: FrameEntry): void {
+	clearEvictTimer(entry);
 	if (entries.get(entry.key) === entry) entries.delete(entry.key);
 	for (const [slot, pending] of pendingMoves.entries()) {
 		if (pending === entry) pendingMoves.delete(slot);
@@ -128,12 +155,21 @@ function evictExcessParked(): void {
 	}
 }
 
+function scheduleParkedEviction(entry: FrameEntry): void {
+	clearEvictTimer(entry);
+	entry.evictTimer = window.setTimeout(() => {
+		entry.evictTimer = null;
+		if (!entry.active) dropEntry(entry);
+	}, PARKED_FRAME_TTL_MS);
+}
+
 function parkEntry(entry: FrameEntry): void {
 	if (!entry.active) return;
 	for (const [slot, pending] of pendingMoves.entries()) {
 		if (pending === entry) pendingMoves.delete(slot);
 	}
 	if (entries.get(entry.key) !== entry) {
+		clearEvictTimer(entry);
 		entry.active = false;
 		entry.frame.remove();
 		return;
@@ -144,9 +180,11 @@ function parkEntry(entry: FrameEntry): void {
 		dropEntry(entry);
 		return;
 	}
+	postParkedState(entry.frame, true);
 	if (entry.holder && entry.frame.parentNode === entry.holder && dock.contains(entry.holder)) {
 		entries.delete(entry.key);
 		entries.set(entry.key, entry);
+		scheduleParkedEviction(entry);
 		evictExcessParked();
 		syncParkedNavWatch();
 		return;
@@ -161,6 +199,7 @@ function parkEntry(entry: FrameEntry): void {
 	entry.holder = holder;
 	entries.delete(entry.key);
 	entries.set(entry.key, entry);
+	scheduleParkedEviction(entry);
 	evictExcessParked();
 	syncParkedNavWatch();
 }
@@ -180,6 +219,7 @@ export function invalidateArtifactFrame(key: string): void {
 		dropEntry(entry);
 		return;
 	}
+	clearEvictTimer(entry);
 	entries.delete(key);
 	entryByFrame.delete(entry.frame);
 }
@@ -193,6 +233,36 @@ export function invalidateArtifactFrameByName(name: string): void {
 	}
 }
 
+function invalidateMatching(predicate: (entry: FrameEntry) => boolean): void {
+	for (const entry of [...entries.values()]) {
+		if (predicate(entry)) invalidateArtifactFrame(entry.key);
+	}
+}
+
+export function evictArtifactFramesForSession(sessionId: string, hostId?: string): void {
+	const normalizedHost = hostId ?? "";
+	invalidateMatching((entry) => entry.owner?.sessionId === sessionId && (entry.owner.hostId ?? "") === normalizedHost);
+}
+
+export function evictArtifactFramesForArtifact(sessionId: string, path: string, hostId?: string): void {
+	const normalizedHost = hostId ?? "";
+	invalidateMatching((entry) => entry.owner?.sessionId === sessionId && entry.owner.path === path && (entry.owner.hostId ?? "") === normalizedHost);
+}
+
+export function evictArtifactFramesForHost(hostId: string): void {
+	if (!hostId) return;
+	invalidateMatching((entry) => entry.owner?.hostId === hostId);
+}
+
+export function keepArtifactFrameHosts(hostIds: readonly string[]): void {
+	const allowed = new Set(hostIds);
+	invalidateMatching((entry) => Boolean(entry.owner?.hostId) && !allowed.has(entry.owner!.hostId!));
+}
+
+export function evictArtifactFramesForCloud(): void {
+	invalidateMatching((entry) => entry.owner?.cloud === true);
+}
+
 export function parkArtifactFramesInside(container: Element): void {
 	for (const frame of container.querySelectorAll("iframe")) {
 		const entry = entryByFrame.get(frame);
@@ -203,9 +273,11 @@ export function parkArtifactFramesInside(container: Element): void {
 export function acquireArtifactFrame(slot: Element, spec: ArtifactFrameSpec): AcquiredArtifactFrame {
 	const existing = entries.get(spec.key);
 	if (existing && !existing.active && existing.frame.isConnected && supportsAtomicMove(slot)) {
+		clearEvictTimer(existing);
 		entries.delete(spec.key);
 		entries.set(spec.key, existing);
 		existing.active = true;
+		existing.owner = spec.owner ?? existing.owner;
 		existing.frame.className = spec.className;
 		existing.frame.title = spec.title;
 		if (slot.isConnected) {
@@ -214,6 +286,7 @@ export function acquireArtifactFrame(slot: Element, spec: ArtifactFrameSpec): Ac
 			// Defer moveBefore until a portal ancestor connects slot to the document.
 			pendingMoves.set(slot, existing);
 		}
+		postParkedState(existing.frame, false);
 		syncParkedNavWatch();
 		return {
 			frame: existing.frame,
@@ -245,6 +318,8 @@ export function acquireArtifactFrame(slot: Element, spec: ArtifactFrameSpec): Ac
 			frame,
 			holder: null,
 			active: true,
+			evictTimer: null,
+			owner: spec.owner,
 		};
 		entries.set(spec.key, entry);
 		entryByFrame.set(frame, entry);

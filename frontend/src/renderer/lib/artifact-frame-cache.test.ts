@@ -1,5 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acquireArtifactFrame, clearArtifactFrameCache, commitArtifactFramesInside, invalidateArtifactFrame, invalidateArtifactFrameByName, moveElement, parkArtifactFramesInside } from "./artifact-frame-cache";
+import { aoBridge } from "./bridge";
+import {
+	acquireArtifactFrame,
+	clearArtifactFrameCache,
+	commitArtifactFramesInside,
+	evictArtifactFramesForArtifact,
+	evictArtifactFramesForCloud,
+	evictArtifactFramesForHost,
+	evictArtifactFramesForSession,
+	invalidateArtifactFrame,
+	invalidateArtifactFrameByName,
+	keepArtifactFrameHosts,
+	MAX_PARKED_FRAMES,
+	moveElement,
+	parkArtifactFramesInside,
+	PARKED_FRAME_TTL_MS,
+} from "./artifact-frame-cache";
 
 type MutableMoveBeforeProto = { moveBefore?: (node: Node, child: Node | null) => void };
 
@@ -17,6 +33,8 @@ describe("artifact-frame-cache", () => {
 	});
 
 	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
 		clearArtifactFrameCache();
 		document.body.replaceChildren();
 		if (originalMoveBefore) {
@@ -153,7 +171,7 @@ describe("artifact-frame-cache", () => {
 		newFrame.release();
 
 		const frames: HTMLIFrameElement[] = [];
-		for (let i = 0; i < 10; i++) {
+		for (let i = 0; i < MAX_PARKED_FRAMES + 2; i++) {
 			const acquired = acquireArtifactFrame(slot, {
 				key: `p-${i}`,
 				group: `p-${i}`,
@@ -167,7 +185,147 @@ describe("artifact-frame-cache", () => {
 		}
 		expect(frames[0]!.isConnected).toBe(false);
 		expect(frames[1]!.isConnected).toBe(false);
-		expect(frames[9]!.isConnected).toBe(true);
+		expect(frames.at(-1)!.isConnected).toBe(true);
+	});
+
+	it("notifies frames on park/restore, evicts idle parked frames after TTL, and clears by owner", () => {
+		vi.useFakeTimers();
+		const slot = document.createElement("div");
+		document.body.append(slot);
+		const first = acquireArtifactFrame(slot, {
+			key: "local-1",
+			group: "local-1",
+			src: "http://ao-inline-artifact.s1.localhost/a.html",
+			title: "a.html",
+			className: "",
+			sandbox: "allow-scripts allow-same-origin",
+			owner: { sessionId: "s1", path: "a.html" },
+		});
+		const postMessage = vi.spyOn(first.frame.contentWindow!, "postMessage");
+		first.release();
+		expect(postMessage).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { parked: true } }, "*");
+
+		vi.advanceTimersByTime(PARKED_FRAME_TTL_MS - 1);
+		expect(first.frame.isConnected).toBe(true);
+		vi.advanceTimersByTime(1);
+		expect(first.frame.isConnected).toBe(false);
+
+		const cloud = acquireArtifactFrame(slot, {
+			key: "cloud-1",
+			group: "cloud-1",
+			src: "https://cp.test/a.html",
+			title: "a.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+			owner: { sessionId: "cs1", path: "a.html", cloud: true },
+		});
+		const hostA = acquireArtifactFrame(slot, {
+			key: "host-a",
+			group: "host-a",
+			src: "http://host-a.localhost/a.html",
+			title: "a.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+			owner: { sessionId: "hs1", path: "a.html", hostId: "h-a" },
+		});
+		const hostB = acquireArtifactFrame(slot, {
+			key: "host-b",
+			group: "host-b",
+			src: "http://host-b.localhost/b.html",
+			title: "b.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+			owner: { sessionId: "hs2", path: "b.html", hostId: "h-b" },
+		});
+		const localSession = acquireArtifactFrame(slot, {
+			key: "local-s2",
+			group: "local-s2",
+			src: "http://ao-inline-artifact.s2.localhost/c.html",
+			title: "c.html",
+			className: "",
+			sandbox: "allow-scripts allow-same-origin",
+			owner: { sessionId: "s2", path: "c.html" },
+		});
+		cloud.release();
+		hostA.release();
+		hostB.release();
+		localSession.release();
+
+		evictArtifactFramesForCloud();
+		expect(cloud.frame.isConnected).toBe(false);
+		expect(hostA.frame.isConnected).toBe(true);
+
+		keepArtifactFrameHosts(["h-a"]);
+		expect(hostB.frame.isConnected).toBe(false);
+		expect(hostA.frame.isConnected).toBe(true);
+
+		evictArtifactFramesForHost("h-a");
+		expect(hostA.frame.isConnected).toBe(false);
+
+		evictArtifactFramesForArtifact("s2", "other.html");
+		expect(localSession.frame.isConnected).toBe(true);
+		evictArtifactFramesForSession("s2");
+		expect(localSession.frame.isConnected).toBe(false);
+	});
+
+	it("evicts a parked frame on background cloud navigation without an open viewer and unsubscribes when empty", () => {
+		let navListener: ((navigation: { url: string; status: number; frameName?: string }) => void) | undefined;
+		const unsubscribe = vi.fn();
+		const subscribe = vi.spyOn(aoBridge.cloudArtifact, "onFrameNavigated").mockImplementation((listener) => {
+			navListener = listener;
+			return unsubscribe;
+		});
+		const slot = document.createElement("div");
+		document.body.append(slot);
+		const frameA = acquireArtifactFrame(slot, {
+			key: "cloud:s1:a.html:v1",
+			group: "cloud:s1:a.html",
+			src: "https://cp.test/a.html",
+			title: "a.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+		});
+		const frameB = acquireArtifactFrame(slot, {
+			key: "cloud:s1:b.html:v1",
+			group: "cloud:s1:b.html",
+			src: "https://cp.test/b.html",
+			title: "b.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+		});
+		expect(subscribe).not.toHaveBeenCalled();
+
+		frameA.release();
+		frameB.release();
+		expect(subscribe).toHaveBeenCalledTimes(1);
+
+		navListener?.({ url: "https://cp.test/other.html", status: 200, frameName: frameA.frame.name });
+		expect(frameA.frame.isConnected).toBe(false);
+		expect(frameB.frame.isConnected).toBe(true);
+		expect(unsubscribe).not.toHaveBeenCalled();
+
+		const reopenedA = acquireArtifactFrame(slot, {
+			key: "cloud:s1:a.html:v1",
+			group: "cloud:s1:a.html",
+			src: "https://cp.test/a.html",
+			title: "a.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+		});
+		expect(reopenedA.reused).toBe(false);
+		expect(reopenedA.frame).not.toBe(frameA.frame);
+
+		// Reclaiming the last parked frame unsubscribes the cache-level listener.
+		const reopenedB = acquireArtifactFrame(slot, {
+			key: "cloud:s1:b.html:v1",
+			group: "cloud:s1:b.html",
+			src: "https://cp.test/b.html",
+			title: "b.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+		});
+		expect(reopenedB.reused).toBe(true);
+		expect(unsubscribe).toHaveBeenCalledTimes(1);
 	});
 
 	it("drops active or parked entries when invalidated by key or frame name", () => {
