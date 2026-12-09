@@ -3,10 +3,10 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -30,12 +30,12 @@ func (c *Controller) prepareContinuation(ctx context.Context, msg ports.ChatUser
 
 func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader, conversationID string, msg ports.ChatUserMessage) (ports.ChatUserMessage, error) {
 	if !msg.Continuation {
-		return msg, nil
+		return withUnansweredRequest(ctx, store, reader, conversationID, msg), nil
 	}
 	if msg.ClientMessageID != "" {
 		_, found, err := store.ConversationMessageByClientID(ctx, conversationID, msg.ClientMessageID)
 		if err != nil {
-			return msg, fmt.Errorf("read continuation delivery: %w", err)
+			return msg, errors.Errorf("read continuation delivery: %w", err)
 		}
 		if found {
 			// AppendUserMessage performs the fingerprint/conflict check. A duplicate
@@ -44,13 +44,13 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 		}
 	}
 	if reader == nil {
-		return msg, fmt.Errorf("prepare continuation: history reader is unavailable")
+		return msg, errors.Errorf("prepare continuation: history reader is unavailable")
 	}
 	// Continue only runs while the agent is idle, so one full read is acceptable
 	// and guarantees the stopped turn's request is present.
 	rows, err := reader.LoadConversationSnapshot(ctx, conversationID)
 	if err != nil {
-		return msg, fmt.Errorf("read interrupted conversation: %w", err)
+		return msg, errors.Errorf("read interrupted conversation: %w", err)
 	}
 	reminder := continuationContext(rows, ContinuableTurnID(rows.Turns), "", "")
 	if reminder == "" {
@@ -198,4 +198,65 @@ func continuationTail(text string, limit int) string {
 		start++
 	}
 	return text[start:]
+}
+
+// unansweredRequestNote is what a message carries when the turn before it was
+// stopped before the agent wrote anything. A provider that restarts in between
+// (a model change does) resumes its own history, and a turn stopped that early
+// may never have reached it, so the next message would arrive with no task.
+// The note is reference only: the new message decides what to do.
+const unansweredRequestNote = "For reference only: your previous turn was interrupted before you replied, " +
+	"and it may be missing from your history. The request it carried is quoted below. " +
+	"Act on it only if the new message asks you to; otherwise follow the new message.\n\n" +
+	"Interrupted request:\n"
+
+// withUnansweredRequest adds unansweredRequestNote to msg when the latest turn
+// was interrupted after it started but before any reply. Any failure to read
+// the turn leaves msg unchanged: the note is a safeguard, never a reason to
+// refuse a send.
+func withUnansweredRequest(ctx context.Context, store Store, reader SnapshotReader, conversationID string, msg ports.ChatUserMessage) ports.ChatUserMessage {
+	latest, ok := store.(promptSuggestionTurnReader)
+	if !ok || reader == nil || msg.ClientMessageID != "" && messageAlreadyRecorded(ctx, store, conversationID, msg.ClientMessageID) {
+		return msg
+	}
+	turn, err := latest.LatestConversationTurn(ctx, conversationID)
+	// An interrupted latest turn may be a queued message Stop swept without
+	// starting it; the request that matters is the latest turn that did run.
+	if err != nil || turn.State != domain.TurnStateInterrupted {
+		return msg
+	}
+	rows, err := reader.LoadConversationSnapshot(ctx, conversationID)
+	if err != nil {
+		return msg
+	}
+	stoppedID := ContinuableTurnID(rows.Turns)
+	if stoppedID == "" {
+		return msg
+	}
+	turn.ID = stoppedID
+	var request string
+	for _, message := range rows.Messages {
+		if message.TurnID != turn.ID {
+			continue
+		}
+		if message.Role == domain.MessageRoleAssistant && strings.TrimSpace(message.Text) != "" {
+			return msg
+		}
+		if message.Role == domain.MessageRoleUser && request == "" {
+			request = message.Text
+		}
+	}
+	if strings.TrimSpace(request) == "" {
+		return msg
+	}
+	if len(request) > continuationTextBudget {
+		request = truncateUTF8Head(request, continuationTextBudget)
+	}
+	msg.Content = append(msg.Content, ports.ChatContent{Type: "text", Text: unansweredRequestNote + request, Internal: true})
+	return msg
+}
+
+func messageAlreadyRecorded(ctx context.Context, store Store, conversationID, clientMessageID string) bool {
+	_, found, err := store.ConversationMessageByClientID(ctx, conversationID, clientMessageID)
+	return err == nil && found
 }

@@ -160,8 +160,6 @@ func (f *fakeSessions) Restore(_ context.Context, id domain.SessionID) error {
 }
 
 type fakeFolders struct {
-	pending   map[domain.BotID]string
-	marks     int
 	events    *[]string
 	syncErr   error
 	removeErr error
@@ -173,24 +171,9 @@ func (f *fakeFolders) SyncBotHome(_ context.Context, home domain.SessionID) erro
 	return f.syncErr
 }
 
-func (f *fakeFolders) MarkBotContextPending(bot domain.BotID) error {
-	if f.pending == nil {
-		f.pending = map[domain.BotID]string{}
-	}
-	f.marks++
-	f.pending[bot] = fmt.Sprintf("token-%d", f.marks)
-	return nil
-}
-
-func (f *fakeFolders) PendingBotContext(bot domain.BotID) (string, error) {
-	return f.pending[bot], nil
-}
-
-func (f *fakeFolders) ClearBotContextPending(bot domain.BotID, token string) error {
-	if f.pending[bot] == token {
-		delete(f.pending, bot)
-	}
-	return nil
+func (f *fakeFolders) WriteBotHomeFiles(_ context.Context, home domain.SessionID) error {
+	*f.events = append(*f.events, "write "+string(home))
+	return f.syncErr
 }
 
 func (f *fakeFolders) RemoveBotFolders(_ context.Context, id domain.BotID) error {
@@ -276,9 +259,8 @@ func newTestServiceWithFolders(t *testing.T) (*Service, *fakeStore, *fakeSession
 func TestCreateStartsHomeSessionAndNamesRepos(t *testing.T) {
 	svc, store, sessions := newTestService(t)
 	bot, err := svc.Create(context.Background(), CreateInput{
-		Name:      "Sentry Fixer",
-		Color:     "blue",
-		Objective: "Fix Sentry errors",
+		Name:  "Sentry Fixer",
+		Color: "blue",
 		Repos: []RepoInput{
 			{Path: "/src/web"},
 			{Path: "/other/web"},
@@ -360,10 +342,10 @@ func TestCreateDeletesBotWhenHomeSessionFails(t *testing.T) {
 	}
 }
 
-// A settings change never messages the home session or starts a turn: it
-// waits for the user's next message, which carries the latest settings once.
-func TestUpdateWaitsForTheNextMessageAndOnlyWhenPromptChanges(t *testing.T) {
-	svc, _, sessions, folders := newTestServiceWithFolders(t)
+// An update never messages the home session or starts a turn: nothing in its
+// prompt depends on the bot's name, color or settings.
+func TestUpdateNeverMessagesTheHomeSession(t *testing.T) {
+	svc, _, sessions := newTestService(t)
 	ctx := context.Background()
 	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
 	if err != nil {
@@ -373,72 +355,30 @@ func TestUpdateWaitsForTheNextMessageAndOnlyWhenPromptChanges(t *testing.T) {
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Color: &color}); err != nil {
 		t.Fatal(err)
 	}
-	if text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID); err != nil || text != "" {
-		t.Fatalf("color change left context %q, %v", text, err)
-	}
-	objective := "Fix flaky tests"
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &objective}); err != nil {
+	settings := bot.Settings
+	settings.Worker = domain.RoleOverride{Harness: domain.HarnessCodex}
+	settings.AskBeforeSessions = 2
+	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID); err != nil || text != "" {
-		t.Fatalf("objective change left context %q, %v; the objective is not in the prompt", text, err)
+	if updated.Color != "red" || updated.Settings.Worker.Harness != domain.HarnessCodex || updated.Settings.AskBeforeSessions != 2 {
+		t.Fatalf("updated = %+v", updated)
 	}
-	for _, rules := range []string{"Fix flaky tests", "Keep CI green"} {
-		settings := bot.Settings
-		settings.Rules = rules
-		if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings}); err != nil {
-			t.Fatal(err)
+	// A settings save rewrites the home's files; it never messages, restarts
+	// or otherwise reaches the session itself.
+	var reached []string
+	for _, event := range *sessions.events {
+		if !strings.HasPrefix(event, "write ") {
+			reached = append(reached, event)
 		}
 	}
-	if len(sessions.sent[bot.HomeSessionID]) != 0 {
-		t.Fatalf("settings change sent a message: %q", sessions.sent[bot.HomeSessionID])
-	}
-	text, accept, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || !strings.Contains(text, "Keep CI green") || strings.Contains(text, "Fix flaky tests") || !strings.Contains(text, "`web`") {
-		t.Fatalf("next message context = %q, %v; want the latest settings once", text, err)
-	}
-	if err := accept(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if text, _, _ := svc.PrepareTurnContext(ctx, bot.HomeSessionID); text != "" {
-		t.Fatalf("delivered context still pending: %q", text)
-	}
-	if len(folders.pending) != 0 {
-		t.Fatalf("pending = %v", folders.pending)
+	if len(sessions.sent[bot.HomeSessionID]) != 0 || len(reached) != 0 {
+		t.Fatalf("update reached the home session: sent %q events %v", sessions.sent[bot.HomeSessionID], reached)
 	}
 	bad := ""
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Name: &bad}); !errors.Is(err, domain.ErrInvalidBotName) {
 		t.Fatalf("empty name err = %v", err)
-	}
-}
-
-// A change made while an update is on its way is not cleared with it.
-func TestAChangeDuringDeliveryStaysPending(t *testing.T) {
-	svc, _, _ := newTestService(t)
-	ctx := context.Background()
-	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	first := bot.Settings
-	first.Rules = "First"
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &first}); err != nil {
-		t.Fatal(err)
-	}
-	_, accept, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || accept == nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	second := bot.Settings
-	second.Rules = "Second"
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &second}); err != nil {
-		t.Fatal(err)
-	}
-	if err := accept(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if text, _, _ := svc.PrepareTurnContext(ctx, bot.HomeSessionID); !strings.Contains(text, "Second") {
-		t.Fatalf("change made during delivery lost: %q", text)
 	}
 }
 
@@ -460,18 +400,10 @@ func TestReplaceReposKeepsIDsOfKeptRepos(t *testing.T) {
 	if repos[1].Name != "docs" || repos[1].ID == before[1].ID {
 		t.Fatalf("new repo = %+v", repos[1])
 	}
-	// Adding a repo is a plain call: the copies are synced, and nothing is
-	// sent to the home session.
+	// Adding a repo is a plain call: the home folder is synced, which
+	// rewrites its REPOS.md, and nothing is sent to the home session.
 	if got := strings.Join(*sessions.events, ","); got != "sync home-1" {
-		t.Fatalf("events = %s; want only the copy sync, no message", got)
-	}
-	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || !strings.Contains(text, "`docs`") || strings.Contains(text, "`api`") {
-		t.Fatalf("next message context = %q, %v", text, err)
-	}
-	// Only the home session carries it.
-	if text, _, _ := svc.PrepareTurnContext(ctx, "someone-else"); text != "" {
-		t.Fatalf("another session got the bot's context: %q", text)
+		t.Fatalf("events = %s; want only the home sync, no message", got)
 	}
 }
 
@@ -739,36 +671,8 @@ func TestInvokeStopsWhenTheHomeCopiesCannotBeSynced(t *testing.T) {
 	}
 }
 
-// Any settings change, not only the objective, waits silently for the user's
-// next message.
-func TestASettingsChangeWaitsForTheNextMessage(t *testing.T) {
-	svc, _, sessions := newTestService(t)
-	ctx := context.Background()
-	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := bot.Settings
-	settings.Rules = "Never push to main."
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings}); err != nil {
-		t.Fatal(err)
-	}
-	settings.Worker = domain.RoleOverride{Harness: domain.HarnessCodex}
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings}); err != nil {
-		t.Fatal(err)
-	}
-	if len(sessions.sent[bot.HomeSessionID]) != 0 {
-		t.Fatalf("settings change sent a message: %q", sessions.sent[bot.HomeSessionID])
-	}
-	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || !strings.Contains(text, "Never push to main.") {
-		t.Fatalf("next message context = %q, %v", text, err)
-	}
-}
-
-// Every bot is an Orchestrator: a new bot gets the role without asking, its
-// home session's context renders the Orchestrator template, and the retired
-// roles are refused.
+// Every bot is an Orchestrator: a new bot gets the role without asking, and
+// the retired roles are refused.
 func TestEveryBotIsAnOrchestrator(t *testing.T) {
 	svc, _, _ := newTestService(t)
 	ctx := context.Background()
@@ -778,15 +682,6 @@ func TestEveryBotIsAnOrchestrator(t *testing.T) {
 	}
 	if bot.Settings.Role != domain.BotRoleOrchestrator {
 		t.Fatalf("role = %q, want orchestrator by default", bot.Settings.Role)
-	}
-	rules := bot.Settings
-	rules.Rules = "Small PRs."
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &rules}); err != nil {
-		t.Fatal(err)
-	}
-	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || !strings.Contains(text, "## Your Role: Orchestrator") {
-		t.Fatalf("next message context = %q, %v", text, err)
 	}
 	for _, role := range []domain.BotRole{"quick", "custom", "specialist"} {
 		retired := bot.Settings
@@ -842,7 +737,7 @@ func TestCreateStartsTheHomeAgentInTheBackground(t *testing.T) {
 }
 
 // A bot made without repos takes one later: the same bot and home session,
-// with the home folder synced and the repo carried on the next message.
+// with the home folder (and so its REPOS.md) synced.
 func TestBotWithoutReposTakesARepoLater(t *testing.T) {
 	svc, store, sessions := newTestService(t)
 	ctx := context.Background()
@@ -864,10 +759,106 @@ func TestBotWithoutReposTakesARepoLater(t *testing.T) {
 		t.Fatalf("adding a repo started %d sessions; home %q -> %q", len(sessions.spawned), bot.HomeSessionID, store.bots[bot.ID].HomeSessionID)
 	}
 	if got := strings.Join(*sessions.events, ","); got != "sync home-1" {
-		t.Fatalf("events = %s; want only the copy sync", got)
+		t.Fatalf("events = %s; want only the home sync", got)
 	}
-	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || !strings.Contains(text, "`web`") {
-		t.Fatalf("next message context = %q, %v", text, err)
+}
+
+func TestAgentChangesTheObjectiveOnlyWhenTheUserAllows(t *testing.T) {
+	svc, _, _, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*folders.events = nil
+
+	if _, err := svc.SetObjective(ctx, bot.ID, "Agent's own goal", true); !errors.Is(err, domain.ErrBotObjectiveLocked) {
+		t.Fatalf("agent set without leave: err = %v", err)
+	}
+	allow := bot.Settings
+	allow.ObjectiveEditable = true
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &allow, ByAgent: true}); !errors.Is(err, domain.ErrBotObjectiveLocked) {
+		t.Fatalf("agent allowed itself: err = %v", err)
+	}
+	if len(*folders.events) != 0 {
+		t.Fatalf("a refused change rewrote the home files: %v", *folders.events)
+	}
+
+	// The user sets one, then allows the bot to change it.
+	if got, err := svc.SetObjective(ctx, bot.ID, "  Keep CI green  ", false); err != nil || got.Settings.Objective != "Keep CI green" {
+		t.Fatalf("user set: %+v, %v", got.Settings, err)
+	}
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &allow}); err != nil {
+		t.Fatalf("user allows: %v", err)
+	}
+	got, err := svc.SetObjective(ctx, bot.ID, "Keep CI green and ship v2", true)
+	if err != nil || got.Settings.Objective != "Keep CI green and ship v2" || !got.Settings.ObjectiveEditable {
+		t.Fatalf("allowed agent set: %+v, %v", got.Settings, err)
+	}
+	forbid := got.Settings
+	forbid.ObjectiveEditable = false
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &forbid, ByAgent: true}); !errors.Is(err, domain.ErrBotObjectiveLocked) {
+		t.Fatalf("agent took its own leave away: err = %v", err)
+	}
+	home := "write " + string(bot.HomeSessionID)
+	if want := []string{home, home, home}; strings.Join(*folders.events, ",") != strings.Join(want, ",") {
+		t.Fatalf("home file writes = %v, want one per saved change %v", *folders.events, want)
+	}
+
+	// Back to the default: empty, and the default text itself, store nothing.
+	for _, text := range []string{"", domain.DefaultBotObjective} {
+		got, err := svc.SetObjective(ctx, bot.ID, text, false)
+		if err != nil || got.Settings.Objective != "" || got.Settings.EffectiveObjective() != domain.DefaultBotObjective {
+			t.Fatalf("reset with %q: %+v, %v", text, got.Settings, err)
+		}
+	}
+	if _, err := svc.SetObjective(ctx, bot.ID, strings.Repeat("x", domain.MaxBotObjectiveLength+1), false); !errors.Is(err, domain.ErrInvalidBotSettings) {
+		t.Fatalf("too long objective: err = %v", err)
+	}
+}
+
+func TestAgentMayChangeOtherSettingsWithoutTouchingTheObjective(t *testing.T) {
+	svc, _, _, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*folders.events = nil
+	settings := bot.Settings
+	settings.AskBeforeSessions = 3
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings, ByAgent: true}); err != nil {
+		t.Fatalf("agent changes askBeforeSessions: %v", err)
+	}
+	color := "red"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Color: &color}); err != nil {
+		t.Fatal(err)
+	}
+	// A settings save rewrites the home files; a save without settings does not.
+	if want := []string{"write " + string(bot.HomeSessionID)}; strings.Join(*folders.events, ",") != strings.Join(want, ",") {
+		t.Fatalf("home file writes = %v, want %v", *folders.events, want)
+	}
+}
+
+// A rewrite that failed is retried by saving the same objective again, though
+// nothing changes.
+func TestSavingTheSameObjectiveAgainRetriesAFailedRewrite(t *testing.T) {
+	svc, _, _, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*folders.events = nil
+	folders.syncErr = errors.New("disk full")
+	if _, err := svc.SetObjective(ctx, bot.ID, "Ship v2", false); err != nil {
+		t.Fatalf("a failed rewrite failed the save: %v", err)
+	}
+	folders.syncErr = nil
+	if _, err := svc.SetObjective(ctx, bot.ID, "Ship v2", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(*folders.events) != 2 {
+		t.Fatalf("home file writes = %v, want the identical retry to write again", *folders.events)
 	}
 }

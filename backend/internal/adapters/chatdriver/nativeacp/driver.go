@@ -5,7 +5,6 @@ package nativeacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -78,6 +78,12 @@ type Config struct {
 	// NativeHistoryReplay: see acpdriver.Config. The native process must have
 	// successfully resumed before this adapter-owned history reader is called.
 	NativeHistoryReplay    func(context.Context, acpdriver.LaunchConfig, string) ([]acpsdk.SessionNotification, bool, error)
+	StoredSubagents        *acpdriver.StoredSubagents      // see acpdriver.Config
+	SubagentJournal        *acpdriver.SubagentJournal      // see acpdriver.Config
+	SubagentRecords        *acpdriver.SubagentRecords      // see acpdriver.Config
+	SpawnedSubagents       *acpdriver.SpawnedSubagents     // see acpdriver.Config
+	AnnouncedSubagents     *acpdriver.AnnouncedSubagents   // see acpdriver.Config
+	RewriteUpdates         func() acpdriver.UpdateRewriter // see acpdriver.Config
 	PermissionPolicy       acpdriver.PermissionPolicy
 	ClientExtension        acpdriver.ClientExtensionHandler
 	ClientExtensionAliases map[string]string
@@ -88,6 +94,11 @@ type Config struct {
 	ValidateTurnSettings         acpdriver.TurnSettingsValidator
 	EncodeProviderConversationID func(string) string
 	DecodeProviderConversationID func(string) (string, error)
+
+	// BackgroundTasks and StopBackgroundTask: see acpdriver.Config.
+	BackgroundTasks    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
+	StopBackgroundTask func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
+
 	// VersionProbe optionally gates admission on a minimum binary version.
 	VersionProbe VersionProbe
 	// Preflight checks provider prerequisites that do not depend on session environment.
@@ -127,24 +138,24 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		Capabilities:        capabilities,
 		Probe: func(ctx context.Context) error {
 			if cfg.Configure == nil {
-				return fmt.Errorf("%w: incomplete native ACP binding for %s",
+				return errors.Errorf("%w: incomplete native ACP binding for %s",
 					ports.ErrChatDriverUnavailable, cfg.Harness)
 			}
 			if cfg.Preflight != nil {
 				if err := cfg.Preflight(ctx); err != nil {
-					return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+					return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 				}
 			}
 			bin, err := plugin.ResolveBinary(ctx)
 			if err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if cfg.VersionProbe != nil {
 				versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				versionErr := cfg.VersionProbe(versionCtx, bin)
 				cancel()
 				if versionErr != nil {
-					return fmt.Errorf("%w: %w", ports.ErrChatDriverIncompatible, versionErr)
+					return errors.Errorf("%w: %w", ports.ErrChatDriverIncompatible, versionErr)
 				}
 			}
 			status, err := plugin.AuthStatus(ctx)
@@ -161,12 +172,12 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		},
 		Launch: func(ctx context.Context, launchCfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
 			if cfg.Configure == nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: incomplete native ACP binding for %s",
+				return acpdriver.Launch{}, errors.Errorf("%w: incomplete native ACP binding for %s",
 					ports.ErrChatDriverUnavailable, cfg.Harness)
 			}
 			binary, err := plugin.ResolveBinary(ctx)
 			if err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			args, overrides, err := cfg.Configure(ctx, launchCfg)
 			if err != nil {
@@ -202,7 +213,15 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,
 		HistoryReconciler:            cfg.HistoryReconciler,
 		NativeHistoryReplay:          cfg.NativeHistoryReplay,
+		SubagentRecords:              cfg.SubagentRecords,
+		SpawnedSubagents:             cfg.SpawnedSubagents,
 		PromptErrorFailure:           cfg.PromptErrorFailure,
+		StoredSubagents:              cfg.StoredSubagents,
+		SubagentJournal:              cfg.SubagentJournal,
+		RewriteUpdates:               cfg.RewriteUpdates,
+		AnnouncedSubagents:           cfg.AnnouncedSubagents,
+		BackgroundTasks:              cfg.BackgroundTasks,
+		StopBackgroundTask:           cfg.StopBackgroundTask,
 		PermissionPolicy:             cfg.PermissionPolicy,
 		ClientExtension:              cfg.ClientExtension,
 		ClientExtensionAliases:       cfg.ClientExtensionAliases,

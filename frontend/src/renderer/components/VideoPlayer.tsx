@@ -40,18 +40,21 @@ function bufferedEnd(video: HTMLVideoElement): number {
 }
 
 /** Plays a video with the app's own controls instead of Chromium's. */
-export function VideoPlayer({ active = true, src, label, crossOrigin, onError, className }: {
+export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName }: {
 	/**
 	 * False while the player is mounted in a hidden pane, such as an inactive file
 	 * tab. It then does not autoplay, and pauses if it was playing.
 	 */
 	active?: boolean;
+	/** Whether the video starts playing automatically when first shown. Defaults to true. */
+	autoPlay?: boolean;
 	src: string;
 	/** Accessible name of the video itself, usually its path. */
 	label: string;
 	crossOrigin?: "anonymous" | "use-credentials";
 	onError?: () => void;
 	className?: string;
+	videoClassName?: string;
 }) {
 	const { t } = useTranslation();
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -69,7 +72,7 @@ export function VideoPlayer({ active = true, src, label, crossOrigin, onError, c
 	// Whether the video may start on its own, when first shown or when a new file
 	// version replaces it. The person pausing it, or letting it finish, turns this
 	// off, so an agent rewriting a recording does not restart one they stopped.
-	const [autoplay, setAutoplay] = useState(true);
+	const [autoplay, setAutoplay] = useState(autoPlay);
 	// A new file version gets a fresh element (see the video's key) that starts
 	// from the beginning; loop, speed, volume, and autoplay carry over to it.
 	const [shownSrc, setShownSrc] = useState(src);
@@ -218,8 +221,9 @@ export function VideoPlayer({ active = true, src, label, crossOrigin, onError, c
 				ref={videoRef}
 				aria-label={label}
 				autoPlay={visible && autoplay}
-				className="min-h-0 w-full flex-1 cursor-pointer rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+				className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", videoClassName)}
 				crossOrigin={crossOrigin}
+				data-pointer-control=""
 				key={src}
 				loop={loop}
 				onClick={(event) => {
@@ -313,7 +317,7 @@ export function VideoPlayer({ active = true, src, label, crossOrigin, onError, c
 								{PLAYBACK_SPEEDS.map((choice) => (
 									<OptionMenuItem active={choice === speed} key={choice} onSelect={() => setSpeed(choice)} radio>
 										<span className="flex-1 tabular-nums">{t("files.video.speedValue", { speed: choice })}</span>
-										<Check aria-hidden="true" className={cn("size-3 shrink-0", choice !== speed && "invisible")} />
+										<Check aria-hidden="true" className={cn("size-icon-xs shrink-0", choice !== speed && "invisible")} />
 									</OptionMenuItem>
 								))}
 							</OptionMenuContent>
@@ -403,7 +407,7 @@ export function MediaSlider({ className, disabled, label, max, onChange, seconda
 			<input
 				aria-label={label}
 				aria-valuetext={valueText}
-				className="absolute inset-0 m-0 w-full cursor-pointer appearance-none bg-transparent opacity-0 disabled:cursor-default [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none"
+				className="absolute inset-0 m-0 w-full appearance-none bg-transparent opacity-0 [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none"
 				data-video-volume={volume ? "" : undefined}
 				disabled={disabled}
 				max={max}

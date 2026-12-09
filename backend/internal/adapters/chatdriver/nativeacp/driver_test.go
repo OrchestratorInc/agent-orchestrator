@@ -10,6 +10,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -136,6 +137,28 @@ func TestBindingMapsPluginDiscoveryAndAuth(t *testing.T) {
 	})
 }
 
+func TestBindingForwardsBackgroundTaskControl(t *testing.T) {
+	stopped := errors.New("stopped by the provider")
+	cfg := buildConfig(fakePlugin{}, Config{
+		Harness: domain.HarnessGrok,
+		BackgroundTasks: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+			return []ports.ChatBackgroundTask{{ID: "dev"}}, nil
+		},
+		StopBackgroundTask: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error {
+			return stopped
+		},
+	}, nil)
+	if cfg.BackgroundTasks == nil || cfg.StopBackgroundTask == nil {
+		t.Fatal("native binding dropped the background task hooks")
+	}
+	if tasks, _ := cfg.BackgroundTasks(context.Background(), nil, "s"); len(tasks) != 1 || tasks[0].ID != "dev" {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if err := cfg.StopBackgroundTask(context.Background(), nil, "s", "dev"); !errors.Is(err, stopped) {
+		t.Fatalf("stop = %v", err)
+	}
+}
+
 func TestBindingForwardsSessionMetadata(t *testing.T) {
 	var received acpdriver.LaunchConfig
 	cfg := buildConfig(fakePlugin{}, Config{
@@ -223,4 +246,12 @@ func TestBindingPreservesContextualEnvironmentValidation(t *testing.T) {
 	if err := validator.ValidateEnvironment(context.Background(), map[string]string{"CONFIG": "/project/config.yaml"}); err != nil {
 		t.Fatalf("project config rejected: %v", err)
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := buildConfig(fakePlugin{}, Config{}, nil).Probe(t.Context())
+	if !errors.Is(err, ports.ErrChatDriverUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/nativeacp")
 }

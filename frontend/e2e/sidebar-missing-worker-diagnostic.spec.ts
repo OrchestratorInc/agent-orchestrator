@@ -92,6 +92,9 @@ async function openLargeExpandedWorkspace(page: Page) {
 			createdAt: new Date(Date.UTC(2024, 0, 1) + number * 1_000).toISOString(),
 		};
 	});
+	await page.addInitScript(() => {
+		window.localStorage.setItem("ao.openOrchestratorOnProjectClick", "false");
+	});
 	await markIntervalCallbacks(page);
 	await installFakeAgent(page, { workers, expandProject: true });
 	await page.goto("/#/");

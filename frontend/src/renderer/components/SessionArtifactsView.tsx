@@ -1,3 +1,4 @@
+import { recordArtifactOpened } from "../lib/opened-artifacts";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,7 +22,7 @@ import { useArtifactFrameEscape } from "../lib/artifact-escape";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, canChangeSessionArtifacts, findHostShareLink, type ArtifactRow } from "../lib/artifacts";
+import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { mediaPlaybackKey } from "../lib/media-playback";
@@ -353,7 +354,8 @@ const FULLSCREEN_FRAME_CLASS =
 	"fixed inset-0 z-overlay flex flex-col bg-background outline-none";
 // The window's macOS traffic lights sit over the overlay's header unless the
 // window itself is full screen.
-const FULLSCREEN_MAC_HEADER_CLASS = "min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) [html[data-native-fullscreen]_&]:min-h-9 [html[data-native-fullscreen]_&]:pl-1";
+const FULLSCREEN_MAC_HEADER_CLASS =
+	"min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) pr-[calc(var(--size-center-panel-inset-mac)+var(--gap-topbar-control))] [html[data-native-fullscreen]_&]:min-h-9 [html[data-native-fullscreen]_&]:pl-1 [html[data-native-fullscreen]_&]:pr-1";
 const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
 
 /**
@@ -1020,6 +1022,10 @@ export function SessionArtifactsView({
 		setHtmlSourcePath(null);
 		setSelectedPath(artifact.path);
 	};
+	// Each file shown counts as an open, for the composer's and palette's Recently opened.
+	useEffect(() => {
+		if (selectedPath) recordArtifactOpened(artifactKey({ sessionId: session.id, path: selectedPath, hostId: hostId && hostId !== LOCAL_HOST ? hostId : undefined }));
+	}, [selectedPath, session.id, hostId]);
 	// Follow a requested file before it appears in the list too: the stream's
 	// ready event rereads files written before the view opened, and later file
 	// changes refresh the list so the pending path can resolve.
@@ -1120,7 +1126,7 @@ export function SessionArtifactsView({
 					</ArtifactActionsMenu>
 					{/* The name sizes to its text; the rest of the row stays empty. */}
 					<div aria-hidden="true" className="min-w-0 flex-1" />
-					<div className="flex shrink-0 items-center gap-0.5">
+					<div className={cn("flex shrink-0 items-center gap-0.5", fullscreen && "gap-1")}>
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
 						{/* The artifact's public link. Only the person who started a cloud
 						    session publishes its files. */}
@@ -1284,8 +1290,9 @@ export function SessionArtifactsView({
 						return (
 							<ArtifactGalleryCard
 								key={artifact.path}
+								panelVisible={active}
 								row={row}
-								previewLive={livePreviewPaths.has(artifact.path)}
+								previewLive={active && livePreviewPaths.has(artifact.path)}
 								// Every card here belongs to this session, so only its time shows.
 								context=""
 								onPreview={() => openArtifact(artifact)}

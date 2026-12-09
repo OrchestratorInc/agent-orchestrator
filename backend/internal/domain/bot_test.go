@@ -22,10 +22,8 @@ func TestBotValidate(t *testing.T) {
 		{name: "long name", mutate: func(b *Bot) { b.Name = strings.Repeat("a", MaxBotNameLength+1) }, want: ErrInvalidBotName},
 		{name: "empty color", mutate: func(b *Bot) { b.Color = "" }, want: ErrInvalidBotColor},
 		{name: "color with spaces", mutate: func(b *Bot) { b.Color = "light blue" }, want: ErrInvalidBotColor},
-		{name: "long objective", mutate: func(b *Bot) { b.Objective = strings.Repeat("a", MaxBotObjectiveLength+1) }, want: ErrInvalidBotObjective},
 		{name: "future settings version", mutate: func(b *Bot) { b.Settings.Version = BotSettingsVersion + 1 }, want: ErrInvalidBotSettings},
 		{name: "negative ask", mutate: func(b *Bot) { b.Settings.AskBeforeSessions = -1 }, want: ErrInvalidBotSettings},
-		{name: "long rules", mutate: func(b *Bot) { b.Settings.Rules = strings.Repeat("a", MaxBotRulesLength+1) }, want: ErrInvalidBotSettings},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -54,6 +52,8 @@ func TestBotRepoValidate(t *testing.T) {
 		{Name: "a/b", Path: "/src"},
 		{Name: strings.Repeat("a", MaxBotRepoNameLength+1), Path: "/src"},
 		{Name: "api", Path: " "},
+		{Name: "REPOS.md", Path: "/src"},
+		{Name: "repos.md", Path: "/src"},
 	} {
 		if err := repo.Validate(); !errors.Is(err, ErrInvalidBotRepo) {
 			t.Fatalf("Validate(%+v) = %v, want ErrInvalidBotRepo", repo, err)
@@ -104,5 +104,26 @@ func TestBotSettingsWithoutRetired(t *testing.T) {
 	}
 	if got := (BotSettings{}).WithoutRetired(); got.Role != "" {
 		t.Errorf("WithoutRetired of an unset role = %q, want it left unset", got.Role)
+	}
+}
+
+func TestBotSettingsObjective(t *testing.T) {
+	if got := (BotSettings{}).EffectiveObjective(); got != DefaultBotObjective {
+		t.Fatalf("empty objective = %q, want the default", got)
+	}
+	s := BotSettings{Objective: "  Ship v2  "}.Normalize()
+	if s.Objective != "Ship v2" || s.EffectiveObjective() != "Ship v2" {
+		t.Fatalf("normalized objective = %q", s.Objective)
+	}
+	if s := (BotSettings{Objective: DefaultBotObjective}).Normalize(); s.Objective != "" {
+		t.Fatalf("the default text is stored as %q, want empty", s.Objective)
+	}
+	if err := (BotSettings{Objective: strings.Repeat("x", MaxBotObjectiveLength+1)}).Validate(); !errors.Is(err, ErrInvalidBotSettings) {
+		t.Fatalf("too long objective err = %v", err)
+	}
+	for _, name := range []string{"OBJECTIVE.md", "objective.md", "REPOS.md"} {
+		if err := ValidateBotRepoName(name); !errors.Is(err, ErrInvalidBotRepo) {
+			t.Fatalf("repo name %q err = %v, want reserved", name, err)
+		}
 	}
 }

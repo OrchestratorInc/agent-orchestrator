@@ -65,8 +65,17 @@ func findMessageBlocks(message domain.ConversationMessage) []string {
 	return blocks
 }
 
-// withoutTurnContext drops the hidden turn context the daemon appended to a
-// user's message, like the desktop humanVisibleText rule.
+// The bot-settings envelope an earlier build appended to a user's message to a
+// bot. Nothing writes it any more; messages stored by that build (the
+// 2026-12-04 nightly) still end with it, so readers keep dropping it.
+const (
+	turnContextOpen  = "<ao-bot-context>"
+	turnContextClose = "</ao-bot-context>"
+)
+
+// withoutTurnContext drops that legacy envelope from the end of a user's
+// message, like the desktop humanVisibleText rule. Read-only: remove it once
+// no supported build can have stored one.
 func withoutTurnContext(text string) string {
 	if !strings.HasSuffix(text, turnContextClose) {
 		return text

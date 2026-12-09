@@ -21,20 +21,23 @@ import (
 )
 
 type fakeBotService struct {
-	bots     map[domain.BotID]domain.Bot
-	repos    map[domain.BotID][]domain.BotRepo
-	created  botsvc.CreateInput
-	updated  botsvc.UpdateInput
-	replaced []botsvc.RepoInput
-	deleted  []domain.BotID
-	err      error
+	bots    map[domain.BotID]domain.Bot
+	repos   map[domain.BotID][]domain.BotRepo
+	created botsvc.CreateInput
+	updated botsvc.UpdateInput
+	// objective and objectiveByAgent are the last SetObjective call.
+	objective        string
+	objectiveByAgent bool
+	replaced         []botsvc.RepoInput
+	deleted          []domain.BotID
+	err              error
 }
 
 func newFakeBotService() *fakeBotService {
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	bot := domain.Bot{
-		ID: "bot-1", Name: "Ship", Color: "violet", Objective: "Keep main green",
-		Settings: domain.BotSettings{Version: 1, Rules: "be terse"}, Runtime: domain.BotRuntimeLocal,
+		ID: "bot-1", Name: "Ship", Color: "violet",
+		Settings: domain.BotSettings{Version: 1, AskBeforeSessions: 4}, Runtime: domain.BotRuntimeLocal,
 		HomeSessionID: "home-1", CreatedAt: at, UpdatedAt: at,
 	}
 	return &fakeBotService{
@@ -92,6 +95,16 @@ func (f *fakeBotService) Update(_ context.Context, id domain.BotID, in botsvc.Up
 	return bot, nil
 }
 
+func (f *fakeBotService) SetObjective(_ context.Context, id domain.BotID, objective string, byAgent bool) (domain.Bot, error) {
+	f.objective, f.objectiveByAgent = objective, byAgent
+	if f.err != nil {
+		return domain.Bot{}, f.err
+	}
+	bot := f.bots[id]
+	bot.Settings.Objective = objective
+	return bot, nil
+}
+
 func (f *fakeBotService) ReplaceRepos(_ context.Context, id domain.BotID, in []botsvc.RepoInput) ([]domain.BotRepo, error) {
 	f.replaced = in
 	if f.err != nil {
@@ -125,7 +138,7 @@ func TestBotsAPI_ListReturnsBotsWithRepos(t *testing.T) {
 		t.Fatalf("bots = %+v, want one", got.Bots)
 	}
 	bot := got.Bots[0]
-	if bot.ID != "bot-1" || bot.HomeSessionID != "home-1" || bot.Settings.Rules != "be terse" || bot.Runtime != "local" {
+	if bot.ID != "bot-1" || bot.HomeSessionID != "home-1" || bot.Settings.AskBeforeSessions != 4 || bot.Runtime != "local" {
 		t.Fatalf("bot = %+v", bot)
 	}
 	if len(bot.Repos) != 1 || bot.Repos[0].Name != "web" || bot.Repos[0].DefaultBranch != "main" {
@@ -137,14 +150,14 @@ func TestBotsAPI_CreatePassesDefinitionAndRepos(t *testing.T) {
 	svc := newFakeBotService()
 	srv := newBotTestServer(t, svc)
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots",
-		`{"name":"Ship","color":"violet","objective":"Keep main green",
+		`{"name":"Ship","color":"violet",
 		  "settings":{"orchestrator":{"agent":"claude-code"},"worker":{"agent":"codex"}},
 		  "repos":[{"path":"/src/web"},{"name":"backend","path":"/src/api","setup":{"postCreate":["make deps"]}}]}`)
 	if status != http.StatusCreated {
 		t.Fatalf("POST /bots = %d; body=%s", status, body)
 	}
 	in := svc.created
-	if in.Name != "Ship" || in.Color != "violet" || in.Objective != "Keep main green" {
+	if in.Name != "Ship" || in.Color != "violet" {
 		t.Fatalf("create input = %+v", in)
 	}
 	if in.Settings.Orchestrator.Harness != domain.HarnessClaudeCode || in.Settings.Worker.Harness != domain.HarnessCodex {
@@ -254,11 +267,11 @@ func TestBotsAPI_GetUpdateReplaceDelete(t *testing.T) {
 		t.Fatalf("GET missing bot = %d; body=%s", status, body)
 	}
 
-	body, status, _ := doRequest(t, srv, http.MethodPatch, "/api/v1/bots/bot-1", `{"name":"Shipper","settings":{"rules":"short"}}`)
+	body, status, _ := doRequest(t, srv, http.MethodPatch, "/api/v1/bots/bot-1", `{"name":"Shipper","settings":{"askBeforeSessions":2}}`)
 	if status != http.StatusOK {
 		t.Fatalf("PATCH = %d; body=%s", status, body)
 	}
-	if svc.updated.Name == nil || *svc.updated.Name != "Shipper" || svc.updated.Color != nil || svc.updated.Settings == nil || svc.updated.Settings.Rules != "short" {
+	if svc.updated.Name == nil || *svc.updated.Name != "Shipper" || svc.updated.Color != nil || svc.updated.Settings == nil || svc.updated.Settings.AskBeforeSessions != 2 {
 		t.Fatalf("update input = %+v", svc.updated)
 	}
 
@@ -285,5 +298,93 @@ func TestBotsAPI_HasNoInvokeRoute(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots/bot-1/messages", `{"message":"hi"}`)
 	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
 		t.Fatalf("POST messages = %d; body=%s; invoking a bot is not exposed yet", status, body)
+	}
+}
+
+// Bots have no objective or rules: the API refuses them as unknown fields on
+// create and on update, before the service sees the request.
+func TestBotsAPI_RejectsObjectiveAndRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"create objective", http.MethodPost, "/api/v1/bots", `{"name":"Ship","objective":"Keep main green"}`},
+		{"create rules", http.MethodPost, "/api/v1/bots", `{"name":"Ship","settings":{"rules":"be terse"}}`},
+		{"update objective", http.MethodPatch, "/api/v1/bots/bot-1", `{"objective":"Keep main green"}`},
+		{"update rules", http.MethodPatch, "/api/v1/bots/bot-1", `{"settings":{"rules":"be terse"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newFakeBotService()
+			srv := newBotTestServer(t, svc)
+			body, status, _ := doRequest(t, srv, tc.method, tc.path, tc.body)
+			if status != http.StatusBadRequest || !strings.Contains(string(body), "INVALID_JSON") {
+				t.Fatalf("%s %s = %d; body=%s, want 400 INVALID_JSON", tc.method, tc.path, status, body)
+			}
+			if svc.created.Name != "" || svc.updated.Name != nil || svc.updated.Settings != nil {
+				t.Fatalf("service reached: created=%+v updated=%+v", svc.created, svc.updated)
+			}
+		})
+	}
+}
+
+func TestBotsAPI_SetObjectiveTellsTheServiceWhoAsked(t *testing.T) {
+	svc := newFakeBotService()
+	srv := newBotTestServer(t, svc)
+	put := func(session string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/bots/bot-1/objective", strings.NewReader(`{"objective":"Keep CI green"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if session != "" {
+			req.Header.Set("X-AO-Caller-Session", session)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, body
+	}
+
+	status, body := put("")
+	if status != http.StatusOK || svc.objective != "Keep CI green" || svc.objectiveByAgent {
+		t.Fatalf("user PUT = %d (%s); objective %q byAgent %v", status, body, svc.objective, svc.objectiveByAgent)
+	}
+	var got controllers.BotEnvelope
+	mustJSON(t, body, &got)
+	if got.Bot.Objective != "Keep CI green" {
+		t.Fatalf("response objective = %q", got.Bot.Objective)
+	}
+
+	if status, body := put("home-1"); status != http.StatusOK || !svc.objectiveByAgent {
+		t.Fatalf("session PUT = %d (%s); byAgent %v", status, body, svc.objectiveByAgent)
+	}
+
+	for _, body := range []string{`{}`, `{"objective":null}`} {
+		svc.objective = "unchanged"
+		got, status, _ := doRequest(t, srv, http.MethodPut, "/api/v1/bots/bot-1/objective", body)
+		if status != http.StatusBadRequest || !strings.Contains(string(got), "BOT_OBJECTIVE_REQUIRED") || svc.objective != "unchanged" {
+			t.Fatalf("PUT %s = %d (%s); service saw %q", body, status, got, svc.objective)
+		}
+	}
+
+	svc.err = domain.ErrBotObjectiveLocked
+	if status, body := put("home-1"); status != http.StatusForbidden || !strings.Contains(string(body), "BOT_OBJECTIVE_LOCKED") {
+		t.Fatalf("locked PUT = %d (%s), want 403 BOT_OBJECTIVE_LOCKED", status, body)
+	}
+}
+
+func TestBotsAPI_ResponseCarriesTheDefaultObjective(t *testing.T) {
+	srv := newBotTestServer(t, newFakeBotService())
+	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/bots/bot-1", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET bot = %d; body=%s", status, body)
+	}
+	var got controllers.BotEnvelope
+	mustJSON(t, body, &got)
+	if got.Bot.Objective != domain.DefaultBotObjective || got.Bot.Settings.Objective != "" {
+		t.Fatalf("objective = %q, settings.objective = %q", got.Bot.Objective, got.Bot.Settings.Objective)
 	}
 }

@@ -299,8 +299,9 @@ func TestE2E_SpawnAndProjectAddDTORoundTrip(t *testing.T) {
 		}
 
 		got := projects.added
-		if got.Path != "/repo/mer" {
-			t.Errorf("Path = %q, want %q", got.Path, "/repo/mer")
+		wantPath, _ := filepath.Abs("/repo/mer")
+		if got.Path != wantPath {
+			t.Errorf("Path = %q, want %q", got.Path, wantPath)
 		}
 		if got.ProjectID == nil || *got.ProjectID != "demo" {
 			t.Errorf("ProjectID = %v, want %q (CLI json:\"projectId\" vs AddInput)", got.ProjectID, "demo")
@@ -332,4 +333,15 @@ func (f *fakeProjectManager) SetPermissions(_ context.Context, id domain.Project
 
 func (f *fakeProjectManager) ForgetPermissions(_ context.Context, id domain.ProjectID) (projectsvc.Project, error) {
 	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{}}, nil
+}
+
+func (f *fakeProjectManager) SetInstructions(_ context.Context, id domain.ProjectID, in projectsvc.SetInstructionsInput) (projectsvc.Project, error) {
+	cfg := &domain.ProjectConfig{}
+	if in.AgentRules != nil {
+		cfg.AgentRules = *in.AgentRules
+	}
+	if in.OrchestratorRules != nil {
+		cfg.OrchestratorRules = *in.OrchestratorRules
+	}
+	return projectsvc.Project{ID: id, Config: cfg}, nil
 }

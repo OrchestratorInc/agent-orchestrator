@@ -58,6 +58,12 @@ const ldflags = [
 	`-X ${cliPackage}.Version=${process.argv.includes("--dev") ? `${appVersion}-dev` : appVersion}`,
 	`-X ${cliPackage}.Date=${new Date().toISOString().replace(/\.\d+Z$/, "Z")}`,
 ];
+// Source builds have no production telemetry credentials.
+const releasePostHogKey = process.env.AO_RELEASE_POSTHOG_KEY?.trim();
+if (releasePostHogKey && !process.argv.includes("--dev")) {
+	ldflags.push(`-X ${cliPackage}.servePostHogKey=${releasePostHogKey}`);
+	ldflags.push(`-X ${cliPackage}.officialBuild=true`);
+}
 const commit = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], {
 	cwd: repoRoot,
 	encoding: "utf8",

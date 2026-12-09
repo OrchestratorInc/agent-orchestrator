@@ -1,28 +1,30 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/botrepos"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 // The bot path's own kill, restore, resume and cleanup. Each mirrors its
-// project counterpart for what a bot session has (a chat controller and a
-// folder of worktrees) and skips what it does not (terminals, imports, forks,
-// Cloud moves, workspace projects, reviewers).
+// project counterpart for what a bot session has (a chat controller, or for a
+// worker switched to Terminal UI a terminal, and a folder of worktrees) and
+// skips what it does not (imports, forks, Cloud moves, workspace projects,
+// reviewers). A worker's terminal launches, probes and stops through the
+// shared terminal code, which takes the bot's env and prompt from its
+// launchSource.
 
 // killBot ends a bot session. The caller holds the kill operation and has
 // checked for interface transitions. A worker's folder is removed unless it
@@ -33,9 +35,11 @@ func (m *Manager) killBot(ctx context.Context, rec domain.SessionRecord) (KillRe
 	id := rec.ID
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
-	m.stopChatBestEffort(ctx, id)
+	if err := m.stopSessionController(ctx, rec); err != nil {
+		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
+	}
 	if err := m.terminateReviewer(ctx, id, "cancelled by worker session termination"); err != nil {
-		return KillResult{}, fmt.Errorf("kill %s: reviewer: %w", id, err)
+		return KillResult{}, errors.Errorf("kill %s: reviewer: %w", id, err)
 	}
 	folder := rec.Metadata.WorkspacePath
 	if err := m.recordTermination(ctx, id, true); err != nil {
@@ -343,45 +347,73 @@ func (m *Manager) restoreBot(ctx context.Context, rec domain.SessionRecord) (Res
 	id := rec.ID
 	releaseHarness, err := m.beginHarnessUse(rec.Harness)
 	if err != nil {
-		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
+		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 	}
 	defer releaseHarness()
 	if !rec.IsTerminated {
-		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrNotRestorable)
+		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrNotRestorable)
 	}
-	if rec.Metadata.WorkspacePath == "" || strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
-		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrIncompleteHandle)
+	if rec.Metadata.WorkspacePath == "" || (!botInTerminal(rec) && strings.TrimSpace(rec.Metadata.ProviderConversationID) == "") {
+		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrIncompleteHandle)
 	}
-	src, err := m.placeBotSession(ctx, rec, false)
+	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
-		return RestoreResult{}, fmt.Errorf("restore %s: workspace: %w", id, err)
+		return RestoreResult{}, errors.Errorf("restore %s: workspace: %w", id, err)
 	}
-	return m.resumeBot(ctx, "restore", rec, src, botResume{})
+	return m.relaunchBot(ctx, "restore", rec, src, false, botResume{})
+}
+
+// botInTerminal reports a bot worker switched to Terminal UI. Its runtime is
+// a terminal like a project session's, so it launches, probes and stops
+// through the shared terminal paths; everything else stays on the bot path.
+func botInTerminal(rec domain.SessionRecord) bool {
+	return domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI
+}
+
+// relaunchBot starts a placed bot session's controller in its interface:
+// the bot path's Chat, or for a worker in Terminal UI the shared terminal
+// launch, which takes the bot's env and system prompt from its launch source.
+func (m *Manager) relaunchBot(ctx context.Context, operation string, rec domain.SessionRecord, src SessionSource, forceFresh bool, opts botResume) (RestoreResult, error) {
+	if !botInTerminal(rec) {
+		return m.resumeBot(ctx, operation, rec, src, opts)
+	}
+	var restart *ports.RuntimeHandle
+	if handle := runtimeHandle(rec.Metadata); handle.ID != "" && !rec.IsTerminated {
+		restart = &handle
+	}
+	return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, domain.ProjectRecord{}, workspaceInfo(rec), restart,
+		forceFresh, opts.requireNativeHistory, opts.generation,
+		cmp.Or(opts.historyPolicy, domain.SessionInterfaceTransitionHistoryStrict), nil)
 }
 
 // resumeBotRecord is the bot path of resumeAgentRecordWithReservedGeneration:
 // an existing, not terminated, bot session starts its chat again.
 func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec domain.SessionRecord, forceFresh, requireNativeHistory bool, reservedGeneration string) (RestoreResult, error) {
 	if rec.Metadata.WorkspacePath == "" {
-		return RestoreResult{}, fmt.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
-	if forceFresh {
-		rec.Metadata.ProviderConversationID = ""
-	} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
-		return RestoreResult{}, fmt.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+	// A worker in Terminal UI needs no Chat conversation: the terminal launch
+	// handles a fresh start and a missing native id itself.
+	if !botInTerminal(rec) {
+		if forceFresh {
+			rec.Metadata.ProviderConversationID = ""
+		} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
+			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+		}
 	}
-	src, err := m.placeBotSession(ctx, rec, false)
+	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
-		return RestoreResult{}, relaunchFailed("workspace", fmt.Errorf("%s %s: workspace: %w", operation, rec.ID, err))
+		return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, err))
 	}
-	return m.resumeBot(ctx, operation, rec, src, botResume{
+	return m.relaunchBot(ctx, operation, rec, src, forceFresh, botResume{
 		requireNativeHistory: requireNativeHistory,
 		generation:           reservedGeneration,
 	})
 }
 
 // placeBotSession rebuilds a bot session's source and makes sure its folder
-// and worktrees are there. A home session first drops copies of repos the bot
+// and worktrees are there. A home session's REPOS.md is written again from
+// the bot's repos. A home session first drops copies of repos the bot
 // no longer has under that name, then its copies move to their repo's default
 // branch. A worker worktree made again here gets its repo's setup, as at
 // spawn. A copy that cannot be moved (it holds changes, say) only warns when
@@ -393,7 +425,7 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 		return SessionSource{}, err
 	}
 	if !samePathString(src.Folder, rec.Metadata.WorkspacePath) {
-		return SessionSource{}, fmt.Errorf("session folder %s is not where its bot keeps it", rec.Metadata.WorkspacePath)
+		return SessionSource{}, errors.Errorf("session folder %s is not where its bot keeps it", rec.Metadata.WorkspacePath)
 	}
 	// Before anything below writes into the folder (setup markers, the folder
 	// itself): a folder replaced by a symlink must not lead a write outside.
@@ -401,15 +433,22 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 		return SessionSource{}, err
 	}
 	if src.Kind == domain.KindBot {
-		// A stale copy that cannot be removed cleanly is kept; Ensure then
-		// reports one that is in the way of a current repo.
-		if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
+		// Stale copies go first, so a removed repo's copy no longer sits
+		// where REPOS.md is written. A stale copy that cannot be removed
+		// cleanly is kept; Ensure then reports one that is in the way of a
+		// current repo.
+		reconcileErr := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos())
+		// REPOS.md next, so it is current even when a stale copy was kept.
+		if err := m.writeBotHomeFiles(src); err != nil {
+			return SessionSource{}, errors.Join(err, reconcileErr)
+		}
+		if reconcileErr != nil {
 			if strictRefresh {
 				// A copy of a removed repo still in the folder (it has local
 				// changes, say) would let the bot read it as one of its repos.
-				return SessionSource{}, fmt.Errorf("remove stale repo copies: %w", err)
+				return SessionSource{}, errors.Errorf("remove stale repo copies: %w", reconcileErr)
 			}
-			m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
+			m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", reconcileErr)
 		}
 	}
 	if src.Kind != domain.KindBot {
@@ -417,14 +456,14 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 		// succeeds. The marker is written first, so neither a failed attempt
 		// nor a daemon exit between the two can leave a worktree without it.
 		if err := os.MkdirAll(src.Folder, 0o750); err != nil {
-			return SessionSource{}, fmt.Errorf("create session folder: %w", err)
+			return SessionSource{}, errors.Errorf("create session folder: %w", err)
 		}
 		for _, repo := range src.Repos {
 			if _, err := os.Lstat(filepath.Join(src.Folder, repo.Name)); !errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			if err := markBotSetupPending(src.Folder, repo.Name); err != nil {
-				return SessionSource{}, fmt.Errorf("repo %s: %w", repo.Name, err)
+				return SessionSource{}, errors.Errorf("repo %s: %w", repo.Name, err)
 			}
 		}
 	}
@@ -438,22 +477,33 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 				continue
 			}
 			if err := m.provisionBotRepos(ctx, src, map[string]bool{repo.Name: true}); err != nil {
-				return SessionSource{}, fmt.Errorf("repo setup: %w", err)
+				return SessionSource{}, errors.Errorf("repo setup: %w", err)
 			}
 			if err := os.Remove(botSetupMarker(src.Folder, repo.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return SessionSource{}, fmt.Errorf("repo %s: %w", repo.Name, err)
+				return SessionSource{}, errors.Errorf("repo %s: %w", repo.Name, err)
 			}
 		}
 	}
 	if src.Kind == domain.KindBot {
 		if err := m.botWorkspace().Refresh(ctx, src.Folder, src.WorkRepos()); err != nil {
 			if strictRefresh {
-				return SessionSource{}, fmt.Errorf("refresh repo copies: %w", err)
+				return SessionSource{}, errors.Errorf("refresh repo copies: %w", err)
 			}
 			m.logger.Warn("bot home: refresh repo copies", "sessionID", rec.ID, "error", err)
 		}
 	}
 	return src, nil
+}
+
+// placeBotSessionLocked is placeBotSession for a start (restore, resume): a
+// home session is placed under its per-home lock, like SyncBotHome, so its
+// copies, REPOS.md and the folder's record are written by one caller at a
+// time.
+func (m *Manager) placeBotSessionLocked(ctx context.Context, rec domain.SessionRecord) (SessionSource, error) {
+	if rec.Kind == domain.KindBot {
+		defer m.lockBotHome(rec.ID)()
+	}
+	return m.placeBotSession(ctx, rec, false)
 }
 
 // botSetupMarker is the file that says a worker worktree still needs its
@@ -481,6 +531,8 @@ type botResume struct {
 	reconnectOnly        bool
 	generation           string
 	awakeTarget          *domain.AwakeAgentTarget
+	// historyPolicy is an interface switch's; empty is strict.
+	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy
 }
 
 // resumeBot reattaches a bot session to its provider conversation: the bot
@@ -488,22 +540,19 @@ type botResume struct {
 // resume that fails is reported, never replaced with a fresh conversation.
 func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.SessionRecord, src SessionSource, opts botResume) (RestoreResult, error) {
 	if m.chat == nil {
-		return RestoreResult{}, fmt.Errorf("%s %s: %w: chat mode is not available in this build",
+		return RestoreResult{}, errors.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
 	}
 	releaseCodexAdmission, err := m.acquireCodexControllerAdmission(ctx, rec.Harness)
 	if err != nil {
-		return RestoreResult{}, relaunchFailed("controller admission", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
+		return RestoreResult{}, relaunchFailed("controller admission", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	defer releaseCodexAdmission()
 
-	systemPrompt, err := m.botSystemPrompt(ctx, src, rec.ID, rec.RequestedOutput, true)
-	if err != nil {
-		return RestoreResult{}, relaunchFailed("system prompt", fmt.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
-	}
+	systemPrompt := m.botSystemPrompt(ctx, src, rec.ID, rec.RequestedOutput, true)
 	env, err := m.botLaunchEnv(rec, src)
 	if err != nil {
-		return RestoreResult{}, relaunchFailed("launch environment", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
+		return RestoreResult{}, relaunchFailed("launch environment", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	if agent, ok := m.agents.Agent(rec.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
@@ -526,7 +575,7 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 		providerHandoff, err = m.prepareRecoveredChatProviderHandoff(ctx, rec)
 	}
 	if err != nil {
-		return RestoreResult{}, relaunchFailed("provider ownership", fmt.Errorf("%s %s: recover provider ownership: %w", operation, rec.ID, err))
+		return RestoreResult{}, relaunchFailed("provider ownership", errors.Errorf("%s %s: recover provider ownership: %w", operation, rec.ID, err))
 	}
 	freshIfMissing := !opts.requireNativeHistory && !opts.reconnectOnly && providerHandoff == nil && m.providerNeverPersisted(ctx, rec)
 	branch := ""
@@ -569,7 +618,7 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 		ProviderHandoff:                    providerHandoff,
 		ControllerGeneration:               opts.generation,
 		HistoryMode:                        historyMode,
-		HistoryPolicy:                      domain.SessionInterfaceTransitionHistoryStrict,
+		HistoryPolicy:                      cmp.Or(opts.historyPolicy, domain.SessionInterfaceTransitionHistoryStrict),
 		ControllerReady: func(started ChatStarted) (ChatControllerCommit, error) {
 			metadata := rec.Metadata
 			metadata.WorkspacePath = src.Folder
@@ -606,7 +655,7 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 	if err != nil {
 		if completionErr != nil {
 			m.stopChatBestEffort(ctx, rec.ID)
-			return RestoreResult{}, relaunchFailed("record launch", fmt.Errorf("%s %s: completed: %w", operation, rec.ID, completionErr))
+			return RestoreResult{}, relaunchFailed("record launch", errors.Errorf("%s %s: completed: %w", operation, rec.ID, completionErr))
 		}
 		if !errors.Is(err, ports.ErrChatRecoveryInconclusive) && !m.chat.HasLiveChatController(rec.ID) {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -614,11 +663,11 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 			err = errors.Join(err, m.versionMoveStage(cleanup, rec.ID, domain.VersionMoveRetry))
 		}
 		m.requireChatLogin(ctx, rec.ID, err)
-		return RestoreResult{}, relaunchFailed("chat start", fmt.Errorf("%s %s: resume chat: %w", operation, rec.ID, agentlaunch.RedactError(err, src.Env)))
+		return RestoreResult{}, relaunchFailed("chat start", errors.Errorf("%s %s: resume chat: %w", operation, rec.ID, agentlaunch.RedactError(err, src.Env)))
 	}
 	restored, err := m.getRecord(ctx, rec.ID)
 	if err != nil {
-		return RestoreResult{}, fmt.Errorf("%w: load resumed chat after native start: %w", ports.ErrChatRecoveryInconclusive, err)
+		return RestoreResult{}, errors.Errorf("%w: load resumed chat after native start: %w", ports.ErrChatRecoveryInconclusive, err)
 	}
 	return RestoreResult{Session: restored, Mode: RestoreModeNative}, nil
 }
@@ -628,7 +677,7 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 func (m *Manager) reconnectBot(ctx context.Context, operation string, rec domain.SessionRecord, target *domain.AwakeAgentTarget) error {
 	src, err := m.sessionSource(ctx, rec)
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", operation, rec.ID, err)
+		return errors.Errorf("%s %s: %w", operation, rec.ID, err)
 	}
 	_, err = m.resumeBot(ctx, operation, rec, src, botResume{reconnectOnly: true, awakeTarget: target})
 	return err
@@ -642,6 +691,9 @@ func (m *Manager) checkBotSessionHealth(ctx context.Context, rec domain.SessionR
 		m.rollbackSpawnSeedRow(ctx, rec.ID)
 		return nil
 	}
+	if botInTerminal(rec) {
+		return m.checkTerminalHealth(ctx, rec)
+	}
 	if m.chat == nil {
 		return ports.ErrChatUnsupported
 	}
@@ -649,7 +701,7 @@ func (m *Manager) checkBotSessionHealth(ctx context.Context, rec domain.SessionR
 		return nil
 	}
 	if rec.Metadata.ProviderConversationID == "" {
-		return fmt.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
+		return errors.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
 	}
 	err := m.reconnectBot(ctx, "check session", rec, nil)
 	if errors.Is(err, ports.ErrChatHostNotRunning) {
@@ -669,21 +721,26 @@ func (m *Manager) reconcileBot(ctx context.Context, rec domain.SessionRecord) er
 		m.rollbackSpawnSeedRow(ctx, rec.ID)
 		return nil
 	}
+	if botInTerminal(rec) {
+		if survived, err := m.terminalSurvived(ctx, rec); err != nil || survived {
+			return err
+		}
+	}
 	_, err := m.resumeBotRecord(ctx, "reconcile", rec, false, false, "")
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, ports.ErrChatRecoveryInconclusive) {
-		return fmt.Errorf("reconcile %s: preserve detached Chat provider: %w", rec.ID, err)
+		return errors.Errorf("reconcile %s: preserve detached Chat provider: %w", rec.ID, err)
 	}
 	committed, preserveErr := m.preserveFailedReconcileRelaunch(ctx, rec)
 	if preserveErr != nil {
-		return fmt.Errorf("reconcile %s: relaunch failed and commit state became uncertain: %w", rec.ID, errors.Join(err, preserveErr))
+		return errors.Errorf("reconcile %s: relaunch failed and commit state became uncertain: %w", rec.ID, errors.Join(err, preserveErr))
 	}
 	if committed {
 		return nil
 	}
-	return fmt.Errorf("reconcile %s: relaunch controller: %w", rec.ID, err)
+	return errors.Errorf("reconcile %s: relaunch controller: %w", rec.ID, err)
 }
 
 // botSessionRuntimeEnv is the bot path of SessionRuntimeEnv.
@@ -698,27 +755,92 @@ func (m *Manager) botSessionRuntimeEnv(ctx context.Context, rec domain.SessionRe
 	return m.botLaunchEnv(rec, src)
 }
 
-// SyncBotHome makes a running home session's folder match its bot's repos: a
-// read-only copy of each repo at its default branch, and none of a repo the
-// bot no longer has. A copy that cannot be moved to its default branch is an
-// error, so a caller does not go on with stale copies. A home session that is
-// not running is left alone; it is placed the same way when it next starts.
+// SyncBotHome makes a running home session's folder match its bot's repos:
+// REPOS.md listing them, a read-only copy of each repo at its default branch,
+// and none of a repo the bot no longer has. A copy that cannot be moved to its
+// default branch is an error, so a caller does not go on with stale copies. A
+// home session that is not running only gets its REPOS.md rewritten, if its
+// folder is still there; the rest is placed when it next starts.
 func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return err
 	}
-	if !ok || rec.IsTerminated || rec.Kind != domain.KindBot || !m.isBotSession(rec) {
+	if !ok || rec.Kind != domain.KindBot || !m.isBotSession(rec) {
 		return nil
 	}
 	// Two quick messages, or a message and an invocation, must not refresh
-	// the same copies at once.
-	held, _ := m.botHomeSyncs.LoadOrStore(id, &sync.Mutex{})
-	lock, _ := held.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
+	// the same copies (or write the same REPOS.md) at once.
+	defer m.lockBotHome(id)()
+	if rec.IsTerminated {
+		return m.rewriteStoppedBotReposFile(ctx, rec)
+	}
 	if _, err := m.placeBotSession(ctx, rec, true); err != nil {
-		return fmt.Errorf("sync bot home %s: %w", id, err)
+		return errors.Errorf("sync bot home %s: %w", id, err)
+	}
+	return nil
+}
+
+// WriteBotHomeFiles rewrites a home session's REPOS.md and OBJECTIVE.md from
+// its bot as it is now, running or not, when its folder is there. Unlike
+// SyncBotHome it leaves the repo copies alone, so a change to the bot's
+// objective reaches the home at once without refreshing every copy. A missing
+// folder is left missing: the next start makes it and writes both files.
+func (m *Manager) WriteBotHomeFiles(ctx context.Context, id domain.SessionID) error {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok || rec.Kind != domain.KindBot || !m.isBotSession(rec) || rec.Metadata.WorkspacePath == "" {
+		return nil
+	}
+	defer m.lockBotHome(id)()
+	if _, err := os.Stat(rec.Metadata.WorkspacePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	src, err := m.sessionSource(ctx, rec)
+	if err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	if !samePathString(src.Folder, rec.Metadata.WorkspacePath) {
+		return errors.Errorf("write bot home files %s: session folder %s is not where its bot keeps it", id, rec.Metadata.WorkspacePath)
+	}
+	if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	if err := m.writeBotHomeFiles(src); err != nil {
+		return errors.Errorf("write bot home files %s: %w", id, err)
+	}
+	return nil
+}
+
+// rewriteStoppedBotReposFile rewrites a stopped home session's REPOS.md when
+// its folder is still there, so the file is never stale on disk. A missing
+// folder is left missing: the next start makes it.
+func (m *Manager) rewriteStoppedBotReposFile(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.Metadata.WorkspacePath == "" {
+		return nil
+	}
+	if _, err := os.Stat(rec.Metadata.WorkspacePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	src, err := m.sessionSource(ctx, rec)
+	if err != nil {
+		return errors.Errorf("sync bot home %s: %w", rec.ID, err)
+	}
+	if !samePathString(src.Folder, rec.Metadata.WorkspacePath) {
+		return errors.Errorf("sync bot home %s: session folder %s is not where its bot keeps it", rec.ID, rec.Metadata.WorkspacePath)
+	}
+	if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
+		return errors.Errorf("sync bot home %s: %w", rec.ID, err)
+	}
+	// A removed repo's copy is dropped first, as when the home is placed, so
+	// it never sits where REPOS.md is written. One that cannot go is kept.
+	if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
+		m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
+	}
+	if err := m.writeBotHomeFiles(src); err != nil {
+		return errors.Errorf("sync bot home %s: %w", rec.ID, err)
 	}
 	return nil
 }
@@ -750,7 +872,7 @@ func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error 
 		folder := filepath.Join(dir, entry.Name())
 		rec, ok, getErr := m.store.GetSession(ctx, domain.SessionID(entry.Name()))
 		if getErr != nil {
-			return fmt.Errorf("load session %s: %w", entry.Name(), getErr)
+			return errors.Errorf("load session %s: %w", entry.Name(), getErr)
 		}
 		if ok && rec.Kind != domain.KindBot && rec.Metadata.WorkspacePath != "" {
 			// A deleted bot's sessions are never restored, so their agents'
@@ -763,14 +885,14 @@ func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error 
 				// row goes, so it can be retried.
 				src, srcErr := m.sessionSource(ctx, rec)
 				if srcErr != nil {
-					return fmt.Errorf("load cleanup steps of session %s: %w", rec.ID, srcErr)
+					return errors.Errorf("load cleanup steps of session %s: %w", rec.ID, srcErr)
 				}
 				if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
 					// Teardown refuses this folder every time, so it is never
 					// removed without its steps; nothing to save for later.
 					m.logger.Warn("bot delete: not saving cleanup steps of a kept folder", "sessionID", rec.ID, "error", err)
 				} else if err := savePendingBotCleanup(src); err != nil {
-					return fmt.Errorf("save cleanup steps of session %s: %w", rec.ID, err)
+					return errors.Errorf("save cleanup steps of session %s: %w", rec.ID, err)
 				}
 				m.logger.Warn("bot delete: worker folder kept", "bot", bot, "sessionID", rec.ID, "reason", refusal.reason)
 				if recErr := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); recErr != nil {

@@ -14,6 +14,8 @@ const fixtures = vi.hoisted(() => ({
 	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
 	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
 	signOutOfAccount: undefined as unknown as Fn,
+	savedBoard: null as unknown,
+	saveBoard: undefined as unknown as Fn,
 }));
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -34,6 +36,10 @@ vi.mock("../account", () => ({
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
+vi.mock("./cloudBoard", () => ({
+	loadCloudBoard: async () => fixtures.savedBoard,
+	cloudBoardSaver: { schedule: (...args: unknown[]) => fixtures.saveBoard(...args), flush: async () => {} },
+}));
 vi.mock("../forgetLocalState", () => ({ forgetAccountState: (...args: unknown[]) => fixtures.forgetAccountState(...args) }));
 vi.mock("./push", () => ({
 	registerCloudPush: (...args: unknown[]) => fixtures.register(...args),
@@ -73,6 +79,8 @@ beforeEach(() => {
 	fixtures.forgetDrafts = vi.fn(async () => {});
 	fixtures.forgetAccountState = vi.fn(async () => {});
 	fixtures.signOutOfAccount = vi.fn(async () => {});
+	fixtures.savedBoard = null;
+	fixtures.saveBoard = vi.fn();
 	fixtures.accountState = { kind: "signed-in", account: { id: "u1", email: "u@example.com" } };
 	fixtures.client = {
 		getMe: vi.fn(async () => me("a")),
@@ -91,6 +99,38 @@ afterEach(() => {
 });
 
 describe("CloudProvider", () => {
+	it("draws the account's saved board while sign-in is out, then the reads replace it", async () => {
+		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [{ id: "s0", projectId: "saved-p" }] };
+		let answerMe!: (value: CloudMe) => void;
+		fixtures.client.getMe.mockImplementationOnce(() => new Promise((resolve) => { answerMe = resolve; }));
+		await mount();
+		expect(latest).toMatchObject({ status: "connecting", org: { id: "a" }, projectsLoaded: true, projects: [{ id: "saved-p" }], sessions: [{ id: "s0" }] });
+		// Nothing is saved from the saved board itself.
+		expect(fixtures.saveBoard).not.toHaveBeenCalled();
+
+		await act(async () => { answerMe(me("a")); await flush(); });
+		expect(latest).toMatchObject({ status: "ready", projects: [{ id: "a-p" }], sessions: [] });
+		expect(fixtures.saveBoard).toHaveBeenLastCalledWith(expect.objectContaining({ account: "u1", org: org("a"), projects: [project("a-p", "a")], sessions: [] }));
+	});
+
+	it("drops a saved board of another organization once sign-in resolves", async () => {
+		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("old"), org: org("old"), projects: [project("old-p", "old")], sessions: [] };
+		let answerMe!: (value: CloudMe) => void;
+		fixtures.client.getMe.mockImplementationOnce(() => new Promise((resolve) => { answerMe = resolve; }));
+		await mount();
+		expect(latest?.org?.id).toBe("old");
+		await act(async () => { answerMe(me("a")); await flush(); });
+		expect(latest).toMatchObject({ org: { id: "a" }, projects: [{ id: "a-p" }] });
+	});
+
+	it("leaves the live workspace alone when the saved board is read after it", async () => {
+		let readBoard!: (value: unknown) => void;
+		fixtures.savedBoard = new Promise((resolve) => { readBoard = resolve; });
+		await mount();
+		await act(async () => { readBoard({ account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [] }); await flush(); });
+		expect(latest?.projects).toEqual([project("a-p", "a")]);
+	});
+
 	it("drops the old organization's projects, and its loads still out, when it resolves to another", async () => {
 		await mount();
 		expect(latest).toMatchObject({ status: "ready", org: { id: "a" }, projects: [{ id: "a-p" }] });

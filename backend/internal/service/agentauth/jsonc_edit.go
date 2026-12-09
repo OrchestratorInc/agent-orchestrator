@@ -3,7 +3,8 @@ package agentauth
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
 )
