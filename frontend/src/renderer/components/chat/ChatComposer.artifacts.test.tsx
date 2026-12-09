@@ -185,4 +185,39 @@ describe("ChatComposer artifact picker", () => {
 		expect(onSend).not.toHaveBeenCalled();
 		expect(lexicalEditorText(screen.getByLabelText("Message the agent"))).toBe("summarise");
 	});
+
+	it("shows a hidden batch's read error on return after its other artifact attaches", async () => {
+		mocks.groups[0]!.rows.push({ ...mocks.groups[0]!.rows[0]!, path: "out/broken.md", name: "broken.md", rawUrl: "http://127.0.0.1:1/raw/broken.md" });
+		const answers: Array<() => void> = [];
+		vi.mocked(globalThis.fetch).mockImplementation((input) => new Promise<Response>((resolve) => {
+			answers.push(() => resolve(String(input).endsWith("/broken.md")
+				? new Response("", { status: 500 })
+				: new Response("# hello", { headers: { "content-type": "text/markdown" } })));
+		}));
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			const height = this.id === "artifact-browse-list" ? 600 : 44;
+			return { top: 0, left: 0, right: 500, bottom: height, width: 500, height, x: 0, y: 0, toJSON() { return this; } } as DOMRect;
+		});
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
+		const ui = (mode: "visible" | "hidden") => (
+			<TooltipProvider>
+				<Activity mode={mode}>
+					<ChatComposer draftSessionId="composer-artifact-hidden-batch" onSend={vi.fn()} holdAttachments artifactPicker />
+				</Activity>
+			</TooltipProvider>
+		);
+		const view = render(ui("visible"));
+		// Picked one at a time, so each read lands as its own deferred batch.
+		for (const name of [/broken\.md/, /notes\.md/]) {
+			await userEvent.click(screen.getByRole("button", { name: "Add" }));
+			await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
+			await userEvent.click(await screen.findByRole("menuitem", { name }));
+		}
+		view.rerender(ui("hidden"));
+		await act(async () => { for (const answer of answers) answer(); });
+		view.rerender(ui("visible"));
+		await screen.findByLabelText("Remove notes.md");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add broken.md");
+	});
 });

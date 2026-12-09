@@ -763,13 +763,13 @@ export const ChatComposer = memo(function ChatComposer({
 	const composerMounted = useRef(true);
 	useEffect(() => {
 		composerMounted.current = true;
-		for (const entry of deferredArtifactFiles.current.splice(0)) {
-			if (entry.owner !== artifactOwnerKey.current) continue;
-			const attaching = entry.files.length > 0 ? attachFilesRef.current(entry.files) : undefined;
-			// After the attach, which clears earlier errors.
-			if (entry.error) setArtifactReadError(entry.error);
-			void attaching;
+		const deferred = deferredArtifactFiles.current.splice(0).filter((entry) => entry.owner === artifactOwnerKey.current);
+		for (const entry of deferred) {
+			if (entry.files.length > 0) void attachFilesRef.current(entry.files);
 		}
+		// After every replayed attach has started, since each one clears earlier errors.
+		const error = [...deferred].reverse().find((entry) => entry.error)?.error;
+		if (error) setArtifactReadError(error);
 		return () => {
 			composerMounted.current = false;
 		};

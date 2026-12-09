@@ -27,7 +27,11 @@ export async function readLimitedBody(
 	{ idleMs = ARTIFACT_READ_IDLE_MS }: { idleMs?: number } = {},
 ): Promise<Uint8Array> {
 	const declared = Number(response.headers.get("content-length"));
-	if (Number.isFinite(declared) && declared > limit) throw tooLarge(limit);
+	if (Number.isFinite(declared) && declared > limit) {
+		// Closed, not left unread: an unread body holds its connection open.
+		await response.body?.cancel().catch(() => undefined);
+		throw tooLarge(limit);
+	}
 	if (!response.body) return new Uint8Array();
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];

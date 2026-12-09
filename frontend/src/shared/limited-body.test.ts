@@ -16,7 +16,14 @@ describe("readLimitedBody", () => {
 		expect(pulled).toBeLessThan(10);
 	});
 
-	it("gives up on a body that stops arriving", async () => {
+	it("closes a body whose declared size is past the limit", async () => {
+		const cancel = vi.fn();
+		const body = new ReadableStream<Uint8Array>({ cancel });
+		await expect(readLimitedBody(new Response(body, { headers: { "content-length": "99" } }), 10)).rejects.toThrow("too large");
+		expect(cancel).toHaveBeenCalled();
+	});
+
+		it("gives up on a body that stops arriving", async () => {
 		vi.useFakeTimers();
 		const cancel = vi.fn();
 		const stuck = new ReadableStream<Uint8Array>({

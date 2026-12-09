@@ -175,6 +175,15 @@ describe("ArtifactBrowseDialog", () => {
 		expect(onAdd.mock.calls[0]?.[0]).toEqual([pricing, churn]);
 	});
 
+		it("keeps a loading row under the rows already in while other sources load", async () => {
+		mocks.pending = true;
+		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={8} onAdd={vi.fn()} />);
+		const list = await screen.findByRole("listbox");
+		expect(within(list).getByText("pricing-analysis.html")).toBeInTheDocument();
+		expect(within(list).getByRole("status")).toHaveTextContent("Loading…");
+		mocks.pending = false;
+	});
+
 		it("says why a double-click past the message's room adds nothing", async () => {
 		const onAdd = vi.fn();
 		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={1} onAdd={onAdd} />);

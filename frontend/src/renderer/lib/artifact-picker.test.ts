@@ -114,6 +114,17 @@ describe("search", () => {
 		expect(nameMatchRange("notes (v2).md", "(v2")).toEqual([6, 9]);
 	});
 
+	it("still matches a character whose lower case is longer", () => {
+		// "İ" lowers to "i" plus a combining dot, so "i" finds it, as before.
+		expect(nameMatchScore("İstanbul.pdf", "i")).toBe(3);
+		expect(nameMatchRange("İstanbul.pdf", "i")).toEqual([0, 1]);
+	});
+
+	it("checks overlapping occurrences for a word start", () => {
+		expect(nameMatchScore("xa-a-a.pdf", "a-a")).toBe(2);
+		expect(nameMatchRange("xa-a-a.pdf", "a-a")).toEqual([3, 6]);
+	});
+
 	it("matches a session title, below every name match", () => {
 		const items = pickerArtifacts([{ id: "p", name: "Acme", isScratchpad: false, cloud: false, rows: [
 			row("report.pdf", "s1", "2026-12-01T00:00:00Z", { sessionTitle: "Quarterly review" }),
