@@ -495,6 +495,8 @@ export type UiState = {
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection; cloudOrgId?: string; hostId?: string }) => void;
 	closeSettings: () => void;
+	/** Closes Settings entirely, including project settings it was opened over. */
+	leaveSettings: () => void;
 	loginReturn: LoginReturn | null;
 	/** Remember a chat whose agent refused its login while that login is fixed. */
 	startLoginReturn: (intent: Omit<LoginReturn, "loggedInAt" | "settled" | "turnId">) => void;
@@ -1101,6 +1103,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		accountLogin: null,
 		settingsModal: state.settingsModal?.scope === "global" ? state.settingsModal.returnTo ?? null : null,
 	})),
+	leaveSettings: () => set({ accountLogin: null, settingsModal: null }),
 	loginReturn: null,
 	startLoginReturn: (intent) => set({ loginReturn: intent }),
 	completeLoginReturn: (agentId, hostId, accountId) => set((state) => {

@@ -1,5 +1,8 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { useUiStore } from "../../stores/ui-store";
 import { isScratchpadWorkspace, type WorkspaceSummary } from "../../types/workspace";
 
 /** A project V2 shows as a bot: a local or self-hosted one whose daemon knows bots. Cloud projects stay projects. */
@@ -30,4 +33,40 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 export function useOpenProjectBotView(workspace: Pick<WorkspaceSummary, "id" | "hostId">): () => void {
 	const navigate = useNavigate();
 	return () => void navigate({ to: "/bots/$botId", params: { botId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} });
+}
+
+/** The project a page belongs to: its own page, one of its sessions, or the same on a self-hosted host. */
+export function projectOfPath(pathname: string): { projectId: string; hostId?: string } | undefined {
+	const hosted = /^\/host\/([^/]+)\/project\/([^/]+)(?:\/|$)/.exec(pathname);
+	if (hosted) return { hostId: decodeURIComponent(hosted[1]), projectId: decodeURIComponent(hosted[2]) };
+	const local = /^\/projects\/([^/]+)(?:\/|$)/.exec(pathname);
+	return local ? { projectId: decodeURIComponent(local[1]) } : undefined;
+}
+
+/**
+ * Leaves Settings once Orchestrator V2 is on. From a project (its page, one of
+ * its sessions, or its settings), it opens that project's orchestrator, whose
+ * first open asks for its look and name; elsewhere it shows the page Settings
+ * was over.
+ */
+export function useLeaveSettingsForOrchestrator(): () => void {
+	const router = useRouter();
+	const navigate = useNavigate();
+	const queryClient = useQueryClient();
+	return () => {
+		const { settingsModal, leaveSettings } = useUiStore.getState();
+		const fromSettings = settingsModal?.scope === "project"
+			? settingsModal
+			: settingsModal?.scope === "global" ? settingsModal.returnTo : undefined;
+		const project = fromSettings
+			? { projectId: fromSettings.projectId, hostId: fromSettings.hostId }
+			: projectOfPath(router.state.location.pathname);
+		leaveSettings();
+		if (!project) return;
+		const workspace = queryClient
+			.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(project.hostId))
+			?.find((candidate) => candidate.id === project.projectId);
+		if (!workspace || !isProjectBotWorkspace(workspace)) return;
+		void navigate({ to: "/bots/$botId", params: { botId: workspace.id }, search: project.hostId ? { host: project.hostId } : {} });
+	};
 }

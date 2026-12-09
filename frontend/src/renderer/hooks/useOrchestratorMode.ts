@@ -34,6 +34,8 @@ export function useUpdateOrchestratorMode() {
 	});
 	return {
 		update: (mode: OrchestratorMode) => mutation.mutate(mode),
+		/** Saves the mode; true once the app shows it, false if the save failed. */
+		save: (mode: OrchestratorMode) => mutation.mutateAsync(mode).then(() => true, () => false),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

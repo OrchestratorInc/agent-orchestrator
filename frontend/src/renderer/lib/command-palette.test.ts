@@ -988,6 +988,16 @@ describe("the blank palette", () => {
 		expect(filterCommands(items, "42").some((item) => item.id === "pr:w-pr:42")).toBe(true);
 	});
 
+	it("names projects as orchestrators in Orchestrator V2", () => {
+		const items = byId(buildCommands({ workspaces: workspaces(), orchestrators: true }));
+		expect(items.get("global-go-to-project")?.title).toBe("Go to orchestrator");
+		expect(items.get("global-go-to-project")?.action).toMatchObject({ view: { title: "Go to orchestrator" } });
+		expect(items.get("global-new-project")?.title).toBe("New orchestrator");
+		const v1 = byId(buildCommands({ workspaces: workspaces() }));
+		expect(v1.get("global-go-to-project")?.title).toBe("Go to project");
+		expect(v1.get("global-new-project")?.title).toBe("New project");
+	});
+
 	it("lists every project and session from Go to project and Go to session", () => {
 		const items = buildCommands({ workspaces: workspaces() });
 		expect(byId(items).get("global-go-to-project")?.action).toMatchObject({ kind: "open-view", view: { mode: "go-to", target: "projects" } });

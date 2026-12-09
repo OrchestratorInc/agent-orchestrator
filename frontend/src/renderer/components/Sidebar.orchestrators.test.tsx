@@ -97,11 +97,21 @@ describe("Sidebar in Orchestrator V2", () => {
 		expect(screen.getByText("Fix login redirect")).toBeInTheDocument();
 	});
 
+	it("names the row's menu for the orchestrator, not the project", async () => {
+		state.mode = "v2";
+		renderSidebar();
+		await userEvent.click(screen.getByRole("button", { name: "Orchestrator actions for Shipper" }));
+		expect(await screen.findByRole("menuitem", { name: /Orchestrator settings/ })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: /Remove orchestrator/ })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: /project/i })).not.toBeInTheDocument();
+	});
+
 	it("keeps V1's project list as it was", () => {
 		state.mode = "v1";
 		renderSidebar();
 		expect(screen.getByText("Projects")).toBeInTheDocument();
 		expect(document.querySelector("[data-project-label]")).toHaveTextContent("web-app");
 		expect(document.querySelector('svg[data-bot-color="amber"]')).toBeNull();
+		expect(screen.getByRole("button", { name: "Project actions for web-app" })).toBeInTheDocument();
 	});
 });
