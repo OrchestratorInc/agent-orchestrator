@@ -278,11 +278,19 @@ func (s *Service) Set(ctx context.Context, in SetInput) (Config, error) {
 		}
 	} else {
 		// Project tokens are credentials in a potentially shared checkout:
-		// they go to the gitignored settings.local.json, never the tracked
-		// settings.json. Shareable URL/model settings stay in settings.json.
+		// they live in the gitignored settings.local.json. Shareable
+		// URL/model settings stay in settings.json.
 		claudeDir := filepath.Join(strings.TrimSpace(workingDir), ".claude")
 		main := nonNil(map[string]*string{keyBaseURL: trimmed[keyBaseURL], keyModel: trimmed[keyModel]})
 		local := nonNil(map[string]*string{keyToken: trimmed[keyToken]})
+		if in.Token != nil {
+			// An explicit token action also scrubs any token from the tracked
+			// settings.json — a hand-added or legacy credential must not
+			// survive in a file commits share, or GET would keep reporting it
+			// as stored after the local file was cleared.
+			cleared := ""
+			main[keyToken] = &cleared
+		}
 		if len(main) > 0 {
 			if err := applyToSettingsFile(filepath.Join(claudeDir, "settings.json"), main); err != nil {
 				return Config{}, err

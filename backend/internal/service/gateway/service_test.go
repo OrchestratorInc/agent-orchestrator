@@ -316,11 +316,19 @@ func TestProbeValidatesInputs(t *testing.T) {
 
 // Project tokens are credentials in a potentially shared checkout: they are
 // written to — and removed from — the gitignored settings.local.json, never
-// the tracked settings.json.
+// the tracked settings.json. An explicit token action also scrubs any
+// hand-added or legacy token from the tracked file, so GET cannot keep
+// reporting a token the checkout would publish on the next commit.
 func TestProjectTokenStaysInIgnoredLocalFile(t *testing.T) {
 	workDir := t.TempDir()
 	svc := newTestService(t, workDir)
 	claudeDir := filepath.Join(workDir, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"env":{"ANTHROPIC_AUTH_TOKEN":"legacy"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeProject, ProjectID: "p1", Token: str("tok")}); err != nil {
 		t.Fatalf("set: %v", err)
 	}
@@ -328,8 +336,9 @@ func TestProjectTokenStaysInIgnoredLocalFile(t *testing.T) {
 	if local["ANTHROPIC_AUTH_TOKEN"] != "tok" {
 		t.Fatalf("local=%v", local)
 	}
-	if _, err := os.Stat(filepath.Join(claudeDir, "settings.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("settings.json must not gain the token, err=%v", err)
+	main := readEnvMap(t, filepath.Join(claudeDir, "settings.json"))
+	if _, present := main["ANTHROPIC_AUTH_TOKEN"]; present {
+		t.Fatalf("the tracked file must lose its token on a token action, got %v", main)
 	}
 	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeProject, ProjectID: "p1", Token: str("")}); err != nil {
 		t.Fatalf("clear: %v", err)
@@ -337,6 +346,17 @@ func TestProjectTokenStaysInIgnoredLocalFile(t *testing.T) {
 	local = readEnvMap(t, filepath.Join(claudeDir, "settings.local.json"))
 	if _, present := local["ANTHROPIC_AUTH_TOKEN"]; present {
 		t.Fatalf("token must be deleted, got %v", local)
+	}
+	main = readEnvMap(t, filepath.Join(claudeDir, "settings.json"))
+	if _, present := main["ANTHROPIC_AUTH_TOKEN"]; present {
+		t.Fatalf("tracked file token must stay gone, got %v", main)
+	}
+	cfg, err := svc.Get(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cfg.Project.TokenSet {
+		t.Fatalf("project=%+v, want tokenSet false after clearing", cfg.Project)
 	}
 }
 
