@@ -1775,7 +1775,7 @@ function ChatWorkspaceContent({
 				});
 				setSteerErrors((current) => ({
 					...current,
-					[turnId]: error instanceof Error ? error.message : "That action failed.",
+					[turnId]: apiErrorMessage(error, "That action failed."),
 				}));
 			}
 		},

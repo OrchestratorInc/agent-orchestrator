@@ -500,11 +500,9 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
-		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+		batch, err = c.claimSteerBatch(ctx)
 	}
-	if errors.Is(err, domain.ErrNoQueuedTurn) {
-		batch = nil
-	} else if err != nil {
+	if err != nil {
 		return SteerResult{}, errors.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
@@ -659,10 +657,8 @@ func (c *Controller) SteerOrSend(
 		}
 	}
 
-	batch, batchErr := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
-	if errors.Is(batchErr, domain.ErrNoQueuedTurn) {
-		batch = nil
-	} else if batchErr != nil {
+	batch, batchErr := c.claimSteerBatch(ctx)
+	if batchErr != nil {
 		return SteerOrSendResult{}, batchErr
 	}
 	var override *ports.ChatUserMessage
@@ -690,6 +686,25 @@ func (c *Controller) SteerOrSend(
 		}
 	}
 	return SteerOrSendResult{Turn: turn}, nil
+}
+
+func (c *Controller) claimSteerBatch(ctx context.Context) ([]domain.QueuedTurn, error) {
+	preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	take := steerBatchRun(preview)
+	if take == 0 {
+		return nil, nil
+	}
+	batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, take, c.now())
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
+		return nil, nil
+	}
+	return batch, err
 }
 
 func steerOrSendReceipt(
