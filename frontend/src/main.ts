@@ -110,7 +110,7 @@ import { type DaemonLaunchSpec, bundledDaemonIdentityError, bundledDaemonMissing
 import { daemonExitReason } from "./shared/daemon-exit-reason";
 import { waitForFile } from "./main/wait-for-file";
 import { childStdioDrained } from "./main/child-stdio-drained";
-import { createListenPortScanner, defaultRunFilePath, parseRunFile } from "./shared/daemon-discovery";
+import { createDaemonStderrFilter, createListenPortScanner, defaultRunFilePath, parseRunFile } from "./shared/daemon-discovery";
 import type { DaemonStatus } from "./shared/daemon-status";
 import { canonicalPathInside, sameCanonicalPath } from "./shared/path-identity";
 import {
@@ -3172,6 +3172,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	if (!keep) {
 		const scanStdout = createListenPortScanner(reportBoundPort);
 		const scanStderr = createListenPortScanner(reportBoundPort);
+		const copyStderr = createDaemonStderrFilter((level, line) => console[level](line));
 
 		child.stdout?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
@@ -3183,7 +3184,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		child.stderr?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
 			appendDaemonOutput(text);
-			console.error(text.trimEnd());
+			copyStderr(text);
 			scanStderr(text);
 		});
 	}

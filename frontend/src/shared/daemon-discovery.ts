@@ -60,6 +60,25 @@ export function createListenPortScanner(onPort: (port: number) => void): (chunk:
 	};
 }
 
+// slog's TextHandler, and its default handler before the daemon installs its own.
+const DAEMON_LOG_LEVEL = /^(?:time=\S+ level=|\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d )([A-Z]+)/;
+
+// daemon.log has every record, so desktop.log keeps warnings, errors and non-log lines.
+export function createDaemonStderrFilter(forward: (level: "warn" | "error", line: string) => void): (chunk: string) => void {
+	let pending = "";
+	return (chunk) => {
+		pending += chunk;
+		const lines = pending.split("\n");
+		pending = lines.pop() ?? "";
+		for (const line of lines) {
+			const level = DAEMON_LOG_LEVEL.exec(line)?.[1];
+			if (level === "WARN") forward("warn", line);
+			else if (level === "ERROR") forward("error", line);
+			else if (level === undefined && line.trim()) forward("error", line);
+		}
+	};
+}
+
 /** Parsed running.json handshake — see backend/internal/runfile.Info. */
 export type RunFileInfo = {
 	pid: number;
