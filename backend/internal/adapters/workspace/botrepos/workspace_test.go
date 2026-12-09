@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -42,8 +43,32 @@ func newRepo(t *testing.T, name string) string {
 	return dir
 }
 
+func canonicalPath(p string) string {
+	p = filepath.Clean(p)
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.ToSlash(resolved)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.ToSlash(p)
+		}
+		tail = append(tail, filepath.Base(p))
+		p = parent
+	}
+}
+
 func worktreeListHas(list, dir string) bool {
-	return strings.Contains(filepath.ToSlash(list), filepath.ToSlash(dir))
+	haystack := filepath.ToSlash(list)
+	needle := canonicalPath(dir)
+	if runtime.GOOS == "windows" {
+		return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
+	}
+	return strings.Contains(haystack, needle)
 }
 
 func commit(t *testing.T, repo, content string) {
