@@ -1,12 +1,13 @@
 package domain
 
 import (
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // MaxProjectBotNameLength bounds a bot's name.
@@ -37,21 +38,21 @@ type ProjectBot struct {
 // Validate checks the bot's own fields.
 func (b ProjectBot) Validate() error {
 	if name := strings.TrimSpace(b.Name); name != b.Name {
-		return fmt.Errorf("bot name must not start or end with spaces")
+		return errors.Errorf("bot name must not start or end with spaces")
 	}
 	if utf8.RuneCountInString(b.Name) > MaxProjectBotNameLength {
-		return fmt.Errorf("bot name must be %d characters or fewer", MaxProjectBotNameLength)
+		return errors.Errorf("bot name must be %d characters or fewer", MaxProjectBotNameLength)
 	}
 	for _, r := range b.Name {
 		if unicode.IsControl(r) || r == '@' {
-			return fmt.Errorf("bot name must not contain control characters or '@'")
+			return errors.Errorf("bot name must not contain control characters or '@'")
 		}
 	}
 	if b.Color != "" && !projectBotColorPattern.MatchString(b.Color) {
-		return fmt.Errorf("bot color %q is not a palette name", b.Color)
+		return errors.Errorf("bot color %q is not a palette name", b.Color)
 	}
 	if utf8.RuneCountInString(b.Objective) > MaxProjectBotObjectiveLength {
-		return fmt.Errorf("bot objective must be %d characters or fewer", MaxProjectBotObjectiveLength)
+		return errors.Errorf("bot objective must be %d characters or fewer", MaxProjectBotObjectiveLength)
 	}
 	return nil
 }

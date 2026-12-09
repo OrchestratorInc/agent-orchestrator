@@ -16,13 +16,13 @@ import (
 type EnsureChatState string
 
 const (
-	// EnsureChatReady: the orchestrator runs in Chat.
+	// EnsureChatReady means the orchestrator runs in Chat.
 	EnsureChatReady EnsureChatState = "ready"
-	// EnsureChatSwitching: a switch to Chat is under way; ask again.
+	// EnsureChatSwitching means a switch to Chat is under way; ask again.
 	EnsureChatSwitching EnsureChatState = "switching"
-	// EnsureChatWaiting: the orchestrator is busy; ask again once it is idle.
+	// EnsureChatWaiting means the orchestrator is busy; ask again once it is idle.
 	EnsureChatWaiting EnsureChatState = "waiting"
-	// EnsureChatFailed: the switch cannot go ahead; ReasonCode says why.
+	// EnsureChatFailed means the switch cannot go ahead; ReasonCode says why.
 	EnsureChatFailed EnsureChatState = "failed"
 )
 
