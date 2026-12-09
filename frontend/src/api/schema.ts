@@ -8073,9 +8073,9 @@ export interface components {
         AutoReviewDecision: {
             /** @description Machine-readable auto-review decision code. */
             code: string;
-            /** @description RFC3339 timestamp of the latest auto-review decision. */
+            /** @description RFC3339Nano timestamp of the latest auto-review decision. */
             evaluatedAt: string;
-            /** @description True when the latest evaluation failed to start an automatic review. */
+            /** @description True when the latest evaluation represents a policy evaluation, configuration, or trigger failure. */
             isError: boolean;
             /** @description Human-readable explanation of the latest auto-review decision. */
             reason: string;

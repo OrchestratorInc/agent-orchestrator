@@ -476,14 +476,14 @@ func ineligibleReason(prs []domain.PullRequest, url string) string {
 }
 
 func sessionGate(session domain.SessionRecord, now time.Time, threshold time.Duration) string {
+	if session.IsTerminated {
+		return "terminated"
+	}
 	if !session.AutoReviewEnabled {
 		return "disabled"
 	}
 	if session.Kind != domain.KindWorker {
 		return "not_worker"
-	}
-	if session.IsTerminated {
-		return "terminated"
 	}
 	if session.Activity.State != domain.ActivityIdle {
 		return "not_idle"
