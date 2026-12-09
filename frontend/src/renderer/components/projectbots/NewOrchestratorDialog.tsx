@@ -6,7 +6,7 @@ import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCreateOrchestratorProject } from "../../hooks/useProjectBot";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
-import { type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, nextBotColor } from "../../lib/bot-palette";
+import { type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { onboardingPanelDescriptionClass, onboardingPanelTitleClass } from "../../lib/onboarding-ui";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -19,6 +19,15 @@ import { Label } from "../ui/label";
 import { Pressable } from "../ui/pressable";
 
 type Step = "placement" | "identity";
+
+/** The order the daemon hands default colours out in (domain.ProjectBotDefaultColors), so new orchestrators continue it. */
+const DEFAULT_COLOR_ORDER: readonly BotColor[] = ["blue", "green", "violet", "amber", "teal", "pink", "orange", "red"];
+
+/** The first colour in that order no orchestrator shows yet; once all are used, they repeat. */
+export function nextOrchestratorColor(used: readonly string[]): BotColor {
+	const colors = new Set(used.map((token) => parseBotLook(token).color));
+	return DEFAULT_COLOR_ORDER.find((color) => !colors.has(color)) ?? DEFAULT_COLOR_ORDER[used.length % DEFAULT_COLOR_ORDER.length];
+}
 
 /** "Orchestrator N" for the first N, from the count up, that no project or bot is named. */
 export function nextOrchestratorName(taken: readonly string[], label: (n: number) => string): string {
@@ -75,7 +84,7 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 	const taken = projects.flatMap((project) => [project.name, project.bot?.name ?? ""]).filter(Boolean);
 	const defaultName = nextOrchestratorName(taken, (n) => t("projectBots.create.defaultName", { n }));
 	const [name, setName] = useState<string>();
-	const [color, setColor] = useState<BotColor>(() => nextBotColor(projects.flatMap((project) => (project.bot ? [project.bot.color] : []))));
+	const [color, setColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.bot ? [project.bot.color] : []))));
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
 	const shownName = name ?? defaultName;

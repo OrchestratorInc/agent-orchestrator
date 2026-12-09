@@ -8,6 +8,7 @@ const { state, navigate, setBot, refetch } = vi.hoisted(() => ({
 		ensure: { data: undefined as object | undefined, error: null as object | null },
 		home: undefined as object | undefined,
 		hosts: [] as object[],
+		repos: [{ name: "web" }] as object[],
 	},
 	navigate: vi.fn(),
 	setBot: vi.fn(),
@@ -24,7 +25,10 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 vi.mock("../../hooks/useProjectBot", () => ({
 	useEnsureChatOrchestrator: () => ({ ...state.ensure, refetch }),
 	useSetProjectBot: () => ({ mutate: setBot, isPending: false, error: null }),
+	useProjectRepos: () => ({ isSuccess: true, data: state.repos }),
 }));
+vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>characters</span> }));
+vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 vi.mock("../chat/SessionChatSurface", () => ({
 	SessionChatSurface: (props: { session: { id: string } }) => <div data-testid="chat">{props.session.id}</div>,
 }));
@@ -40,6 +44,7 @@ vi.mock("../bots/BotLookPopover", () => ({ BotLookPopover: () => <span>look</spa
 vi.mock("./ProjectBotPanel", () => ({
 	ProjectBotPanel: () => <div data-testid="panel" />,
 	ProjectRepoTray: () => <span>tray</span>,
+	ProjectRepoSetupCard: ({ onLater }: { onLater: () => void }) => <button type="button" onClick={onLater}>repo setup</button>,
 }));
 
 import { ProjectBotView } from "./ProjectBotView";
@@ -57,6 +62,7 @@ describe("ProjectBotView", () => {
 		state.ensure = { data: undefined, error: null };
 		state.home = undefined;
 		state.hosts = [];
+		state.repos = [{ name: "web" }];
 	});
 
 	it("shows the switch to Chat until the orchestrator is ready, then its chat", () => {
@@ -79,18 +85,28 @@ describe("ProjectBotView", () => {
 		expect(refetch).toHaveBeenCalled();
 	});
 
-	it("asks for the bot's name on first open, and Skip marks it set up", async () => {
+	it("sets up the orchestrator on first open, and Skip marks it set up", async () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], bot: { ...bot, setUp: false } };
 		state.ensure.data = { state: "switching" };
 		show();
+		expect(screen.getByRole("dialog", { name: "Set up your orchestrator" })).toBeInTheDocument();
 		expect(screen.getByRole("textbox", { name: "Bot name" })).toHaveValue("Ops");
 		await userEvent.click(screen.getByRole("button", { name: "Skip" }));
 		expect(setBot).toHaveBeenCalledWith({ setUp: true });
 
 		await userEvent.clear(screen.getByRole("textbox", { name: "Bot name" }));
 		await userEvent.type(screen.getByRole("textbox", { name: "Bot name" }), "Release");
+		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "Ship it");
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		expect(setBot).toHaveBeenLastCalledWith({ name: "Release", color: undefined, setUp: true });
+		expect(setBot).toHaveBeenLastCalledWith({ name: "Release", color: undefined, objective: "Ship it", setUp: true });
+	});
+
+	it("asks which code to work on while the project has no repos, until Later", async () => {
+		state.repos = [];
+		state.ensure.data = { state: "switching" };
+		show();
+		await userEvent.click(screen.getByRole("button", { name: "repo setup" }));
+		expect(screen.queryByRole("button", { name: "repo setup" })).toBeNull();
 	});
 
 	it("tells the user to update a host whose daemon predates V2", () => {
@@ -105,6 +121,7 @@ describe("ProjectBotView after ready", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.hosts = [];
+		state.repos = [{ name: "web" }];
 		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null };
 		state.home = { id: "ao-1" };
 	});
