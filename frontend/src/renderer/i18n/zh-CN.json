@@ -1752,6 +1752,8 @@
 	"devices.connectAnother": "连接其他设备",
 	"devices.emptyTitle": "在手机上掌握你的智能体",
 	"devices.emptyBody": "随时随地查看进展、回答问题并批准更改。",
+	"devices.scanTitle": "用手机扫描",
+	"devices.scanBody": "在手机上打开 Orchestrator，轻点“扫描”，然后将相机对准此二维码。",
 	"devices.back": "返回设备",
 	"devices.waiting": "正在等待你的手机…",
 	"devices.preparing": "正在准备…",

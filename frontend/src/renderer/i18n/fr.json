@@ -1786,6 +1786,8 @@
 	"devices.connectAnother": "Connecter un autre appareil",
 	"devices.emptyTitle": "Vos agents, sur votre téléphone",
 	"devices.emptyBody": "Suivez leur travail, répondez à leurs questions et approuvez les changements où que vous soyez.",
+	"devices.scanTitle": "Scannez avec votre téléphone",
+	"devices.scanBody": "Ouvrez Orchestrator sur votre téléphone, touchez Scanner et pointez l’appareil photo vers ce code.",
 	"devices.back": "Retour aux appareils",
 	"devices.waiting": "En attente de votre téléphone…",
 	"devices.preparing": "Préparation…",

@@ -1786,6 +1786,8 @@
 	"devices.connectAnother": "Conectar otro dispositivo",
 	"devices.emptyTitle": "Tus agentes, en tu teléfono",
 	"devices.emptyBody": "Sigue su trabajo, responde preguntas y aprueba cambios desde cualquier lugar.",
+	"devices.scanTitle": "Escanea con tu teléfono",
+	"devices.scanBody": "Abre Orchestrator en tu teléfono, toca Escanear y apunta la cámara a este código.",
 	"devices.back": "Volver a dispositivos",
 	"devices.waiting": "Esperando a tu teléfono…",
 	"devices.preparing": "Preparando…",

@@ -179,7 +179,7 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 				) : view === "pair" ? (
 					<>
 						{/* The code fills the menu's width as a square, flush with its
-						    padding; the words stay for screen readers only. */}
+						    padding, with two lines on how to scan it under it. */}
 						<div className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-sm bg-white" data-devices-pairing="">
 							{codeValue ? (
 								<PairingQr size={QR_SIZE} value={codeValue} />
@@ -188,6 +188,7 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 							)}
 							<span className="sr-only" role="status">{codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
 						</div>
+						<MenuCopy body={t("devices.scanBody")} data-devices-scan-copy="" title={t("devices.scanTitle")} />
 						<DropdownMenuSeparator />
 						<DropdownMenuItem onSelect={(event) => { event.preventDefault(); setView("list"); }}>
 							<ChevronLeft aria-hidden="true" />
@@ -207,10 +208,7 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 								src={devicesEmptyIphone}
 							/>
 						</div>
-						<div className="px-2 pb-2.5 pt-1.5" data-devices-empty-copy="">
-							<p className="text-control font-medium text-foreground">{t("devices.emptyTitle")}</p>
-							<p className="mt-1 text-xs text-muted-foreground">{t("devices.emptyBody")}</p>
-						</div>
+						<MenuCopy body={t("devices.emptyBody")} data-devices-empty-copy="" title={t("devices.emptyTitle")} />
 						<ConnectRow label={t("devices.connect")} onSelect={startPairing} primary stay={stay} />
 					</>
 				) : (
@@ -221,6 +219,19 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
+	);
+}
+
+/**
+ * A title and one muted line, padded so the ink sits 12px from the image above,
+ * the menu's left edge and the row below (the line boxes add the rest).
+ */
+function MenuCopy({ body, title, ...rest }: { body: string; title: string } & Record<`data-${string}`, string>) {
+	return (
+		<div className="px-2 pb-2.5 pt-1.5" {...rest}>
+			<p className="text-control font-medium text-foreground">{title}</p>
+			<p className="mt-1 text-xs text-muted-foreground">{body}</p>
+		</div>
 	);
 }
 

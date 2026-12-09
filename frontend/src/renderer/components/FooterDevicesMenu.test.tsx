@@ -106,8 +106,10 @@ describe("FooterDevicesMenu", () => {
 
 		const qr = await screen.findByTestId("pairing-qr");
 		expect(qr.getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/);
-		// Said to screen readers; on screen the code stands alone, with the way back under it.
+		// The status is said to screen readers; on screen the code has how to scan it under it.
 		expect(screen.getByText("Waiting for your phone…")).toHaveClass("sr-only");
+		expect(screen.getByText("Scan with your phone")).toBeInTheDocument();
+		expect(screen.getByText(/tap Scan and point the camera at this code/)).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 
 		mocks.devices.mockResolvedValue([iphone]);

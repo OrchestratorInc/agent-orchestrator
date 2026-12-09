@@ -1756,6 +1756,8 @@
 	"devices.connectAnother": "Подключить ещё устройство",
 	"devices.emptyTitle": "Ваши агенты — в телефоне",
 	"devices.emptyBody": "Следите за работой, отвечайте на вопросы и одобряйте изменения откуда угодно.",
+	"devices.scanTitle": "Отсканируйте телефоном",
+	"devices.scanBody": "Откройте Orchestrator на телефоне, нажмите «Сканировать» и наведите камеру на этот код.",
 	"devices.back": "Назад к устройствам",
 	"devices.waiting": "Ждём ваш телефон…",
 	"devices.preparing": "Подготовка…",
