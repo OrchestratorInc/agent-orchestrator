@@ -48,7 +48,7 @@
     "expo-navigation-bar": "~57.0.3",
     "expo-network": "~57.0.3",
     "expo-notifications": "~57.0.26",
-    "expo-router": "~57.0.32",
+    "expo-router": "~58.0.34",
     "expo-secure-store": "~57.0.4",
     "expo-speech-recognition": "^56.0.1",
     "expo-splash-screen": "~57.0.12",
@@ -97,12 +97,12 @@
     "@types/react": "~19.2.4",
     "@types/react-test-renderer": "^19.3.0",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
-    "mermaid": "^11.17.2",
+    "mermaid": "^12.4.1",
     "patch-package": "^8.0.1",
     "pngjs": "3.4.0",
     "react-test-renderer": "^19.2.3",
     "sf-symbols-typescript": "^2.2.0",
     "typescript": "~6.0.3",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.12"
   }
 }
