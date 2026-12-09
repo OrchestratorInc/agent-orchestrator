@@ -936,7 +936,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 
 					{canvas && frames.length === 0 ? (
 						<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-							<FrameIcon className="size-6 text-muted-foreground" aria-hidden="true" />
+							<FrameIcon className="size-icon-display text-muted-foreground" aria-hidden="true" />
 							<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
 							<p className="max-w-72 text-xs text-muted-foreground">{t("canvas.empty.body")}</p>
 						</div>

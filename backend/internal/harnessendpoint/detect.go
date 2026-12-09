@@ -3,12 +3,12 @@ package harnessendpoint
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // probeTimeout bounds each request to the endpoint so a slow gateway cannot
@@ -149,7 +149,7 @@ func listModels(ctx context.Context, client *http.Client, spec Spec, baseURL str
 	response, err := client.Do(request)
 	if err != nil {
 		// Transport errors name the URL, never the headers, so the key stays out.
-		return nil, fmt.Errorf("list endpoint models: %w", err)
+		return nil, errors.Errorf("list endpoint models: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxModelsBody))
@@ -159,9 +159,9 @@ func listModels(ctx context.Context, client *http.Client, spec Spec, baseURL str
 	case response.StatusCode == http.StatusForbidden:
 		return nil, ErrListingForbidden
 	case response.StatusCode < 200 || response.StatusCode >= 300:
-		return nil, fmt.Errorf("%w: status %d", ErrNoModelListing, response.StatusCode)
+		return nil, errors.Errorf("%w: status %d", ErrNoModelListing, response.StatusCode)
 	case readErr != nil:
-		return nil, fmt.Errorf("read endpoint models: %w", readErr)
+		return nil, errors.Errorf("read endpoint models: %w", readErr)
 	}
 	return parseModelIDs(body), nil
 }

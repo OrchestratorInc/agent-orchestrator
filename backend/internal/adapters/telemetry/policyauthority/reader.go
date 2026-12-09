@@ -25,6 +25,8 @@ type Snapshot struct {
 	Present           bool
 	EventsEnabled     bool
 	ConsentGeneration string
+	// UpdatedAt is when the app last wrote the policy.
+	UpdatedAt time.Time
 }
 
 // Reader reads one fixed telemetry-policy authority path.
@@ -72,8 +74,10 @@ func (r *Reader) Read(ctx context.Context) (Snapshot, error) {
 	if err := decoder.Decode(&record); err != nil || !record.versionShapeValid() || uuid.Validate(record.ConsentGeneration) != nil || !validTimestamp(record.UpdatedAt) {
 		return Snapshot{}, errors.New("telemetry policy authority fields are invalid")
 	}
+	updatedAt, _ := time.Parse(time.RFC3339Nano, record.UpdatedAt)
 	return Snapshot{
 		Present: true, EventsEnabled: record.EventsEnabled, ConsentGeneration: record.ConsentGeneration,
+		UpdatedAt: updatedAt,
 	}, nil
 }
 
