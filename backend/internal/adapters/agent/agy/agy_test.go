@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	_ "modernc.org/sqlite"
 )
 
 func TestManifest(t *testing.T) {
@@ -599,4 +599,9 @@ func TestNativeConversationExistsModeScoped(t *testing.T) {
 	if err != nil || !exists {
 		t.Fatalf("tui probe failed to find CLI database: exists = %v, err = %v; want true, nil", exists, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/agy")
 }

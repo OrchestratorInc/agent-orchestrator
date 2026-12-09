@@ -7,14 +7,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite" // Register the native SQLite reader.
 )
@@ -475,7 +474,7 @@ func copyIn(ctx context.Context, layout Layout, root, source, launchCWD, expecte
 		return "", err
 	}
 	if err := publishDirectory(stage, filepath.Dir(target)); err != nil {
-		return "", fmt.Errorf("publish cursor target: %w", err)
+		return "", errors.Errorf("publish cursor target: %w", err)
 	}
 	return target, nil
 }

@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -16,10 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"google.golang.org/protobuf/encoding/protowire"
 	"modernc.org/sqlite/vfs"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // maxImportDB bounds source admission only. A prepared private DB is AO-owned
@@ -562,5 +560,5 @@ func rewriteImportWorkspace(data []byte, cwd string) ([]byte, error) {
 }
 
 func importUnavailable(err error) error {
-	return fmt.Errorf("agy: imported native history unavailable: %w", err)
+	return errors.Errorf("agy: imported native history unavailable: %w", err)
 }

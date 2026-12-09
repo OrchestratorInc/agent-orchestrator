@@ -7,19 +7,17 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"time"
 
-	_ "modernc.org/sqlite" // read-only native identity and collision checks
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/importcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	_ "modernc.org/sqlite" // read-only native identity and collision checks
 )
 
 var _ ports.AgentImportedSessionPreparer = (*Plugin)(nil)
@@ -93,7 +91,7 @@ func (p *Plugin) prepareKiloImport(ctx context.Context, r ports.ImportedSessionR
 	}
 	version, err := run(ctx, cwd, r.ConfigDir, "--version")
 	if err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("check kilo version: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("check kilo version: %w", err)
 	}
 	if !regexp.MustCompile(`^7\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$`).Match(bytes.TrimSpace(version)) {
 		return ports.NativeSessionRef{}, errors.New("kilo native import requires a supported v7 binary")
@@ -114,7 +112,7 @@ func (p *Plugin) prepareKiloImport(ctx context.Context, r ports.ImportedSessionR
 	reserve := func(name string) (kiloImportReservation, error) {
 		exported, err := run(ctx, cwd, r.ConfigDir, "export", r.NativeSessionID)
 		if err != nil {
-			return kiloImportReservation{}, fmt.Errorf("export kilo history: %w", err)
+			return kiloImportReservation{}, errors.Errorf("export kilo history: %w", err)
 		}
 		after, err := kiloSourceDigest(ctx, db, r.NativeSessionID)
 		if err != nil || before != after {
@@ -221,7 +219,7 @@ func (p *Plugin) prepareKiloImport(ctx context.Context, r ports.ImportedSessionR
 			return ports.NativeSessionRef{}, err
 		}
 		if _, err := run(ctx, cwd, r.ConfigDir, "import", exportPath); err != nil {
-			return ports.NativeSessionRef{}, fmt.Errorf("import kilo history: %w", err)
+			return ports.NativeSessionRef{}, errors.Errorf("import kilo history: %w", err)
 		}
 	}
 	// The export was checked against the source before reservation. Native

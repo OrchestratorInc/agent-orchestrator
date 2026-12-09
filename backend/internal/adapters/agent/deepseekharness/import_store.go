@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,10 +18,10 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/klauspost/compress/zstd"
 	"golang.org/x/sync/semaphore"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const maxImportFile = 64 << 20

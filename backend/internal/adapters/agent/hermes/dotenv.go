@@ -2,8 +2,6 @@ package hermes
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
 	"os"
 	"regexp"
 	"runtime"
@@ -12,6 +10,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -67,7 +66,7 @@ func dotenvBindings(path string) ([]dotenvBinding, error) {
 	}
 	text, ok := hermesDotenvText(raw)
 	if !ok {
-		return nil, fmt.Errorf("hermes: %s is not valid UTF-8 or BOM-marked UTF-16; re-save it as UTF-8", path)
+		return nil, errors.Errorf("hermes: %s is not valid UTF-8 or BOM-marked UTF-16; re-save it as UTF-8", path)
 	}
 	var bindings []dotenvBinding
 	for text != "" {
