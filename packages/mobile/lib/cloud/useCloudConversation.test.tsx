@@ -61,6 +61,7 @@ function cloud(newest = 450) {
 		listChatEvents,
 		getSession: vi.fn(async () => ({ session: SESSION })),
 		touchPresence: vi.fn(async () => undefined),
+		listAgentModels: vi.fn(async () => ({ models: [] })),
 	} as unknown as CloudClient & { listChatEvents: typeof listChatEvents };
 }
 
@@ -575,7 +576,7 @@ describe("a shared session's owner-set settings", () => {
 	// not its agent's), so an Opus pick went out with the new agent's messages.
 	it("offers only the running agent's models across a switch", async () => {
 		const model = (id: string) => ({ id, displayName: id, default: true });
-		const catalogs: Record<string, string[]> = { "claude-code": ["opus"], codex: ["gpt-5.5"] };
+		const catalogs: Record<string, string[]> = { "claude-code": ["opus"], codex: ["gpt-5.5"], agy: ["gemini-4-neon-high", "gemini-4-neon-low"] };
 		let running = "claude-code";
 		const client = Object.assign(cloud(), {
 			listChatModels: vi.fn(async () => ({ models: (catalogs[running] ?? []).map(model) })),
@@ -595,6 +596,9 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.models.map((item) => item.id)).toEqual(["gpt-5.5"]);
 		await switchTo("opencode");
 		expect(chat.models).toEqual([]);
+		// An agent whose worker lists none still offers Cloud's catalog, as on the desktop.
+		await switchTo("agy");
+		expect(chat.models.map((item) => item.id)).toEqual(["gemini-4-neon-high", "gemini-4-neon-low"]);
 	});
 
 	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.

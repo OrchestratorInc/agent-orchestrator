@@ -271,7 +271,9 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const providerControls = usesProviderControls(snapshot, options);
 	const rows: TurnSettingRow[] = [];
 
-	if ((!providerControls || !providerModel) && models.length) {
+	const variants = (!providerControls || !providerModel) && snapshot.harness === "agy" ? foldModelList(models, selectedModel) : undefined;
+	if (variants) rows.push(...variants);
+	else if ((!providerControls || !providerModel) && models.length) {
 		rows.push({
 			id: "model",
 			label: "Model",
@@ -326,6 +328,41 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	rows.push(...folded.options.map((option) => providerRow(option, followsAgentModel)));
 	if (folded.effort) rows.push(folded.effort);
 	return rows.sort((a, b) => controlPriority(a) - controlPriority(b));
+}
+
+// A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.
+function foldModelList(models: ChatModel[], selected: ChatModel | undefined): TurnSettingRow[] | undefined {
+	const families = groupModelsByVendor(collapseModelVariants(models.map((model) => ({ id: model.id, label: model.displayName }))));
+	if (families.length === models.length) return undefined;
+	const running = selected ? findModelVariant(families, selected.id) : undefined;
+	const effort = running?.variant.effort;
+	const rows: TurnSettingRow[] = [{
+		id: "model",
+		label: "Model",
+		value: running?.family.label ?? NOT_REPORTED,
+		kind: "select",
+		choices: families.map((family) => {
+			const variant = family === running?.family ? running.variant
+				: running && effort && family.efforts.includes(effort) ? pickModelVariant(family, { ...running.variant, effort })
+				: family.defaultVariant;
+			return { value: variant.id, label: family.label, selected: family === running?.family };
+		}),
+		target: { kind: "settings", key: "model" },
+	}];
+	if (!running || running.family.efforts.length < 2) return rows;
+	rows.push({
+		id: "variant-effort",
+		label: "Effort",
+		value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
+		kind: "select",
+		choices: running.family.efforts.map((level) => {
+			const variant = pickModelVariant(running.family, { ...running.variant, effort: level });
+			return { value: variant.id, label: effortChoiceLabel(level), selected: variant.id === running.variant.id };
+		}),
+		target: { kind: "settings", key: "model" },
+		providerKind: "effort",
+	});
+	return rows;
 }
 
 // AGY lists a model once per effort: one choice per model plus an Effort row, as desktop's agyComposerOptions.
@@ -400,12 +437,12 @@ function isDefaultValue(value: string): boolean {
 }
 
 function isModelRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "model";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "model";
 	return row.providerKind === "model";
 }
 
 function isEffortRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "reasoningEffort";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "reasoningEffort";
 	return row.providerKind === "effort";
 }
 
@@ -458,7 +495,7 @@ function modelChoiceLabel(choice: ChatConfigChoice): string {
 }
 
 function controlPriority(row: TurnSettingRow): number {
-	if (row.target.kind === "option") {
+	if (row.target.kind === "option" || row.providerKind) {
 		return { fast: 0, model: 1, effort: 2, permissions: 3, other: 10 }[row.providerKind ?? "other"];
 	}
 	const key = row.id;
