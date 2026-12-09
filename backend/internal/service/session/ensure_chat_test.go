@@ -144,6 +144,56 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 	}
 }
 
+// An orchestrator keeps its conversation: with none running, the most recently
+// ended one comes back instead of a new one, unless it cannot.
+func TestEnsureChatRestoresTheEndedOrchestrator(t *testing.T) {
+	ctx := context.Background()
+	older, newer := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC), time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		harness     domain.AgentHarness
+		restoreErr  error
+		wantRestore bool
+		wantSpawn   bool
+	}{
+		{name: "the ended chat orchestrator comes back", harness: domain.HarnessClaudeCode, wantRestore: true},
+		{name: "one that cannot come back is replaced", harness: domain.HarnessClaudeCode, restoreErr: sessionmanager.ErrNotRestorable, wantRestore: true, wantSpawn: true},
+		{name: "one whose agent has no chat is not restored", harness: "aider", wantSpawn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, Harness: tc.harness, IsTerminated: true, CreatedAt: newer, UpdatedAt: newer}
+			st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, Harness: tc.harness, IsTerminated: true, CreatedAt: older, UpdatedAt: older}
+			back := st.sessions["mer-1"]
+			back.IsTerminated = false
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{restoreErr: tc.restoreErr, restoreResult: sessionmanager.RestoreResult{Session: back}}, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}, store: st}
+			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: domain.HarnessClaudeCode, Mode: cfg.RequestedMode}
+			}
+			svc := &Service{manager: fc, store: &settingsSavingStore{fakeStore: st}}
+
+			got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+			if err != nil {
+				t.Fatalf("EnsureChatOrchestrator: %v", err)
+			}
+			if tc.wantRestore != (len(fc.restoredIDs) == 1 && fc.restoredIDs[0] == "mer-1") {
+				t.Fatalf("restored %v, want the newest ended orchestrator restored: %v", fc.restoredIDs, tc.wantRestore)
+			}
+			if fc.spawned != tc.wantSpawn {
+				t.Fatalf("spawned = %v, want %v", fc.spawned, tc.wantSpawn)
+			}
+			wantID := domain.SessionID("mer-1")
+			if tc.wantSpawn {
+				wantID = "mer-9"
+			}
+			if got.State != EnsureChatReady || got.Session == nil || got.Session.ID != wantID {
+				t.Fatalf("result = %+v, want %s ready", got, wantID)
+			}
+		})
+	}
+}
+
 // Replacing an orchestrator saves the project's orchestrator agent, so an
 // operate token is refused it while a manage token may; switching a terminal
 // orchestrator to Chat stays at operate.

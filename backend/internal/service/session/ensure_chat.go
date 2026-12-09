@@ -62,7 +62,7 @@ var busyReasonCodes = map[string]bool{
 }
 
 // EnsureChatOrchestrator makes sure a project has one orchestrator and that it
-// runs in Chat, starting or switching it as needed. It never interrupts a
+// runs in Chat, restoring, starting or switching it as needed. It never interrupts a
 // turn and never falls back to a terminal. The whole decision holds the
 // project's orchestrator lock, so a second caller sees what the first did and
 // joins it.
@@ -81,7 +81,13 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 		return EnsureChatResult{}, err
 	}
 	if len(existing) == 0 {
-		return s.startChatOrchestrator(ctx, project, nil)
+		// The orchestrator keeps its conversation: an ended one comes back
+		// before a new one starts.
+		restored, ok := s.restoreEndedOrchestrator(ctx, projectID)
+		if !ok {
+			return s.startChatOrchestrator(ctx, project, nil)
+		}
+		existing = []domain.Session{restored}
 	}
 	home := newestSession(existing)
 	if domain.NormalizeSessionMode(home.Mode) == domain.SessionModeChat {
@@ -128,6 +134,30 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 	}
 	result.State, result.Transition = EnsureChatSwitching, &transition
 	return result, nil
+}
+
+// restoreEndedOrchestrator brings back the project's most recently ended
+// orchestrator, with its conversation, when its agent can run in Chat here.
+// It reports false when there is none or it cannot come back, so a new
+// orchestrator starts instead.
+func (s *Service) restoreEndedOrchestrator(ctx context.Context, projectID domain.ProjectID) (domain.Session, bool) {
+	ended := false
+	sessions, err := s.List(ctx, ListFilter{ProjectID: projectID, Active: &ended, OrchestratorOnly: true})
+	if err != nil || len(sessions) == 0 {
+		return domain.Session{}, false
+	}
+	last := newestSession(sessions)
+	if !s.canRunInChat(ctx, last.Harness) {
+		return domain.Session{}, false
+	}
+	outcome, err := s.Restore(ctx, last.ID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("ensure-chat: restore the ended orchestrator", "project", projectID, "session", last.ID, "err", err)
+		}
+		return domain.Session{}, false
+	}
+	return outcome.Session, true
 }
 
 // startChatOrchestrator starts a Chat orchestrator. It keeps the saved agent
