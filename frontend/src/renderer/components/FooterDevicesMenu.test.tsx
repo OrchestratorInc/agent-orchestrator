@@ -97,6 +97,22 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByTestId("awake-menu-item").parentElement).toBe(screen.getByTestId("devices-connect").parentElement);
 	});
 
+	it("goes to the Connect mobile page when the connection turns out to be off after Connect", async () => {
+		mocks.devices.mockResolvedValue([]);
+		// The status is still loading when Connect is chosen, then says the connection is off.
+		let resolveStatus: (value: unknown) => void = () => {};
+		mocks.status.mockReturnValue(new Promise((resolve) => { resolveStatus = resolve; }));
+		const user = userEvent.setup();
+		const { onOpenConnectPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		expect(onOpenConnectPage).not.toHaveBeenCalled();
+
+		resolveStatus({ ...onStatus, enabled: false });
+		await waitFor(() => expect(onOpenConnectPage).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(screen.queryByTestId("devices-connect")).toBeNull());
+	});
+
 	it("shows the code in the menu and notices the phone that pairs with it", async () => {
 		mocks.devices.mockResolvedValue([]);
 		const user = userEvent.setup();

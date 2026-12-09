@@ -113,6 +113,16 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 		}
 	};
 
+	// Connect chosen before the status came back, and the connection is off:
+	// the code can never load, so hand over to the page that turns it on.
+	const connectionOff = view === "pair" && status.data !== undefined && !enabled;
+	useEffect(() => {
+		if (!connectionOff) return;
+		setOpen(false);
+		setView("list");
+		onOpenConnectPage();
+	}, [connectionOff, onOpenConnectPage]);
+
 	const startPairing = (event: Event) => {
 		// The Connect mobile page turns the connection on and explains what it needs.
 		if (status.data && !enabled) return onOpenConnectPage();
