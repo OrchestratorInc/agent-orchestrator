@@ -108,7 +108,7 @@ function iconNames(source: string): string[] {
 	return [...names];
 }
 
-/** The end of the opening tag that starts at `start`: its first `>` outside braces and quoted strings that is not part of `=>`. */
+/** The end of the opening tag that starts at `start`: its first `>` outside braces, quoted strings and comments that is not part of `=>`. */
 function tagEnd(source: string, start: number): number {
 	let depth = 0;
 	let quote = "";
@@ -118,6 +118,13 @@ function tagEnd(source: string, start: number): number {
 			// Only a JavaScript string, inside braces, has escapes; a JSX attribute literal does not.
 			if (char === "\\" && depth > 0) i += 1;
 			else if (char === quote) quote = "";
+		} else if (char === "/" && source[i + 1] === "/") {
+			// A comment between props ("the field's own handler") is not a string.
+			const lineEnd = source.indexOf("\n", i);
+			i = lineEnd < 0 ? source.length : lineEnd;
+		} else if (char === "/" && source[i + 1] === "*") {
+			const commentEnd = source.indexOf("*/", i + 2);
+			i = commentEnd < 0 ? source.length : commentEnd + 1;
 		} else if (char === '"' || char === "'" || char === "`") quote = char;
 		else if (char === "{") depth += 1;
 		else if (char === "}") depth -= 1;
@@ -278,6 +285,8 @@ describe("design system guard", () => {
 		expect(flagged(`<DialogContent showCloseButton={false} className="w-dialog-md bg-popover rounded-panel">x</DialogContent>`)).toEqual(["frame class on a dialog", "frame class on a dialog"]);
 		expect(flagged(`<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "shadow-none border-(--x)")}>x</DialogContent>`)).toEqual(["frame class on a dialog", "frame class on a dialog"]);
 		expect(flagged(`<DialogContent showCloseButton={false} surface="glass" className="w-dialog-xl max-w-none gap-0 overflow-hidden p-0 border-b">x</DialogContent>`)).toEqual([]);
+		// A comment between props, apostrophe and all, ends no earlier than the tag; the children's classes are theirs.
+		expect(flagged(`<DialogContent showCloseButton={false} className="w-dialog-md"\n\t// the field's own handler\n\tonEscapeKeyDown={() => {\n\t\t/* the input method's text */\n\t}}\n><aside className="rounded-lg bg-card">x</aside></DialogContent>`)).toEqual([]);
 		// Cancel is secondary, and never sits beside a ✕.
 		const cancel = (variant: string) => `<Button ${variant} onClick={() => close()}>{t("common.cancel")}</Button>`;
 		expect(flagged(`<DialogContent showCloseButton={false}>${cancel('variant="ghost"')}</DialogContent>`)).toEqual(["cancel that is not secondary"]);
