@@ -1955,7 +1955,7 @@ describe("fixed provider agents", () => {
 		expect(screen.queryByRole("button", { name: "Agent" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
-		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" });
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" }, "approvalMode");
 		expect(onChangeConfigOption).not.toHaveBeenCalled();
 	});
 });
