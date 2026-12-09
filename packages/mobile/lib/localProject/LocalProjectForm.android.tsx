@@ -199,6 +199,7 @@ function GitHubSection({ project }: { project: NewLocalProject }) {
 	const github = project.github;
 	const text = useNativeState(github.query);
 	const change = useNativeTextInput<string>(github.query, text, github.setQuery);
+	const reveal = useRevealField();
 	const footer = github.searching
 		? github.matches.length ? undefined : `No repository matches “${github.query.trim()}”.`
 		: githubSearchHint(github.count);
@@ -208,6 +209,7 @@ function GitHubSection({ project }: { project: NewLocalProject }) {
 			<TextField
 				value={text}
 				onValueChange={(next) => change(next)}
+				onFocusChanged={reveal ? (focused) => { if (focused) reveal(); } : undefined}
 				singleLine
 				shape={Shape.Pill({})}
 				keyboardOptions={{ capitalization: "none", autoCorrectEnabled: false, imeAction: "search" }}

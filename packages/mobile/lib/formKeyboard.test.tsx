@@ -7,6 +7,8 @@ const fixtures = vi.hoisted(() => ({
 	keyboard: { isVisible: false, height: 0 },
 	positions: {} as Record<string, { x: number; y: number; width: number; height: number }>,
 	scrollTo: vi.fn(),
+	/** Runs once, while the next measurement is in flight. */
+	duringMeasure: null as (() => void) | null,
 }));
 
 vi.mock("react-native", () => ({
@@ -15,7 +17,15 @@ vi.mock("react-native", () => ({
 	View: "View",
 }));
 vi.mock("react-native-keyboard-controller", () => ({
-	KeyboardControllerNative: { viewPositionInWindow: async (tag: string) => fixtures.positions[tag] },
+	KeyboardControllerNative: {
+		viewPositionInWindow: async (tag: string) => {
+			const position = fixtures.positions[tag];
+			const during = fixtures.duringMeasure;
+			fixtures.duringMeasure = null;
+			during?.();
+			return position;
+		},
+	},
 	useKeyboardState: (select: (state: typeof fixtures.keyboard) => unknown) => select(fixtures.keyboard),
 	useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
@@ -51,7 +61,7 @@ function rerender() {
 }
 
 async function settle() {
-	await act(async () => { await Promise.resolve(); });
+	await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
 }
 
 beforeEach(() => {
@@ -60,6 +70,7 @@ beforeEach(() => {
 	// The page fills the screen below a 100 pt bar.
 	fixtures.positions = { ScrollView: { x: 0, y: 100, width: 400, height: 700 } };
 	fixtures.scrollTo.mockClear();
+	fixtures.duringMeasure = null;
 	reveal = null;
 });
 
@@ -88,6 +99,22 @@ describe("FormKeyboardScrollView", () => {
 		rerender();
 		await settle();
 		// The keys start at 500; the section ends at 660, plus 16 of room.
+		expect(fixtures.scrollTo).toHaveBeenCalledWith({ y: 176, animated: true });
+	});
+
+	it("measures again when the page scrolls while it is measured, so the scroll doesn't overshoot", async () => {
+		fixtures.positions.Host = { x: 0, y: 600, width: 400, height: 60 };
+		fixtures.keyboard = { isVisible: true, height: 300 };
+		render();
+		// An earlier scroll settles 40 further on while the first measurement is out.
+		fixtures.duringMeasure = () => {
+			renderer!.root.findByType("ScrollView" as never).props.onScroll({ nativeEvent: { contentOffset: { y: 40 } } });
+			fixtures.positions.Host = { ...fixtures.positions.Host!, y: 560 };
+		};
+		act(() => reveal!());
+		await settle();
+		// The same target as from a still page: 176, not 40 + 176.
+		expect(fixtures.scrollTo).toHaveBeenCalledTimes(1);
 		expect(fixtures.scrollTo).toHaveBeenCalledWith({ y: 176, animated: true });
 	});
 

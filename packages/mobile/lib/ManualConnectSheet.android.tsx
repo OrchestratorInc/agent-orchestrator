@@ -1,5 +1,3 @@
-import { Column } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LOCAL_NETWORK_HINT } from "./connectionError";
@@ -25,8 +23,9 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 	return (
 		<View style={styles.screen}>
 			<FormKeyboardScrollView style={styles.form} contentContainerStyle={[SHEET_SCROLL_CONTENT, { paddingTop: space.sm, paddingBottom: space.lg + insets.bottom }]} keyboardShouldPersistTaps="handled">
-				<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
-					<Column verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
+				{/* A Host per field, so the page scrolls the focused one clear of the keyboard. */}
+				<View style={styles.fields}>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 						<FormTextField
 							label="Name"
 							value={form.machineName}
@@ -36,6 +35,8 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 							returnKeyType="next"
 							testID="manual-connect-name"
 						/>
+					</FormHost>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 						{/* The port is a few digits: a narrow field beside the host. */}
 						<FormTextFieldRow
 							label="Host"
@@ -63,6 +64,8 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 								},
 							]}
 						/>
+					</FormHost>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 						<FormPasswordField
 							label="Password"
 							value={cfg.password}
@@ -73,8 +76,8 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 							error={failure?.field === "password" ? failure.message : undefined}
 							testID="manual-connect-password"
 						/>
-					</Column>
-				</FormHost>
+					</FormHost>
+				</View>
 				<Button
 					title={form.editing ? "Save changes" : "Connect"}
 					icon={form.editing ? "check" : "link"}
@@ -109,6 +112,7 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		screen: { flex: 1, backgroundColor: t.bgBase },
 		form: { flex: 1 },
+		fields: { gap: space.sm },
 		hint: { gap: space.sm, marginTop: space.md },
 		connectHint: { marginTop: space.sm, textAlign: "center" },
 		hintText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

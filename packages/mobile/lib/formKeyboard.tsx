@@ -15,6 +15,11 @@ import { space } from "./tokens";
 /** Room kept between the focused field's section and the keyboard. */
 const KEYBOARD_CLEARANCE = space.lg;
 
+/**
+ * Fresh measurements, a frame apart, while the page keeps scrolling under
+ * them: enough to outlast an animated scroll, not to chase the user's drag.
+ */
+const MAX_REMEASURES = 20;
 
 /**
  * The scroll view for a page of form Hosts. While the keyboard is up the page
@@ -31,22 +36,29 @@ export function FormKeyboardScrollView({ children, onScroll, ...props }: ScrollV
 	const geometry = useRef({ keyboard, windowHeight });
 	geometry.current = { keyboard, windowHeight };
 
-	const reveal = useCallback(() => {
+	const reveal = useCallback((attempt = 0) => {
 		const { keyboard: keys, windowHeight: screen } = geometry.current;
 		const host = focusedHost.current ? findNodeHandle(focusedHost.current) : null;
 		const page = scroll.current ? findNodeHandle(scroll.current) : null;
 		if (!keys || host == null || page == null) return;
+		const measuredAt = offset.current;
 		void Promise.all([KeyboardControllerNative.viewPositionInWindow(host), KeyboardControllerNative.viewPositionInWindow(page)]).then(([field, frame]) => {
+			// The page moved while it was measured (a scroll still settling):
+			// the positions may not match the offset, so measure again.
+			if (offset.current !== measuredAt) {
+				if (attempt < MAX_REMEASURES) requestAnimationFrame(() => reveal(attempt + 1));
+				return;
+			}
 			const visibleBottom = Math.min(frame.y + frame.height, screen - keys);
 			const covered = field.y + field.height + KEYBOARD_CLEARANCE - visibleBottom;
 			const by = Math.min(covered, field.y - frame.y - KEYBOARD_CLEARANCE);
-			if (by > 0) scroll.current?.scrollTo({ y: offset.current + by, animated: true });
+			if (by > 0) scroll.current?.scrollTo({ y: measuredAt + by, animated: true });
 		}, () => undefined);
 	}, []);
 
 	// A frame on, so the page has laid out the space it scrolls into.
 	const revealSoon = useCallback(() => {
-		requestAnimationFrame(reveal);
+		requestAnimationFrame(() => reveal());
 	}, [reveal]);
 	useEffect(() => {
 		if (keyboard) revealSoon();

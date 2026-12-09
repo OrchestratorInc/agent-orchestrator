@@ -1,5 +1,3 @@
-import { Column } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 import { StyleSheet, Text, View } from "react-native";
 import { ACCOUNT_MANAGED_NOTE } from "./environmentView";
 import { FormPasswordField, FormTextField } from "./formFields";
@@ -56,8 +54,9 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 					{editor.accountManaged ? (
 						<Text testID={`environment-account-managed-${host.id}`} style={styles.note}>{ACCOUNT_MANAGED_NOTE}</Text>
 					) : (
-						<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
-							<Column verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
+						// A Host per field, so the page scrolls the focused one clear of the keyboard.
+						<View style={styles.fields}>
+							<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 								<FormTextField
 									label="Host"
 									value={draft.config.host}
@@ -69,6 +68,8 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 									error={failure?.field === "host" ? failure.message : undefined}
 									testID={`environment-host-${host.id}`}
 								/>
+							</FormHost>
+							<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 								<FormTextField
 									label="API port"
 									value={draft.config.httpPort}
@@ -78,6 +79,8 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 									error={editor.portError}
 									testID={`environment-port-${host.id}`}
 								/>
+							</FormHost>
+							<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 								<FormPasswordField
 									label="Password"
 									value={draft.config.password}
@@ -87,8 +90,8 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 									error={failure?.field === "password" ? failure.message : undefined}
 									testID={`environment-password-${host.id}`}
 								/>
-							</Column>
-						</FormHost>
+							</FormHost>
+						</View>
 					)}
 				</View>
 			</FormKeyboardScrollView>
@@ -101,6 +104,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	scroll: { flex: 1 },
 	content: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xxxl },
 	group: { marginTop: space.xl, gap: space.sm },
+	fields: { gap: space.sm },
 	heading: { fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	note: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });
