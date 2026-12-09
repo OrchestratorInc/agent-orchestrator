@@ -1763,10 +1763,8 @@ describe("CloudSessionChatSurface", () => {
 	});
 
 	it("keeps a saved AGY account model when chat-models returns a release fallback", async () => {
-		window.localStorage.setItem(
-			`ao.cloud.turnSettings.org-1.${session.id}.agy`,
-			JSON.stringify({ model: "gemini-4-neon-high" }),
-		);
+		const key = `cloud-chat-settings:org-1:${session.id}:agy`;
+		localStorage.setItem(key, JSON.stringify({ model: "gemini-4-neon-high" }));
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [
 			{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
 		] });
@@ -1776,9 +1774,9 @@ describe("CloudSessionChatSurface", () => {
 				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
 			</QueryClientProvider>,
 		);
-		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
+		await waitFor(() => expect(queryClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(JSON.parse(window.localStorage.getItem(`ao.cloud.turnSettings.org-1.${session.id}.agy`) ?? "{}")).toEqual({
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({
 			model: "gemini-4-neon-high",
 		});
 	});
