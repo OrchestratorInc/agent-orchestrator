@@ -1755,12 +1755,18 @@ async function createWindowInternal(): Promise<void> {
 		// Leaving the app (switching apps, hiding, minimizing) finishes dictation.
 		dictation.stop();
 	});
-	shellWebContents.on("render-process-gone", () => {
+	// Reload a crashed shell, but not twice in a minute, so a page that crashes on load cannot loop.
+	let lastCrashReloadAt = 0;
+	shellWebContents.on("render-process-gone", (_event, details) => {
 		keybindingRecordingActive = false;
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
 		artifactEscapeArmed = false;
+		if (details.reason === "clean-exit" || shellWebContents.isDestroyed() || Date.now() - lastCrashReloadAt < 60_000) return;
+		lastCrashReloadAt = Date.now();
+		lifecycleLog("shell_reloaded_after_crash", { reason: details.reason, exitCode: details.exitCode });
+		shellWebContents.reload();
 	});
 	shellWebContents.on("did-start-loading", () => {
 		terminalFocused = false;
