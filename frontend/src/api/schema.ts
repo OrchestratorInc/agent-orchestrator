@@ -10785,16 +10785,9 @@ export interface components {
             mimeType: string;
         };
         ConversationLastRequestResponse: {
-            /** Format: date-time */
-            createdAt: string;
-            id: string;
-            /** @enum {string} */
-            kind: "message" | "steer";
             opening?: boolean;
-            /** Format: int64 */
-            sequence: number;
-            text: string;
-            truncated?: boolean;
+            repliedTo?: components["schemas"]["ConversationRequestItemResponse"];
+            requests: components["schemas"]["ConversationRequestItemResponse"][];
         };
         ConversationMCPServerPayload: {
             error?: string;
@@ -10887,6 +10880,17 @@ export interface components {
             /** Format: double */
             secondaryUsedPercent: number;
             title?: string;
+        };
+        ConversationRequestItemResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            /** @enum {string} */
+            kind: "message" | "steer";
+            /** Format: int64 */
+            sequence: number;
+            text: string;
+            truncated?: boolean;
         };
         ConversationResourceContentRequest: {
             mimeType?: string;

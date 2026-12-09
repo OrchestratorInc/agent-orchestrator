@@ -40,6 +40,9 @@ func UserVisibleText(text string) string {
 			text = text[:index]
 		}
 	}
+	if !strings.Contains(text, "Attached ") {
+		return text
+	}
 	if match := userAttachmentSuffix.FindStringSubmatchIndex(text); match != nil {
 		for _, line := range strings.Split(strings.TrimRight(text[match[2]:match[3]], "\n"), "\n") {
 			if !userStagedAttachmentPath.MatchString(strings.TrimPrefix(line, "- ")) {

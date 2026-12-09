@@ -1200,7 +1200,7 @@ func TestProjectConversationKeepsHistoryAcrossContextReset(t *testing.T) {
 	if got := turnIDs(page.Turns); !reflect.DeepEqual(got, []string{"fresh-turn"}) {
 		t.Fatalf("page turns = %v", got)
 	}
-	if got := page.LastRequest; got == nil || got.ID != "fresh-message" || !got.Opening {
+	if got := page.LastRequest; got == nil || len(got.Requests) != 1 || got.Requests[0].ID != "fresh-message" || got.RepliedTo != nil || !got.Opening {
 		t.Fatalf("page last request = %+v, want the fresh message as the only one", got)
 	}
 
