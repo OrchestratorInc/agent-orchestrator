@@ -10,6 +10,6 @@ ao agent ls --refresh
 ao spawn --project my-app --name aider-task --agent aider --mode tui
 ```
 
-Aider is currently Terminal UI-only. It does not have an Orchestrator structured Chat driver, so `--mode chat` is rejected explicitly.
+Aider Chat runs through Orchestrator's headless bridge: each turn is one `aider --message` run that restores a session-private chat history. Headless Aider cannot ask for approval, so use auto or bypass permissions for edits it should apply without asking.
 
 Use project `agentConfig` and environment settings for supported model/permission overrides. Agent adapters are compiled into Orchestrator; there is no separate Aider plugin package or YAML plugin block.
