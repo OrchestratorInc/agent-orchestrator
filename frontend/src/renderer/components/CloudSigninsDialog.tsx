@@ -188,7 +188,7 @@ export function CloudSigninsDialog({
 							</Select>
 						</label>
 						<Button disabled={busy !== "" || !choices.find((candidate) => candidate.key === choice)?.profileId} onClick={() => void readSignins()} type="button" variant="secondary">
-							{busy === "read" ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
+							{busy === "read" ? <LoaderCircle aria-hidden="true" className="size-icon-md animate-spin" /> : null}
 							{t("browser.signins.read")}
 						</Button>
 					</div>
@@ -223,7 +223,7 @@ export function CloudSigninsDialog({
 						<Button disabled={busy === "send"} type="button" variant="secondary">{t("confirm.cancel")}</Button>
 					</DialogClose>
 					<Button disabled={busy !== "" || ticked.length === 0} onClick={() => void send()} type="button" variant="primary">
-						{busy === "send" ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
+						{busy === "send" ? <LoaderCircle aria-hidden="true" className="size-icon-md animate-spin" /> : null}
 						{t("browser.signins.send", { count: ticked.length })}
 					</Button>
 				</div>

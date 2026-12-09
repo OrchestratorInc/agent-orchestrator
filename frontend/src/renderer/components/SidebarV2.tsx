@@ -249,6 +249,17 @@ const SIDEBAR_ROW_CLASS = "h-8 gap-2 [&_svg]:size-icon-sm";
 /** A project tree row's pill starts after the rail's arm; this keeps the
  *  indent left of the pill pressable, so the row's hit target never shrinks. */
 const TREE_ROW_HIT_CLASS = "before:absolute before:inset-y-0 before:right-full before:w-(--tree-indent) before:content-['']";
+// Detailed rows sit 5-6px apart. The sidebar's fine-pointer hover area
+// (`--nav-row-reach` in styles.css) reaches 3px above and below them, so the
+// gap still belongs to one row or the next.
+const DETAILED_ROW_REACH_CLASS = "[--nav-row-reach:3px]";
+// That rule reaches out from the session row's own box, but the row opens from
+// its button: the button reaches as far, so a click in the gap opens the row
+// it lights. The cover sits behind the button's content, so the title still
+// gets its own taps (a double tap renames it). A project tree's first and last
+// rows reach further, matched in styles.css through data-session-open.
+const SESSION_BUTTON_REACH_CLASS =
+	"pointer-fine:after:absolute pointer-fine:after:inset-x-0 pointer-fine:after:inset-y-[calc(-1*var(--nav-row-reach,1px))] pointer-fine:after:-z-10 pointer-fine:after:content-['']";
 
 // Sessions/Projects section chrome: quieter 12px muted header so primary nav
 // and session rows carry the visual contrast.
@@ -2794,17 +2805,20 @@ function OrchestratorsSection({
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarSectionHeader>
-			{listed.map((project) => (
-				<OrchestratorListRow
-					activeSessionId={activeSessionId}
-					avatarUrl={avatars.get(projectAvatarKey(project))}
-					detailed={density === "detailed"}
-					key={project.id}
-					onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
-					openOnMount={openOnMount === project.id}
-					project={project}
-				/>
-			))}
+			{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
+			<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
+				{listed.map((project) => (
+					<OrchestratorListRow
+						activeSessionId={activeSessionId}
+						avatarUrl={avatars.get(projectAvatarKey(project))}
+						detailed={density === "detailed"}
+						key={project.id}
+						onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
+						openOnMount={openOnMount === project.id}
+						project={project}
+					/>
+				))}
+			</div>
 		</div>
 	);
 }
@@ -3059,6 +3073,7 @@ function OrchestratorListRow({
 				className={cn(
 					NAV_ROW_HIGHLIGHT_HOST_CLASS,
 					"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+					detailed && DETAILED_ROW_REACH_CLASS,
 					active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
 				)}
 				data-telemetry-id="sidebar.orchestrator_row"
@@ -4548,7 +4563,7 @@ const SessionRow = memo(function SessionRow({
 				<div
 					className={cn(
 						"group/session-row group/nav-row relative flex w-full items-center rounded-lg",
-						detailed ? "h-12" : "h-8",
+						detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
@@ -4578,6 +4593,7 @@ const SessionRow = memo(function SessionRow({
 							aria-current={active ? "page" : undefined}
 							data-testid={session.hostId ? "remote-session-row" : undefined}
 							aria-keyshortcuts="F2"
+							data-session-open=""
 							data-telemetry-id="sidebar.session_row"
 							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 							className={cn(
@@ -4585,6 +4601,7 @@ const SessionRow = memo(function SessionRow({
 								// Detailed rows stack the title over a second line, centred: the
 								// second line's box fits its smaller type, so both lines get even room.
 								detailed ? "h-12 items-center py-0" : "h-8 items-center py-0",
+								SESSION_BUTTON_REACH_CLASS,
 								// In the tree the pill starts after the arm, so the dot keeps the
 								// reference's 8px inset from the pill's edge.
 								// The compact mark's own box pads it 6px; 4px more keeps it off the

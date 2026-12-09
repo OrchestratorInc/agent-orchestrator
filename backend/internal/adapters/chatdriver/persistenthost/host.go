@@ -397,6 +397,13 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	if !filepath.IsAbs(cfg.Workdir) {
 		return nil, errors.New("chat host start requires an absolute workdir")
 	}
+	info, err := os.Stat(cfg.Workdir)
+	if err != nil {
+		return nil, hostStartError{err: errors.Errorf("chat host workdir %q: %w", cfg.Workdir, err)}
+	}
+	if !info.IsDir() {
+		return nil, hostStartError{err: errors.Errorf("chat host workdir %q is not a directory", cfg.Workdir)}
+	}
 	if cfg.Prepare != nil {
 		prepared, err := cfg.Prepare(ctx)
 		if err != nil {
