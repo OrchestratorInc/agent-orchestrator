@@ -88,7 +88,7 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		// No list and no label: the phone drawing and one button.
 		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect a device");
-		expect(document.querySelector("[data-devices-empty] svg")).not.toBeNull();
+		expect(document.querySelector("img[data-devices-empty]")).not.toBeNull();
 		expect(screen.queryByText("Devices")).toBeNull();
 	});
 

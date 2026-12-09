@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Check, ChevronLeft, Laptop, Loader2, QrCode, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
+import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { isMacPlatform } from "../lib/platform";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
@@ -196,9 +197,14 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 					</>
 				) : listed.length === 0 ? (
 					<>
-						<div className="flex justify-center pb-2 pt-4" data-devices-empty="">
-							<PhoneIllustration />
-						</div>
+						{/* A rendered phone, flush with the menu's padding like the QR. */}
+						<img
+							alt=""
+							className="block aspect-[496/360] w-full rounded-sm object-cover"
+							data-devices-empty=""
+							draggable={false}
+							src={devicesEmptyIphone}
+						/>
 						<DropdownMenuItem
 							className="justify-center bg-interactive-hover text-foreground [&_svg]:text-foreground"
 							data-testid="devices-connect"
@@ -227,30 +233,7 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 
 function AwakeRow({ stay }: { stay: ReturnType<typeof useFooterStayAwake> }) {
 	if (!isMacPlatform()) return null;
-	return (
-		<>
-			<DropdownMenuSeparator />
-			<AwakeMenuItem stay={stay} />
-		</>
-	);
-}
-
-/** No device yet: a phone with a code on its screen, in the menu's own tones. */
-function PhoneIllustration() {
-	return (
-		<svg aria-hidden="true" className="h-20 w-auto text-muted-foreground" fill="none" viewBox="0 0 96 80">
-			<circle className="text-interactive-hover" cx="48" cy="40" fill="currentColor" r="38" />
-			<rect height="64" rx="8" stroke="currentColor" strokeWidth="1.5" width="38" x="29" y="8" />
-			<rect className="text-passive" fill="currentColor" height="2" rx="1" width="10" x="43" y="12" />
-			<g className="text-foreground" fill="currentColor">
-				<path d="M37 26h7v7h-7zM52 26h7v7h-7zM37 41h7v7h-7z" fillRule="evenodd" />
-			</g>
-			<g className="text-passive" fill="currentColor">
-				<path d="M52 41h3v3h-3zM56 45h3v3h-3zM52 47h2v2h-2zM46 30h3v3h-3zM46 36h3v3h-3zM40 36h3v3h-3zM56 36h3v3h-3z" />
-			</g>
-			<rect className="text-passive" fill="currentColor" height="2" rx="1" width="14" x="41" y="62" />
-		</svg>
-	);
+	return <AwakeMenuItem stay={stay} />;
 }
 
 function DeviceRow({ device, onSelect, t }: { device: MobileDevice; onSelect: () => void; t: TFunction }) {
