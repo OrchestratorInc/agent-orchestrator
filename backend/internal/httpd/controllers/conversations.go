@@ -1877,14 +1877,25 @@ func lastRequestPayload(request *domain.ConversationLastRequest) *ConversationLa
 	if request == nil {
 		return nil
 	}
-	return &ConversationLastRequestResponse{
-		ID:        request.ID,
-		Kind:      request.Kind,
-		Sequence:  request.Sequence,
-		Text:      request.Text,
-		Truncated: request.Truncated,
-		CreatedAt: request.CreatedAt.UTC().Format(time.RFC3339),
-		Opening:   request.Opening,
+	out := &ConversationLastRequestResponse{Requests: make([]ConversationRequestItemResponse, 0, len(request.Requests)), Opening: request.Opening}
+	for _, item := range request.Requests {
+		out.Requests = append(out.Requests, requestItemPayload(item))
+	}
+	if request.RepliedTo != nil {
+		reply := requestItemPayload(*request.RepliedTo)
+		out.RepliedTo = &reply
+	}
+	return out
+}
+
+func requestItemPayload(item domain.ConversationRequestItem) ConversationRequestItemResponse {
+	return ConversationRequestItemResponse{
+		ID:        item.ID,
+		Kind:      item.Kind,
+		Sequence:  item.Sequence,
+		Text:      item.Text,
+		Truncated: item.Truncated,
+		CreatedAt: item.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 

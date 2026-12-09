@@ -1185,7 +1185,7 @@ func TestProjectConversationPageStartsAtCurrentContextReset(t *testing.T) {
 	if page.HasMoreBefore {
 		t.Fatalf("page HasMoreBefore = true; old orchestrator history must not be pageable from replacement")
 	}
-	if got := page.LastRequest; got == nil || got.ID != "fresh-message" || !got.Opening {
+	if got := page.LastRequest; got == nil || len(got.Requests) != 1 || got.Requests[0].ID != "fresh-message" || got.RepliedTo != nil || !got.Opening {
 		t.Fatalf("page last request = %+v, want the fresh message as the only one", got)
 	}
 

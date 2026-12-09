@@ -29112,31 +29112,16 @@ components:
       type: object
     ConversationLastRequestResponse:
       properties:
-        createdAt:
-          format: date-time
-          type: string
-        id:
-          type: string
-        kind:
-          enum:
-          - message
-          - steer
-          type: string
         opening:
           type: boolean
-        sequence:
-          format: int64
-          type: integer
-        text:
-          type: string
-        truncated:
-          type: boolean
+        repliedTo:
+          $ref: '#/components/schemas/ConversationRequestItemResponse'
+        requests:
+          items:
+            $ref: '#/components/schemas/ConversationRequestItemResponse'
+          type: array
       required:
-      - id
-      - kind
-      - sequence
-      - text
-      - createdAt
+      - requests
       type: object
     ConversationMCPServerPayload:
       properties:
@@ -29353,6 +29338,32 @@ components:
       required:
       - primaryUsedPercent
       - secondaryUsedPercent
+      type: object
+    ConversationRequestItemResponse:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - message
+          - steer
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        text:
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - id
+      - kind
+      - sequence
+      - text
+      - createdAt
       type: object
     ConversationResourceContentRequest:
       properties:

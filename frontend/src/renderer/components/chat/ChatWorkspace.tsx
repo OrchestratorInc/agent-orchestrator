@@ -236,7 +236,7 @@ import type { ComposerReferenceSource } from "./composerSuggest";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
-import { LastRequestBar, pickLastRequest, sentItemText, userRequestBody, type LastRequest, type SentHumanItem } from "./LastRequestBar";
+import { LastRequestBar, pickLastRequest, sentItemText, userRequestBody, type ExchangeLine, type SentHumanItem } from "./LastRequestBar";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
@@ -2316,16 +2316,17 @@ function ChatWorkspaceContent({
 		() => timelineSnapshot === snapshot ? sentItems : sentHumanItems(timelineSnapshot, openingTurnId),
 		[openingTurnId, sentItems, snapshot, timelineSnapshot],
 	);
+	const replies = useMemo(() => agentReplies(timelineSnapshot, openingTurnId), [openingTurnId, timelineSnapshot]);
 	const lastRequest = useStableValue(useMemo(
-		() => pickLastRequest({ sent: requestItems, pendingEcho: unsentEchos.at(-1), server: snapshot.lastRequest, wholeHistoryLoaded: !snapshot.hasMoreBefore }),
-		[requestItems, unsentEchos, snapshot.lastRequest, snapshot.hasMoreBefore],
+		() => pickLastRequest({ sent: requestItems, replies, pendingEcho: unsentEchos.at(-1), server: snapshot.lastRequest, wholeHistoryLoaded: !snapshot.hasMoreBefore }),
+		[requestItems, replies, unsentEchos, snapshot.lastRequest, snapshot.hasMoreBefore],
 	));
-	const showLastRequest = useCallback((request: LastRequest) => {
-		const target = request.target;
+	const showLastRequest = useCallback((line: ExchangeLine) => {
+		const target = line.target;
 		if (!target) return;
 		annotationNavigationRef.current?.("messageId" in target
-			? { text: request.text, messageId: target.messageId }
-			: { text: request.text, activitySequence: target.activitySequence });
+			? { text: line.text, messageId: target.messageId }
+			: { text: line.text, activitySequence: target.activitySequence });
 	}, []);
 	// Empty chats center the prompt; once a turn or item exists the composer docks
 	// at the bottom and stays there for the rest of the session.
@@ -2721,7 +2722,7 @@ function ChatWorkspaceContent({
 					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
 					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
-					{lastRequest && !conversationEmpty ? <LastRequestBar key={snapshot.conversationId} request={lastRequest} onShow={showLastRequest} /> : null}
+					{lastRequest && !conversationEmpty ? <LastRequestBar key={snapshot.conversationId} request={lastRequest} agentName={sessionRole === "orchestrator" ? t("shell.orchestrator") : agentLabel(snapshot.harness || session?.provider || "") || t("agentSwitch.agent")} onShow={showLastRequest} /> : null}
 					<div
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
 						data-composer-placement={conversationEmpty ? "center" : "dock"}
@@ -8179,6 +8180,16 @@ function sentHumanItems(snapshot: ConversationSnapshot, openingTurnId: string | 
 				((item.kind === "message" && item.role === "user" && item.origin === "human" && !item.senderSessionId) || isHumanSteer(item)) &&
 				(!item.turnId || !skipped.has(item.turnId)),
 		)
+		.sort((a, b) => a.sequence - b.sequence);
+}
+
+function agentReplies(snapshot: ConversationSnapshot, openingTurnId: string | undefined): ConversationMessage[] {
+	const skipped = hiddenTimelineTurnIds(snapshot);
+	if (openingTurnId) skipped.delete(openingTurnId);
+	for (const turn of snapshot.turns) if (turn.rolledBack) skipped.add(turn.id);
+	return snapshot.items
+		.filter((item): item is ConversationMessage =>
+			item.kind === "message" && item.role === "assistant" && Boolean(item.text.trim()) && (!item.turnId || !skipped.has(item.turnId)))
 		.sort((a, b) => a.sequence - b.sequence);
 }
 

@@ -3704,6 +3704,69 @@ func (q *Queries) SelectConversationEditDelivery(ctx context.Context, arg Select
 	return i, err
 }
 
+const selectConversationLastReplyBefore = `-- name: SelectConversationLastReplyBefore :one
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT conversation_messages.id, conversation_messages.sequence, conversation_messages.text, conversation_messages.created_at
+FROM conversation_messages
+JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
+WHERE conversation_messages.conversation_id = ?1
+  AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
+  AND conversation_messages.sequence > ?2
+  AND conversation_messages.sequence < ?3
+  AND conversation_messages.role = 'assistant'
+  AND trim(conversation_messages.text) <> ''
+  AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
+      SELECT hidden.id FROM conversation_turns AS hidden
+      WHERE hidden.conversation_id = ?1
+        AND (
+          hidden.rolled_back_at IS NOT NULL
+          OR (hidden.promoted_to_turn_id IS NOT NULL AND hidden.batched_input = 0)
+          OR hidden.state = 'cancelled'
+        )
+  ))
+ORDER BY conversation_messages.sequence DESC
+LIMIT 1
+`
+
+type SelectConversationLastReplyBeforeParams struct {
+	ConversationID       string
+	VisibleAfterSequence int64
+	BeforeSequence       int64
+}
+
+type SelectConversationLastReplyBeforeRow struct {
+	ID        string
+	Sequence  int64
+	Text      string
+	CreatedAt time.Time
+}
+
+func (q *Queries) SelectConversationLastReplyBefore(ctx context.Context, arg SelectConversationLastReplyBeforeParams) (SelectConversationLastReplyBeforeRow, error) {
+	row := q.db.QueryRowContext(ctx, selectConversationLastReplyBefore, arg.ConversationID, arg.VisibleAfterSequence, arg.BeforeSequence)
+	var i SelectConversationLastReplyBeforeRow
+	err := row.Scan(
+		&i.ID,
+		&i.Sequence,
+		&i.Text,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const selectConversationLastUserRequests = `-- name: SelectConversationLastUserRequests :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
