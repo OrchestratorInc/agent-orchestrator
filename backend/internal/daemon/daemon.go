@@ -461,6 +461,17 @@ func Run(buildVersion string) (retErr error) {
 	}
 
 	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
+	webhooks.SetOwners(func(ctx context.Context, id string) string {
+		rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
+		if err != nil || !ok {
+			return ""
+		}
+		return rec.OwnerID
+	})
+	hostClient := newHostClient()
+	webhooks.SetBotActive(func(ctx context.Context, keyID string) bool {
+		return botKeyActive(ctx, hostClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, keyID, mobilebridge.Path(cfg.DataDir))
+	})
 	webhookEvents, stopWebhookEvents := notificationHub.Subscribe("")
 	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, webhooks, telemetrySink, agents, log, cdcPipe.sessionChanges())
 	steps.done(stepLifecycleSetup)
