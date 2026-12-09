@@ -158,7 +158,7 @@ export function GatewayProvidersSection({
 				sectionId="gateway"
 				titleHidden={titleHidden}
 			>
-				<p className="text-micro text-destructive">
+				<p className="text-caption text-destructive">
 					{apiErrorMessage(configQuery.error)}
 				</p>
 			</SettingsSection>
@@ -188,7 +188,7 @@ export function GatewayProvidersSection({
 		return (
 			<div className="flex flex-col gap-1.5">
 				<p className="text-sm font-medium">{t(scope === "app" ? "settings.gateway.appScopeTitle" : "settings.gateway.projectScopeTitle")}</p>
-				<p className="text-micro text-settings-muted">{t(scope === "app" ? "settings.gateway.appScopeHint" : "settings.gateway.projectScopeHint")}</p>
+				<p className="text-caption text-settings-muted">{t(scope === "app" ? "settings.gateway.appScopeHint" : "settings.gateway.projectScopeHint")}</p>
 				<SettingsRow
 					label={t("settings.gateway.baseUrl")}
 					description={t("settings.gateway.baseUrlHint")}
@@ -249,7 +249,7 @@ export function GatewayProvidersSection({
 						disabled={!loaded || !shown(draft.baseUrl, saved?.baseUrl) || !shown(draft.token, undefined) || runProbe.isPending}
 						onClick={() => runProbe.mutate({ scope, baseUrl: shown(draft.baseUrl, saved?.baseUrl), token: shown(draft.token, undefined) })}
 					>
-						<PlugZap aria-hidden="true" className="size-icon-base" />
+						<PlugZap aria-hidden="true" className="size-icon-sm" />
 						{t("settings.gateway.probe")}
 					</Button>
 					<Button
@@ -276,8 +276,8 @@ export function GatewayProvidersSection({
 						<span
 							className={
 								verdict.state === "valid"
-									? "text-micro text-settings-muted"
-									: "text-micro text-destructive"
+									? "text-caption text-settings-muted"
+									: "text-caption text-destructive"
 							}
 						>
 							{verdict.state === "valid"
@@ -286,10 +286,10 @@ export function GatewayProvidersSection({
 						</span>
 					) : null}
 					{probeError ? (
-						<span className="text-micro text-destructive">{probeError}</span>
+						<span className="text-caption text-destructive">{probeError}</span>
 					) : null}
 					{save.isError ? (
-						<span className="text-micro text-destructive">
+						<span className="text-caption text-destructive">
 							{apiErrorMessage(save.error)}
 						</span>
 					) : null}
@@ -305,7 +305,7 @@ export function GatewayProvidersSection({
 			sectionId="gateway"
 			titleHidden={titleHidden}
 		>
-			<p className="text-micro text-settings-muted">
+			<p className="text-caption text-settings-muted">
 				{effective?.source
 					? t(
 							effective.baseUrl
