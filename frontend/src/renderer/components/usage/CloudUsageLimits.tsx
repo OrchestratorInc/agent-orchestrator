@@ -14,7 +14,12 @@ import { formatPlanName } from "../settings/AgentAccountsSection";
 import { usedTone } from "./UsageLimits";
 
 /** The agents whose plan usage AO Cloud reads, in the local Limits view's order. */
-const CLOUD_LIMIT_AGENTS = ["codex", "claude-code"] as const;
+const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy"] as const;
+
+/** Whether AO Cloud reads plan limits for this account: a subscription login, or agy's Google login (its per-model quota). */
+function hasCloudPlanLimits(account: Pick<CloudCpAgentAccount, "agent" | "credentialType">): boolean {
+	return isCloudSubscriptionAccount(account) || (account.agent === "agy" && account.credentialType === "google_oauth");
+}
 
 /**
  * A reading older than this may no longer match the plan: Claude's arrives only
@@ -37,7 +42,7 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 	const readings = useMemo(() => new Map(limits.map((reading) => [reading.accountId, reading])), [limits]);
 	const groups = useMemo(
 		() => CLOUD_LIMIT_AGENTS
-			.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && isCloudSubscriptionAccount(account)) }))
+			.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && hasCloudPlanLimits(account)) }))
 			.filter((group) => group.accounts.length > 0),
 		[accounts],
 	);

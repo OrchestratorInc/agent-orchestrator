@@ -67,6 +67,28 @@ describe("CloudUsageLimits", () => {
 		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
 	});
 
+	it("shows an agy Google login's per-model quota after Codex and Claude", () => {
+		const agyId = "55555555-5555-4555-8555-555555555555";
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[
+				account({ email: "claude@example.com" }),
+				account({ id: agyId, agent: "agy", credentialType: "google_oauth", email: "agy@example.com", isDefault: false }),
+			]}
+			limits={[
+				reading({ accountId: agyId, agent: "agy", source: "usage_endpoint", windows: [
+					{ id: "agy:gemini-4-hydrogen", label: "Gemini 4 Hydrogen", usedPercent: 25, resetsAt: "2026-11-30T18:00:00Z" },
+					{ id: "agy:gemini-3.8-flash", label: "Gemini 3.8 Flash", usedPercent: 100, resetsAt: "2026-11-30T14:00:00Z" },
+				] }),
+			]}
+		/>);
+
+		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code", "AGY"]);
+		expect(screen.getByText("agy@example.com")).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: "Gemini 4 Hydrogen: 25% used" })).toHaveAttribute("aria-valuenow", "25");
+		expect(screen.getByRole("progressbar", { name: "Gemini 3.8 Flash: 100% used" })).toHaveAttribute("aria-valuenow", "100");
+	});
+
 	it("says when an account has no reading yet, and when its reading is old", () => {
 		const second = "33333333-3333-4333-8333-333333333333";
 		render(<CloudUsageLimits
