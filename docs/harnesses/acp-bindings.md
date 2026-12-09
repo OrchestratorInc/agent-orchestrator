@@ -124,7 +124,6 @@ depends on it.
 | Crush | native server protocol, not ACP | `internal/server`, `internal/proto/server.go`, and a `/control` endpoint implement Crush's own client/server API. Upstream ACP is still an open request (charmbracelet/crush#2091, #990); the only ACP surface is the unofficial `crush-acp` npm adapter. | Blocked for the ACP transport, on the same rule as Muse: no first-party protocol. A bespoke driver over Crush's native protocol would be a new non-ACP transport and could not be validated here. |
 | Continue | none | `cn` (`@continuedev/cli`) is a one-shot/TUI CLI; no ACP or persistent bidirectional protocol. | Blocked. |
 | Devin | none | Vendor CLI exposes no local ACP or structured session protocol. | Blocked. |
-| Grok | none | `superagent-ai/grok-cli` has no ACP or persistent structured protocol. | Blocked. |
 | Kilo Code | ACP | `@kilocode/cli` is a fork of OpenCode with a native `acp` subcommand. | Implemented. |
 | Muse | third-party, unofficial | `@bex-co/muse-code-acp` is an unofficial community adapter for Meta's `muse` CLI; Meta publishes no first-party ACP server. | Not implemented: no first-party protocol and no local binary to validate the community adapter. |
 | Prime Agent | ACP | `prime-agent --mode acp` advertises neither permission requests nor `session/load`; verified against 0.7.2. | Blocked: bypass can waive approvals, but AO's production floor still requires resumability. |
