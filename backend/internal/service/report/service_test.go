@@ -278,3 +278,29 @@ func TestCreateAsksTheSessionThatStartedTheWorker(t *testing.T) {
 		}
 	}
 }
+
+// A first name that is also a word does not address the user: with git name
+// "Will Smith", "Will the cache survive restarts?" asks the orchestrator. The
+// user is addressed by a leading "Will," or a closing ", Will?", by @Will, or
+// by their full name.
+func TestCreateAsksTheUserOnlyWhenTheNoteAddressesThem(t *testing.T) {
+	orchestrator := domain.SessionRecord{ID: "ao-orch", ProjectID: "ao", Kind: domain.KindOrchestrator, Activity: domain.Activity{State: domain.ActivityIdle}}
+	for note, want := range map[string]domain.ReportAudience{
+		"Will the cache survive restarts?":       domain.ReportForOrchestrator,
+		"Which branch will this land on?":        domain.ReportForOrchestrator,
+		"Will, use A or B for this folder?":      domain.ReportForUser,
+		"Tests pass. Will: ship it or wait?":     domain.ReportForUser,
+		"Should I merge it now, Will?":           domain.ReportForUser,
+		"@Will which account should I use?":      domain.ReportForUser,
+		"Has Will Smith approved the migration?": domain.ReportForUser,
+	} {
+		st := &askingStore{fakeStore: fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker}}, sessions: []domain.SessionRecord{orchestrator}}
+		r, err := New(Deps{Store: st, UserName: func() string { return "Will Smith" }}).Create(context.Background(), CreateInput{SessionID: "ao-7", State: domain.ReportNeedsInput, Note: note})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Audience != want {
+			t.Errorf("%q asks %q, want %q", note, r.Audience, want)
+		}
+	}
+}
