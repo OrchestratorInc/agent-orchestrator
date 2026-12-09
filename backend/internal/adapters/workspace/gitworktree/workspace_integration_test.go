@@ -2041,6 +2041,49 @@ func TestWorkspaceIntegrationCreateFetchesStaleBaseBranchBeforeWorktreeCreation(
 		}
 	})
 
+	t.Run("explicit slash base branch without matching remote prefers origin", func(t *testing.T) {
+		tmp := t.TempDir()
+		repo := setupOriginClone(t, git, tmp)
+		originURL := gitOutput(t, git, repo, "remote", "get-url", "origin")
+
+		seed := filepath.Join(t.TempDir(), "release-seed")
+		run(t, git, "clone", originURL, seed)
+		runGit(t, git, seed, "config", "user.email", "ao@example.com")
+		runGit(t, git, seed, "config", "user.name", "Ao Agents")
+		runGit(t, git, seed, "checkout", "-b", "release/main", "origin/main")
+		if err := os.WriteFile(filepath.Join(seed, "r1.txt"), []byte("r1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, git, seed, "add", "r1.txt")
+		runGit(t, git, seed, "commit", "-m", "r1")
+		staleC1 := gitOutput(t, git, seed, "rev-parse", "HEAD")
+		runGit(t, git, seed, "push", "origin", "HEAD:refs/heads/release/main")
+		runGit(t, git, repo, "fetch", "origin", "+refs/heads/release/main:refs/remotes/origin/release/main")
+		runGit(t, git, repo, "branch", "release/main", staleC1)
+
+		latestC2 := advanceRemote(t, originURL, "release-updater", "release/main", "r2.txt", "r2\n")
+		if staleC1 == latestC2 {
+			t.Fatal("test setup did not advance release/main beyond stale local ref")
+		}
+
+		ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		info, err := ws.Create(ctx, ports.WorkspaceConfig{
+			ProjectID:  "proj",
+			SessionID:  "sess-slash",
+			Branch:     "ao/proj-slash",
+			BaseBranch: "release/main",
+		})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if got := gitOutput(t, git, info.Path, "rev-parse", "HEAD"); got != latestC2 {
+			t.Fatalf("worktree HEAD = %s, want latest origin/release/main %s (stale local was %s)", got, latestC2, staleC1)
+		}
+	})
+
 	t.Run("automatic default branch fetches on consecutive creates", func(t *testing.T) {
 		tmp := t.TempDir()
 		repo := setupOriginClone(t, git, tmp)

@@ -215,18 +215,9 @@ func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, r
 			Fetched: fetched,
 		}, nil
 	}
-	remote := "origin"
-	qualifiedRemote := false
-	if candidateRemote, candidateBranch, ok := strings.Cut(branch, "/"); ok && candidateRemote != "" && candidateBranch != "" {
-		exists, err := w.remoteExists(ctx, repo, candidateRemote)
-		if err != nil {
-			return ports.WorkspaceDefaultBranch{}, err
-		}
-		if exists {
-			remote = candidateRemote
-			branch = candidateBranch
-			qualifiedRemote = true
-		}
+	remote, branch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, branch)
+	if err != nil {
+		return ports.WorkspaceDefaultBranch{}, err
 	}
 	if err := w.validateBranch(ctx, repo, branch); err != nil {
 		return ports.WorkspaceDefaultBranch{}, err
@@ -364,7 +355,11 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 	seedRef := ""
 	seedSHA := ""
 	if cfg.FreshBranch && cfg.StartRef == "" {
-		refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+		resolveRefs := w.resolveWorktreeRefsWithBudget
+		if cfg.BaseRef != "" {
+			resolveRefs = w.resolveWorktreeRefsLocalWithBudget
+		}
+		refs, err := resolveRefs(ctx, repo, cfg.Branch, cfg.BaseBranch)
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
@@ -2171,28 +2166,34 @@ func (w *Workspace) resolveWorktreeRefsLocalWithBudget(ctx context.Context, repo
 	return w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch, false)
 }
 
+func (w *Workspace) resolveConfiguredRemoteBranch(ctx context.Context, repo, configuredBranch string) (remote, branch string, qualifiedRemote bool, err error) {
+	branch = strings.TrimSpace(configuredBranch)
+	remote = "origin"
+	if candidateRemote, candidateBranch, ok := strings.Cut(branch, "/"); ok && candidateRemote != "" && candidateBranch != "" {
+		exists, err := w.remoteExists(ctx, repo, candidateRemote)
+		if err != nil {
+			return "", "", false, err
+		}
+		if exists {
+			return candidateRemote, candidateBranch, true, nil
+		}
+	}
+	return remote, branch, false, nil
+}
+
 func (w *Workspace) fetchConfiguredBaseBestEffort(ctx context.Context, repo, defaultBranch string) {
 	branch := strings.TrimSpace(defaultBranch)
 	if branch == "" {
 		return
 	}
-	remote := "origin"
-	remoteVerified := false
-	if candidateRemote, candidateBranch, ok := strings.Cut(branch, "/"); ok && candidateRemote != "" && candidateBranch != "" {
-		exists, err := w.remoteExists(ctx, repo, candidateRemote)
-		if err != nil {
-			return
-		}
-		if exists {
-			remote = candidateRemote
-			branch = candidateBranch
-			remoteVerified = true
-		}
+	remote, branch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, branch)
+	if err != nil {
+		return
 	}
 	if err := w.validateBranch(ctx, repo, branch); err != nil {
 		return
 	}
-	if !remoteVerified {
+	if !qualifiedRemote {
 		exists, err := w.remoteExists(ctx, repo, remote)
 		if err != nil || !exists {
 			return
@@ -2220,7 +2221,14 @@ func (w *Workspace) resolveWorktreeRefsFromDefault(ctx context.Context, repo, br
 	if err != nil {
 		return worktreeRefs{}, err
 	}
-	baseCandidates := configuredBaseRefCandidates(defaultBranch)
+	var baseCandidates []string
+	if _, resolvedBranch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, defaultBranch); err != nil {
+		baseCandidates = configuredBaseRefCandidates(defaultBranch)
+	} else if qualifiedRemote {
+		baseCandidates = []string{strings.TrimSpace(defaultBranch)}
+	} else {
+		baseCandidates = []string{"origin/" + resolvedBranch, "refs/heads/" + resolvedBranch}
+	}
 	for _, ref := range baseCandidates {
 		exists, err := w.refExists(ctx, repo, ref)
 		if err != nil {
