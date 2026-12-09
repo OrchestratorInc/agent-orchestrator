@@ -1711,7 +1711,7 @@ func Run(buildVersion string) (retErr error) {
 	var usageLimitResumeDone <-chan struct{}
 	runErr := srv.RunWithReady(ctx, func() {
 		steps.done(stepListen)
-		emitStartupSteps(telemetrySink, daemonReadyEvent, steps, daemonReadyTotal)
+		emitStartupSteps(telemetrySink, log, daemonReadyEvent, steps, daemonReadyTotal)
 		// Agent-readiness warming is advisory and idempotent, and request paths
 		// lazily Ensure on demand. Kick it here, after the listener is live, so its
 		// bounded subprocess probes no longer contend with the synchronous
@@ -1762,7 +1762,7 @@ func Run(buildVersion string) (retErr error) {
 			restore.done(stepRuntime)
 			// A restore cut short by shutdown is not a startup measurement.
 			if ctx.Err() == nil {
-				emitStartupSteps(telemetrySink, daemonStartupReconciledEvent, restore, daemonReconcileTotal)
+				emitStartupSteps(telemetrySink, log, daemonStartupReconciledEvent, restore, daemonReconcileTotal)
 			}
 		}()
 		go func() {
