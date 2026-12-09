@@ -8839,9 +8839,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
 
 /* Dark: the strip on the composer's top edge (background work, restore)
  * takes the composer's own fill, so the two read as one surface split by the
- * composer's hairline rather than a darker slab stacked on a lighter one.
- * Translucent, that fill is see-through, so it is blurred to keep text
- * scrolling behind it unreadable. */
+ * composer's hairline rather than a darker slab stacked on a lighter one. */
 html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tasks {
 	background: var(--color-bg-secondary);
 }
