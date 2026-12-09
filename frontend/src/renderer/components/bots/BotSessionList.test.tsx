@@ -4,14 +4,15 @@ import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { navigate, readAhead, query, calls } = vi.hoisted(() => ({
+const { navigate, router, readAhead, query, calls } = vi.hoisted(() => ({
 	navigate: vi.fn(),
+	router: { state: { location: { pathname: "/bots/b1" } } },
 	readAhead: vi.fn(),
 	query: { data: undefined as unknown[] | undefined, isLoading: false, error: null as unknown },
 	calls: [] as unknown[][],
 }));
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate, useRouter: () => router }));
 vi.mock("../../hooks/useBots", () => ({
 	useBotSessions: (...args: unknown[]) => {
 		calls.push(args);
@@ -39,6 +40,7 @@ const session = (over: object) => ({
 describe("BotSessionList", () => {
 	beforeEach(() => {
 		navigate.mockReset();
+		router.state.location.pathname = "/bots/b1";
 		readAhead.mockReset().mockResolvedValue(undefined);
 		calls.length = 0;
 		query.data = undefined;
@@ -82,6 +84,30 @@ describe("BotSessionList", () => {
 		finishFirst();
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
+	it("opens nothing when the user went to another bot before the session's chat was read", async () => {
+		query.data = [session({})];
+		let finish = () => {};
+		readAhead.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
+		router.state.location.pathname = "/bots/b2";
+		finish();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it("opens nothing when the list went away before the session's chat was read", async () => {
+		query.data = [session({})];
+		let finish = () => {};
+		readAhead.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+		const { unmount } = render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
+		unmount();
+		finish();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(navigate).not.toHaveBeenCalled();
 	});
 
 	it("says when there are none", () => {

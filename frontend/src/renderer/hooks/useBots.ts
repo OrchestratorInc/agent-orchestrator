@@ -108,11 +108,6 @@ export function useBotSessions(botId: string | undefined, parentSessionId?: stri
 
 export const botLastMessageQueryKey = (homeSessionId: string) => ["bots", "last-message", homeSessionId] as const;
 
-/**
- * The newest message a bot's chat shows, for its sidebar row: a short tail of
- * the home session's conversation reduced by {@link latestBotMessagePreview}.
- * Null while the chat has nothing to show.
- */
 /** The last-message query, for callers that read it outside a component (the bot page's loader). */
 export const botLastMessageQueryOptions = (homeSessionId: string) => ({
 	queryKey: botLastMessageQueryKey(homeSessionId),
@@ -126,6 +121,11 @@ export const botLastMessageQueryOptions = (homeSessionId: string) => ({
 	},
 });
 
+/**
+ * The newest message a bot's chat shows, for its sidebar row: a short tail of
+ * the home session's conversation reduced by {@link latestBotMessagePreview}.
+ * Null while the chat has nothing to show.
+ */
 export function useBotLastMessage(homeSessionId: string | undefined) {
 	return useQuery({
 		...botLastMessageQueryOptions(homeSessionId ?? ""),

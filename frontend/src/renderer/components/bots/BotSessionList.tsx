@@ -1,7 +1,7 @@
 import { getDisplayStatusLabel, NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "@aoagents/product-ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { useRef } from "react";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { type BotSession, useBotSessions } from "../../hooks/useBots";
 import { toWorkspaceSession } from "../../hooks/useWorkspaceQuery";
@@ -28,14 +28,24 @@ export function BotSessionList({ botId, homeSessionId, framed = true }: {
 }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const router = useRouter();
 	const queryClient = useQueryClient();
 	const latestClick = useRef(0);
+	// A click still waiting when the list goes away (the panel closed, say) opens nothing.
+	useEffect(() => {
+		const clicks = latestClick;
+		return () => {
+			clicks.current += 1;
+		};
+	}, []);
 	// The bot stays on screen until the session can draw its chat, then the session opens in its place.
-	// Only the last click opens: an earlier one whose read finishes later must not take the user back.
+	// Only the last click opens, and only while the user is still where they clicked: a read that
+	// finishes after another click, or after they went to another bot or page, must not take them back.
 	const open = (sessionId: string) => {
 		const click = ++latestClick.current;
+		const from = router.state.location.pathname;
 		void readBotSessionAhead(queryClient, sessionId).then(() => {
-			if (click === latestClick.current) void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
+			if (click === latestClick.current && router.state.location.pathname === from) void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
 		});
 	};
 	const { data: sessions, isLoading, error } = useBotSessions(botId, homeSessionId);
