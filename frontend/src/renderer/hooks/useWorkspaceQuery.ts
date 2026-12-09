@@ -776,6 +776,9 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 			}
 			: {}),
 		...(project.standaloneAgent ? { standaloneAgent: true } : {}),
+		// How Orchestrator V2 shows the project's orchestrator, from a control
+		// plane that offers orchestrators.
+		...(project.bot && !project.standaloneAgent ? { bot: project.bot } : {}),
 		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",

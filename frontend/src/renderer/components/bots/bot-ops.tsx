@@ -1,8 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { type Bot, botRepoInputs, useBots, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
-import { type ProjectBotIdentity, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetProjectBot } from "../../hooks/useProjectBot";
-import { toWorkspaceSession, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
+import { type OrchestratorTarget, type ProjectBotIdentity, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetProjectBot } from "../../hooks/useProjectBot";
+import { cloudProjectsQueryKey, toWorkspaceSession, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 
@@ -34,8 +37,19 @@ export type BotView = {
 export type BotRecentRepo = { path: string; name: string; addedAt?: string };
 
 export type BotOps = {
-	/** Saves the bot's whole repo list, by folder; folders not yet its repos are added. */
+	/**
+	 * Saves the bot's whole repo list, by path; paths not yet its repos are
+	 * added. A path is a folder on the bot's machine, or for a cloud
+	 * orchestrator (repoKind "github") a GitHub repository's URL.
+	 */
 	saveRepos: (paths: string[]) => Promise<unknown>;
+	/**
+	 * What a repo is: a folder on the bot's machine (the default), or a GitHub
+	 * repository the organization's GitHub App grants, for an orchestrator in
+	 * Orchestrator Cloud (cloudOrgId). The repo screens offer their sources by it.
+	 */
+	repoKind?: "folder" | "github";
+	cloudOrgId?: string;
 	savingRepos: boolean;
 	reposError: unknown;
 	/** Renames the bot or changes its look. */
@@ -126,15 +140,46 @@ export function projectBotView(workspace: WorkspaceSummary, bot: ProjectBotIdent
 /**
  * A project's orchestrator's operations: its look, name and objective through
  * PATCH /projects/{id}/bot, its repos through /projects/{id}/repos, and its
- * sessions from the project.
+ * sessions from the project. On its daemon (target.hostId) or in Orchestrator
+ * Cloud (target.cloudOrgId), with the same operations.
  */
-export function useProjectBotOps(workspace: WorkspaceSummary, hostId?: string, homeSessionId?: string): BotOps {
+export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string): BotOps {
 	const projectId = workspace.id;
+	const hostId = target.hostId;
+	const cloudOrgId = target.cloudOrgId;
 	const queryClient = useQueryClient();
-	const setBot = useSetProjectBot(projectId, hostId);
-	const repos = useProjectRepos(projectId, hostId);
+	const setBot = useSetProjectBot(projectId, target);
+	const repos = useProjectRepos(projectId, target);
+	const { client: cloudClient } = useCloudCp(Boolean(cloudOrgId));
+	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
 	const save = useMutation({
 		mutationFn: async (paths: string[]) => {
+			if (cloudOrgId) {
+				const current = repos.data ?? [];
+				const sourceOf = (repo: ProjectRepo) => repo.sourcePath || repo.repo;
+				try {
+					// Added first, then removed: a repo that replaces the main one
+					// joins before the main one leaves, so the project is never empty
+					// on the way.
+					const grants = granted.data ?? (await granted.refetch()).data ?? [];
+					for (const url of paths) {
+						if (current.some((repo) => sameRepository(sourceOf(repo), url))) continue;
+						const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+						if (!grant) throw new Error(`Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
+						await cloudClient.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+					}
+					for (const repo of current) {
+						if (paths.some((url) => sameRepository(sourceOf(repo), url))) continue;
+						await cloudClient.removeProjectRepository(cloudOrgId, projectId, repo.name);
+					}
+				} finally {
+					await Promise.all([
+						queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
+						queryClient.invalidateQueries({ queryKey: projectReposQueryKey(projectId, target) }),
+					]);
+				}
+				return;
+			}
 			const client = clientForSessionHost(hostId);
 			const current = repos.data ?? [];
 			const sourceOf = (repo: ProjectRepo) => repo.sourcePath || repo.relativePath;
@@ -153,7 +198,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, hostId?: string, h
 			} finally {
 				await Promise.all([
 					queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
-					queryClient.invalidateQueries({ queryKey: projectReposQueryKey(projectId, hostId) }),
+					queryClient.invalidateQueries({ queryKey: projectReposQueryKey(projectId, target) }),
 				]);
 			}
 		},
@@ -164,6 +209,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, hostId?: string, h
 			.sort((a, b) => Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""));
 		return {
 			saveRepos: (paths: string[]) => save.mutateAsync(paths),
+			...(cloudOrgId ? { repoKind: "github" as const, cloudOrgId } : {}),
 			savingRepos: save.isPending,
 			reposError: save.error,
 			update: (patch) => setBot.mutate(patch),
@@ -174,5 +220,5 @@ export function useProjectBotOps(workspace: WorkspaceSummary, hostId?: string, h
 			recentRepos: [],
 			sessions: { data: sessions, isLoading: false, failed: false },
 		};
-	}, [homeSessionId, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, homeSessionId, save, setBot, workspace.sessions]);
 }

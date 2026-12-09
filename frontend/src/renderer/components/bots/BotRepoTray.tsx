@@ -2,6 +2,7 @@ import { Folder, Plus, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
 import { BotRepoAdder } from "./BotRepoAdder";
+import { CloudRepoAddRow } from "./CloudRepoSources";
 import { useBotRepoAdd } from "./BotRepoSetup";
 import { type BotView, useBotOps } from "./bot-ops";
 
@@ -15,6 +16,12 @@ export function BotRepoTray({ bot }: { bot: BotView }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const adding = useBotRepoAdd(bot, ops.saveRepos);
+	const trayTrigger = (
+		<Button type="button" variant="quiet" size="xs" className="text-muted-foreground">
+			<Plus aria-hidden="true" />
+			{t("bots.repos.trayAdd")}
+		</Button>
+	);
 	return (
 		<div className="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label={t("bots.repos.title")}>
 			{bot.repos.map((repo) => (
@@ -33,18 +40,20 @@ export function BotRepoTray({ bot }: { bot: BotView }) {
 					</Button>
 				</span>
 			))}
-			<BotRepoAdder
-				disabled={ops.savingRepos || adding.settingUp}
-				existingPaths={bot.repos.map((repo) => repo.path)}
-				onAdd={adding.add}
-				trigger={
-					<Button type="button" variant="quiet" size="xs" className="text-muted-foreground">
-						<Plus aria-hidden="true" />
-						{t("bots.repos.trayAdd")}
-					</Button>
-				}
-			/>
-			{adding.element ? <div className="basis-full pt-1">{adding.element}</div> : null}
+			{ops.repoKind === "github" ? (
+				// A cloud orchestrator's repos are GitHub repositories: From GitHub, or a folder that joins as one.
+				<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={trayTrigger} cardClassName="basis-full pt-1" />
+			) : (
+				<>
+					<BotRepoAdder
+						disabled={ops.savingRepos || adding.settingUp}
+						existingPaths={bot.repos.map((repo) => repo.path)}
+						onAdd={adding.add}
+						trigger={trayTrigger}
+					/>
+					{adding.element ? <div className="basis-full pt-1">{adding.element}</div> : null}
+				</>
+			)}
 		</div>
 	);
 }

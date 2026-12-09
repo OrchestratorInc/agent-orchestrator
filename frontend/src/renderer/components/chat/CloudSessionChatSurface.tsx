@@ -1786,8 +1786,33 @@ export function CloudSessionChatSurface({
 	onOpenReviewerChat,
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
+	itemFilter,
+	welcomeHeading,
+	welcomeLead,
+	welcomePrompts,
+	composerTray,
+	timelineStart,
+	timelineStartWithOlder,
+	openDocked,
+	hideComposer,
 }: {
 	session: WorkspaceSession;
+	/**
+	 * What an orchestrator's chat (Orchestrator V2) changes, as SessionChatSurface
+	 * takes them for a local one: which items show, the empty chat's heading,
+	 * lead and prompts, a tray under the composer, a block at the top of the
+	 * thread, opening docked, and hiding the composer. Omitted, the chat is
+	 * the ordinary session chat.
+	 */
+	itemFilter?: (item: ConversationItem) => boolean;
+	welcomeHeading?: string;
+	welcomeLead?: ReactNode;
+	welcomePrompts?: boolean;
+	composerTray?: ReactNode;
+	timelineStart?: ReactNode;
+	timelineStartWithOlder?: boolean;
+	openDocked?: boolean;
+	hideComposer?: boolean;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -2446,6 +2471,11 @@ export function CloudSessionChatSurface({
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
 	}, [agentSignedOut, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
+	const shownSnapshot = useMemo(
+		() => (itemFilter ? { ...snapshot, items: snapshot.items.filter(itemFilter) } : snapshot),
+		[itemFilter, snapshot],
+	);
 	// A turn that just failed may be the control plane refusing the agent's login,
 	// which it records on the connection: read the connections again to know.
 	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
@@ -3030,7 +3060,7 @@ export function CloudSessionChatSurface({
 		{/* Replies pace their reveal to how the stream arrives (a poll at a time while it is down). */}
 		<AdaptiveStreamPacingContext.Provider value>
 		<ChatWorkspace
-			snapshot={snapshot}
+			snapshot={shownSnapshot}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
 			// session says nothing of its messages, so it opens as one that has some.
 			// A new orchestrator (openedNew) has none, so it opens as the new chat it
@@ -3234,6 +3264,14 @@ export function CloudSessionChatSurface({
 			resumingAgent={retryStart.isPending || startRequestInFlight || restoringId === session.id}
 			resumeError={retryStart.isError ? startupRetryErrorText(appI18n.t, retryStart.error) : undefined}
 			sessionRole={session.kind}
+			{...(welcomeHeading !== undefined ? { welcomeHeading } : {})}
+			welcomeLead={welcomeLead}
+			welcomePrompts={welcomePrompts}
+			composerTray={composerTray}
+			timelineStart={timelineStart}
+			timelineStartWithOlder={timelineStartWithOlder}
+			hideComposer={hideComposer}
+			{...(openDocked ? { historyUnread: true } : {})}
 			sessionTabAction={sessionTabAction}
 			sessionTitle={session.title}
 			// The chat tab renames the session as a local one does; the rename

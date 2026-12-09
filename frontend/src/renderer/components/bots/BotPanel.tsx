@@ -9,6 +9,7 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotRepoAdder } from "./BotRepoAdder";
+import { CloudRepoAddRow } from "./CloudRepoSources";
 import { useBotRepoAdd } from "./BotRepoSetup";
 import { BotSessionList } from "./BotSessionList";
 import { type BotView, useBotOps } from "./bot-ops";
@@ -119,6 +120,12 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 	const ops = useBotOps();
 	// A folder that isn't a Git repo on a remote yet gets a setup card here and joins once it's set up.
 	const adding = useBotRepoAdd(bot, ops.saveRepos);
+	const addTrigger = (
+		<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none px-3 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
+			<Plus aria-hidden="true" className="size-icon-sm shrink-0" />
+			{t("bots.repos.add")}
+		</Button>
+	);
 	return (
 		<Section id="bot-panel-repos" title={t("bots.repos.title")} hideTitle={hideTitle}>
 			<ul className={grouped ? "settings-grouped-rows flex flex-col" : cn(CARD, "divide-y divide-border")}>
@@ -141,20 +148,19 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 					</li>
 				))}
 				<li>
-					<BotRepoAdder
-						disabled={ops.savingRepos || adding.settingUp}
-						existingPaths={bot.repos.map((repo) => repo.path)}
-						onAdd={adding.add}
-						trigger={
-							<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none px-3 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
-								<Plus aria-hidden="true" className="size-icon-sm shrink-0" />
-								{t("bots.repos.add")}
-							</Button>
-						}
-					/>
+					{ops.repoKind === "github" ? (
+						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" />
+					) : (
+						<BotRepoAdder
+							disabled={ops.savingRepos || adding.settingUp}
+							existingPaths={bot.repos.map((repo) => repo.path)}
+							onAdd={adding.add}
+							trigger={addTrigger}
+						/>
+					)}
 				</li>
 			</ul>
-			{adding.element}
+			{ops.repoKind === "github" ? null : adding.element}
 			<ErrorText error={ops.reposError ? apiErrorMessage(ops.reposError, t("bots.saveFailed")) : undefined} />
 		</Section>
 	);

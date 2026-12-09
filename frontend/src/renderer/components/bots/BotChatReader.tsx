@@ -4,6 +4,7 @@ import { isBotChatItemVisible } from "../../lib/bot-chat";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import { BubbleReplies, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotMascot } from "./BotMascot";
@@ -31,6 +32,20 @@ export type BotChatReaderProps = {
 export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
+	// What a bot's chat changes in a session chat, local or Cloud alike.
+	const chat = {
+		itemFilter: isBotChatItemVisible,
+		welcomeHeading: bot.objective || t("bots.page.title"),
+		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />,
+		welcomePrompts: false,
+		composerTray: <BotRepoTray bot={bot} />,
+		timelineStart,
+		// An open setup question shows even while older messages are still unread.
+		timelineStartWithOlder: setupActive,
+		openDocked: true,
+		// No composer while the setup questions are open; it comes back once they are answered.
+		hideComposer: setupActive,
+	};
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
 		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} size="sm" />}>
@@ -38,22 +53,12 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 			<TurnActionsCopyOnly.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
 					<HideLiveStartup.Provider value={hideStartup}>
-						<SessionChatSurface
-							key={home.id}
-							session={home}
-							hostId={hostId}
-							itemFilter={isBotChatItemVisible}
-							welcomeHeading={bot.objective || t("bots.page.title")}
-							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />}
-							welcomePrompts={false}
-							composerTray={<BotRepoTray bot={bot} />}
-							timelineStart={timelineStart}
-							// An open setup question shows even while older messages are still unread.
-							timelineStartWithOlder={setupActive}
-							openDocked
-							// No composer while the setup questions are open; it comes back once they are answered.
-							hideComposer={setupActive}
-						/>
+						{home.cloud ? (
+							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
+							<CloudSessionChatSurface key={home.id} session={home} {...chat} />
+						) : (
+							<SessionChatSurface key={home.id} session={home} hostId={hostId} {...chat} />
+						)}
 					</HideLiveStartup.Provider>
 				</BubbleReplies.Provider>
 			</TurnActionsCopyOnly.Provider>

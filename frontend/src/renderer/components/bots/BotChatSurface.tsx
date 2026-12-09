@@ -56,7 +56,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	const home = homeQuery.data;
 	// The home session's read is done and found nothing (it failed, or the session is gone).
 	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
-	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId);
+	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId, home?.cloud?.orgId);
 	const chatStyle = useBotChatStyle(bot.id);
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
 	// A bot with no messages and no repos is new: it is set up on its page. One

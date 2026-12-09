@@ -619,7 +619,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, ProjectBotIdentity as CloudProjectBotIdentitySchema, UpdateProjectBotInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -730,9 +730,33 @@ export interface CloudCpProject {
 	 * settings PATCH's 403 says so.
 	 */
 	canEditSandbox?: CloudProjectSchema["canEditSandbox"];
+	/**
+	 * An orchestrator its owner created in Orchestrator V2: listed and worked
+	 * in only by them. Absent otherwise and from older control planes.
+	 */
+	privateOrchestrator?: boolean;
+	/**
+	 * How Orchestrator V2 shows the project's orchestrator. Absent for a
+	 * standalone agent and from control planes without orchestrators.
+	 */
+	bot?: CloudProjectBotIdentitySchema;
 	createdAt: string;
 	updatedAt: string;
 }
+
+/** Orchestrator V2's view of a cloud project's orchestrator (offering.features lists "orchestrators"). */
+export type CloudCpProjectBotIdentity = CloudProjectBotIdentitySchema;
+/** PATCH /orgs/{orgId}/projects/{projectId}/bot: omitted and null fields are kept. */
+export type CloudCpUpdateProjectBotRequest = UpdateProjectBotInput;
+/** POST /orgs/{orgId}/orchestrators (requires an Idempotency-Key header). */
+export type CloudCpCreateOrchestratorRequest = Omit<CreateOrchestratorInput, "config"> & { config?: Record<string, unknown> };
+/** One repository of a project, its main one first (GET .../repos). */
+export type CloudCpProjectRepository = ProjectRepositoryEntry;
+/** A repository change's answer: the project and its repositories after it. */
+export type CloudCpProjectRepositoryChange = Omit<ProjectRepositoryChange, "project"> & { project: CloudCpProject };
+export type CloudCpEnsureChatRequest = EnsureChatOrchestratorInput;
+/** Where the project's orchestrator is (POST .../orchestrator/ensure-chat). */
+export type CloudCpEnsureChatResult = Omit<EnsureChatOrchestratorResult, "session"> & { session?: CloudCpSession };
 
 /**
  * POST /orgs/{orgId}/standalone-agents (requires an Idempotency-Key header): a

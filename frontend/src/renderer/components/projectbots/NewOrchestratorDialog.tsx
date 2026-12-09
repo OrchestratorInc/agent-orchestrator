@@ -3,13 +3,16 @@ import { ChevronRight, Cloud, Laptop } from "@/components/app-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
-import { useCreateOrchestratorProject } from "../../hooks/useProjectBot";
+import { useCloudOffering } from "../../hooks/useCloudOffering";
+import { useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
+import { ORCHESTRATORS_FEATURE } from "../../lib/cloud-offering";
 import { onboardingPanelDescriptionClass, onboardingPanelTitleClass } from "../../lib/onboarding-ui";
 import { useUiStore } from "../../stores/ui-store";
 import { BotIdentityContent } from "../bots/BotIdentityContent";
+import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
 import { Pressable } from "../ui/pressable";
@@ -54,8 +57,10 @@ function Tile({ icon, label, hint, onClick }: { icon: ReactNode; label: string; 
 /**
  * Orchestrator V2's "+": where the new orchestrator's agents work. On this
  * computer gives it a look and a name and makes its project with an
- * Orchestrator-owned root; Cloud continues into Add Project's cloud step, as in
- * V1. Without Cloud, it opens on the look and name.
+ * Orchestrator-owned root. Cloud does the same in Orchestrator Cloud, where
+ * the control plane offers orchestrators: a private orchestrator with no repo
+ * yet, opened on the same setup question; elsewhere it continues into Add
+ * Project's cloud step, as in V1. Without Cloud, it opens on the look and name.
  */
 export function NewOrchestratorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
 	return (
@@ -70,8 +75,14 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 	const navigate = useNavigate();
 	const { cloudEnabled, loading: cloudLoading } = useCloudGate();
 	const requestCreateCloudProject = useUiStore((state) => state.requestCreateCloudProject);
-	const projects = useWorkspaceQuery({ includeCloud: false }).data ?? [];
-	const create = useCreateOrchestratorProject();
+	const projects = useWorkspaceQuery().data ?? [];
+	const offering = useCloudOffering();
+	const cloudOrgId = offering.org?.id;
+	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
+	const [placement, setPlacement] = useState<"local" | "cloud">("local");
+	const createLocal = useCreateOrchestratorProject();
+	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
+	const create = placement === "cloud" ? createCloud : createLocal;
 	const [step, setStep] = useState<Step | undefined>(undefined);
 	useEffect(() => {
 		if (!step && !cloudLoading) setStep(cloudEnabled ? "placement" : "identity");
@@ -109,13 +120,21 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 						icon={<Laptop className="size-icon-display" aria-hidden="true" />}
 						label={t("createProject.placementLocal")}
 						hint={t("createProject.placementLocalDesc")}
-						onClick={() => setStep("identity")}
+						onClick={() => {
+							setPlacement("local");
+							setStep("identity");
+						}}
 					/>
 					<Tile
 						icon={<Cloud className="size-icon-display" aria-hidden="true" />}
 						label={t("createProject.placementCloud")}
 						hint={t("createProject.placementCloudDesc")}
 						onClick={() => {
+							if (cloudOrchestrators) {
+								setPlacement("cloud");
+								setStep("identity");
+								return;
+							}
 							onClose();
 							requestCreateCloudProject();
 						}}
@@ -138,6 +157,12 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 			error={create.error ? apiErrorMessage(create.error, t("projectBots.create.failed")) : undefined}
 			onSubmit={() => void submit()}
 			onClose={onClose}
+			footer={placement === "cloud" ? (
+				<p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-new-orchestrator-placement="cloud">
+					<CloudMark />
+					{t("projectBots.create.cloudPlacement", { org: offering.org?.displayName ?? "" })}
+				</p>
+			) : null}
 			leading={cloudEnabled ? (
 				<Button type="button" variant="ghost" size="icon" className="absolute left-2.5 top-2.5" aria-label={t("createProject.backToPlacement")} onClick={() => setStep("placement")}>
 					<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
