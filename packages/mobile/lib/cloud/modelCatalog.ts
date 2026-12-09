@@ -88,6 +88,11 @@ export function cachedAgentCatalog(orgId: string, agent: string, now = Date.now(
 	return entry && now - entry.at < freshFor ? entry.catalog : undefined;
 }
 
+export function invalidateAgentCatalog(orgId: string, agent: string, askedFor = accountGeneration): void {
+	if (askedFor !== accountGeneration) return;
+	agentCatalogs.delete(`${orgId}/${agent}`);
+}
+
 /**
  * The control plane's catalog for an agent, shared by the spawn sheet and an
  * open session: answered from memory while fresh, and one request at a time.
