@@ -6836,14 +6836,13 @@ func TestSpawn_SkipsFetchWhenResolutionAlreadyFetched(t *testing.T) {
 		t.Fatalf("fetches = %#v, want none after a resolution that fetched", ws.fetches)
 	}
 
-	// A subsequent start whose resolution did not fetch must fetch synchronously
-	// rather than relying on a previous start's fetch window.
+	// The resolution's fetch also counts for the next start in the window.
 	ws.resolved["/repo/mer"] = ports.WorkspaceDefaultBranch{Remote: "origin", Branch: "main", BaseRef: "refs/remotes/origin/main"}
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
 		t.Fatal(err)
 	}
-	if len(ws.fetches) != 1 {
-		t.Fatalf("fetches = %#v, want 1 synchronous fetch on second start", ws.fetches)
+	if len(ws.fetches) != 0 {
+		t.Fatalf("fetches = %#v, want none within the fetch window", ws.fetches)
 	}
 	if got, want := ws.lastCfg.BaseRef, "refs/remotes/origin/main"; got != want {
 		t.Fatalf("create base ref = %q, want %q", got, want)
@@ -6891,12 +6890,13 @@ func TestRefreshDefaultBranchesSharesOneBudgetAcrossResolution(t *testing.T) {
 	}
 }
 
-func TestSpawn_ConsecutiveSpawnsFetchSynchronously(t *testing.T) {
+func TestSpawn_FreshBaseIsRefreshedInBackground(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Config: testRoleAgents()}
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	m.clock = func() time.Time { return now }
 
+	// No fetch has succeeded yet, so the first start waits for one.
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
 		t.Fatal(err)
 	}
@@ -6904,29 +6904,45 @@ func TestSpawn_ConsecutiveSpawnsFetchSynchronously(t *testing.T) {
 		t.Fatalf("fetches = %d, want the first start to fetch", len(ws.fetches))
 	}
 
-	// A subsequent start 1 minute later (previously within defaultBranchFreshWindow)
-	// must still wait for the synchronous fetch before creating the worktree.
+	// Past the skip window but inside the fresh window: the start goes ahead
+	// with the local base while the fetch is still running.
 	now = now.Add(time.Minute)
-	var fetchedBeforeCreate atomic.Bool
-	var sawFetchDuringCreate bool
-	ws.fetchFunc = func(_ context.Context, _ string, _ ports.WorkspaceDefaultBranch) error {
-		fetchedBeforeCreate.Store(true)
-		return nil
+	release := make(chan struct{})
+	var finished atomic.Bool
+	ws.fetchFunc = func(fetchCtx context.Context, _ string, _ ports.WorkspaceDefaultBranch) error {
+		defer finished.Store(true)
+		select {
+		case <-release:
+			return nil
+		case <-fetchCtx.Done():
+			return fetchCtx.Err()
+		}
 	}
-	var calls []string
-	ws.sharedLog = &calls
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
 		t.Fatal(err)
 	}
-	sawFetchDuringCreate = fetchedBeforeCreate.Load()
-	if !sawFetchDuringCreate {
-		t.Fatal("second start did not complete synchronous fetch before returning")
+	if finished.Load() {
+		t.Fatal("the start waited for a fetch of a base fetched a minute ago")
+	}
+	if got, want := ws.lastCfg.BaseRef, "refs/remotes/origin/main"; got != want {
+		t.Fatalf("create base ref = %q, want %q", got, want)
+	}
+	close(release)
+	if err := m.WaitBackgroundWorkers(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if len(ws.fetches) != 2 {
-		t.Fatalf("fetches = %d, want second start to fetch synchronously", len(ws.fetches))
+		t.Fatalf("fetches = %d, want the background refresh too", len(ws.fetches))
 	}
-	if got, want := calls[:2], []string{"FetchDefaultBranch:origin/main", "Create"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("workspace call order = %#v, want %#v", calls, want)
+
+	// A base last fetched longer ago than the fresh window is waited for again.
+	ws.fetchFunc = nil
+	now = now.Add(defaultBranchFreshWindow + time.Second)
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ws.fetches) != 3 {
+		t.Fatalf("fetches = %d, want a start after the fresh window to fetch", len(ws.fetches))
 	}
 }
 
@@ -6968,9 +6984,10 @@ func TestSpawn_SecondSpawnFetchesAdvancedRemoteWithoutStaleCache(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		defaultBranch string
+		advanceClock  time.Duration
 	}{
 		{name: "explicit base branch", defaultBranch: "main"},
-		{name: "automatic default branch", defaultBranch: ""},
+		{name: "automatic default branch past fresh window", defaultBranch: "", advanceClock: defaultBranchFreshWindow + time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
@@ -7015,6 +7032,8 @@ func TestSpawn_SecondSpawnFetchesAdvancedRemoteWithoutStaleCache(t *testing.T) {
 				Lifecycle: &fakeLCM{store: st},
 				LookPath:  func(string) (string, error) { return "/bin/true", nil },
 			})
+			now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+			m.clock = func() time.Time { return now }
 
 			first, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
 			if err != nil {
@@ -7042,8 +7061,7 @@ func TestSpawn_SecondSpawnFetchesAdvancedRemoteWithoutStaleCache(t *testing.T) {
 				t.Fatal("test setup did not advance remote")
 			}
 
-			// Second spawn immediately after the first must fetch C2 synchronously
-			// rather than skipping fetch via a warm cache window.
+			now = now.Add(tc.advanceClock)
 			second, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
 			if err != nil {
 				t.Fatalf("second spawn: %v", err)
