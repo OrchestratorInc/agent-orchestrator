@@ -1791,6 +1791,13 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 			p.Draft, p.UnresolvedThreads = true, true
 			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, URL: "pr/11855", Session: "immybot-459", Blocker: "needs your approval"}}
 		}), "Waiting on #11855 (immybot-459), which needs your approval"},
+		// immybot-462's #11873 conflicts with #11484's branch while #11484's CI
+		// runs on its new head: rebasing now would have to be done again, and
+		// nothing is the person's to do yet.
+		{"a stacked pr whose parent is still moving", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
+			p.StackParent, p.FollowUpsExhausted = 11484, true
+			p.ParentSettling = contract.KanbanParentSettling{Number: 11484, Reason: "CI running"}
+		}), "Waiting on #11484 to settle (CI running), then rebase"},
 		{"a pr waiting on two, one untracked", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
 			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, Session: "immybot-459", Blocker: "fails CI"}, {Number: 11800}}
 		}), "Waiting on #11855 (immybot-459), which fails CI; #11800 to merge"},
