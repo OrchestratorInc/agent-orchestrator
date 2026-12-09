@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
@@ -154,6 +155,32 @@ func awaitReparentedSessionMember(t *testing.T, host int) int {
 	}
 	t.Fatal("no reparented process in the host's session")
 	return 0
+}
+
+func TestShutdownKeepsFailingWhileAProviderOutlivesTheWait(t *testing.T) {
+	withoutOrphanGrace(t)
+	dataDir := t.TempDir()
+	host, _ := startDetachedHost(t, dataDir, "stuck")
+	loseDescriptor(t, dataDir, "stuck")
+	wait := awaitProviders
+	t.Cleanup(func() { awaitProviders = wait })
+	awaitProviders = func(map[int]string, time.Duration) error { return errors.New("provider still running") }
+
+	// The host is the only record of a provider that outlived the wait, so a
+	// retry must find it again and fail again, not start a second provider.
+	for range 2 {
+		if err := Shutdown(context.Background(), dataDir, "stuck"); err == nil {
+			t.Fatal("shutdown succeeded while a provider was still running")
+		}
+		if !processalive.Alive(host) {
+			t.Fatal("killed the host while its provider was still running")
+		}
+	}
+	awaitProviders = wait
+	if err := Shutdown(context.Background(), dataDir, "stuck"); err != nil {
+		t.Fatal(err)
+	}
+	awaitGone(t, host)
 }
 
 func TestAwaitProvidersExitWaitsForTheProviderToExit(t *testing.T) {

@@ -100,22 +100,43 @@ func stopHostTree(h hostProcess) error {
 			groups[pgid] = struct{}{}
 		}
 	}
-	// Kill the host before its provider: a host whose provider exits removes
-	// the session's descriptor and lock by name, and those now belong to the
-	// session's live host.
+	// Freeze the host before stopping its providers: a host whose provider
+	// exits removes the session's descriptor and lock by name, and those may
+	// now belong to the session's live host. A frozen host also stays in the
+	// process table, so if a provider outlives the wait below, the next sweep
+	// finds the host again and fails again, instead of starting a second
+	// provider beside the first.
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	// Ask, then force. Exit is judged from the process table, which leaves out
+	// the zombies the frozen host cannot reap, never from the signal result: a
+	// provider keeps its session's conversation until it has exited (a Codex
+	// app-server keeps the thread's writer), so a replacement must not start
+	// before then.
+	signalGroups(groups, syscall.SIGTERM)
+	if awaitProviders(members, 2*time.Second) != nil {
+		signalGroups(groups, syscall.SIGKILL)
+		if err := awaitProviders(members, 2*time.Second); err != nil {
+			return err
+		}
+	}
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
-	var errs []error
-	for pgid := range groups {
-		errs = append(errs, aoprocess.TerminateGroup(pgid, 2*time.Second))
-	}
-	// TerminateGroup returns as soon as it sends SIGKILL, but a provider keeps
-	// its session's conversation until it has exited: a Codex app-server keeps
-	// the thread's writer. A replacement must not start before then.
-	errs = append(errs, awaitProvidersExit(members, 2*time.Second))
-	return errors.Join(errs...)
+	return nil
 }
+
+// signalGroups sends sig to each process group. A group that is gone, or
+// holds only zombies (EPERM on macOS), needs nothing more.
+func signalGroups(groups map[int]struct{}, sig syscall.Signal) {
+	for pgid := range groups {
+		_ = syscall.Kill(-pgid, sig)
+	}
+}
+
+// awaitProviders is awaitProvidersExit, replaceable in tests.
+var awaitProviders = awaitProvidersExit
 
 // awaitProvidersExit waits up to limit until none of providers (pid to start
 // identity) is running, and fails if one still is.
@@ -126,12 +147,7 @@ func awaitProvidersExit(providers map[int]string, limit time.Duration) error {
 		if err != nil {
 			return err
 		}
-		var running []int
-		for pid, start := range providers {
-			if id, ok := ids[pid]; ok && id.Start == start {
-				running = append(running, pid)
-			}
-		}
+		running := stillRunning(ids, providers)
 		if len(running) == 0 {
 			return nil
 		}

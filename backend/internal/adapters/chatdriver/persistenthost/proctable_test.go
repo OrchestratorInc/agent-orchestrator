@@ -57,3 +57,17 @@ func TestHostProcesses(t *testing.T) {
 		t.Fatalf("hosts = %+v, want %+v", got, want)
 	}
 }
+
+func TestStillRunning(t *testing.T) {
+	ids := map[int]procmem.Identity{10: {Start: "a"}, 11: {Start: "b"}, 12: {}, 13: {Start: "d"}}
+	providers := map[int]string{
+		10: "a", // the same process
+		11: "x", // the pid now belongs to another process
+		12: "c", // its identity can no longer be read
+		13: "",  // its identity could not be read when it was captured
+		14: "e", // gone
+	}
+	if got, want := stillRunning(ids, providers), []int{10, 12, 13}; !slices.Equal(got, want) {
+		t.Fatalf("running = %v, want %v", got, want)
+	}
+}

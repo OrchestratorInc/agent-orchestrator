@@ -67,3 +67,18 @@ func hostSessionID(argv []string, dataDir, self string) (string, bool) {
 	}
 	return argv[0], true
 }
+
+// stillRunning returns the providers (pid to start identity) that ids shows
+// may still be running. Only an absent pid, or a known start identity that
+// differs from the captured one, proves a provider exited: an identity that
+// cannot be read is not proof.
+func stillRunning(ids map[int]procmem.Identity, providers map[int]string) []int {
+	var running []int
+	for pid, start := range providers {
+		if id, ok := ids[pid]; ok && (start == "" || !id.Known() || id.Start == start) {
+			running = append(running, pid)
+		}
+	}
+	slices.Sort(running)
+	return running
+}
