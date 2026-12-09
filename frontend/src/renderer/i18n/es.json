@@ -1793,6 +1793,7 @@
 	"devices.preparing": "Preparando…",
 	"devices.paired": "{{name}} conectado",
 	"devices.loadFailed": "No se pudieron cargar tus dispositivos",
+	"devices.retry": "Reintentar",
 	"mobile.generate": "Generar",
 	"mobile.preparingQr": "Preparando tu enlace seguro: suele tardar entre 30 y 60 segundos",
 	"mobile.getApp": "Obtener la aplicación",

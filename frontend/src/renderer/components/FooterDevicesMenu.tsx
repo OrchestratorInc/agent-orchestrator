@@ -177,6 +177,9 @@ export function FooterDevicesMenu({
 
 	const qrReady = data !== undefined && qrIsReady({ enabled, endpoints: data.endpoints, tunnel: data.tunnel });
 	const codeFailed = code.isError && qrReady && (!code.data || codeExpired);
+	// The list read for the baseline failed. The cached list is too old to use,
+	// so the code would wait forever: say so and offer the read again.
+	const listFailed = pairing && !baselineReady && devices.isError && devices.errorUpdatedAt >= pairStartedAt.current;
 	const codeValue = (() => {
 		const pairingCode = code.data && !codeExpired ? code.data.code : "";
 		if (!data || !pairingCode || !baselineReady || !qrReady) return null;
@@ -240,6 +243,10 @@ export function FooterDevicesMenu({
 						<div className="relative grid aspect-square w-full place-items-center overflow-hidden border-b border-border bg-white" data-devices-pairing="">
 							{codeValue ? (
 								<PairingQr size={QR_SIZE} value={codeValue} />
+							) : listFailed ? (
+								<Button data-testid="devices-list-retry" onClick={() => void devices.refetch()} type="button" variant="secondary">
+									{t("devices.retry")}
+								</Button>
 							) : codeFailed ? (
 								// As on the Connect mobile page: the code request failed, so offer it again.
 								<Button data-testid="devices-code-retry" onClick={() => void code.refetch()} type="button" variant="secondary">
@@ -248,12 +255,16 @@ export function FooterDevicesMenu({
 							) : (
 								<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
 							)}
-							<span className="sr-only" role="status">{codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
+							<span className="sr-only" role="status">{listFailed ? null : codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
 						</div>
 						</div>
 						{/* No separator: the copy and the row under it sit where the empty
 						    state's do, so the words don't jump when Connect opens this. */}
-						<MenuCopy body={t("devices.scanBody")} data-devices-scan-copy="" title={t("devices.scanTitle")} />
+						{listFailed ? (
+							<MenuCopy data-devices-scan-copy="" title={t("devices.loadFailed")} />
+						) : (
+							<MenuCopy body={t("devices.scanBody")} data-devices-scan-copy="" title={t("devices.scanTitle")} />
+						)}
 						<DropdownMenuItem onSelect={(event) => { event.preventDefault(); setView("list"); }}>
 							<ChevronLeft aria-hidden="true" />
 							{t("devices.back")}
@@ -305,11 +316,11 @@ export function FooterDevicesMenu({
  * A title and one muted line, padded so the ink sits 12px from the image above,
  * the menu's left edge and the row below (the line boxes add the rest).
  */
-function MenuCopy({ body, title, ...rest }: { body: string; title: string } & Record<`data-${string}`, string>) {
+function MenuCopy({ body, title, ...rest }: { body?: string; title: string } & Record<`data-${string}`, string>) {
 	return (
 		<div className="px-2 pb-2.5 pt-1.5" {...rest}>
 			<p className="text-control font-medium text-foreground">{title}</p>
-			<p className="mt-1 text-xs text-muted-foreground">{body}</p>
+			{body ? <p className="mt-1 text-xs text-muted-foreground">{body}</p> : null}
 		</div>
 	);
 }

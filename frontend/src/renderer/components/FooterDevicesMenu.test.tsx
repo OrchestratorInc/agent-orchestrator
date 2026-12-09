@@ -183,6 +183,24 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
 	}, 10_000);
 
+	it("says so and offers the list again when the read at Connect fails", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await screen.findByTestId("devices-connect");
+		// The list loaded before; the fresh read pairing waits for does not.
+		mocks.devices.mockRejectedValue(new Error("boom"));
+		await user.click(screen.getByTestId("devices-connect"));
+		const retry = await screen.findByTestId("devices-list-retry");
+		expect(screen.getByText("Couldn't load your devices")).toBeInTheDocument();
+		expect(screen.queryByTestId("pairing-qr")).toBeNull();
+
+		mocks.devices.mockResolvedValue([]);
+		await user.click(retry);
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+	});
+
 	it("offers the code again when it could not be made", async () => {
 		mocks.devices.mockResolvedValue([]);
 		mocks.code.mockRejectedValue(new Error("no code"));

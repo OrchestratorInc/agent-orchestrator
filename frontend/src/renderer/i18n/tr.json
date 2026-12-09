@@ -1755,6 +1755,7 @@
 	"devices.preparing": "Hazırlanıyor…",
 	"devices.paired": "{{name}} bağlandı",
 	"devices.loadFailed": "Cihazların yüklenemedi",
+	"devices.retry": "Tekrar dene",
 	"mobile.generate": "Oluştur",
 	"mobile.preparingQr": "Güvenli bağlantınız hazırlanıyor — genellikle 30-60 saniye sürer",
 	"mobile.getApp": "Uygulamayı edinin",
