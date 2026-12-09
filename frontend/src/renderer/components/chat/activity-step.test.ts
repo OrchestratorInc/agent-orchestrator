@@ -267,6 +267,9 @@ describe("describeCommandStep", () => {
 		expect(done("timeout -- 0 npm test")).toBe("Ran tests");
 		expect(done("timeout -- -0.0 npm test")).toBe("Ran tests");
 		expect(done("timeout -- -1 npm test")).toBe("Ran -1");
+		expect(done('timeout " 1" npm test')).toBe("Ran tests");
+		expect(done("/usr/bin/timeout .2s npm test")).toBe("Ran tests");
+		expect(done("/opt/homebrew/bin/gtimeout 1s npm test")).toBe("Ran tests");
 	});
 
 	it("rejects a long non-duration word after timeout without stalling", () => {
