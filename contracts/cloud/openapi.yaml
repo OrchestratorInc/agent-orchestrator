@@ -2391,7 +2391,9 @@ paths:
         orchestrator starts on POST .../orchestrator/ensure-chat. Offered when
         offering.features lists orchestrators. A name another orchestrator of
         the organization has, ignoring case, is refused with 409 and error
-        code orchestrator_name_taken.
+        code orchestrator_name_taken. name, color and objective set the
+        identity; config may not carry bot (nor source, layout or repos), so
+        there is one source for it (422 validation_error otherwise).
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -12279,7 +12281,10 @@ components:
     ProjectBotConfig:
       type: object
       additionalProperties: false
-      description: The stored part of ProjectBotIdentity. Written with PATCH .../bot only.
+      description: >-
+        The stored part of ProjectBotIdentity. Written with PATCH .../bot, and
+        at creation from POST .../orchestrators' name, color and objective;
+        never through a project's config on create or a settings PATCH.
       properties:
         name:
           type: string
@@ -12310,7 +12315,14 @@ components:
           type: string
           maxLength: 16384
         config:
-          $ref: "#/components/schemas/ProjectConfig"
+          description: >-
+            Other project settings, as a repository project's create takes
+            them (agents, rules, Setup). The orchestrator's identity is name,
+            color and objective above only: a config carrying bot, source,
+            layout or repos is refused with 422 validation_error. The project
+            has no repository yet; add repositories with POST .../repos.
+          allOf:
+            - $ref: "#/components/schemas/ProjectConfig"
     UpdateProjectBotInput:
       type: object
       additionalProperties: false
