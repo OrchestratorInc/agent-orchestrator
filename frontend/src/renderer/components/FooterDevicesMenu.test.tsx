@@ -86,8 +86,10 @@ describe("FooterDevicesMenu", () => {
 		const user = userEvent.setup();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
-		expect(await screen.findByText("Use Orchestrator from your phone.")).toBeInTheDocument();
-		expect(screen.getByTestId("devices-connect")).toHaveTextContent("Connect a device");
+		// No list and no label: the phone drawing and one button.
+		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect a device");
+		expect(document.querySelector("[data-devices-empty] svg")).not.toBeNull();
+		expect(screen.queryByText("Devices")).toBeNull();
 	});
 
 	it("shows the code in the menu and notices the phone that pairs with it", async () => {
@@ -99,7 +101,9 @@ describe("FooterDevicesMenu", () => {
 
 		const qr = await screen.findByTestId("pairing-qr");
 		expect(qr.getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/);
-		expect(screen.getByText("Waiting for your phone…")).toBeInTheDocument();
+		// Said to screen readers; on screen the code stands alone, with the way back under it.
+		expect(screen.getByText("Waiting for your phone…")).toHaveClass("sr-only");
+		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 
 		mocks.devices.mockResolvedValue([iphone]);
 		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();

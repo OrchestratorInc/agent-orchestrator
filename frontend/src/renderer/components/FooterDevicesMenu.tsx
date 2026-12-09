@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Check, ChevronLeft, Laptop, Loader2, QrCode, Settings2, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
+import { Check, ChevronLeft, Laptop, Loader2, QrCode, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { isMacPlatform } from "../lib/platform";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
@@ -26,8 +26,8 @@ const PAIR_POLL_MS = 2_000;
 const IDLE_POLL_MS = 60_000;
 /** How long "iPhone connected" stays before the list comes back. */
 const PAIRED_HOLD_MS = 2_500;
-/** Matches the box around it (size-42). */
-const QR_SIZE = 168;
+/** The menu's inner width (w-64, less its border and padding): the code is drawn square across it. */
+const QR_SIZE = 246;
 
 type View = "list" | "pair";
 
@@ -178,52 +178,78 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 					</div>
 				) : view === "pair" ? (
 					<>
-						<DropdownMenuItem onSelect={(event) => { event.preventDefault(); setView("list"); }}>
-							<ChevronLeft aria-hidden="true" />
-							{label}
-						</DropdownMenuItem>
-						<div className="flex flex-col items-center gap-2 px-2 pb-2 pt-1" data-devices-pairing="">
-							<div className="relative grid size-42 place-items-center overflow-hidden rounded-md bg-white">
-								{codeValue ? (
-									<PairingQr size={QR_SIZE} value={codeValue} />
-								) : (
-									<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
-								)}
-							</div>
-							<span className="text-xs text-muted-foreground">{t("devices.scanHint")}</span>
-							<span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
-								{codeValue ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : null}
-								{codeValue ? t("devices.waiting") : t("devices.preparing")}
-							</span>
+						{/* The code fills the menu's width as a square, flush with its
+						    padding; the words stay for screen readers only. */}
+						<div className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-sm bg-white" data-devices-pairing="">
+							{codeValue ? (
+								<PairingQr size={QR_SIZE} value={codeValue} />
+							) : (
+								<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
+							)}
+							<span className="sr-only" role="status">{codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
 						</div>
 						<DropdownMenuSeparator />
-						<DropdownMenuItem onSelect={onOpenConnectPage}>
-							<Settings2 aria-hidden="true" />
-							{t("devices.moreOptions")}
+						<DropdownMenuItem onSelect={(event) => { event.preventDefault(); setView("list"); }}>
+							<ChevronLeft aria-hidden="true" />
+							{t("devices.back")}
 						</DropdownMenuItem>
+					</>
+				) : listed.length === 0 ? (
+					<>
+						<div className="flex justify-center pb-2 pt-4" data-devices-empty="">
+							<PhoneIllustration />
+						</div>
+						<DropdownMenuItem
+							className="justify-center bg-interactive-hover text-foreground [&_svg]:text-foreground"
+							data-testid="devices-connect"
+							onSelect={startPairing}
+						>
+							<QrCode aria-hidden="true" />
+							{t("devices.connect")}
+						</DropdownMenuItem>
+						<AwakeRow stay={stay} />
 					</>
 				) : (
 					<>
 						<DropdownMenuLabel className="text-caption font-medium tracking-normal text-muted-foreground">{label}</DropdownMenuLabel>
-						{listed.length === 0 ? (
-							<p className="px-2 pb-1 text-xs text-muted-foreground">{t("devices.empty")}</p>
-						) : (
-							listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenConnectPage} t={t} />)
-						)}
+						{listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenConnectPage} t={t} />)}
 						<DropdownMenuItem data-testid="devices-connect" onSelect={startPairing}>
 							<QrCode aria-hidden="true" />
-							{listed.length === 0 ? t("devices.connect") : t("devices.connectAnother")}
+							{t("devices.connectAnother")}
 						</DropdownMenuItem>
-						{isMacPlatform() ? (
-							<>
-								<DropdownMenuSeparator />
-								<AwakeMenuItem stay={stay} />
-							</>
-						) : null}
+						<AwakeRow stay={stay} />
 					</>
 				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
+	);
+}
+
+function AwakeRow({ stay }: { stay: ReturnType<typeof useFooterStayAwake> }) {
+	if (!isMacPlatform()) return null;
+	return (
+		<>
+			<DropdownMenuSeparator />
+			<AwakeMenuItem stay={stay} />
+		</>
+	);
+}
+
+/** No device yet: a phone with a code on its screen, in the menu's own tones. */
+function PhoneIllustration() {
+	return (
+		<svg aria-hidden="true" className="h-20 w-auto text-muted-foreground" fill="none" viewBox="0 0 96 80">
+			<circle className="text-interactive-hover" cx="48" cy="40" fill="currentColor" r="38" />
+			<rect height="64" rx="8" stroke="currentColor" strokeWidth="1.5" width="38" x="29" y="8" />
+			<rect className="text-passive" fill="currentColor" height="2" rx="1" width="10" x="43" y="12" />
+			<g className="text-foreground" fill="currentColor">
+				<path d="M37 26h7v7h-7zM52 26h7v7h-7zM37 41h7v7h-7z" fillRule="evenodd" />
+			</g>
+			<g className="text-passive" fill="currentColor">
+				<path d="M52 41h3v3h-3zM56 45h3v3h-3zM52 47h2v2h-2zM46 30h3v3h-3zM46 36h3v3h-3zM40 36h3v3h-3zM56 36h3v3h-3z" />
+			</g>
+			<rect className="text-passive" fill="currentColor" height="2" rx="1" width="14" x="41" y="62" />
+		</svg>
 	);
 }
 
