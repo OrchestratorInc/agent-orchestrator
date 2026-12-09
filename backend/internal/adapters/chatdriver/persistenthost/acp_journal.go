@@ -2,10 +2,10 @@ package persistenthost
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const maxACPJournalBytes int64 = 256 << 20
@@ -33,11 +33,11 @@ func openACPPromptJournal(ctx context.Context, path string) (*acpPromptJournal, 
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("open persistent ACP prompt journal: %w", err)
+		return nil, errors.Errorf("open persistent ACP prompt journal: %w", err)
 	}
 	if err := file.Chmod(0o600); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("secure persistent ACP prompt journal: %w", err)
+		return nil, errors.Errorf("secure persistent ACP prompt journal: %w", err)
 	}
 	return &acpPromptJournal{path: path, file: file}, nil
 }
@@ -47,13 +47,13 @@ func (j *acpPromptJournal) append(ctx context.Context, frame []byte) (acpJournal
 		return acpJournalSpan{}, err
 	}
 	if int64(len(frame)) > maxACPJournalBytes-j.size {
-		return acpJournalSpan{}, fmt.Errorf("%w: limit=%d", errACPJournalFull, maxACPJournalBytes)
+		return acpJournalSpan{}, errors.Errorf("%w: limit=%d", errACPJournalFull, maxACPJournalBytes)
 	}
 	span := acpJournalSpan{offset: j.size, length: int64(len(frame))}
 	written, err := j.file.Write(frame)
 	j.size += int64(written)
 	if err != nil {
-		return acpJournalSpan{}, fmt.Errorf("append persistent ACP prompt journal: %w", err)
+		return acpJournalSpan{}, errors.Errorf("append persistent ACP prompt journal: %w", err)
 	}
 	if written != len(frame) {
 		return acpJournalSpan{}, io.ErrShortWrite
@@ -80,10 +80,10 @@ func (j *acpPromptJournal) reset(ctx context.Context) error {
 		return err
 	}
 	if err := j.file.Truncate(0); err != nil {
-		return fmt.Errorf("truncate persistent ACP prompt journal: %w", err)
+		return errors.Errorf("truncate persistent ACP prompt journal: %w", err)
 	}
 	if _, err := j.file.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind persistent ACP prompt journal: %w", err)
+		return errors.Errorf("rewind persistent ACP prompt journal: %w", err)
 	}
 	j.size = 0
 	return nil
