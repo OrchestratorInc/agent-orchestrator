@@ -1450,7 +1450,7 @@ func endOf(ctx context.Context, connDone, writeBroken <-chan struct{}) requestEn
 	var end requestEnd
 	if err := ctx.Err(); err != nil {
 		end.context = err
-		if cause := context.Cause(ctx); cause != nil && cause != err {
+		if cause := context.Cause(ctx); cause != nil && cause != err { //nolint:errorlint // Cause returns the context's own error when no cause was set.
 			end.context = endedContext{err: err, cause: cause}
 		}
 	}
@@ -1496,8 +1496,8 @@ func endedByContext(end requestEnd, err error) bool {
 	if text == end.context.Error() {
 		return true
 	}
-	ended, ok := end.context.(endedContext)
-	return ok && text == ended.cause.Error()
+	var ended endedContext
+	return errors.As(end.context, &ended) && text == ended.cause.Error()
 }
 
 // sdkErrorText is the "error" text the SDK puts in the data of an error it
