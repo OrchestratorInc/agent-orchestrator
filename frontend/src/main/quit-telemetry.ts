@@ -59,7 +59,8 @@ export function buildQuitEvent(
 		app_version: version,
 		ao_version: version,
 		platform: bootstrap.platform,
-		version_channel: version === "unknown" ? "unknown" : /-nightly\./i.test(version) ? "nightly" : "stable",
+		...(import.meta.env.VITE_AO_OFFICIAL_BUILD === "true" ? { official_build: true } : {}),
+		version_channel: /-rc\./i.test(version) ? "rc" : version === "unknown" ? "unknown" : /-nightly\./i.test(version) ? "nightly" : "stable",
 		telemetry_schema_version: 3,
 		is_signed_in: bootstrap.cloudUserId !== undefined,
 		...(bootstrap.cloudUserId ? {} : { $process_person_profile: false }),
@@ -74,6 +75,7 @@ export function buildQuitEvent(
 					...(install.installedAt ? { installed_at: install.installedAt } : {}),
 					is_ci: install.isCi,
 					is_container: install.isContainer,
+					...(install.machineIdHash ? { machine_id_hash: install.machineIdHash } : {}),
 				}
 			: {}),
 	};

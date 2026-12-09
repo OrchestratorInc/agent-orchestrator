@@ -1,8 +1,10 @@
 package httpd
 
 import (
+	"bytes"
 	"compress/gzip"
 	"compress/zlib"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -124,23 +126,74 @@ func TestRemoteJSONCompressionPreservesExistingEncoding(t *testing.T) {
 }
 
 func TestRemoteJSONCompressionFlushesEventStreams(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	handler := remoteJSONCompression(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: first\n\n")
-		if err := http.NewResponseController(w).Flush(); err != nil {
-			t.Fatal(err)
-		}
-		if !recorder.Flushed || recorder.Body.String() != "data: first\n\n" {
-			t.Fatal("event stream was buffered until the handler returned")
-		}
-		_, _ = io.WriteString(w, "data: second\n\n")
-	}))
-	req := httptest.NewRequest(http.MethodGet, "/events", nil)
-	req.Header.Set("Accept-Encoding", "gzip")
-	handler.ServeHTTP(recorder, req)
-	if recorder.Header().Get("Content-Encoding") != "" || recorder.Body.String() != "data: first\n\ndata: second\n\n" {
-		t.Fatal("event stream was encoded or changed")
+	const first, second = "id: 1\nevent: session_updated\ndata: {}\n\n", "event: heartbeat\ndata: {}\n\n"
+	for _, tc := range []struct {
+		name, accept, optIn, encoded string
+	}{
+		{"not_asked", "gzip", "", ""},
+		{"asked_gzip", "gzip", "1", "gzip"},
+		{"asked_deflate", "deflate", "1", "deflate"},
+		{"asked_without_accept_encoding", "", "1", ""},
+		{"asked_gzip_rejected", "gzip;q=0", "1", ""},
+		{"asked_identity_preferred", "gzip;q=0.5, identity", "1", ""},
+		{"other_value", "gzip", "true", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decode := func(body []byte) string {
+				var reader io.Reader = bytes.NewReader(body)
+				switch tc.encoded {
+				case "gzip":
+					zr, err := gzip.NewReader(reader)
+					if err != nil {
+						t.Fatal(err)
+					}
+					reader = zr
+				case "deflate":
+					zr, err := zlib.NewReader(reader)
+					if err != nil {
+						t.Fatal(err)
+					}
+					reader = zr
+				}
+				// An open stream has no gzip trailer yet.
+				got, err := io.ReadAll(reader)
+				if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatal(err)
+				}
+				return string(got)
+			}
+			recorder := httptest.NewRecorder()
+			handler := remoteJSONCompression(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				for i, frame := range []string{first, second} {
+					_, _ = io.WriteString(w, frame)
+					if err := http.NewResponseController(w).Flush(); err != nil {
+						t.Fatal(err)
+					}
+					if want := first + second[:i*len(second)]; !recorder.Flushed || decode(recorder.Body.Bytes()) != want {
+						t.Fatalf("frame %d was buffered until the handler returned", i+1)
+					}
+				}
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/events", nil)
+			req.Header.Set("Accept-Encoding", tc.accept)
+			if tc.optIn != "" {
+				req.Header.Set(remoteEventStreamCompressionHeader, tc.optIn)
+			}
+			handler.ServeHTTP(recorder, req)
+			if got := recorder.Header().Get("Content-Encoding"); got != tc.encoded {
+				t.Fatalf("Content-Encoding=%q, want %q", got, tc.encoded)
+			}
+			if got := decode(recorder.Body.Bytes()); got != first+second {
+				t.Fatalf("event stream changed: %q", got)
+			}
+			if tc.encoded == "" && recorder.Body.String() != first+second {
+				t.Fatal("identity event stream was re-framed")
+			}
+			if got := strings.Join(recorder.Header().Values("Vary"), ", "); got != "Accept-Encoding, "+remoteEventStreamCompressionHeader {
+				t.Fatalf("Vary=%q, want both headers that select the encoding", got)
+			}
+		})
 	}
 }
 
@@ -178,14 +231,19 @@ func TestRemoteJSONCompressionPreservesPartialResponses(t *testing.T) {
 func TestRemoteJSONCompressionValidators(t *testing.T) {
 	for _, tc := range []struct {
 		name, accept, contentType, existingEncoding, etag, wantETag string
+		eventStreamOptIn                                            bool
 	}{
-		{"gzip_strong", "gzip", "application/json", "", `"original"`, `W/"original"`},
-		{"deflate_strong", "deflate", "application/json; charset=utf-8", "", `"original"`, `W/"original"`},
-		{"already_weak", "gzip", "application/json", "", `W/"original"`, `W/"original"`},
-		{"no_validator", "gzip", "application/json", "", "", ""},
-		{"identity", "gzip;q=0", "application/json", "", `"original"`, `"original"`},
-		{"existing_encoding", "gzip", "application/json", "br", `"original"`, `"original"`},
-		{"other_content_type", "gzip", "text/plain", "", `"original"`, `"original"`},
+		{"gzip_strong", "gzip", "application/json", "", `"original"`, `W/"original"`, false},
+		{"deflate_strong", "deflate", "application/json; charset=utf-8", "", `"original"`, `W/"original"`, false},
+		{"already_weak", "gzip", "application/json", "", `W/"original"`, `W/"original"`, false},
+		{"no_validator", "gzip", "application/json", "", "", "", false},
+		{"identity", "gzip;q=0", "application/json", "", `"original"`, `"original"`, false},
+		{"existing_encoding", "gzip", "application/json", "br", `"original"`, `"original"`, false},
+		{"other_content_type", "gzip", "text/plain", "", `"original"`, `"original"`, false},
+		{"json_with_event_stream_opt_in", "gzip", "application/json", "", `"original"`, `W/"original"`, true},
+		{"event_stream_asked", "gzip", "text/event-stream", "", `"original"`, `W/"original"`, true},
+		{"event_stream_not_asked", "gzip", "text/event-stream", "", `"original"`, `"original"`, false},
+		{"event_stream_asked_identity", "gzip;q=0", "text/event-stream", "", `"original"`, `"original"`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := remoteJSONCompression(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -200,6 +258,9 @@ func TestRemoteJSONCompressionValidators(t *testing.T) {
 			}))
 			req := httptest.NewRequest(http.MethodGet, "/file.json", nil)
 			req.Header.Set("Accept-Encoding", tc.accept)
+			if tc.eventStreamOptIn {
+				req.Header.Set(remoteEventStreamCompressionHeader, "1")
+			}
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, req)
 			if got := recorder.Result().Header.Get("ETag"); got != tc.wantETag {

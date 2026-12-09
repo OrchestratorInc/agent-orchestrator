@@ -16,8 +16,134 @@ desktop releases for fresh installs and existing users, unless a user turned
 either choice off or an environment setting disables it. Both can be turned
 off at any time in Settings > General > Privacy. A packaged desktop release
 also enables telemetry for the daemon it starts.
-Development builds and daemons started directly do not send remote telemetry by
-default.
+Source checkouts, locally packaged builds, repo-built Docker images and forks
+have no default PostHog key and send no product telemetry by default. Sentry
+retains its separate policy below.
+
+## Release defaults for product analytics
+
+The stable, nightly and RC release pipeline injects the existing project's
+PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository variable.
+It sets `VITE_AO_POSTHOG_KEY` and `VITE_AO_OFFICIAL_BUILD=true` for Electron
+main and renderer, and links `cli.servePostHogKey` and `cli.officialBuild=true`
+into the bundled daemon and CLI. The arm64 host release uses the same injection.
+Release jobs for refs with release telemetry support require the key and verify
+it in compiled output. Injection requires the same stamped version format as
+Sentry. Other versions build without PostHog injection, and older refs can still
+build their historical artifacts.
+The official stamp records the release build configuration. An artifact can
+carry it before the release is published.
+The legacy npm binary build script supports the same release ldflags; it does
+not publish anything or enable analytics without the supplied key.
+
+For local desktop exporter tests, packaging with `VITE_AO_POSTHOG_KEY` deliberately
+enables automatic export outside CI and containers, subject to the existing
+opt-out. A packaged test build needs neither `AO_TELEMETRY_REMOTE=posthog` nor
+`VITE_AO_OFFICIAL_BUILD=true` for this path. The official marker labels events from
+the release pipeline. When packaging a local test build, set
+`VITE_AO_OFFICIAL_BUILD=false` in the build environment to override any Vite env
+file, and unset `AO_RELEASE_POSTHOG_KEY`. A nonempty daemon release key stamps
+the bundled daemon as official independently of the desktop marker.
+
+Every official PostHog event carries `official_build: true`. Desktop and daemon
+`version_channel` is `stable`, `nightly` or `rc` (`-rc.N`). Mobile store and
+TestFlight binaries use the EAS `production` profile, which selects the production
+EAS environment. Set both `EXPO_PUBLIC_POSTHOG_KEY` and
+`EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in that environment before building or
+publishing a production update. Development, preview and simulator
+builds do not export. No source fallback key is included.
+
+Official desktop, daemon and CLI builds suppress automatic PostHog export in
+CI and detected containers, including dev containers, toolbox/distrobox,
+Codespaces, and containerized arm64 remote hosts when detected. Local daemon
+event capture remains enabled. The desktop
+passes its own CI classification as `AO_TELEMETRY_CI` so a login shell's CI
+variable does not reclassify the spawned daemon. The launcher sends `1` for CI
+and `0` otherwise. For deliberate exporter tests,
+`AO_TELEMETRY_REMOTE=posthog` overrides the automatic environment gate; supply
+`AO_TELEMETRY_POSTHOG_KEY` for the daemon or `VITE_AO_POSTHOG_KEY` when building
+the desktop. Missing keys still prevent export. Existing opt-outs remain effective.
+An explicitly configured test build does not gain the official stamp.
+
+The existing PostHog project, key, history and dashboards remain in place.
+Keep the current test-account and retention filters until at least 90% of daily
+active installs carry `official_build = true`, then apply that property only to
+dates after the cutover. Historical dates retain the earlier filters.
+PostHog-side filter changes and ingestion drops are separate rollout actions.
+
+## Desktop autocapture (on with usage analytics)
+
+While Share usage analytics is on, the desktop app sends a PostHog
+`$autocapture` event for each click, form submit and field change, and a
+`$rageclick` event for repeated rapid clicks on one spot. This is on for every
+install that shares usage analytics; it is not part of the replay rollout below.
+
+Each event describes the element and its ancestors as a DOM path
+(`$elements_chain` or `$elements`): tag names, CSS class names, and each
+element's position among its siblings. Class names are styling classes from
+the app's own code, such as layout and colour utilities or the language label
+of a code block. The event never carries element
+text, attribute values (including `title`, `aria-label`, `id` and `value`),
+typed input, copied text or a clicked link's address.
+
+When the clicked element is a registered control, the event carries that
+control's fixed `data-telemetry-id` as `control_id`, from the same closed list
+as `ao.ui.usage_summary`. It also carries the nearest UI area as `surface`,
+from the closed list of surfaces; a click outside any listed area carries
+none. There is no separate `ao_action` identifier system.
+
+`$autocapture` and `$rageclick` obey the remote disabled-events list, so either
+can be stopped without a release.
+
+## Masked desktop replay (default off)
+
+Share usage analytics does **not** automatically enable session replay. The
+recorder starts disabled and stays disabled while feature flags load. An
+official release build (one stamped `VITE_AO_OFFICIAL_BUILD=true` by the
+release pipeline; local, fork and development builds never record) must
+receive the explicit `ao-masked-session-replay` flag and usage analytics must
+remain enabled. A missing, false or unavailable flag
+leaves recording off; withdrawing the flag stops it. Do not enable this flag
+for an install without an explicit replay rollout decision and the published
+privacy-policy disclosure. The flag is a rollout gate, not a new user consent
+control, and must not be presented as one.
+
+Eligible sessions are sampled at 10% by the client; starting a recording never
+overrides that sampling. The feature flag controls recording volume independently
+of the PostHog project recording toggle. Minimum recording duration remains a
+project setting, not a client guarantee: posthog-js 1.413 reads it only from
+the project's remote configuration and has no client option for it. It can
+only reduce what is uploaded, never add to it. Replay stays off until the flag is
+explicitly enabled, even if recording is enabled in the dashboard.
+
+Replay describes the structure and timing of interactions with a masked desktop
+page. Text nodes, inputs, contenteditable editors, terminal DOM text and DOM
+string attributes (including `title` and `aria-label`) are masked before leaving
+the renderer. Same-origin iframe DOM is subject to the same masking. Cross-origin
+iframe recording, canvas pixels, console output, network performance capture,
+request headers and bodies are disabled. Masking rendering attributes reduces
+replay fidelity. Snapshot page metadata is replaced with `app://renderer/`,
+without its route, query or fragment. The generic event string sanitizer does
+not traverse replay DOM or CSS payloads.
+
+Turning off Share usage analytics immediately disables and stops the recorder,
+as well as ordinary event capture and feature-flag requests. The `$snapshot`
+remote kill switch also prevents replay upload.
+
+Privacy-policy disclosure for the policy owner to publish before rollout:
+
+> With usage analytics enabled, selected desktop installations may participate
+> in a separately controlled, default-off masked session replay rollout.
+> Recordings describe interface structure and interaction timing. Interface
+> text, typed input and element attributes are masked. Canvas images, console
+> output, network requests and cross-origin iframe contents are not recorded.
+> We use PostHog to process these recordings to understand product usability.
+> You can stop recording at any time by turning off Share usage analytics in
+> Settings. Ordinary usage analytics being enabled does not itself start replay.
+
+The public policy is maintained at https://orchestrator.inc/privacy outside this
+repository. This proposed disclosure must be published there before rollout;
+including the wording here does not change the published policy.
 
 ## Sentry projects
 
@@ -148,9 +274,8 @@ the release workflow (`build-artifacts.yml`) bakes into Electron main. A
 development run, a fork or self-built copy (for example `0.13.0`,
 `0.14.10+fork.1`, `0.13.0-company.7`), and an edge or PR build send nothing to
 either Sentry project. The daemon applies the same version pattern to the DSN
-it receives. A release candidate reports to Sentry and PostHog as `stable`
-(Sentry environment and `version_channel`) and is told apart only by its
-version.
+it receives. A release candidate keeps the `stable` Sentry environment.
+PostHog identifies it with `version_channel: rc`.
 
 ### Sampling and daily caps
 
@@ -207,6 +332,15 @@ Orchestrator.inc sends structured events in a few broad categories:
   starting a task or agent session
 - Feature outcomes, such as whether creating a project, starting an agent,
   creating an automation, connecting the mobile app, or installing an update succeeded
+- CLI and agent tool use: `ao.cli.invoked` sends the `ao` command path (only
+  the words of `ao`'s own commands, never arguments; any other word is sent as
+  a hash), `actor_type` (`agent` or `user`) and `caller`: `session` for an
+  agent inside an Orchestrator session, `token` for a caller with an agent
+  token, `none` otherwise. `ao.mcp_tools.called` sends the name of the
+  Orchestrator tool an agent called through `ao mcp` (`other` for a name that
+  is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
+  `caller`, never the tool's arguments or result. Each is sent at most once per
+  installation per UTC day for each combination of its values
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the
@@ -260,11 +394,31 @@ Orchestrator.inc sends structured events in a few broad categories:
   `exe`, `appimage`, `deb`, `rpm`, `dev`, `unknown`, or `other`, and
   `installed_at` is the UTC day the app first ran. Both come from
   `~/.ao/app-state.json`; no download path or file name is sent
+- Release provenance: `official_build: true` on official PostHog events.
+  This is trusted build context, not an event payload property
 - Whether the app is running in CI (`is_ci`) or a container (`is_container`),
   detected independently from well-known CI environment variables and
   container marker files. A development container has `is_ci: false` and
   `is_container: true`; CI inside a container has both true. Only the booleans
-  are sent, never the variables themselves
+  are sent, never the variables themselves. Automatic remote export is disabled
+  in either environment; these properties remain useful during explicit testing
+- A machine key (`machine_id_hash`) on desktop and daemon events: the first
+  16 hex characters of a salted SHA-256 hash of the operating system's machine
+  identifier (the hardware UUID on macOS, `MachineGuid` on Windows,
+  `/etc/machine-id` on Linux). The identifier itself never leaves your
+  computer, and the hash cannot be turned back into it. Unlike the
+  installation identifier, it stays the same when you reinstall, delete
+  `~/.ao` or reset the installation identifier, and it is the same for every
+  AO Cloud account used on that computer, so those accounts can be linked to
+  one machine. It exists so that test and scripted runs, which create many
+  fresh installations on one computer, can be filtered out of install and
+  retention counts. It is not sent from containers (including LXC and
+  systemd-nspawn, detected by `/run/systemd/container`; WSL still sends it),
+  whose machine identifier usually comes from a shared image, nor when the
+  operating system provides no machine identifier, nor from builds that send
+  no telemetry (the desktop app only looks it up once telemetry is on). The
+  daemon looks it up in the background after it starts, so its first events
+  can go without it
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in
@@ -372,6 +526,11 @@ Orchestrator.inc sends structured events in a few broad categories:
 - The version of the daemon the desktop app is connected to
   (`daemon_version`) on every desktop event, which can differ from the app's
   own version when the app reuses a daemon that was already running
+- Whether clicking a project in the sidebar opens its orchestrator or the
+  kanban board: a boolean `project_click_opens_orchestrator` on `ao.app.loaded`
+  and the daily `ao.app.active` heartbeat, and `ao.projects.click_target_changed`
+  (`opens_orchestrator` boolean and `source`: `notice_modal`, `settings`, or
+  `cmdk`) when you change it. Never a project name, path, or ID
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -600,7 +759,7 @@ starting, omit `daemon_version`.
 
 ## Usage counts by project
 
-The daemon sends four usage summaries when remote product telemetry is enabled:
+The daemon sends five usage summaries when remote product telemetry is enabled:
 
 | Event | What is counted |
 | --- | --- |
@@ -608,6 +767,7 @@ The daemon sends four usage summaries when remote product telemetry is enabled:
 | `ao.usage.worker_pr_associated` | A provider PR first associated with an AO worker session. This is not proof the worker created the PR. |
 | `ao.usage.worker_pr_merged` | An associated worker PR first observed as merged. |
 | `ao.prs.closed` | An associated worker PR first observed as closed without merging. |
+| `ao.usage.browser_tool_switch` | Browser tools an agent used in a project session other than Orchestrator's own browser, by family. |
 
 The project grouping value, `project_telemetry_id`, is a random UUID persisted
 locally for each project and installation. It is not a hash of a repository,
@@ -677,6 +837,30 @@ product telemetry opt-out discards pending associations before export.
 - `kind` (`orchestrator` or `worker`) and `harness` of the included project
   session. Standalone message counts are excluded as noted above.
 
+`ao.usage.browser_tool_switch` is one summary per project session and browser
+tool family, with `project_telemetry_id`, `session_telemetry_id`, `kind`,
+`harness`, `family`, `count` (new uses since the last summary) and
+`after_ao_browser` (`true` when the session used `ao browser` before, or in
+the same command as, its first use of this family). The daemon classifies each new chat activity once, from
+the MCP server and tool name (or Claude Code's `mcp__server__tool` title) or
+the shell command, into these families (a shell command that runs several
+tools counts each):
+
+| `family` | What counts |
+| --- | --- |
+| `playwright_mcp` | A Playwright MCP server |
+| `chrome_devtools_mcp` | A Chrome DevTools MCP server |
+| `claude_in_chrome` | Claude in Chrome |
+| `computer_use` | Orchestrator's own computer-use tools, a computer-use MCP server, or Codex's computer use |
+| `playwright_script` | `npx playwright`, `python -m playwright` or the `playwright` CLI in a shell |
+| `headless_chrome` | Chrome or Chromium started with `--headless` in a shell |
+| `other_browser_mcp` | Another MCP server whose name says browser, Puppeteer or Stagehand |
+
+Anything else is not counted. Only the family is stored, never a tool or
+server name, a command or a URL. Terminal-mode sessions have no chat activity
+and are not covered, and agents that report tools by bare name without a
+server (such as OpenCode) are counted only for shell commands.
+
 New (`historical: false`) PR outcomes add:
 
 - `kind` and `harness` of the owning worker when known, plus
@@ -699,7 +883,7 @@ New (`historical: false`) PR outcomes add:
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
-| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below and, for sessions a request started, `surface` |
+| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`, or `onboarding` for the first-run chat's agent) when the start asked for one and, for sessions a request started, `surface` |
 | `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
@@ -880,8 +1064,11 @@ project name, raw error message, or the people a link is shared with.
 - `source` is `artifacts_tab` for a worker started by New artifact, otherwise
   `worker` or `orchestrator`: the kind of session that ran `ao artifact add`.
 - `content_category` comes from the file's extension: `markdown`, `html`,
-  `image`, `video`, `audio`, `pdf`, `text`, or `other` (a bundle directory is
-  `other`).
+  `image`, `video`, `audio`, `pdf`, `document` (doc, docx, odt), `spreadsheet`
+  (xls, xlsx, ods), `presentation` (ppt, pptx, odp), `text` (txt, rtf), `log`,
+  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`, or
+  `other` (a bundle directory is `other`). App versions before these categories
+  count Office files as `other` and every text format as `text`.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.
@@ -936,7 +1123,9 @@ sign-in. Together these events give the sign-in drop-off funnel:
 The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
-send them. The other events are sent by the desktop app at most once per
+send them. One registration sends `ao.artifacts.registered` once per content
+category and size band, so it has no per-minute cap; the daily cap of 200
+still applies. The other events are sent by the desktop app at most once per
 action or per open, never on re-renders, and stop when Share usage analytics
 is off. A kill-switch entry written against an old event name still silences
 the renamed event.
@@ -961,15 +1150,16 @@ control ids, counts and durations. Like every desktop event, they also carry
 the shared context described under What Orchestrator.inc sends, such as
 `install_id` and `days_since_install`. They never include text you typed or
 clicked, a file name, path, URL, session or project name, chat content, error
-message, click position, window size, DOM path, or screenshot. There is no
-heatmap and no session replay.
+message, click position, window size, DOM path, or screenshot. These summary
+events are separate from the default-off masked desktop replay rollout described
+above.
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.surfaces.viewed` | A surface stays on screen for a second. At most once per surface per UTC day | `surface`, `opened_by` |
 | `ao.features.first_used` | The first deliberate use of a feature on this install. At most once per feature | `feature` |
 | `ao.ui.usage_summary` | Every 45 to 60 minutes of app time, or at the next launch when a window ended while the app was closed. Not sent when nothing was counted | Window fields, counters, `surfaces`, `controls` (below) |
-| `ao.ui.error_shown` | A user-visible error renders: an error toast, the daemon banner, a failed chat turn, or a composer send failure. The same error shown again within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface`, `error_code` |
+| `ao.ui.error_shown` | A user-visible error renders: an error toast, the daemon banner, a failed chat turn, or a composer send failure. The same error shown again within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface`, `error_code`, `toast_key` |
 | `ao.ui.rage_clicked` | The first rage click on a surface each UTC day | `surface` |
 
 ### Closed values
@@ -1037,6 +1227,13 @@ heatmap and no session replay.
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
   `CHAT_SIDE_IDEMPOTENCY_CONFLICT`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
+- `toast_key` names an error toast by the message-catalog key of its title,
+  such as `shell.copyFailed`: a fixed name from the app's source, the same in
+  every language. The title, the body and anything filled into the title (a
+  project or file name) are never sent. It is omitted when the title is not a
+  catalog message, such as error text shown as it arrived, when more than one
+  catalog message could have made the title, and on every error that is not a
+  toast.
 - `surface` on `ao.ui.error_shown` is the surface that showed the error, or,
   for a toast, the surface you used in the 10 seconds before it. It is omitted
   when neither is known.
@@ -1050,7 +1247,7 @@ Window fields:
 
 | Property | Meaning |
 | --- | --- |
-| `measurement_schema_version` | `2`. In `1`, `shortcut_count` counted every key chord the page saw rather than app shortcuts, and there was no `shortcuts` list |
+| `measurement_schema_version` | `3`. Before `3` there was no `dead_click_zones` list and no `queued_steer_count`. In `1`, `shortcut_count` counted every key chord the page saw rather than app shortcuts, and there was no `shortcuts` list |
 | `window_id` | A random UUID for this window, not tied to anything else |
 | `window_duration_seconds` | Wall time from the window's start to the send |
 | `active_seconds` | Time the window was focused and visible, with input in the last 5 minutes |
@@ -1064,6 +1261,7 @@ Counters (a counter that stayed at 0 is left out):
 | `switch_from_<source>_count` | Those switches by where they started. `<source>` is `sidebar`, `tab`, `cmdk`, `shortcut`, `notification`, `board`, `swipe`, `archive`, or `other` (no input in the 1.5 seconds before) |
 | `send_count`, `send_keyboard_count`, `send_button_count` | Messages sent from a composer, all and by Enter or the send button |
 | `steer_count`, `queue_count` | Sends that steered a running turn or were queued behind it |
+| `queued_steer_count` | Queued messages steered into the running turn afterwards, from the queue's Steer button or its shortcut. Not a send: the message was counted in `queue_count` when it was written |
 | `send_with_attachment_count` | Sends with at least one attachment |
 | `attachment_add_paste_count`, `attachment_add_drop_count`, `attachment_add_picker_count` | Attachments added by paste, drag and drop, or the file picker |
 | `composer_draft_discarded_count` | A draft of 10 or more characters erased without sending while the composer had focus |
@@ -1080,6 +1278,12 @@ Counters (a counter that stayed at 0 is left out):
 | `dead_click_count` | Dead clicks (below) |
 | `error_shown_count`, `error_toast_count` | User-visible errors, all and toasts only |
 | `retry_click_count` | Clicks on a Retry control after a failure |
+| `browser_user_navigation_addressbar_count` | Addresses a person opened from the Browser panel's address bar or its history suggestions |
+| `browser_user_navigation_link_count` | Navigations a page started (a link the person clicked, including one within the same page, or the page moving itself) in a Browser panel tab where no agent command was running |
+| `browser_agent_navigation_count` | Navigations that started while an agent command was running on that tab (its own tab or one it shares with the person) and that the person did not ask for |
+| `browser_user_tab_new_count` | New tabs a person opened with the Browser panel's new-tab button |
+| `browser_device_preset_change_count` | Times a person switched the Browser panel's device frame to a different preset or custom width |
+| `browser_devtools_open_count` | Times DevTools opened for a Browser panel tab, from the menu or its shortcut |
 
 `surfaces` is a list with one entry per surface that had any activity in the
 window. Each entry has `surface` and any of these that are above 0:
@@ -1125,7 +1329,14 @@ label:
   `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`, `inspector.tab_canvas`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
   `inspector.tab_background_tasks`, `inspector.tab_pr`
-- Board: `board.card`
+- Inspector contents: `inspector.pr_link`,
+  `inspector.comment_send_to_agent`, `inspector.comment_resolve`,
+  `inspector.comment_view_in_file`, `inspector.review_send_to_agent`,
+  `inspector.review_rerequest`, `inspector.review_open_in_browser`
+- Board: `board.card`, `board.pr_link`, `board.pr_comments`,
+  `board.issue_link`, `board.artifact_link`, `board.artifact_list_toggle`,
+  `board.open_artifacts`
+- New task and artifacts: `task.start`, `artifacts.open`
 - Toasts and banners: `toast.action`, `toast.dismiss`, `daemon_banner.retry`
 
 Hover counts are kept for `sidebar.session_row`, `tab.select`, and
@@ -1147,6 +1358,24 @@ shortcuts list: `find-in-chat`, `add-selection-to-chat`, `new-session`,
 `toggle-sidebar`, `toggle-inspector`, `toggle-terminal`, `toggle-diff`, or
 `toggle-browser-devtools`. A session switch made by a shortcut counts as
 `switch_from_shortcut_count`.
+
+`dead_click_zones` is a list with one entry per named part of a surface a
+dead click landed in during the window. Each entry has `surface`, `zone` and
+`dead_click_count`. A zone is a product name for a region of the surface, from
+a fixed list, not a DOM path, a position or the text clicked. Only the
+surfaces being looked into are zoned; a dead click outside every zone is
+counted in the surface's `dead_click_count` and has no entry here:
+
+- Board: `board.topbar`, `board.notice` (a status or warning row),
+  `board.empty` (the welcome, empty and no-results views),
+  `board.column_header`, `board.column_body` (the space around the cards),
+  `board.footer`
+- Settings pages, where `surface` says which page:
+  `settings.section_heading`, `settings.row_label` (a setting's name and
+  description), `settings.row` (the rest of its row)
+- Files tab: `files.header`, `files.tree`, `files.review` (the changes view),
+  `files.preview` (an open file), `files.message` (a loading, empty or error
+  message)
 
 ### Definitions
 
@@ -1341,7 +1570,9 @@ screenshot. There is no session replay.
   `conversation_actions`, `review`, `review_actions`, `reviewer`, `files`,
   `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
   `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
-  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_new_project`, `cloud_plan`,
+  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_share_session` (sharing a
+  Cloud session of one's own), `cloud_new_team` (a team made from its people
+  field), `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
@@ -1568,11 +1799,12 @@ Every step is identified by `step` and its position in the flow,
 | 8 | `first_task` | The first message is sent from a chat while the funnel is on this step |
 | 9 | `finish` | The guided tour's closing note. Not sent since the tour was removed |
 | 10 | `work_defaults` | What new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
+| 11 | `intro_chat` | The chat-first onboarding test's chat, shown on Home in place of Add Project for installs in the `chat` variant (below). Completed when a project is added while it is open, abandoned when the window closes with it open |
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.step_viewed` | A step is shown | `step`, `step_index`, `run_kind`, `missing` (dependencies, tools), `agents_ready` (tools), `chats_found_bucket` (import_chats) |
-| `ao.onboarding.step_completed` | A step is done: Continue on a page, the app reaching the next step, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome); `agents_ready` and `gh_ready` (tools); `archive_on_merge`, `auto_review`, `assigned_issues`, `fix_checks` and `fix_review_comments` (work_defaults, booleans); `orchestrator_agent` and `worker_agent` (work_defaults, agent registry ids only; the same agent for both); `project_source` (tour_project) |
+| `ao.onboarding.step_completed` | A step is done: Continue on a page, the app reaching the next step, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome); `agents_ready` and `gh_ready` (tools); `archive_on_merge`, `auto_review`, `assigned_issues`, `fix_checks` and `fix_review_comments` (work_defaults, booleans); `orchestrator_agent` and `worker_agent` (work_defaults, agent registry ids only; the same agent for both); `project_source` and `entry` (tour_project) |
 | `ao.onboarding.step_skipped` | A step is passed over: automatically because there was nothing to do, by the person (Skip on Sign in, Skip setup, Skip on the import step), or, in versions with the tour, by closing it | `step`, `step_index`, `run_kind`, `reason`, `time_on_step_ms` |
 | `ao.onboarding.step_abandoned` | The window closes while the step is showing. Sent at once with `sendBeacon` | `step`, `step_index`, `run_kind`, `time_on_step_ms` |
 | `ao.onboarding.back_clicked` | Back is clicked | `step`, `step_index`, `to_step`, `run_kind` |
@@ -1627,6 +1859,43 @@ not both:
 - `action_finished` (`cloud_sign_in`, `succeeded`) and
   `ao.renderer.cloud_signed_in` with `source` `onboarding`.
 - `activated` with `during_tour` true and `step_completed` (`first_task`).
+
+### Chat-first onboarding test
+
+After setup, installs in the `chat` variant land on a short chat on Home
+instead of Add Project (`docs/onboarding.md`). The variant comes from the
+install's `experiment_cohort`: cohorts below `CHAT_FIRST_ONBOARDING_PERCENT`
+(`frontend/src/renderer/lib/onboarding-experiment.ts`, 50 today: a 50/50
+split) are `chat`, the rest `control`. The PostHog flag
+`onboarding-chat-first` is an off switch: loaded as off, everyone gets
+control. Replays and installs that already have a project are not in the test.
+The chat's typed text is never sent: only closed values, counts and buckets.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.onboarding.experiment_exposed` | Setup finishes and the chat or Add Project is about to show. Once per installation | `experiment` (`chat_first`), `variant` (`chat`, `control`), `assigned_by` (`cohort`, `kill_switch`) |
+| `ao.onboarding.chat_problem_picked` | The first question sent in the chat. Once per installation | `typed_length_bucket` |
+| `ao.onboarding.chat_message_sent` | Each retry attempt after a failed chat start, including attempts that fail again, and each follow-up accepted while the onboarding chat is open and analytics is enabled | `message_index` (2 for the second counted send); `typed_length_bucket` only for chat start retries |
+| `ao.onboarding.chat_reply_failed` | The chat's agent could not start | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
+
+- `typed_length_bucket` is `1_20`, `21_80`, `81_200` or `201_plus` characters.
+- `onboarding_variant` (`chat`, `control`) is on every `ao.onboarding.*` event
+  and on `ao.projects.added` once the installation was exposed.
+- `entry` on `tour_project`'s `step_completed`: `chat` (a click on the add project button the chat or its agent outlined),
+  `chat_agent` (a project added while the chat was open, not through Add
+  Project: the chat's agent ran `ao project add`), `dialog` (the Add Project
+  onboarding opened), or `other`.
+- The chat's own agent session is `ao.sessions.spawned` with
+  `requested_output` `onboarding`; exclude it when counting sessions the
+  person started. It never takes the install's first-session milestone: it
+  carries no `first_for_install`, sends no `ao.sessions.first_spawned`, and the
+  person's first session of their own still reports `first_for_install: true`.
+
+`ao app highlight` from the active onboarding chat sends
+`ao.app.highlight_shown` once per highlight: `target` (`add-project`,
+`new-session`, `new-chat`, `board`, `settings-agents`, `mobile-pair`, `cloud-sign-in`),
+`source` (`onboarding_chat`) and
+`outcome` (`clicked`, `timed_out`, `not_visible`).
 
 ### Onboarding errors in Sentry
 
@@ -1867,8 +2136,9 @@ Product telemetry is designed not to include:
 - API keys, access tokens, passwords, or other credentials
 - Names, or email addresses other than the one on your signed-in AO Cloud
   account (invitee emails are never sent)
-- Screen recordings, session replays, screenshots, pointer coordinates, or
-  the text of anything you click or hover
+- Unmasked screen recordings or screenshots, and the text of anything you
+  click or hover. The separate default-off masked desktop replay rollout can
+  include masked DOM snapshots and interaction coordinates as described above.
 - Text you type, with one exception: the optional box in the first-day exit
   feedback prompt, sent with your answer (see "Exit feedback prompt")
 
@@ -1924,6 +2194,10 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   that are not a known `ao` command are reported as `other`. No raw arguments
   are included. Each event is stamped at the last millisecond of that UTC day.
   The on-disk summary is removed on opt-out and when the install ID is retired.
+  On other events, `command` and `command_path` keep only words from a fixed
+  list of `ao` command names, including `browser` and every `ao browser`
+  subcommand (for example `ao browser run`); any path with another word is sent
+  as a short one-way hash instead.
 - Renderer errors in Sentry carry diagnostic tags beyond their scrubbed title.
   An API error has `route` (the normalized route above, as `GET
   /api/v1/sessions/:id`) and `http_status`, and untyped 5xx issues are grouped
@@ -2413,6 +2687,7 @@ renamed event. Events not listed keep their names.
 | (new) | other `ao.artifacts.*` events (see "Artifacts") |
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
+| (new) | `ao.projects.click_target_changed` |
 
 
 ## Questions or corrections

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { TurnDiff } from "../types/conversation";
 import type { SessionArtifact } from "../types/workspace";

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
@@ -52,6 +55,7 @@ type APIDeps struct {
 	DesktopWorkspaces  controllers.DesktopWorkspaceService
 	Activity           controllers.ActivityRecorder
 	PRRefresh          controllers.PRRefresher
+	CreatedPRs         controllers.CreatedPRClaimer
 	NativeSessions     ports.AgentNativeSessionResolver
 	TerminalReplies    ports.AgentResolver // Stop replies from native history; nil disables
 	UsageHooks         controllers.UsageHookRecorder
@@ -68,13 +72,16 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
-	Import             controllers.ImportService
-	SessionImport      controllers.SessionImportService
-	Directories        controllers.DirectoryBrowserService
-	ShellTerminals     controllers.ShellTerminalService
-	Bots               controllers.BotService
-	BotFolders         controllers.BotFolderService
-	Connectors         controllers.ConnectorService
+	// Attention records whether the person is at a desktop app; nil answers 501.
+	Attention      controllers.AttentionReporter
+	Webhook        controllers.WebhookService
+	Import         controllers.ImportService
+	SessionImport  controllers.SessionImportService
+	Directories    controllers.DirectoryBrowserService
+	ShellTerminals controllers.ShellTerminalService
+	Bots           controllers.BotService
+	BotFolders     controllers.BotFolderService
+	Connectors     controllers.ConnectorService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -124,6 +131,7 @@ type APIDeps struct {
 	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
+	AgentMCP    controllers.AgentMCPService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
 	// GitHubRepos resolves a github.com repository URL for GET
@@ -203,6 +211,8 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	push          *controllers.PushController
+	webhook       *controllers.WebhookController
+	attention     *controllers.AttentionController
 	imports       *controllers.ImportController
 	sessionImport *controllers.SessionImportController
 	sessionMoves  *controllers.SessionMovesController
@@ -227,6 +237,7 @@ type API struct {
 	computerUse   *controllers.ComputerUseController
 	approvals     *controllers.ApprovalsController
 	agentAuth     *controllers.AgentAuthController
+	agentMCP      *controllers.AgentMCPController
 	linkPreview   *controllers.LinkPreviewController
 	prPreview     *controllers.PRPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -257,12 +268,13 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		projects: &controllers.ProjectsController{
 			Mgr: deps.Projects,
 		},
-		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
+		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{
 			Svc:                      deps.Sessions,
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,
 			PRRefresh:                deps.PRRefresh,
+			CreatedPRs:               deps.CreatedPRs,
 			NativeSessions:           deps.NativeSessions,
 			TerminalReplies:          deps.TerminalReplies,
 			DataDir:                  cfg.DataDir,
@@ -272,9 +284,11 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
+			Snapshots:                artifactSnapshots(cfg.DataDir),
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
+			HostID:                   deps.HostID,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -284,9 +298,11 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
+		webhook:       &controllers.WebhookController{Svc: deps.Webhook},
+		attention:     &controllers.AttentionController{Tracker: deps.Attention},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
-		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves},
+		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves, HostID: deps.HostID},
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		bots:          &controllers.BotsController{Svc: deps.Bots},
@@ -309,6 +325,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
 		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
+		agentMCP:      &controllers.AgentMCPController{Svc: deps.AgentMCP},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -453,8 +470,9 @@ func (a *API) Register(root chi.Router) {
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
-					// An import scan reads every local history.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) {
+					// An import scan reads every local history. Preparing an artifact
+					// snapshot copies and hashes a file of up to 2 GiB within the request.
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) || artifactSnapshotWorkRoute(req) {
 						upload.ServeHTTP(w, req)
 						return
 					}
@@ -496,6 +514,8 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.push.Register(r)
+			a.webhook.Register(r)
+			a.attention.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.sessionMoves.Register(r)
@@ -520,6 +540,7 @@ func (a *API) Register(root chi.Router) {
 			a.computerUse.Register(r)
 			a.approvals.Register(r)
 			a.agentAuth.Register(r)
+			a.agentMCP.Register(r)
 			a.linkPreview.Register(r)
 			a.prPreview.Register(r)
 			a.sessionSearch.Register(r)
@@ -540,6 +561,19 @@ func (a *API) Register(root chi.Router) {
 // sessionImportRoute covers the scan and the import: both read every chosen history.
 func sessionImportRoute(req *http.Request) bool {
 	return chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/session-import"
+}
+
+// artifactSnapshotWorkRoute is a request that copies or hashes a whole
+// artifact snapshot before it answers.
+func artifactSnapshotWorkRoute(req *http.Request) bool {
+	if req.Method != http.MethodPost {
+		return false
+	}
+	switch chi.RouteContext(req.Context()).RoutePattern() {
+	case "/api/v1/sessions/{sessionId}/artifact-snapshots", "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/part-hashes":
+		return true
+	}
+	return false
 }
 
 func attachmentUploadRoute(req *http.Request) bool {
@@ -655,4 +689,13 @@ func accessDeviceName(devices *mobilebridge.AccessDevices) func(id string) (stri
 		}
 		return "", false
 	}
+}
+
+// artifactSnapshots keeps the snapshots of artifacts a phone publishes under
+// the data dir; none without one.
+func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	return artifactsnapshot.New(filepath.Join(dataDir, "artifact-snapshots"))
 }

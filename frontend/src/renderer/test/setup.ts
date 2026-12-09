@@ -1,17 +1,4 @@
-import "@testing-library/jest-dom/vitest";
-import * as jestDomMatchers from "@testing-library/jest-dom/matchers";
 import { beforeEach, expect } from "vitest";
-import { appI18n } from "../i18n";
-import { appCatalogs } from "../i18n/all-messages";
-import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
-
-// The app loads non-English catalogs on demand. Component tests read other
-// locales synchronously (getFixedT, t after changeLanguage), so give the shared
-// instance every catalog up front. instance.test.ts covers the lazy path.
-for (const [locale, catalog] of Object.entries(appCatalogs)) {
-	appI18n.addResourceBundle(locale, "translation", catalog, true, true);
-}
-import { appShortcutBus } from "./app-shortcut-bus";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
@@ -23,14 +10,76 @@ beforeEach(() => resetAgentLoginLifecycle());
 // tests see the control copy unless one pins another bucket.
 beforeEach(() => resetTileCopyBucketForTest(99));
 
-// Vitest 4 can load the convenience entry against a different matcher
-// instance. Register the matchers on the active test runtime as well.
-expect.extend(jestDomMatchers);
-
-// Guard: src/main/** tests run in the Node.js environment (no DOM). vitest still
-// routes setupFiles here, so only install the DOM stubs when a DOM exists.
-// ponytail: single guard; node env has no DOM to stub.
+// Guard: Node-environment tests have no DOM, so skip loading jest-dom,
+// i18n catalogs, and DOM stubs unless a window exists.
 if (typeof window !== "undefined") {
+	const [
+		,
+		jestDomMatchersModule,
+		{ appI18n, APP_LOCALES },
+		{ coerceUiSettings, DEFAULT_UI_SETTINGS },
+		{ appShortcutBus },
+		nodeFs,
+		nodePath,
+	] = await Promise.all([
+		import("@testing-library/jest-dom/vitest"),
+		import("@testing-library/jest-dom/matchers"),
+		import("../i18n"),
+		import("../../shared/ui-locale"),
+		import("./app-shortcut-bus"),
+		import("node:fs"),
+		import("node:path"),
+	]);
+
+	// The app loads non-English catalogs on demand. Component tests occasionally
+	// read other locales synchronously (getFixedT, t after changeLanguage), so
+	// load a non-English catalog synchronously on first request instead of
+	// parsing all 9 non-English JSON bundles (~4.8 MB) on every jsdom test file.
+	const knownLocales = new Set<string>(APP_LOCALES);
+	const i18nDir = nodePath.resolve(import.meta.dirname, "../i18n");
+	const ensureLocaleLoaded = (lng: unknown): void => {
+		const list = typeof lng === "string" ? [lng] : Array.isArray(lng) ? lng : [];
+		for (const code of list) {
+			if (typeof code !== "string" || code === "en" || !knownLocales.has(code)) continue;
+			if (appI18n.hasResourceBundle(code, "translation")) continue;
+			const catalogPath = nodePath.join(i18nDir, `${code}.json`);
+			if (!nodeFs.existsSync(catalogPath)) continue;
+			const catalog = JSON.parse(nodeFs.readFileSync(catalogPath, "utf8")) as Record<string, string | string[]>;
+			appI18n.addResourceBundle(code, "translation", catalog, true, true);
+		}
+	};
+
+	const origChangeLanguage = appI18n.changeLanguage.bind(appI18n);
+	appI18n.changeLanguage = ((lng?: string, callback?: Parameters<typeof origChangeLanguage>[1]) => {
+		ensureLocaleLoaded(lng);
+		return origChangeLanguage(lng, callback);
+	}) as typeof appI18n.changeLanguage;
+
+	const origGetFixedT = appI18n.getFixedT.bind(appI18n) as (...args: unknown[]) => unknown;
+	appI18n.getFixedT = ((...args: unknown[]) => {
+		ensureLocaleLoaded(args[0]);
+		return origGetFixedT(...args);
+	}) as typeof appI18n.getFixedT;
+
+	const origT = appI18n.t.bind(appI18n) as unknown as (...args: unknown[]) => unknown;
+	appI18n.t = ((...args: unknown[]) => {
+		const opts = args[1];
+		if (opts && typeof opts === "object" && "lng" in opts) {
+			ensureLocaleLoaded((opts as { lng?: unknown }).lng);
+		}
+		return origT(...args);
+	}) as unknown as typeof appI18n.t;
+
+	const origGetResourceBundle = appI18n.getResourceBundle.bind(appI18n);
+	appI18n.getResourceBundle = ((lng: string, ns: string) => {
+		ensureLocaleLoaded(lng);
+		return origGetResourceBundle(lng, ns);
+	}) as typeof appI18n.getResourceBundle;
+
+	// Vitest 4 can load the convenience entry against a different matcher
+	// instance. Register the matchers on the active test runtime as well.
+	const { default: defaultMatchers, ...namedMatchers } = jestDomMatchersModule;
+	expect.extend(Object.keys(namedMatchers).length > 0 ? namedMatchers : defaultMatchers);
 	const emptyRect = () => ({
 		bottom: 0,
 		height: 0,
@@ -228,6 +277,8 @@ if (typeof window !== "undefined") {
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => true,
+			onFocused: () => () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -273,6 +324,7 @@ if (typeof window !== "undefined") {
 		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
+			fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
 			openFolder: async () => undefined,
 			onFrameNavigated: () => () => undefined,
 		},
@@ -316,6 +368,10 @@ if (typeof window !== "undefined") {
 				: { id: "file-manager", name: "Finder", kind: "file_manager" },
 			openArtifactInBrowser: async () => undefined,
 			copyWorkspacePath: async () => undefined,
+		},
+		localFile: {
+			inspect: async () => { throw new Error("That file no longer exists."); },
+			openInDefaultApp: async () => ({ outcome: "opened" as const }),
 		},
 		telemetry: {
 			getBootstrap: async () => null,
@@ -432,6 +488,7 @@ if (typeof window !== "undefined") {
 			selectProfile: async () => undefined,
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
+			onUsage: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -487,6 +544,10 @@ if (typeof window !== "undefined") {
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
+		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
 		},
 		notifications: {
 			show: async () => undefined,
@@ -577,6 +638,7 @@ if (typeof window !== "undefined") {
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => undefined,
 			localAuthAvailable: async () => false,
@@ -594,6 +656,10 @@ if (typeof window !== "undefined") {
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "not available in tests" }),
 			previewFolderUpload: async () => ({ status: "ok", source: "import", leftOut: [] }),
+			prepareBrowserSignins: async () => ({ token: "test", sites: [], warnings: [] }),
+			sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+			discardBrowserSignins: async () => undefined,
+			clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

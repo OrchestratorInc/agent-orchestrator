@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
-import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, type PalettePreferences } from "./palette-registry";
+import { useUiStore } from "../stores/ui-store";
+import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, searchSettings, type PalettePreferences } from "./palette-registry";
 import { filterCommands } from "./command-palette";
+
+const { captureRendererEventMock } = vi.hoisted(() => ({
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("./telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
+}));
 
 const t = appI18n.t.bind(appI18n);
 
@@ -66,6 +76,7 @@ describe("palette registry", () => {
 		}
 		expect(regular).toContain("setting:cli-link");
 		expect(regular).toContain("setting:interface-v2");
+		expect(regular).toContain("setting:pointer-cursor");
 		expect(regular).toContain("setting:open-orchestrator-on-project-click");
 		expect(buildSettingsCommands(t, { developerMode: false, diagnostics: false, windows: true }).map((command) => command.id)).not.toContain("setting:cli-link");
 		// Side chats have no setting: they are always on.
@@ -108,6 +119,7 @@ describe("palette registry", () => {
 		locale: "en",
 		terminalClickMode: "app",
 		chatSendKeyMode: "enter",
+		chatFollowUpMode: "queue",
 		toggles: { "render-math": true, sound: false },
 	};
 
@@ -119,12 +131,55 @@ describe("palette registry", () => {
 		expect(sound).toMatchObject({ toggled: false, keepOpen: true, action: { kind: "run" } });
 	});
 
+	it("records telemetry when toggling open-orchestrator-on-project-click from the palette", () => {
+		captureRendererEventMock.mockClear();
+		useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		try {
+			const offCmd = buildSettingsCommands(t, {
+				developerMode: false,
+				diagnostics: false,
+				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": true } },
+			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
+			expect(offCmd?.action?.kind).toBe("run");
+			if (offCmd?.action?.kind === "run") offCmd.action.run();
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+				opens_orchestrator: false,
+				source: "cmdk",
+			});
+
+			const onCmd = buildSettingsCommands(t, {
+				developerMode: false,
+				diagnostics: false,
+				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": false } },
+			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
+			expect(onCmd?.action?.kind).toBe("run");
+			if (onCmd?.action?.kind === "run") onCmd.action.run();
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(true);
+			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "cmdk",
+			});
+		} finally {
+			useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		}
+	});
+
 	it("opens a choice list from its setting, naming the current choice", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false, prefs });
 		expect(items.find((item) => item.id === "setting:theme")).toMatchObject({
 			state: t("settings.theme.dark"),
 			action: { kind: "open-view", view: { mode: "choices", menu: "theme" } },
 		});
+		expect(items.find((item) => item.id === "setting:chat-follow-up")).toMatchObject({
+			state: t("settings.chatFollowUp.queue"),
+			action: { kind: "open-view", view: { mode: "choices", menu: "chat-follow-up" } },
+		});
+		const followUpChoices = buildChoiceCommands("chat-follow-up", t, prefs);
+		expect(followUpChoices.map((choice) => ({ id: choice.id, checked: choice.checked }))).toEqual([
+			{ id: "choice:chat-follow-up:queue", checked: true },
+			{ id: "choice:chat-follow-up:steer", checked: false },
+		]);
 		expect(items.find((item) => item.id === "setting:color-theme")?.state).toBe("Nord");
 	});
 
@@ -141,5 +196,31 @@ describe("palette registry", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false, prefs });
 		expect(filterCommands(items, "nord")[0]?.id).toBe("setting:color-theme");
 		expect(items.some((item) => item.id.startsWith("choice:"))).toBe(false);
+	});
+
+	describe("settings search", () => {
+		const general = { id: "general" as const, label: "General" };
+		const regular = { developerMode: false, diagnostics: false };
+
+		it("finds a row by a synonym and lands on it, on its page", () => {
+			expect(searchSettings(t, "dark mode", [general], regular)[0]).toEqual({ id: "setting:theme", section: "general", title: "Theme", focus: "Theme" });
+		});
+
+		it("searches only the pages the rail shows and the rows those pages show", () => {
+			const diagnostics = { id: "diagnostics" as const, label: "Diagnostics" };
+			const developer = { developerMode: true, diagnostics: true };
+			expect(searchSettings(t, "diagnostics", [general], developer)).toEqual([]);
+			expect(searchSettings(t, "diagnostics", [general, diagnostics], developer)[0]).toMatchObject({ section: "diagnostics", focus: undefined });
+			expect(searchSettings(t, "split panes", [general], regular)).toEqual([]);
+			expect(searchSettings(t, "split panes", [general], developer)[0]).toMatchObject({ section: "general", focus: "Split panes" });
+			// Updates shows the Feature build row only in Developer mode.
+			const updates = { id: "updates" as const, label: "Updates" };
+			expect(searchSettings(t, "preview build", [updates], regular)).toEqual([]);
+			expect(searchSettings(t, "preview build", [updates], developer)[0]).toMatchObject({ section: "updates", focus: "Feature build" });
+		});
+
+		it("finds a page the index does not name by its rail label", () => {
+			expect(searchSettings(t, "upgr", [general, { id: "billing", label: "Upgrade" }], regular)[0]).toEqual({ id: "setting:billing", section: "billing", title: "Upgrade", focus: undefined });
+		});
 	});
 });

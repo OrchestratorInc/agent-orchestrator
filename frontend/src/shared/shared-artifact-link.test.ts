@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { artifactViewerOrigins, parseSharedArtifactLink, sharedArtifactAppURL, sharedArtifactLinkId, sharedArtifactURL } from "../../../packages/shared/artifacts/shared-artifact-link";
 

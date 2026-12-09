@@ -2,12 +2,13 @@ package agentruntime
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )

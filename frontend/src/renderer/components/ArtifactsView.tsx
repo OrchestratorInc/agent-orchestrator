@@ -9,13 +9,12 @@ import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode 
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useTranslation } from "react-i18next";
-import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCreateArtifactSession } from "../hooks/useCreateArtifactSession";
 import { deleteSessionArtifactFile } from "../hooks/useSessionWorkspaceFiles";
-import { cloudSessionsQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
-import { keptArtifactsQueryKey, useKeptArtifacts } from "../hooks/useKeptArtifacts";
+import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useStartSessionFromArtifact } from "../hooks/useStartSessionFromArtifact";
-import { useSharedArtifacts } from "../hooks/useSharedArtifacts";
+import { useAllArtifacts } from "../hooks/useAllArtifacts";
 import {
 	ARTIFACT_OWNERS,
 	ARTIFACT_SHARINGS,
@@ -30,13 +29,8 @@ import {
 	artifactOwner,
 	canChangeSessionArtifacts,
 	filterArtifactGroups,
-	groupArtifactsByProject,
 	hostArtifactLocation,
-	sharedArtifactGroup,
 	sharedArtifactRow,
-	withHostShareLinks,
-	withKeptArtifacts,
-	withShareAccess,
 	type ArtifactGroup,
 	type ArtifactLocation,
 	type ArtifactOwner,
@@ -49,17 +43,17 @@ import type { ArtifactRecentSource } from "../lib/artifact-telemetry";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { recentFromView, recentStorageKey } from "../lib/recently-opened-artifacts";
 import { captureRendererEvent } from "../lib/telemetry";
+import { recordArtifactOpened } from "../lib/opened-artifacts";
 import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import type { SharedViewAccount } from "./SharedArtifactFrame";
 import { LOCAL_HOST } from "../lib/hosts";
-import { useShellMaybe } from "../lib/shell-context";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore, type ArtifactSort, type ArtifactViewMode } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { DeferredArtifactActionsMenu } from "./ArtifactActionsMenu";
-import { useArtifactShareFile, useHostShareLinks, useReconciledShareLinks, useShareAccess } from "./ShareArtifactPopover";
+import { useArtifactShareFile, useShareAccess } from "./ShareArtifactPopover";
 import { combinePublishedChecks, deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
 import { ArtifactGalleryCard, type ArtifactCardSelection } from "./ArtifactGalleryCard";
@@ -114,7 +108,7 @@ type PreviewSource = "page" | ArtifactRecentSource | "recently_opened";
  */
 function ArtifactProjectIcon({ workspace, avatarUrl }: { workspace: Pick<WorkspaceSummary, "id" | "name" | "path">; avatarUrl?: string }) {
 	return (
-		<span aria-hidden="true" className="inline-flex size-icon-md shrink-0 items-center justify-center">
+		<span aria-hidden="true" className="inline-flex size-icon-sm shrink-0 items-center justify-center">
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
 		</span>
 	);
@@ -132,32 +126,7 @@ export function ArtifactsView() {
 		setScrollElement(node);
 	}, [edgeFadeRef]);
 	const { t } = useTranslation();
-	const cloudArtifacts = useCloudOffering().artifacts;
-	const workspaceQuery = useWorkspaceQuery({ includeCloud: cloudArtifacts });
-	const workspaces = workspaceQuery.data;
-	// Every saved remote host, so an offline host's last list still shows.
-	const remoteHosts = useShellMaybe()?.remoteHosts;
-	const remoteHostIds = useMemo(() => remoteHosts?.map((host) => host.hostId), [remoteHosts]);
-	const remote = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
-	const remoteWorkspaces = remote.data;
-	const hostLabels = useMemo(() => new Map((remoteHosts ?? []).map((host) => [host.hostId, host.label])), [remoteHosts]);
-	const orchestratorTitle = t("shell.orchestrator");
-	// Published marks and the Sharing filter read each file's shareUrl; bring
-	// the publish records behind it up to date first.
-	const shareAccess = useReconciledShareLinks();
-	const hostShareLinks = useHostShareLinks();
-	// Artifacts kept after their session was deleted or their project removed.
-	const kept = useKeptArtifacts().data;
-	const noProjectName = t("artifacts.noProject");
-	// Links other people published that open for this person, listed under Cloud.
-	const sharedQuery = useSharedArtifacts();
-	const sharedWithMe = sharedQuery.data;
-	const sharedGroupName = t("artifacts.owner.shared");
-	const groups = useMemo(() => {
-		const own = withShareAccess(withHostShareLinks(withKeptArtifacts(groupArtifactsByProject([...(workspaces ?? []), ...remoteWorkspaces], orchestratorTitle), kept, workspaces ?? [], noProjectName), hostShareLinks), shareAccess);
-		const shared = sharedArtifactGroup(sharedWithMe, sharedGroupName);
-		return shared ? [...own, shared] : own;
-	}, [workspaces, remoteWorkspaces, orchestratorTitle, kept, noProjectName, hostShareLinks, shareAccess, sharedWithMe, sharedGroupName]);
+	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts } = useAllArtifacts();
 	const [query, setQuery] = useState("");
 	// Each filter keeps several values at once; an empty list shows every artifact.
 	const [projectIds, setProjectIds] = useState<readonly string[]>([]);
@@ -167,8 +136,20 @@ export function ArtifactsView() {
 	const [owner, setOwner] = useState<ArtifactOwner | undefined>();
 	const [pinnedOnly, setPinnedOnly] = useState(false);
 	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string; source: PreviewSource } | null>(null);
+	// Each preview opened counts as an open, for the composer's and palette's Recently opened.
+	const previewKey = preview ? artifactKey(preview.row) : undefined;
+	useEffect(() => {
+		if (previewKey) recordArtifactOpened(previewKey);
+	}, [previewKey]);
 	// Someone else's link opened from the list came through Shared with me.
 	const openPreview = useCallback((row: ArtifactRow, projectName: string) => setPreview({ row, projectName, source: row.shared ? "shared_with_me" : "page" }), []);
+	// An artifact picked in the command palette opens here once.
+	const openArtifact = useArtifactsViewStore((state) => state.openArtifact);
+	useEffect(() => {
+		if (!openArtifact) return;
+		setPreview({ ...openArtifact, source: openArtifact.row.shared ? "shared_with_me" : "page" });
+		useArtifactsViewStore.getState().requestOpenArtifact(null);
+	}, [openArtifact]);
 	// A shared link opened from outside the app (ao-app://shared-artifact) opens here once.
 	const openSharedArtifact = useArtifactsViewStore((state) => state.openSharedArtifact);
 	useEffect(() => {
@@ -536,7 +517,7 @@ export function ArtifactsView() {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-md" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-sm" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
 			<div className="shrink-0 pt-3 pr-4 pl-(--space-4_5)">
 				<div className="flex min-h-control-md items-center gap-2">
 					{hasArtifacts ? (
@@ -992,10 +973,9 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						/>
 					) : null}
 					<Pressable
-						className={cn(
-							"flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60",
-							selection?.disabledReason && "cursor-not-allowed",
-						)}
+						aria-disabled={Boolean(selection?.disabledReason) || undefined}
+						className="flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60"
+						data-telemetry-id={selection ? undefined : "artifacts.open"}
 						onClick={selection ? toggle : open}
 						title={selection?.disabledReason ?? `${projectName} · ${row.sessionTitle} · ${row.path}`}
 						{...(selection ? { tabIndex: -1, "aria-hidden": true } : {})}
@@ -1005,7 +985,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 							<span className="flex min-w-0 items-center gap-1.5 @3xl:max-w-[60%] @3xl:shrink-0">
 								{pinned ? (
 									<span role="img" aria-label={t("artifacts.pinned")} className="inline-flex shrink-0 text-passive">
-										<Pin aria-hidden="true" className="size-3" />
+										<Pin aria-hidden="true" className="size-icon-xs" />
 									</span>
 								) : null}
 								<span className="min-w-0 truncate text-control font-medium text-foreground">{row.name}</span>

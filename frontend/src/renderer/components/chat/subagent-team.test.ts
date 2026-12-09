@@ -5,7 +5,10 @@ import {
 	latestSubagentLine,
 	partitionSubagentSteps,
 	readSubagent,
+	sessionChildTranscript,
 	stepSections,
+	withLaunchHarness,
+	withSpawnedSessions,
 } from "./subagent-team";
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 9, 24, 10, 0, seconds)).toISOString();
@@ -342,6 +345,80 @@ describe("readSubagent", () => {
 		expect(readSubagent(launch("a", { status: "cancelled" }), [], true).state).toBe("stopped");
 	});
 
+	// Hermes's driver files a delegated child's work itself: its launch completes at once
+	// with the dispatch, and says it is background in the detail. A SubagentRun row
+	// runs under the launch from the dispatch to the child's end.
+	function hermesLaunch(id: string, options: { sequence?: number } = {}): ConversationActivity {
+		const base = launch(id, {
+			sequence: options.sequence,
+			output: JSON.stringify([{ text: '{"status": "dispatched", "subagent_ids": ["sa-0-a"]}', type: "text" }]),
+		});
+		return { ...base, activityKind: "mcp_tool", detail: { ...base.detail, providerToolName: "Task", nestedAgent: undefined, background: true } };
+	}
+	const hermesRun = (id: string, parent: string, status: ConversationActivity["status"], sequence: number) =>
+		step(id, parent, { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+
+	it("keeps a dispatched child working from dispatch to its end, also between its steps", () => {
+		const between = readSubagent(hermesLaunch("a"), [hermesRun("run-a", "tool-a", "running", 2), step("a1", "tool-a", { sequence: 3 })], false);
+		expect(between).toMatchObject({ state: "working", steps: [step("a1", "tool-a", { sequence: 3 })] });
+		expect(between.report).toBeUndefined();
+		const agent = readSubagent(
+			hermesLaunch("a"),
+			[hermesRun("run-a", "tool-a", "completed", 2), step("a1", "tool-a", { sequence: 3 }), handback("h", "tool-a", "Only README.md.")],
+			false,
+		);
+		expect(agent).toMatchObject({ state: "done", report: "Only README.md." });
+	});
+
+	it("reads a failed or stopped hand-back as how the child ended", () => {
+		const failed = readSubagent(
+			hermesLaunch("a"),
+			[hermesRun("run-a", "tool-a", "failed", 2), step("a1", "tool-a"), { ...handback("h", "tool-a", "Rate limited."), status: "failed" }],
+			false,
+		);
+		expect(failed).toMatchObject({ state: "failed", error: "Rate limited." });
+		expect(failed.endedAt! - failed.startedAt).toBe(9_000);
+		const stopped = readSubagent(hermesLaunch("a"), [{ ...handback("h", "tool-a", "Stopped by the parent."), status: "cancelled" }], false);
+		expect(stopped.state).toBe("stopped");
+	});
+
+	it("never presents the dispatch as a report, and says unknown once a run ends with none", () => {
+		const lost = readSubagent(hermesLaunch("a"), [hermesRun("run-a", "tool-a", "completed", 2), step("a1", "tool-a", { sequence: 3 })], false);
+		expect(lost.state).toBe("unknown");
+		expect(lost.report).toBeUndefined();
+	});
+
+	it("shows each child of a multi-task delegation as its own subagent, done as each ends", () => {
+		// The delegation itself is an ordinary tool call; each child gets a launch of its own.
+		const delegation = step("delegate", "", { activityKind: "mcp_tool", summary: "delegate_task: 2 tasks", sequence: 1, detail: {} });
+		const a = hermesLaunch("a", { sequence: 2 });
+		const b = hermesLaunch("b", { sequence: 3 });
+		const items: ConversationItem[] = [
+			delegation,
+			a,
+			b,
+			hermesRun("run-a", "tool-a", "completed", 4),
+			hermesRun("run-b", "tool-b", "running", 5),
+			step("a1", "tool-a", { sequence: 6 }),
+			step("b1", "tool-b", { sequence: 7 }),
+			{ ...handback("ha", "tool-a", "A is done."), sequence: 8 },
+		];
+		const { items: kept, steps } = partitionSubagentSteps(items);
+		expect(kept).toEqual([delegation, a, b]);
+		const first = readSubagent(a, steps.get("a") ?? [], false);
+		expect(first).toMatchObject({ state: "done", report: "A is done." });
+		expect(first.steps.map((item) => item.id)).toEqual(["a1"]);
+		const second = readSubagent(b, steps.get("b") ?? [], false);
+		expect(second).toMatchObject({ state: "working" });
+		expect(second.steps.map((item) => item.id)).toEqual(["b1"]);
+		expect(second.report).toBeUndefined();
+
+		const later = readSubagent(b, [...(steps.get("b") ?? []), { ...handback("hb", "tool-b", "B is done.", at(20)), sequence: 9 }].map((item) =>
+			item.id === "run-b" ? { ...item, status: "completed" as const } : item,
+		), false);
+		expect(later).toMatchObject({ state: "done", report: "B is done." });
+	});
+
 	// Copilot's driver files a background child's work itself: its launch completes at
 	// once with a note to the model, and says it is background in the detail.
 	function copilotLaunch(id: string): ConversationActivity {
@@ -360,6 +437,13 @@ describe("readSubagent", () => {
 
 	it("never presents a background launch's note as its report", () => {
 		const agent = readSubagent(copilotLaunch("a"), [step("a1", "tool-a")], false);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
+	it("never presents the note as a report on a Copilot launch stored without the background mark", () => {
+		const stored = copilotLaunch("a");
+		const agent = readSubagent({ ...stored, detail: { ...stored.detail, background: undefined } }, [step("a1", "tool-a")], false);
 		expect(agent.state).toBe("unknown");
 		expect(agent.report).toBeUndefined();
 	});
@@ -628,6 +712,24 @@ describe("latestSubagentLine", () => {
 		});
 		expect(latestSubagentLine([edit])).toEqual({ kind: "edit", running: false, path: "page.tsx" });
 	});
+
+	it("preserves remaining-count suffixes and live tense on failed subagent steps", () => {
+		const grep = step("a1", "tool-a", {
+			activityKind: "mcp_tool",
+			status: "completed",
+			summary: "Grep",
+			detail: { providerToolName: "Grep", toolKind: "search", input: { pattern: "ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow" } },
+		});
+		expect(latestSubagentLine([grep])).toEqual({ kind: "tool", running: false, name: "Searched for ActivityRow +3" });
+
+		const failedEdit = step("a2", "tool-a", {
+			activityKind: "mcp_tool",
+			status: "failed",
+			summary: "Edit README.md",
+			detail: { providerToolName: "Edit", toolKind: "edit", input: { file_path: "README.md" } },
+		});
+		expect(latestSubagentLine([failedEdit])).toEqual({ kind: "tool", running: false, name: "Editing README.md" });
+	});
 });
 
 // The shape the ACP driver records for Qwen's default background agent: the launch
@@ -728,6 +830,27 @@ describe("Antigravity subagents", () => {
 		const agent = readSubagent(agyLaunch, second, false);
 		expect(agent).toMatchObject({ state: "done", report: "beta" });
 		expect(agent.steps.map((item) => item.id)).toEqual(["hb-1", "ls"]);
+	});
+
+	// agy 1.5.26 closes each child with one more message after its report (#10735).
+	it("keeps the report when the child says it is done after handing it back", () => {
+		const said = (id: string, sequence: number, status: ConversationActivity["status"] = "completed") =>
+			step(id, "tool-agy", { activityKind: "mcp_tool", summary: "Subagent response", status, sequence, detail: { nestedAgent: true, text: "Done; reported back to the parent agent." } });
+		const reported = [run("run-1", "completed", 2), report("hb", "alpha", 3)];
+
+		for (const live of [true, false]) {
+			const agent = readSubagent(agyLaunch, [...reported, said("bye", 4)], live);
+			expect(agent).toMatchObject({ state: "done", report: "alpha" });
+			expect(agent.steps.map((item) => item.id)).toEqual(["bye"]);
+		}
+		// With no run before the report either: the child reported without a tool call.
+		expect(readSubagent(agyLaunch, [report("hb", "alpha", 3), said("bye", 4)], false)).toMatchObject({ state: "done", report: "alpha" });
+		// A message still being written, or a tool call, is the child at work again.
+		expect(readSubagent(agyLaunch, [...reported, said("more", 4, "running")], false).state).toBe("working");
+		expect(readSubagent(agyLaunch, [...reported, said("bye", 4), step("ls", "tool-agy", { sequence: 5 })], false).state).toBe("unknown");
+		// Other children can start a run with a message alone, so theirs still resumes.
+		const other = { ...agyLaunch, detail: { ...agyLaunch.detail, providerToolName: "subagent" } };
+		expect(readSubagent(other, [...reported, said("next", 4)], true).state).toBe("working");
 	});
 });
 
@@ -846,5 +969,146 @@ describe("Cursor subagents", () => {
 	it("reports the child's last message once its Task completes", () => {
 		const subagent = readSubagent(cursorLaunch("completed"), [handback("h1", "tool-c", "The second line says kiwi.")], false);
 		expect(subagent).toMatchObject({ state: "done", report: "The second line says kiwi." });
+	});
+});
+
+describe("withSpawnedSessions", () => {
+	function spawned(child: string, harness = "codex"): ConversationActivity {
+		return {
+			kind: "activity",
+			id: `act-${child}`,
+			turnId: "t1",
+			providerItemId: `ao-action:session.spawned:${child}`,
+			sequence: 5,
+			revision: 0,
+			activityKind: "ao_action",
+			status: "completed",
+			summary: "Spawned an agent",
+			detail: { action: "session.spawned", targetSessionId: child, displayName: `${child}-helper`, harness },
+			createdAt: at(0),
+		};
+	}
+	const read = (items: ConversationItem[]) => {
+		const launchItem = items.find(isSubagentLaunch)!;
+		const { steps } = partitionSubagentSteps(items);
+		return readSubagent(launchItem, steps.get(launchItem.id) ?? [], false);
+	};
+
+	it("reads a session this chat started as a subagent that works until it reports", () => {
+		const items = withSpawnedSessions([message("m1", 1), spawned("c2")], new Set(["c2"]), new Map());
+		expect(read(items)).toMatchObject({ title: "c2-helper", agentType: "Codex", harness: "codex", state: "working" });
+		expect(partitionSubagentSteps(items).items.map((item) => item.id)).toEqual(["m1", "act-c2"]);
+	});
+
+	it("takes the child's latest report to this chat as its hand-back", () => {
+		const reports = new Map([["c2", { state: "done", body: "ANSWER=396", createdAt: at(30) }]]);
+		expect(read(withSpawnedSessions([spawned("c2")], new Set(), reports))).toMatchObject({ state: "done", report: "ANSWER=396" });
+		const stuck = new Map([["c2", { state: "stuck", body: "No python3.", createdAt: at(30) }]]);
+		expect(read(withSpawnedSessions([spawned("c2")], new Set(), stuck))).toMatchObject({ state: "failed", error: "No python3." });
+	});
+
+	it("keeps a working child working when the parent's controller stops", () => {
+		const items = withSpawnedSessions([spawned("c2")], new Set(["c2"]), new Map());
+		const launchItem = items.find(isSubagentLaunch)!;
+		expect(readSubagent(launchItem, partitionSubagentSteps(items).steps.get(launchItem.id) ?? [], false, true).state).toBe("working");
+	});
+
+	it("reads a child working again after its report as working", () => {
+		const reports = new Map([["c2", { state: "done", body: "ANSWER=396", createdAt: at(30) }]]);
+		expect(read(withSpawnedSessions([spawned("c2")], new Set(["c2"]), reports)).state).toBe("working");
+	});
+
+	it("reads a child that stopped without a report as unknown, and ignores a plain message from it", () => {
+		const messages = new Map([["c2", { body: "hello", createdAt: at(30) }]]);
+		expect(read(withSpawnedSessions([spawned("c2")], new Set(), messages)).state).toBe("unknown");
+	});
+
+	it("reads the child session's own chat as the prompt and steps the Subagents tab shows", () => {
+		const items = withSpawnedSessions([spawned("c2")], new Set(), new Map());
+		const child: ConversationItem[] = [
+			{ kind: "message", id: "u1", sequence: 1, revision: 0, role: "user", origin: "human", text: "Compute 17 * 23 + 5.", streaming: false, createdAt: at(0) },
+			step("s1", "", { sequence: 2, summary: "python3 -c 'print(17*23+5)'" }),
+			{ ...step("r1", "", { sequence: 3 }), activityKind: "reasoning" },
+			{ kind: "message", id: "a1", sequence: 4, revision: 0, role: "assistant", origin: "provider", text: "It is 396.", streaming: false, createdAt: at(4) },
+		];
+		const shown = sessionChildTranscript(read(items), child, true);
+		expect(shown.prompt).toBe("Compute 17 * 23 + 5.");
+		expect(shown.steps.map((each) => each.id)).toEqual(["s1", "a1"]);
+		expect(stepSections(shown.steps).map((section) => section.kind)).toEqual(["run", "said"]);
+	});
+
+	it("leaves a failed spawn alone", () => {
+		const failed = { ...spawned("c2"), status: "failed" as const };
+		expect(withSpawnedSessions([failed], new Set(), new Map())).toEqual([failed]);
+	});
+});
+
+describe("withLaunchHarness", () => {
+	function switched(sequence: number, sourceHarness: string, targetHarness: string): ConversationActivity {
+		return {
+			kind: "activity",
+			id: `switch-${sequence}`,
+			sequence,
+			revision: 0,
+			activityKind: "system",
+			status: "completed",
+			summary: `Switched provider from ${sourceHarness} to ${targetHarness}`,
+			detail: { event: "provider_switch", sourceHarness, targetHarness },
+			createdAt: at(sequence),
+		};
+	}
+	const harnessOf = (items: ConversationItem[], id: string) => {
+		const found = items.find((item) => item.id === id) as ConversationActivity;
+		return readSubagent(found, [], false).harness;
+	};
+
+	it("keeps a launch on the harness the session left after it, not the current one", () => {
+		const items = withLaunchHarness([launch("a", { sequence: 1 }), switched(2, "claude-code", "opencode"), launch("b", { sequence: 3 })]);
+		expect(harnessOf(items, "a")).toBe("claude-code");
+		// Nothing switched after it, so it still falls back to the session's harness.
+		expect(harnessOf(items, "b")).toBeUndefined();
+	});
+
+	it("gives each launch the harness of its own stretch across several switches", () => {
+		const items = withLaunchHarness([
+			launch("a", { sequence: 1 }),
+			switched(2, "claude-code", "codex"),
+			launch("b", { sequence: 3 }),
+			switched(4, "codex", "opencode"),
+		]);
+		expect(harnessOf(items, "a")).toBe("claude-code");
+		expect(harnessOf(items, "b")).toBe("codex");
+	});
+
+	it("leaves a harness the launch already names, and steps that are not launches", () => {
+		const named = { ...launch("a", { sequence: 1 }), detail: { ...launch("a").detail, harness: "grok" } } as ConversationActivity;
+		const child = step("s1", "tool-a", { sequence: 2 });
+		const items = withLaunchHarness([named, child, switched(3, "claude-code", "opencode")]);
+		expect(harnessOf(items, "a")).toBe("grok");
+		expect(items[1]).toBe(child);
+	});
+
+	it("does not read a switch across unloaded history", () => {
+		// Sequences 2 to 499 are not loaded; a claude-code to codex switch may sit there.
+		const items = [launch("a", { sequence: 1 }), launch("b", { sequence: 500 }), switched(501, "codex", "claude-code")];
+		const stamped = withLaunchHarness(items, 500);
+		expect(harnessOf(stamped, "a")).toBeUndefined();
+		expect(harnessOf(stamped, "b")).toBe("codex");
+		// A switch inside the older window still names the launches before it.
+		const older = withLaunchHarness([launch("a", { sequence: 1 }), switched(2, "grok", "codex"), launch("b", { sequence: 500 })], 500);
+		expect(harnessOf(older, "a")).toBe("grok");
+	});
+
+	it("hands back the same launch row while its source and harness are unchanged", () => {
+		const source = launch("a", { sequence: 1 });
+		const first = withLaunchHarness([source, switched(2, "claude-code", "opencode")]);
+		const again = withLaunchHarness([source, switched(2, "claude-code", "opencode"), launch("b", { sequence: 3 })]);
+		expect(again[0]).toBe(first[0]);
+		expect(withLaunchHarness([source, switched(2, "codex", "opencode")])[0]).not.toBe(first[0]);
+	});
+
+	it("returns the same list when no launch needs a harness", () => {
+		const items = [launch("a", { sequence: 1 })];
+		expect(withLaunchHarness(items)).toBe(items);
 	});
 });

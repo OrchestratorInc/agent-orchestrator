@@ -59,7 +59,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/providers/agy/google-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Completes the desktop app's Google sign-in for agy (Google Antigravity). The app runs the PKCE authorization with a loopback redirect and sends the code here; the control plane exchanges it as agy's OAuth client, whose secret only it holds, and returns the sign-in to save as the caller's google_oauth agy login. Nothing is stored by this call. Errors: invalid_request (400), google_sign_in_refused (400, sign in again), google_unavailable (502), agy_sign_in_unconfigured (503, the control plane has no agy OAuth client secret). */
+        post: operations["exchangeAgyGoogleSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/agent-accounts": {
         parameters: {
             query?: never;
@@ -79,11 +96,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor and opencode. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor, opencode and agy. Present only on a control plane whose CurrentAccount reports agentAccounts. */
         get: operations["listAgentAccounts"];
         put?: never;
         /** @description Validates, encrypts and saves another account for an agent. The first account of an agent becomes its default. 409 AGENT_ACCOUNT_DUPLICATE when the user already saved the same login. */
         post: operations["addAgentAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/token-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The model tokens each of the authenticated user's coding-agent accounts used in a time window, across the organizations its sessions ran in, in total and by model. The control plane counts the usage each model response reports as it forwards it, so an account appears once a session has used it, and an account removed since is still listed. Counting is by the hour: since is rounded down and until up to the hour. Cursor accounts never appear: Cursor's model traffic does not pass through the control plane. Present only on a control plane whose CurrentAccount reports agentAccounts. The window is validated, not clamped: since must be before until (after rounding), and a time that is not RFC 3339, or a window over 400 days, is refused with 400 invalid_request. Usage is kept for 400 days. */
+        get: operations["listAgentAccountTokenUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/token-usage/hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Every hourly row of the model tokens the authenticated user's coding-agent accounts used in a time window, per session, account, model API and model, oldest first, with each session's title, harness and project, so a client can chart, price and break down the usage by period and session. The window is read as listAgentAccountTokenUsage reads it: since is rounded down and until up to the hour, 30 days by default, at most 400, and an invalid window is refused with 400 invalid_request. Cursor sessions never appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts. */
+        get: operations["listTokenUsageHours"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -140,6 +191,23 @@ export interface paths {
         get?: never;
         /** @description Signs an account in again. The credential must be the same kind (subscription login or key) and, where the login names one, the same account: 409 AGENT_ACCOUNT_MISMATCH otherwise, since sessions running on the account were set up for it. Save a different login with addAgentAccount. */
         put: operations["replaceAgentAccountCredential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The latest reading of each of the authenticated user's subscription accounts' limits: its usage windows (such as the five-hour session and the weekly limit) and whether the vendor is refusing it. The control plane reads them from the responses of the sessions running on an account, so an account appears once it has been used, and a reading can be as old as that use. Accounts without plan limits (API keys) never appear. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        get: operations["listAgentAccountLimits"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -518,7 +586,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -527,6 +595,108 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's custom model connections in this organization, with their models, and the harnesses whose new sessions use one by default (harnessDefaults). A connection is a model API the user runs or rents (a gateway, a self-hosted server, a router) at a base URL, with an optional key; it is personal: no one else, an organization admin included, reads or uses it. Present only when the offering.features of this organization (its entry in /me organizations, matched by id) lists custom-model-endpoints; a client never probes for it. The answer comes from what the control plane stored and never waits on the endpoint: a list older than a few hours is refreshed in the background, and the stale one is returned with its listedAt. Both the New Task and the in-session model pickers read custom models from here, never from listUserAgentModels or sessionChatModels, which list only the harness's own models. When this organization's offering.features also lists custom-model-sessions, a harness in a usable connection's harnesses can start a session on it (modelConnectionId) without a native login for that harness, so a client counts it as ready; without it, a client offers the connections for management only. A connection is usable when its listStatus is not blocked and it offers at least one model: its models or its manualModels is not empty. A blocked connection is never usable, whatever models it lists. */
+        get: operations["listCustomModelConnections"];
+        put?: never;
+        /** @description Saves a custom model connection, encrypting its key, then asks the endpoint for its models (bounded to a few seconds) and answers with what it found. The save succeeds even when listing fails: listStatus and listError say why, and the user can add model IDs by hand (manualModels). The control plane reaches only public https addresses; a host that resolves to a private, loopback, link-local or otherwise internal address is saved with listStatus blocked and is never contacted or proxied to. 400 INVALID_BASE_URL for a URL that is not https or carries a user name, password, query or fragment; 409 NAME_TAKEN for a name the caller already uses here. */
+        post: operations["createCustomModelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getCustomModelConnection"];
+        put?: never;
+        post?: never;
+        /** @description Removes the connection, its key and any harness default on it. Sessions running on it can no longer reach it: their next model request fails with a message saying the connection was removed. */
+        delete: operations["deleteCustomModelConnection"];
+        options?: never;
+        head?: never;
+        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, so codex leaves harnesses until a verify call with probe responses succeeds on the new address. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. A harness default on the connection (harnessDefaults) stays saved when the change drops its agent from harnesses; new sessions skip it while the agent is not in harnesses and use it again once it is (setCustomModelHarnessDefault). Sessions running on the connection use the new key or address from their next model request. */
+        patch: operations["updateCustomModelConnection"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Lists the endpoint's models again now. A failed refresh keeps the models listed before and sets listStatus and listError. 409 REFRESH_TOO_SOON (details.retryAfterSeconds) within 30 seconds of the connection's last listing. */
+        post: operations["refreshCustomModelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}/models/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), which Codex needs. Responses support is recorded for the endpoint, not the model: once it is true, Codex may run any of the connection's models, and a client offers them all for Codex. A model the endpoint then refuses over the Responses API fails its session's turn with the control plane's message and its check becomes failed. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
+        post: operations["verifyCustomModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-defaults/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Makes new sessions of the agent in this organization run on one of the caller's connections, with its defaultModelId, instead of the agent's own login. It applies to a create, an orchestrator's spawn or an automation run that names none of model, modelConnectionId and agentAccountId and has no project model for the session's role. A worker an orchestrator spawns first inherits the orchestrator's model when it can, and takes this default only after that, in the order CreateWorkerChildInput model gives. A session that names a model, a connection or an account runs as it asks. Sessions already running keep their model. A default is skipped, and the session takes the next fallback (the harness default on its own login), while its connection is not usable, does not list the agent in harnesses (codex after a new base URL or protocol, until verified again) or has no defaultModelId; it stays saved and applies again once the connection qualifies. Offered only when this organization's offering.features (its entry in /me organizations) lists custom-model-sessions. 422 CUSTOM_MODEL_HARNESS_UNSUPPORTED when the connection cannot run the agent (its harnesses), 422 CUSTOM_MODEL_NO_DEFAULT when the connection has no defaultModelId. */
+        put: operations["setCustomModelHarnessDefault"];
+        post?: never;
+        /** @description New sessions of the agent run on its own login again. */
+        delete: operations["clearCustomModelHarnessDefault"];
         options?: never;
         head?: never;
         patch?: never;
@@ -651,7 +821,9 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers replace the array. Null is rejected. */
+        /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers normally replace the array. A null request body is rejected.
+         *     X-AO-Client-Agents declares the agents a client supports. Omitting it declares only claude-code, codex, cursor and opencode. For a client that does not declare agy support, an empty reviewers array preserves an existing agy reviewer instead of removing it.
+         *     For the same client, if a stored worker or orchestrator uses agy and the patch sends that role as claude-code with its stored model unchanged, the server preserves the agy agent while applying the remaining agentConfig fields and other settings. Changing the model together with that fallback agent is rejected with HTTP 422 validation_error. Choices of agents other than claude-code, null worker or orchestrator roles, and a nonempty reviewers array apply as supplied. Projects without agy roles and clients that declare agy support follow the normal merge rules. */
         patch: operations["updateProjectSettings"];
         trace?: never;
     };
@@ -671,6 +843,28 @@ export interface paths {
         put: operations["putProjectEnvironment"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the caller has browser sign-ins saved in the project, with their counts. Never returns cookie values. */
+        get: operations["getBrowserSignins"];
+        /** @description Replace the caller's browser sign-ins in the project. They are stored encrypted and loaded into the agent browser of every session the caller starts in the project, except sessions issue intake starts. The coding agent in those sessions can read every cookie. Localhost cookies are refused with 422 validation_error. The response lists the caller's live sessions in the project, which load the new sign-ins when told to refresh. */
+        put: operations["putBrowserSignins"];
+        post?: never;
+        /** @description Delete the caller's browser sign-ins in the project. The response lists the caller's live sessions in the project, whose agent browsers clear their cookies when told to refresh. */
+        delete: operations["deleteBrowserSignins"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1065,6 +1259,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/service-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's service keys in this organization, revoked ones included, newest first. 403 SERVICE_KEY_FORBIDDEN for a service key. */
+        get: operations["listServiceKeys"];
+        put?: never;
+        /** @description Makes the caller a service key (aok_) for scripts, CI and bots. It acts as the caller, only in this organization, held to its level (see bearerAuth): it never does more than the caller may, and stops working when the caller leaves the organization. The secret is in this response only; the control plane keeps its SHA-256 and last 4 characters. 403 SERVICE_KEY_FORBIDDEN for a service key. 422 validation_error for a missing or too-long name, an unknown level or expiresInDays out of range. */
+        post: operations["createServiceKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revokes one of the caller's service keys at once: calls with it answer 401. Revoking a revoked key also answers 204; anyone else's key is 404. */
+        delete: operations["revokeServiceKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replaces the caller-owned key's computer selection. Only computers linked to the caller with an Orchestrator fixed address may be selected. An empty array removes computer access. Service keys cannot call this route. */
+        put: operations["setServiceKeyComputers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/chat-search": {
         parameters: {
             query?: never;
@@ -1192,7 +1446,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getSessionAgentAccount"];
-        /** @description Moves the session's agent to another of its creator's accounts for the same agent, through the session's interface transition: the agent stops (after its turn with drain, at once with interrupt) and resumes the same conversation on the new account, or stays on the old one if that fails. Only the session's creator may move it. 409 AGENT_ACCOUNT_UNCHANGED for the account it runs on, 422 AGENT_ACCOUNT_UNUSABLE for an account that is not signed in or is another agent's. */
+        /** @description Moves the session's agent to another of its creator's accounts for the same agent, through the session's interface transition: the agent stops (after its turn with drain, at once with interrupt) and resumes the same conversation on the new account, or stays on the old one if that fails. Only the session's creator may move it. 409 AGENT_ACCOUNT_UNCHANGED for the account it runs on, 422 AGENT_ACCOUNT_UNUSABLE for an account that is not signed in or is another agent's. A claude-code or codex session running on a custom model connection (customModel) uses no account: 409 CUSTOM_MODEL_BOUND. */
         put: operations["switchSessionAgentAccount"];
         post?: never;
         delete?: never;
@@ -1395,6 +1649,26 @@ export interface paths {
         };
         /** @description Lists the sessions this orchestrator spawned, newest first, with each child's pull requests. Terminated children are included; a session that spawned nothing returns an empty page. */
         get: operations["listSessionChildren"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/token-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The model tokens the session's coding agent used, in total and by model, its reviews included. The control plane counts the usage each model response reports as it forwards it; metered is false for a coding agent whose model traffic does not pass through it (Cursor), whose usage is then not counted. Available to anyone who can see the session. An older control plane answers 404. */
+        get: operations["getSessionTokenUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2669,7 +2943,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -3493,6 +3767,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/billing/usage/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The organization's session hours on each of the last `days` local
+         *     days in `timeZone`, today included, oldest first, with zero for a day
+         *     nothing ran, for any member. Session hours count every minute a
+         *     billed session ran, as plan usage does, so two sessions running for
+         *     an hour are two session hours; unlike the billing summary's usage,
+         *     time run before a subscription or a manual reset is counted too.
+         *     404 BILLING_DISABLED where the deployment has no billing.
+         *      */
+        get: operations["getOrgDailyBillingUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/public/free-cloud": {
         parameters: {
             query?: never;
@@ -4108,6 +4406,24 @@ export interface components {
             runningOrchestrators: number;
             runningWorkers: number;
         };
+        DailyBillingUsage: {
+            /** @description The time zone the days are in. */
+            timeZone: string;
+            /** @description One entry per local day, oldest first, today last. */
+            days: components["schemas"]["DailySessionHours"][];
+        };
+        DailySessionHours: {
+            /**
+             * Format: date
+             * @description The local day, YYYY-MM-DD.
+             */
+            date: string;
+            /**
+             * Format: double
+             * @description The session hours run that day.
+             */
+            sessionHours: number;
+        };
         /** @description A plan the organization can choose. The price fields are zero or empty when Stripe could not be read. */
         PlanOffer: {
             name: string;
@@ -4526,7 +4842,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -4753,6 +5069,68 @@ export interface components {
             available: string[];
             default: string;
         };
+        /**
+         * @description What a service key may do, each level allowing everything the one before it does. read looks. operate also starts, messages and stops sessions and runs automations. manage also deletes them and changes project settings. Each operation a key can call carries x-ao-key-level, the level it needs.
+         * @enum {string}
+         */
+        ServiceKeyLevel: "read" | "operate" | "manage";
+        ServiceKey: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            level: components["schemas"]["ServiceKeyLevel"];
+            /** @description The secret's last 4 characters, to tell keys apart. */
+            last4: string;
+            /**
+             * Format: uuid
+             * @description The user who made the key; it acts as them.
+             */
+            createdBy: string;
+            /** @description The creator's display name, when known. */
+            createdByName?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description Null never expires.
+             */
+            expiresAt: string | null;
+            /**
+             * Format: date-time
+             * @description Updated at most every 5 minutes.
+             */
+            lastUsedAt?: string | null;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** @description The selected computer IDs. Omission means no computers are selected. */
+            computerIds?: string[];
+        };
+        ServiceKeyList: {
+            keys: components["schemas"]["ServiceKey"][];
+            /** @description The caller's linked computers. Omission means this server does not support key computer access. */
+            computers?: components["schemas"]["ServiceKeyComputer"][];
+        };
+        ServiceKeyComputer: {
+            id: string;
+            name: string;
+            /** @description Whether the computer has an Orchestrator fixed address. */
+            fixedAddress: boolean;
+        };
+        SetServiceKeyComputersInput: {
+            computerIds: string[];
+        };
+        CreateServiceKeyInput: {
+            name: string;
+            /** @description Absent is operate. */
+            level?: components["schemas"]["ServiceKeyLevel"];
+            /** @description Absent is 30; null never expires. */
+            expiresInDays?: number | null;
+        };
+        CreatedServiceKey: {
+            key: components["schemas"]["ServiceKey"];
+            /** @description The aok_ secret, returned only here. Scripts send it as AO_API_KEY. */
+            secret: string;
+        };
         CurrentAccount: {
             user: components["schemas"]["CurrentUser"];
             organizations: components["schemas"]["OrganizationMembership"][];
@@ -4764,6 +5142,17 @@ export interface components {
             agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
+            /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
+            serviceKey?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: uuid */
+                orgId: string;
+                level: components["schemas"]["ServiceKeyLevel"];
+                /** Format: date-time */
+                expiresAt: string | null;
+            } | null;
         };
         /** @enum {string} */
         AgentCapability: "interface.chat" | "interface.tui" | "model.catalog" | "model.custom" | "attachments" | "browser.preview" | "review.execute" | "session.resume";
@@ -4801,8 +5190,88 @@ export interface components {
             hasMore: boolean;
             nextCursor?: string;
         };
+        /** @description Model token usage. The token counts do not overlap: inputTokens is uncached input, so inputTokens, cacheCreationInputTokens, cacheReadInputTokens and outputTokens add up to totalTokens. */
+        CloudTokenCounts: {
+            /** @description Model responses that reported their usage. */
+            requests: number;
+            /** @description Model responses that did not, such as a stream that ended before its usage was sent. Their tokens are not counted. */
+            requestsWithoutUsage: number;
+            /** @description Input tokens read without a cache. */
+            inputTokens: number;
+            /** @description Output tokens, reasoning included. */
+            outputTokens: number;
+            /** @description Input tokens written to the prompt cache (Anthropic models). */
+            cacheCreationInputTokens: number;
+            /** @description Input tokens read from the prompt cache. */
+            cacheReadInputTokens: number;
+            /** @description The part of outputTokens spent reasoning, where the vendor reports it. */
+            reasoningTokens: number;
+            totalTokens: number;
+        };
+        /** @description CloudTokenCounts for one model on one model API. */
+        CloudTokenUsageByModel: {
+            /** @description The model API the requests went to, such as anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+            /** @description The model as the vendor named it; empty when it did not. */
+            model: string;
+            requests: number;
+            requestsWithoutUsage: number;
+            inputTokens: number;
+            outputTokens: number;
+            cacheCreationInputTokens: number;
+            cacheReadInputTokens: number;
+            reasoningTokens: number;
+            totalTokens: number;
+        };
+        CloudSessionTokenUsage: {
+            /** Format: uuid */
+            sessionId: string;
+            /** @description False when the session's coding agent sends its model traffic straight to its vendor (Cursor), so its usage is not counted. */
+            metered: boolean;
+            total: components["schemas"]["CloudTokenCounts"];
+            byModel: components["schemas"]["CloudTokenUsageByModel"][];
+        };
+        CloudAgentAccountTokenUsage: {
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            total: components["schemas"]["CloudTokenCounts"];
+            byModel: components["schemas"]["CloudTokenUsageByModel"][];
+        };
+        /** @description CloudTokenCounts for one hour of one session's use of one model, through one agent account. sessionId is always set: an hour goes with its session. sessionTitle, harness, projectId and projectName are empty strings when the caller can no longer see the session (they left its organization, say), and the project fields are empty for a session without a project. */
+        CloudTokenUsageHour: {
+            /**
+             * Format: date-time
+             * @description The start of the hour, in UTC.
+             */
+            hour: string;
+            /** Format: uuid */
+            orgId: string;
+            /** Format: uuid */
+            sessionId: string;
+            sessionTitle: string;
+            /** @description The session's coding agent now. */
+            harness: string;
+            projectId: string;
+            projectName: string;
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** @description The model API the requests went to, such as anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+            /** @description The model as the vendor named it; empty when it did not. */
+            model: string;
+            requests: number;
+            requestsWithoutUsage: number;
+            inputTokens: number;
+            outputTokens: number;
+            cacheCreationInputTokens: number;
+            cacheReadInputTokens: number;
+            reasoningTokens: number;
+            totalTokens: number;
+        };
         /** @enum {string} */
-        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode";
+        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
         ProjectAgentConfig: {
             model?: string;
             /**
@@ -5065,7 +5534,7 @@ export interface components {
         ProjectSandboxDocker: boolean;
         /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectAgentsCanUseSudo: boolean;
-        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches gets one worker session, started as the organization owner or admin who last saved the rule. Only issues opened by the repository's owners, members and collaborators are taken; an issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
+        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches, and that carries label when one is set, gets one worker session, started as the organization owner or admin who last saved the rule. Issues the repository's owners, members and collaborators open are taken. An issue an AO agent opened is taken only when the rule has a label and the issue carries it. An issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
         ProjectTrackerIntake: {
             enabled?: boolean;
             /** @enum {string} */
@@ -5074,6 +5543,35 @@ export interface components {
             repo?: string;
             /** @description A GitHub login, "*" for any assigned issue, or "none" for unassigned issues. */
             assignee?: string;
+            /** @description A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too. */
+            label?: string;
+        };
+        BrowserSignins: {
+            saved: boolean;
+            sites: number;
+            cookies: number;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** @description The caller's live sessions in the project, returned by PUT and DELETE. */
+            sessions?: string[];
+        };
+        BrowserSigninCookie: {
+            name: string;
+            value: string;
+            /** @description A host, or a leading dot for the host and its subdomains. Never localhost. */
+            domain: string;
+            path: string;
+            secure: boolean;
+            httpOnly: boolean;
+            /** @enum {string} */
+            sameSite?: "" | "Strict" | "Lax" | "None";
+            /** @description Unix seconds; 0 for a session cookie. */
+            expires: number;
+        };
+        PutBrowserSigninsInput: {
+            /** @description How many sites the cookies come from, for counts in logs and the UI. */
+            sites: number;
+            cookies: components["schemas"]["BrowserSigninCookie"][];
         };
         ProjectEnvironment: {
             variables: components["schemas"]["ProjectEnvironmentVariable"][];
@@ -5969,8 +6467,13 @@ export interface components {
             sandboxProviderConnectionId?: string;
             /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
             branch?: string;
-            /** @description Coding-agent model the worker runs (harness-native id). One the account cannot run is refused with MODEL_UNAVAILABLE. Omitted, the worker runs the project's worker model; without one, a worker on the orchestrator's harness runs the orchestrator's current model, else the harness default. */
+            /** @description Coding-agent model the worker runs (harness-native id, or with modelConnectionId one of the connection's models). One the account cannot run is refused with MODEL_UNAVAILABLE. Given without modelConnectionId, the worker runs it on the harness's own login and inherits no connection. With neither field, the worker takes the first of: the project's worker model, on the harness's own login; the orchestrator's custom model connection (customModel) with the orchestrator's model, when the connection still exists, the worker's harness is in its harnesses and the model is still in its models or manualModels; the orchestrator's current model, when the worker runs on the orchestrator's harness and the orchestrator runs on that harness's own login; the orchestrator's creator's custom default for the worker's harness (setCustomModelHarnessDefault); the harness default. */
             model?: string;
+            /**
+             * Format: uuid
+             * @description One of the orchestrator's creator's custom model connections the worker runs on, as modelConnectionId on a session create: with model one of its models, and without model its defaultModelId (422 CUSTOM_MODEL_NO_DEFAULT when it has none). It takes precedence over the orchestrator's connection, the project's worker model and any harness default. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
+             */
+            modelConnectionId?: string;
             /**
              * @description Reasoning effort the worker's opening prompt runs with. Optional; empty uses the model's default.
              * @enum {string}
@@ -6680,6 +7183,10 @@ export interface components {
             kind: components["schemas"]["SessionKind"];
             harness: string;
             reviewerHarness?: string;
+            /** @description The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerEffort?: string;
             autoReviewEnabled: boolean;
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -6696,6 +7203,8 @@ export interface components {
              * @enum {string}
              */
             currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-sessions. */
+            customModel?: components["schemas"]["SessionCustomModel"] | null;
             deniedCommands: string[];
             interfaceMode: components["schemas"]["SessionInterfaceMode"];
             activityState: components["schemas"]["SessionActivityState"];
@@ -7370,7 +7879,7 @@ export interface components {
             harness: string;
             /**
              * Format: uuid
-             * @description The creator's account for harness the session runs on; the harness's default account when omitted. Accepted only by a control plane whose CurrentAccount reports agentAccounts.
+             * @description The creator's account for harness the session runs on; the harness's default account when omitted. Accepted only by a control plane whose CurrentAccount reports agentAccounts. Naming an account picks the harness's own login, so the harness's custom default (setCustomModelHarnessDefault) does not apply; sent together with modelConnectionId it is refused with 400 invalid_request.
              */
             agentAccountId?: string;
             displayName: string;
@@ -7381,6 +7890,11 @@ export interface components {
             mode: components["schemas"]["SessionMode"];
             /** @description Coding-agent model the session launches with (harness-native id, e.g. "anthropic/claude-opus-4-8"). Optional; empty uses the harness default. */
             model?: string;
+            /**
+             * Format: uuid
+             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId; a connection with no defaultModelId needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests go through the control plane's model proxy, which holds the key and contacts only public https addresses: the sandbox gets a proxy credential scoped to the session, never the key, so collaborators on a shared session cannot read it. It is never sent with agentAccountId (400 invalid_request). With none of it, model and agentAccountId, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
+             */
+            modelConnectionId?: string;
             /**
              * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
              * @enum {string}
@@ -7422,6 +7936,11 @@ export interface components {
             /** @description Coding-agent model the session launches with (harness-native id, e.g. "anthropic/claude-opus-4-8"). Optional; empty uses the harness default. */
             model?: string;
             /**
+             * Format: uuid
+             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId; a connection with no defaultModelId needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests go through the control plane's model proxy, which holds the key and contacts only public https addresses: the sandbox gets a proxy credential scoped to the session, never the key, so collaborators on a shared session cannot read it. Without it, and without model, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
+             */
+            modelConnectionId?: string;
+            /**
              * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
              * @enum {string}
              */
@@ -7458,6 +7977,10 @@ export interface components {
         };
         UpdateSessionPreferencesInput: {
             reviewerHarness?: components["schemas"]["CloudReviewerHarness"] | string;
+            /** @description The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerEffort?: string;
             autoReviewEnabled?: boolean;
             autoInjectCI?: boolean;
             autoInjectReview?: boolean;
@@ -7673,6 +8196,14 @@ export interface components {
             sessionId: string;
             reviewerHandleId?: string;
             reviewerHarness?: string;
+            /** @description The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerModel?: string;
+            /** @description The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerEffort?: string;
+            /** @description The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default. */
+            inheritedReviewerModel?: string;
+            /** @description The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default. */
+            inheritedReviewerEffort?: string;
             availableReviewerHarnesses: components["schemas"]["CloudReviewerHarness"][];
             reviews: components["schemas"]["AOPullRequestReviewState"][];
             runs: components["schemas"]["AOReviewRun"][];
@@ -7808,7 +8339,10 @@ export interface components {
         };
         /** @description The settings a session's turns run with, set by its owner (its creator, or an organization owner or admin). Everyone else's messages run with them whatever they ask for. Empty fields mean the defaults. */
         SessionChatSettings: {
+            /** @description A model of the harness's own or, on a custom model connection, one of its models or manualModels. To return to the connection's default, send its defaultModelId; on a session running on a connection, an absent model keeps the current one, so an effort, mode or approval change keeps the model. Every model here matches the pattern, a custom one too: a custom model whose ID does not can be chosen only when the session is created (model on a session create), and a session running one reports it in customModel, with model omitted here (never an empty string). */
             model?: string;
+            /** @description In an answer or a session.live frame, the custom model connection the session runs on now; null when it runs on the harness's own models, and absent from a control plane without custom-model-sessions. The connection is personal, so only its owner (the session's creator) gets its ID here; for everyone else it is absent while the session runs on a connection, and Session.customModel names the connection and model. In a request it is read on its own, whatever else the request changes: absent keeps the connection the session runs on, so a model change then names one of its models, and an effort, mode or approval change keeps both; null moves to the harness's own models, with model one of them; a connection ID moves to that connection, with model one of its models. Moving an opencode session onto, between or off connections takes effect from its next turn; a claude-code or codex session answers 409 CUSTOM_MODEL_RESTART_REQUIRED, and changes model only within the connection it runs on. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions. */
+            modelConnectionId?: string | null;
             /** @enum {string} */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             mode?: components["schemas"]["SessionMode"];
@@ -8512,14 +9046,14 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "github" | "coder" | "nodeops";
+        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "github" | "coder" | "nodeops";
         ProviderPublicConfig: {
             /** Format: uri */
             apiUrl?: string;
             /** @enum {string} */
             target?: "us" | "eu";
             /** @enum {string} */
-            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** Format: uri */
             baseUrl?: string;
             owner?: string;
@@ -8535,7 +9069,7 @@ export interface components {
         };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         WorkerCredentialResponse: {
@@ -8567,7 +9101,7 @@ export interface components {
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
             isDefault: boolean;
             /** @enum {string} */
@@ -8585,11 +9119,50 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description One reading of a subscription account's limits, from a response the account's session got or from the vendor's usage endpoint. */
+        CloudAgentAccountLimits: {
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /**
+             * @description allowed, allowed_warning (close to a limit) or rejected (the vendor refuses the account's requests until limitedUntil); absent when the reading does not say.
+             * @enum {string}
+             */
+            status?: "allowed" | "allowed_warning" | "rejected";
+            /** @description The account's usage windows; empty when the reading named none. */
+            windows: components["schemas"]["CloudAgentAccountLimitWindow"][];
+            /**
+             * Format: date-time
+             * @description When a rejected account can be used again, when the vendor said.
+             */
+            limitedUntil?: string;
+            /**
+             * @description response_headers for a reading from a response one of the account's sessions got, usage_endpoint for one the control plane asked the vendor for.
+             * @enum {string}
+             */
+            source: "response_headers" | "usage_endpoint";
+            /**
+             * Format: date-time
+             * @description When the reading was taken.
+             */
+            observedAt: string;
+        };
+        CloudAgentAccountLimitWindow: {
+            /** @description Stable for the window across readings, such as five_hour or seven_day. */
+            id: string;
+            /** @description The window's display name, such as "Session (5h)" or "Weekly". */
+            label: string;
+            usedPercent: number;
+            /** Format: date-time */
+            resetsAt?: string;
+            /** @description The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say. */
+            durationMinutes?: number;
+        };
         AddAgentAccountInput: {
             agent: components["schemas"]["CloudAgentHarness"];
             name?: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         RenameAgentAccountInput: {
@@ -8612,6 +9185,146 @@ export interface components {
             /** Format: uuid */
             accountId: string;
             policy?: components["schemas"]["SessionInterfaceTransitionPolicy"];
+        };
+        /**
+         * @description The API the endpoint speaks: anthropic for the Messages API (/v1/messages), openai for Chat Completions (/v1/chat/completions) and, where it serves one, the Responses API (/v1/responses).
+         * @enum {string}
+         */
+        CustomModelProtocol: "anthropic" | "openai";
+        /**
+         * @description How the key is sent: an Authorization bearer token, an x-api-key header, or an api-key header (Azure OpenAI). auto uses the one the endpoint accepted when its models were listed, else the protocol's usual one.
+         * @enum {string}
+         */
+        CustomModelAuthStyle: "auto" | "bearer" | "x-api-key" | "api-key";
+        /**
+         * @description The outcome of the last listing: pending before the first one ends, ok when the endpoint listed its models, unsupported when it has no model list (add model IDs by hand), auth_failed when it refused the key, unreachable when it did not answer, blocked when its address is not a public one the control plane contacts, invalid_response when its answer was not a model list. A client treats a value it does not know as a failure.
+         * @enum {string}
+         */
+        CustomModelListStatus: "pending" | "ok" | "unsupported" | "auth_failed" | "unreachable" | "blocked" | "invalid_response";
+        /**
+         * @description Whether the endpoint ran the model: unchecked until a verify call or a session's request says, ok once it answered, failed when it said the model does not exist.
+         * @enum {string}
+         */
+        CustomModelCheck: "unchecked" | "ok" | "failed";
+        /** @description A model the endpoint listed, with the outcome a verify call or a session's request recorded for it. A new listing keeps the check of a model it lists again. */
+        CustomListedModel: {
+            id: string;
+            displayName: string;
+            check: components["schemas"]["CustomModelCheck"];
+            /** Format: date-time */
+            checkedAt?: string;
+            checkError?: string;
+        };
+        CustomManualModel: {
+            id: string;
+            displayName: string;
+            check: components["schemas"]["CustomModelCheck"];
+            /** Format: date-time */
+            checkedAt?: string;
+            checkError?: string;
+        };
+        CustomManualModelInput: {
+            id: string;
+            displayName?: string;
+        };
+        /** @description A model endpoint the caller saved. Its key is never returned. The one exception to its being personal: people who can read a session running on it see its name and the session's model (Session.customModel), never its ID, base URL or key. */
+        CustomModelConnection: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The base URL as saved, normalized. */
+            baseUrl: string;
+            /** @description The root the endpoint's model API answered under (baseUrl, or baseUrl with /v1). Absent until a listing found it. */
+            apiBase?: string;
+            protocol: components["schemas"]["CustomModelProtocol"];
+            authStyle: components["schemas"]["CustomModelAuthStyle"];
+            hasApiKey: boolean;
+            /** @description The model a session on this connection runs when it names none, and the one a harness default (setCustomModelHarnessDefault) runs. Absent when none was chosen. */
+            defaultModelId?: string;
+            listStatus: components["schemas"]["CustomModelListStatus"];
+            /** @description Why the last listing failed, in the control plane's words; never the endpoint's own text. */
+            listError?: string;
+            /**
+             * Format: date-time
+             * @description When the endpoint last listed its models. Absent before the first successful listing.
+             */
+            listedAt?: string;
+            /** @description The models the endpoint listed, at most 200. Each takes no reasoning effort. A listed model whose ID is longer than 200 characters is left out: no session, verify call or manual model takes an ID that long. */
+            models: components["schemas"]["CustomListedModel"][];
+            /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
+            manualModels: components["schemas"]["CustomManualModel"][];
+            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai while capabilities.responses is true. Never cursor. */
+            harnesses: components["schemas"]["CloudAgentHarness"][];
+            capabilities: components["schemas"]["CustomModelCapabilities"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CustomModelCapabilities: {
+            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: when true, Codex may run any of the connection's models. */
+            responses?: boolean | null;
+        };
+        CustomModelHarnessDefault: {
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** Format: uuid */
+            connectionId: string;
+        };
+        CustomModelConnectionList: {
+            connections: components["schemas"]["CustomModelConnection"][];
+            /** @description The agents whose new sessions run on one of these connections by default. */
+            harnessDefaults: components["schemas"]["CustomModelHarnessDefault"][];
+        };
+        CreateCustomModelConnectionInput: {
+            name: string;
+            /** @description An https URL, such as https://llm.example.com or https://openrouter.ai/api/v1. */
+            baseUrl: string;
+            protocol: components["schemas"]["CustomModelProtocol"];
+            /** @default auto */
+            authStyle: components["schemas"]["CustomModelAuthStyle"];
+            /** @description Optional; an endpoint that needs no key takes none. */
+            apiKey?: string;
+            defaultModelId?: string;
+            manualModels?: components["schemas"]["CustomManualModelInput"][];
+        };
+        UpdateCustomModelConnectionInput: {
+            name?: string;
+            baseUrl?: string;
+            protocol?: components["schemas"]["CustomModelProtocol"];
+            authStyle?: components["schemas"]["CustomModelAuthStyle"];
+            /** @description A new key; null removes the key. Omitted keeps it. */
+            apiKey?: string | null;
+            /** @description The connection's default model; null clears it, along with any harness default on the connection. */
+            defaultModelId?: string | null;
+            /** @description Replaces the whole list. A model kept from before keeps its check. */
+            manualModels?: components["schemas"]["CustomManualModelInput"][];
+        };
+        VerifyCustomModelInput: {
+            modelId: string;
+            /**
+             * @description chat calls the protocol's own API (messages or chat completions); responses calls the Responses API.
+             * @default chat
+             * @enum {string}
+             */
+            probe: "chat" | "responses";
+        };
+        CustomModelCheckResult: {
+            check: components["schemas"]["CustomModelCheck"];
+            message?: string;
+        };
+        SetCustomModelHarnessDefaultInput: {
+            /** Format: uuid */
+            connectionId: string;
+        };
+        /** @description The custom model connection a session's agent runs on. */
+        SessionCustomModel: {
+            /**
+             * Format: uuid
+             * @description Absent once the connection was removed, and for anyone but the connection's owner (the session's creator).
+             */
+            connectionId?: string;
+            connectionName: string;
+            modelId: string;
         };
         RedactedProviderConnection: {
             id: string;
@@ -8757,6 +9470,8 @@ export interface components {
         /** @description The comment thread's ID. */
         ArtifactShareThreadId: string;
         AgentAccountId: string;
+        CustomModelConnectionId: string;
+        ServiceKeyId: string;
         AutomationId: string;
         CueId: string;
         ReviewRunId: string;
@@ -8922,7 +9637,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -8951,7 +9666,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -8963,6 +9678,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exchangeAgyGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Google's authorization code. */
+                    code: string;
+                    /** @description The PKCE verifier of the authorization request. */
+                    codeVerifier: string;
+                    /** @description The authorization request's loopback redirect, http://127.0.0.1:<port>/oauth-callback. */
+                    redirectUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agy sign-in, to save with PUT /me/providers/agy or an agent account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        credentialType: "google_oauth";
+                        /** @description The agy sign-in document (Google tokens and account email). */
+                        secret: string;
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -9011,6 +9763,82 @@ export interface operations {
                 content: {
                     "application/json": {
                         agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentAccountTokenUsage: {
+        parameters: {
+            query?: {
+                /** @description Start of the window; 30 days before until when absent. */
+                since?: string;
+                /** @description End of the window; now when absent. The window can be at most 400 days. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each account's usage in the window; accounts without any are omitted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description The window's start, rounded down to the hour.
+                         */
+                        since: string;
+                        /**
+                         * Format: date-time
+                         * @description The window's end, rounded up to the hour.
+                         */
+                        until: string;
+                        agentAccountTokenUsage: components["schemas"]["CloudAgentAccountTokenUsage"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTokenUsageHours: {
+        parameters: {
+            query?: {
+                /** @description Start of the window; 30 days before until when absent. */
+                since?: string;
+                /** @description End of the window; now when absent. The window can be at most 400 days. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The window's hourly rows, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description The window's start, rounded down to the hour.
+                         */
+                        since: string;
+                        /**
+                         * Format: date-time
+                         * @description The window's end, rounded up to the hour.
+                         */
+                        until: string;
+                        tokenUsageHours: components["schemas"]["CloudTokenUsageHour"][];
                     };
                 };
             };
@@ -9115,6 +9943,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentAccountLimits: {
+        parameters: {
+            query?: {
+                /** @description Ask the vendor first for every account it can answer for (a Codex ChatGPT login), at most once a minute per account. A request the vendor fails, or one asked too soon, leaves the account's last reading. A Claude login is never asked: its readings come only from its sessions. */
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest limits reading of each account that has one. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccountLimits: components["schemas"]["CloudAgentAccountLimits"][];
                     };
                 };
             };
@@ -9752,7 +10606,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -9775,6 +10629,331 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCustomModelConnections: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the copy the client already has. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every custom model connection of the caller in this organization. */
+            200: {
+                headers: {
+                    /** @description Changes whenever any of the caller's connections or harness defaults here changes. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomModelConnectionList"];
+                };
+            };
+            /** @description Nothing changed since the If-None-Match ETag. */
+            304: {
+                headers: {
+                    /** @description The same ETag the client sent. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CUSTOM_MODELS_DISABLED. The organization does not offer custom model endpoints. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCustomModelConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The connection was saved. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            /** @description INVALID_BASE_URL, or invalid_request for another invalid field. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description CUSTOM_MODELS_DISABLED. The organization does not offer custom model endpoints. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NAME_TAKEN. The caller already has a connection with this name here. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCustomModelConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The updated connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            /** @description CUSTOM_MODEL_KEY_REQUIRED. The new base URL is on another origin and the request neither sent a new key nor removed the old one. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection after the refresh. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            /** @description REFRESH_TOO_SOON. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description rate_limited. The caller refreshed or verified too many times in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyCustomModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyCustomModelInput"];
+            };
+        };
+        responses: {
+            /** @description The outcome and the connection with it recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                        result: components["schemas"]["CustomModelCheckResult"];
+                    };
+                };
+            };
+            /** @description rate_limited. The caller refreshed or verified too many times in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setCustomModelHarnessDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCustomModelHarnessDefaultInput"];
+            };
+        };
+        responses: {
+            /** @description The agent's default. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        harnessDefault: components["schemas"]["CustomModelHarnessDefault"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearCustomModelHarnessDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent has no custom default. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -10032,7 +11211,10 @@ export interface operations {
     updateProjectSettings: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Comma-separated agents this client supports. If omitted, the server assumes claude-code, codex, cursor and opencode and protects stored roles using agents unknown to that client. */
+                "X-AO-Client-Agents"?: string;
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];
@@ -10104,6 +11286,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectEnvironment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutBrowserSigninsInput"];
+            };
+        };
+        responses: {
+            /** @description The saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-ins are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
                 };
             };
             default: components["responses"]["Error"];
@@ -10911,6 +12169,106 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listServiceKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's service keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceKeyList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceKeyInput"];
+            };
+        };
+        responses: {
+            /** @description The new key and its secret, shown once. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceKey"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setServiceKeyComputers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetServiceKeyComputersInput"];
+            };
+        };
+        responses: {
+            /** @description The computer selection is saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     searchChats: {
         parameters: {
             query: {
@@ -11714,6 +13072,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionChildrenPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionTokenUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's token usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSessionTokenUsage"];
                 };
             };
             default: components["responses"]["Error"];
@@ -13829,7 +15211,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -13859,7 +15241,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -15297,6 +16679,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrgDailyBillingUsage: {
+        parameters: {
+            query?: {
+                /** @description How many local days to list, today included. Defaults to 7. */
+                days?: number;
+                /** @description The IANA time zone whose days to list, such as Europe/Berlin. Defaults to UTC. */
+                timeZone?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's daily session hours. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyBillingUsage"];
                 };
             };
             400: components["responses"]["BadRequest"];

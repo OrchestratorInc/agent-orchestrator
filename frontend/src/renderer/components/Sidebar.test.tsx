@@ -75,7 +75,6 @@ const {
 	spawnMock,
 	resumeOrchestratorMock,
 	updateStatusMock,
-	commandPaletteEnabled,
 	trustedApi,
 } = vi.hoisted(
 	() => ({
@@ -104,7 +103,6 @@ const {
 		updateStatusMock: vi.fn(),
 		downloadUpdateMock: vi.fn(),
 		checkUpdateMock: vi.fn(),
-		commandPaletteEnabled: { current: true },
 		trustedApi: { current: false },
 	}),
 );
@@ -170,9 +168,6 @@ vi.mock("../hooks/useCloudLocalAuth", () => ({
 			throw new Error("useCloudLocalAuth is mocked");
 		},
 	}),
-}));
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => commandPaletteEnabled.current,
 }));
 
 vi.mock("../lib/platform", () => ({
@@ -563,7 +558,6 @@ beforeEach(() => {
 	dragOvers.clear();
 	dragStarts.clear();
 	document.documentElement.style.removeProperty("--ao-sidebar-w");
-	commandPaletteEnabled.current = true;
 	trustedApi.current = false;
 	cloudGateState.cloudEnabled = true;
 	cloudGateState.localEnabled = true;
@@ -852,7 +846,7 @@ describe("Sidebar", () => {
 		await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
 		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
 		const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
-		expect(dialog).toHaveTextContent("Cached Orchestrator Cloud previews on this computer will be cleared");
+		expect(dialog).toHaveTextContent("Cached cloud previews on this computer will be cleared");
 		await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
 
 		expect(cloudSessionState.signOut).toHaveBeenCalledOnce();
@@ -1479,7 +1473,7 @@ describe("Sidebar", () => {
 		const row = document.querySelector('li[data-project-id="agent-shared"]') as HTMLElement;
 		fireEvent.contextMenu(within(row).getAllByText("Shared agent")[0]!);
 		expect(await screen.findByRole("menuitem", { name: /Pin to top/ })).toBeInTheDocument();
-		for (const name of [/New task/, /Open dashboard/, /Project settings/, /Remove project/, /orchestrator/i]) {
+		for (const name of [/New task/, /Open board/, /Project settings/, /Remove project/, /orchestrator/i]) {
 			expect(screen.queryByRole("menuitem", { name })).toBeNull();
 		}
 		await user.keyboard("{Escape}");
@@ -1487,7 +1481,7 @@ describe("Sidebar", () => {
 		// A regular project still offers a new task and its board.
 		await user.click(screen.getByLabelText("Project actions for Project One"));
 		expect(await screen.findByRole("menuitem", { name: /New task/ })).toBeInTheDocument();
-		await user.click(await screen.findByRole("menuitem", { name: /Open dashboard/ }));
+		await user.click(await screen.findByRole("menuitem", { name: /Open board/ }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
@@ -1721,7 +1715,7 @@ describe("Sidebar", () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		const boardButton = screen.getByLabelText("Open Project One dashboard");
+		const boardButton = screen.getByLabelText("Open Project One board");
 		expect(boardButton).toBeInTheDocument();
 		expect(document.querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-label", "Spawn Project One orchestrator");
@@ -1754,7 +1748,7 @@ describe("Sidebar", () => {
 		mockParams.sessionId = undefined;
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
-		expect(screen.getByRole("button", { name: "Open Project One dashboard" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Open Project One board" })).toHaveAttribute("aria-current", "page");
 		expect(screen.getByText("Project One").closest("button")).not.toHaveAttribute("aria-current");
 
 		cleanup();
@@ -1763,14 +1757,14 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("button", { name: "Open Project One dashboard" })).not.toHaveAttribute("aria-current");
+		expect(screen.getByRole("button", { name: "Open Project One board" })).not.toHaveAttribute("aria-current");
 	});
 
 	it("reveals orchestrator and kebab buttons on the project row when openOrchestratorOnProjectClick is off", () => {
 		useUiStore.setState({ openOrchestratorOnProjectClick: false });
 		renderSidebar();
 
-		expect(screen.queryByLabelText("Open Project One dashboard")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Open Project One board")).not.toBeInTheDocument();
 		expect(screen.getByLabelText("Spawn Project One orchestrator")).toBeInTheDocument();
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 	});
@@ -1782,7 +1776,7 @@ describe("Sidebar", () => {
 		expect(disclosure.tagName).toBe("BUTTON");
 		// The overlay folder button duplicates the project row's tab stop.
 		expect(disclosure).toHaveProperty("tabIndex", -1);
-		expect(screen.getByLabelText("Open Project One dashboard")).toHaveProperty("tabIndex", 0);
+		expect(screen.getByLabelText("Open Project One board")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Project actions for Project One")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Pin session")).toHaveProperty("tabIndex", 0);
 		expect(screen.queryByRole("button", { name: "Rename fix login" })).not.toBeInTheDocument();
@@ -2085,7 +2079,7 @@ describe("Sidebar", () => {
 			params: { projectId: "proj-1", sessionId: "shared-orc" },
 		});
 		expect(screen.queryByRole("button", { name: "Project actions for Project One" })).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "Open Project One dashboard" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open Project One board" }));
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 		expect(spawnMock).not.toHaveBeenCalled();
 	});
@@ -2113,7 +2107,7 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [own], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
 		expect(await screen.findByRole("menuitem", { name: "Move to this computer…" })).toBeTruthy();
-		expect(screen.queryByRole("menuitem", { name: "Move to Orchestrator Cloud…" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "Move to cloud…" })).toBeNull();
 		cleanup();
 		// A teammate's session in the same organization is theirs to move.
 		const teammates: WorkspaceSummary = { ...own, sessions: [{ ...session, cloud: { orgId: "org-mine", createdByUserId: "user-other" } }] };
@@ -2220,7 +2214,7 @@ describe("Sidebar", () => {
 	it("keeps the owner's project actions on a project of their own", () => {
 		renderSidebar({ workspaces: [{ ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] }], expandedProjectIds: ["proj-1"] });
 		expect(screen.getByRole("button", { name: "Project actions for Project One" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Open Project One dashboard" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Open Project One board" })).toBeTruthy();
 	});
 
 	it("returns to the project board from an orchestrator session without collapsing", async () => {
@@ -3024,12 +3018,6 @@ describe("Sidebar", () => {
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
 	});
 
-	it("hides Search when the command palette feature is disabled", () => {
-		commandPaletteEnabled.current = false;
-		renderSidebar();
-		expect(screen.queryByRole("button", { name: /Search/ })).not.toBeInTheDocument();
-	});
-
 	it("shows the project name and context in the ConfirmDialog description", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
@@ -3147,7 +3135,7 @@ describe("Sidebar", () => {
 			["Rename", "R"],
 			["Pin session", "P"],
 			["Fork session", "F"],
-			["Move to Orchestrator Cloud…", null],
+			["Move to cloud…", null],
 			["Copy session link", null],
 			["Archive session", "A"],
 		]);
@@ -3724,15 +3712,17 @@ describe("Sidebar", () => {
 
 		const workingDot = sessionDot("working task");
 		expect(workingDot).toHaveAttribute("data-session-spinner");
-		expect(workingDot).toHaveClass("animate-spin", "text-status-working");
+		expect(workingDot).toHaveClass("session-spinner", "text-status-working");
+		expect(workingDot).not.toHaveClass("animate-spin");
 
-		// A working agent spins even when its PR has a state to flag.
-		expect(sessionDot("ci failed task")).toHaveAttribute("data-session-spinner");
+		const fixingCiDot = sessionDot("ci failed task");
+		expect(fixingCiDot).toHaveAttribute("data-session-spinner");
+		expect(fixingCiDot).toHaveClass("session-spinner", "text-status-validating");
 		expect(sessionDot("review task")).toHaveAttribute("data-session-marker", "review");
 		expect(sessionDot("review task")).toHaveClass("icon-circle-alert", "text-status-in-review");
 		expect(sessionDot("ready task")).toHaveAttribute("data-session-marker", "ready");
 		expect(sessionDot("merged task")).toHaveAttribute("data-session-marker", "merged");
-		expect(sessionDot("merged task")).not.toHaveClass("animate-spin");
+		expect(sessionDot("merged task")).not.toHaveAttribute("data-session-spinner");
 	});
 
 	it("shows a red alert icon instead of a dot when a session needs input", () => {
@@ -4231,7 +4221,7 @@ describe("Sidebar", () => {
 			.getByLabelText("Open idle task receiving work")
 			.querySelector<HTMLElement>("[data-session-status]");
 		expect(dot).toHaveAttribute("data-session-spinner");
-		expect(dot).toHaveClass("animate-spin");
+		expect(dot).toHaveClass("session-spinner");
 	});
 
 	it("keeps idle sessions quiet and shows a review marker without motion", async () => {
@@ -5509,10 +5499,10 @@ describe("Memoized Sidebar with unchanged props", () => {
 		const client = newClient();
 		const view = render(shell(client, <Sidebar workspaces={[alpha]} {...handlers} />));
 		fireEvent.contextMenu(document.querySelector('[data-project-id="alpha"] [data-project-label]')!);
-		expect(await screen.findByRole("menuitem", { name: "Open dashboard" })).toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: "Open board" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: /^Archived sessions/ })).not.toBeInTheDocument();
 		await user.keyboard("{Escape}");
-		await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Open dashboard" })).not.toBeInTheDocument());
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Open board" })).not.toBeInTheDocument());
 
 		const archived = { ...alpha, sessions: [...alpha.sessions, { ...alpha.sessions[0]!, id: "alpha-2", title: "old task", kanbanColumn: "archive" as const }] };
 		view.rerender(shell(client, <Sidebar workspaces={[archived]} {...handlers} />));

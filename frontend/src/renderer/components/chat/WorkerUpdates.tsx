@@ -9,7 +9,7 @@
  * as a spawn tree, a row each saying where it is now, until each one answers.
  */
 
-import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, FileText, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
+import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -19,6 +19,7 @@ import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
+import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
@@ -385,7 +386,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false }: { update: WorkerUpda
 	return (
 		<div className="min-w-0 text-xs" data-testid="worker-update">
 			<div className="group -mx-1.5 flex h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-interactive-hover">
-				<Bot aria-hidden="true" className="size-3.5 shrink-0" />
+				<Bot aria-hidden="true" className="size-icon-sm shrink-0" />
 				{/* The sender opens its session, as the "[from …]" label on a worker message does; the rest of the row expands. */}
 				{href ? (
 					<SessionLabelLink
@@ -409,13 +410,13 @@ function WorkerUpdateRow({ update, initiallyOpen = false }: { update: WorkerUpda
 					<span className="shrink-0 tabular-nums">{formatTime(update.createdAt)}</span>
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				</Pressable>
 			</div>
 			{artifacts.map((path) => (
 				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
-					<FileText aria-hidden="true" className="size-3.5 shrink-0" />
+					<ChatFileIcon path={path} className="shrink-0" />
 					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
 					<span className="min-w-0 truncate" title={path}>
 						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
@@ -466,12 +467,12 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 	// One logo per sender, however many reports it sent.
 	const senders = [...new Map(updates.map((update) => [update.sessionId ?? update.key, update])).values()];
 	return (
-		<div className="min-w-0 text-[length:var(--font-size-base)]" data-testid="worker-reports">
+		<div className="min-w-0 text-control" data-testid="worker-reports">
 			<Pressable
 				aria-expanded={open}
 				onClick={() => onOpenChange(!open)}
 				// As tall as the hover actions that float under a message, so opened rows start below them.
-				className="-mx-1.5 inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-1.5 text-foreground/80 transition-colors hover:bg-interactive-hover hover:text-foreground"
+				className="-mx-1.5 inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-1.5 text-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 			>
 				<span aria-hidden="true" className="flex shrink-0 items-center">
 					{senders.slice(0, 3).map((update, position) => (
@@ -483,7 +484,7 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 				{needsYou > 0 ? (
 					<span className="shrink-0 font-medium text-status-needs-you">· {t("chat.reports.needsYou", { count: needsYou })}</span>
 				) : null}
-				<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+				<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 			</Pressable>
 			{open ? <WorkerUpdateRows updates={updates} /> : null}
 		</div>
@@ -523,17 +524,17 @@ export function BackgroundUpdates({ turns, tally, failed = false, waiting = fals
 		? `${start} – ${formatMessageTimestamp(last)}`
 		: formatTime(first) !== formatTime(last) && start.endsWith(formatTime(first)) ? `${start}–${formatTime(last)}` : start;
 	return (
-		<div className="min-w-0 text-[length:var(--font-size-base)]" data-testid="background-updates">
+		<div className="min-w-0 text-control" data-testid="background-updates">
 			<Pressable
 				aria-expanded={open}
 				onClick={() => onOpenChange(!open)}
 				className="-mx-1.5 inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 			>
 				{failed
-					? <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
-					: <Layers aria-hidden="true" className="size-3.5 shrink-0" />}
+					? <CircleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />
+					: <Layers aria-hidden="true" className="size-icon-sm shrink-0" />}
 				<span className="min-w-0 truncate">
-					<span className="font-medium text-foreground/85">
+					<span className="font-medium text-foreground">
 						{failed
 							? t("chat.background.failedEarlier", { count: turns.length })
 							: t(waiting ? "chat.background.waiting" : "chat.background.count", { count: turns.reduce((sum, turn) => sum + Math.max(1, turn.updates.length), 0) })}
@@ -541,7 +542,7 @@ export function BackgroundUpdates({ turns, tally, failed = false, waiting = fals
 					{workers > 0 && !STATE_TALLIES.some((name) => tally?.[name]) ? ` · ${t("chat.background.workers", { count: workers })}` : null}
 					{tallies.map((label) => ` · ${label}`).join("")} · {span}
 				</span>
-				<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+				<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 			</Pressable>
 			{open ? <div className="chat-tree chat-tree-updates ml-1.5 mt-1 flex min-w-0 flex-col border-l border-border pl-3">{children}</div> : null}
 		</div>
@@ -567,7 +568,7 @@ export function BackgroundWorkerRow({ update, count, at, open, onOpenChange, chi
 				onClick={() => onOpenChange(!open)}
 				className="group -mx-1.5 flex h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-muted-foreground transition-colors hover:bg-interactive-hover"
 			>
-				<Bot aria-hidden="true" className="size-3.5 shrink-0" />
+				<Bot aria-hidden="true" className="size-icon-sm shrink-0" />
 				<span className="max-w-[40%] shrink-0 truncate font-medium text-foreground">{name}</span>
 				<span className="shrink-0">
 					{stateLabel ? `${stateLabel} · ` : null}
@@ -575,7 +576,7 @@ export function BackgroundWorkerRow({ update, count, at, open, onOpenChange, chi
 				</span>
 				<span className="min-w-0 flex-1 truncate group-hover:text-foreground">{splitHeadline(splitArtifacts(update.body).text).headline}</span>
 				<span className="shrink-0 tabular-nums">{formatTime(at)}</span>
-				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+				<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 			</Pressable>
 			{open ? <div className="mb-1 ml-[22px] flex min-w-0 flex-col">{children}</div> : null}
 		</div>
@@ -606,7 +607,7 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
 				className="group -mx-1.5 flex w-[calc(100%+0.75rem)] min-w-0 flex-col rounded-md px-1.5 py-1 text-left text-muted-foreground transition-colors hover:bg-interactive-hover"
 			>
 				<span className="flex h-5 w-full min-w-0 items-center gap-2">
-					{top ? <Bot aria-hidden="true" className="size-3.5 shrink-0" /> : <Tag aria-hidden="true" className="size-3.5 shrink-0" />}
+					{top ? <Bot aria-hidden="true" className="size-icon-sm shrink-0" /> : <Tag aria-hidden="true" className="size-icon-sm shrink-0" />}
 					{top ? (
 						<>
 							<span className="max-w-[40%] shrink-0 truncate font-medium text-foreground">
@@ -627,9 +628,9 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
 						</span>
 					)}
 					<span className="shrink-0 tabular-nums">{lead ? formatTime(lead.createdAt) : null}</span>
-					<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+					<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 				</span>
-				{!open && result.length > 12 ? <span className="block w-full truncate pl-[22px] text-muted-foreground/80">{result}</span> : null}
+				{!open && result.length > 12 ? <span className="block w-full truncate pl-[22px] text-passive">{result}</span> : null}
 			</Pressable>
 			{open ? (
 				<div className="mb-2 ml-[22px] mt-1 flex min-w-0 flex-col gap-2.5">
@@ -646,7 +647,7 @@ function ReportLogo({ update, first }: { update: WorkerUpdate; first: boolean })
 	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider;
 	return (
 		<span data-report-logo="" className={cn("grid size-[22px] shrink-0 place-items-center rounded-full border-2 border-background bg-muted", !first && "-ml-1.5")}>
-			{provider ? <AgentAvatar provider={provider} decorative className="size-3.5 grayscale" /> : <Bot className="size-3.5 text-muted-foreground" />}
+			{provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm grayscale" /> : <Bot className="size-icon-sm text-muted-foreground" />}
 		</span>
 	);
 }
@@ -703,7 +704,7 @@ function SenderAvatar({ provider, terminal }: { provider?: string; terminal?: bo
 	const Icon = terminal ? Terminal : Bot;
 	return provider
 		? <AgentAvatar provider={provider} decorative className="absolute left-0 top-[3px] size-4" />
-		: <Icon aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />;
+		: <Icon aria-hidden="true" className="absolute left-0 top-[3px] size-icon-md text-muted-foreground" />;
 }
 
 const SENDER_NAME = "float-left mr-2 text-[length:var(--chat-readable-font-size)] font-medium leading-[1.58] text-foreground";
@@ -759,7 +760,7 @@ export function Folded({ watch, children }: { watch: unknown; children: ReactNod
 					className="mt-1 inline-flex items-center gap-1 rounded text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
 				>
 					{t(open ? "shell.showLess" : "shell.showMore")}
-					<ChevronDown aria-hidden="true" className={cn("size-3 transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-xs transition-transform motion-reduce:transition-none", open && "rotate-180")} />
 				</Pressable>
 			) : null}
 		</>
@@ -771,7 +772,7 @@ export function TaskNamedLine({ title }: { title: string }) {
 	const { t } = useTranslation();
 	return (
 		<p className="flex h-7 min-w-0 items-center gap-2 text-xs text-muted-foreground">
-			<Tag aria-hidden="true" className="size-3.5 shrink-0" />
+			<Tag aria-hidden="true" className="size-icon-sm shrink-0" />
 			<span className="min-w-0 truncate">
 				<Trans t={t} i18nKey="chat.taskNamed" values={{ title }} components={{ task: <span className="font-medium text-foreground" /> }} />
 			</span>
@@ -887,6 +888,22 @@ export function useEndedSpawns(items: readonly ConversationItem[] | undefined): 
 	}, [items, workspaces]);
 }
 
+export function useWorkingSpawns(items: readonly ConversationItem[] | undefined): ReadonlySet<string> {
+	const workspaces = useChatLinkWorkspaces();
+	const previous = useRef(NO_ENDED_SPAWNS);
+	return useMemo(() => {
+		const spawned = new Set(items?.flatMap((item) => spawnedBy(item) ?? []));
+		const working = new Set<string>();
+		if (spawned.size > 0) {
+			for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
+				if (spawned.has(session.id) && !cannotAnswer(session) && (session.activity?.state === "active" || session.activity?.state === "blocked")) working.add(session.id);
+			}
+		}
+		if (working.size === 0) return previous.current = NO_ENDED_SPAWNS;
+		return previous.current = sameSet(previous.current, working) ? previous.current : working;
+	}, [items, workspaces]);
+}
+
 /**
  * The workers a turn started, under its reply: one reply-arrow row per worker
  * until it answers (`waitingSpawns`); its reports then say where it is. A row opens
@@ -949,9 +966,9 @@ const PR_GLYPH_TONE: Partial<Record<SpawnGlyph, string>> = {
 
 function SpawnStateGlyph({ glyph }: { glyph: SpawnGlyph }) {
 	if (glyph === "loader") return <ResponseSpinner />;
-	if (glyph === "alert") return <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />;
+	if (glyph === "alert") return <CircleAlert aria-hidden="true" className="size-icon-sm shrink-0" />;
 	const prTone = PR_GLYPH_TONE[glyph];
-	if (prTone) return <GitPullRequest aria-hidden="true" className={cn("size-3.5 shrink-0", prTone)} />;
+	if (prTone) return <GitPullRequest aria-hidden="true" className={cn("size-icon-sm shrink-0", prTone)} />;
 	return (
 		<span
 			aria-hidden="true"
@@ -983,7 +1000,7 @@ function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
 	const href = session ? sessionHref({ sessionId, projectId: session.workspaceId }) : spawn.href;
 	const content = (
 		<>
-			{provider ? <AgentAvatar provider={provider} className="size-3.5 shrink-0" /> : <span aria-hidden="true" className="size-3.5 shrink-0" />}
+			{provider ? <AgentAvatar provider={provider} className="size-icon-sm shrink-0" /> : <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 			<span
 				className={cn(
 					"min-w-0 truncate decoration-foreground/40 underline-offset-2 group-hover:underline group-focus-visible:underline",
@@ -999,8 +1016,8 @@ function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
 		</>
 	);
 	return (
-		<li data-testid="spawned-agent" className="flex h-[26px] min-w-0 max-w-full items-center gap-2 text-[length:var(--font-size-base)] font-medium text-foreground">
-			<CornerDownRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+		<li data-testid="spawned-agent" className="flex h-[26px] min-w-0 max-w-full items-center gap-2 text-control font-medium text-foreground">
+			<CornerDownRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			{href ? (
 				<SessionLabelLink
 					href={href}

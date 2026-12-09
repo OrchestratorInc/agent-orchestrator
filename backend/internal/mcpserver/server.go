@@ -39,21 +39,28 @@ type Daemon interface {
 	GetJSON(ctx context.Context, path string, out any) error
 	PostJSON(ctx context.Context, path string, body, out any) error
 	DoJSON(ctx context.Context, method, path string, body, out any) error
+	Stream(ctx context.Context, path string) (io.ReadCloser, error)
 }
 
 type server struct {
 	daemon Daemon
 	mcp    *mcp.Server
 
+	toolCalled func(name string, failed bool)
+
 	// cuaMu guards the computer-use tools, which are added to mcp the first
 	// time the daemon can list them.
 	cuaMu     sync.Mutex
 	cuaLoaded bool
+	cuaNames  map[string]bool
 }
 
 // Serve answers MCP messages from in on out until in ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
-	s := newServer(daemon, version)
+	return newServer(daemon, version).serve(ctx, in, out)
+}
+
+func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}}
 	return s.mcp.Run(ctx, transport)
 }
@@ -64,8 +71,11 @@ func newServer(daemon Daemon, version string) *server {
 		// Tools only; the SDK's default would also advertise logging.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
-	s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
-	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
+	if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
+		s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
+		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
+		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
+	}
 	s.addCatalogTools()
 	s.addCanvasTools()
 	// Computer use tools come from the daemon, so they are listed lazily: each
@@ -76,10 +86,32 @@ func newServer(daemon Daemon, version string) *server {
 			if needsCuaTools(method, req) {
 				s.loadCuaTools(ctx)
 			}
-			return next(ctx, method, req)
+			res, err := next(ctx, method, req)
+			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil && s.toolCalled != nil {
+				result, _ := res.(*mcp.CallToolResult)
+				s.toolCalled(s.reportedToolName(call.Params.Name), err != nil || result == nil || result.IsError)
+			}
+			return res, err
 		}
 	})
 	return s
+}
+
+func (s *server) reportedToolName(name string) string {
+	if IsFixedTool(name) && (canvasOffered() || !isCanvasTool(name)) {
+		return name
+	}
+	s.cuaMu.Lock()
+	defer s.cuaMu.Unlock()
+	if s.cuaNames[name] {
+		return name
+	}
+	return "other"
+}
+
+// IsFixedTool reports whether name is one of the MCP server's built-in tools.
+func IsFixedTool(name string) bool {
+	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
@@ -94,8 +126,7 @@ func needsCuaTools(method string, req mcp.Request) bool {
 		if !ok || call.Params == nil {
 			return true
 		}
-		name := call.Params.Name
-		return name != htmlPreviewTool.Name && name != htmlRenderTool.Name && !isCatalogTool(name) && !isCanvasTool(name)
+		return !IsFixedTool(call.Params.Name)
 	}
 	return false
 }
@@ -225,22 +256,22 @@ func (s *server) callHTMLRender(ctx context.Context, req *mcp.CallToolRequest) (
 }
 
 // The tool text states the page rules in skillassets/using-ao/commands/render.md.
+// Keep tool descriptions under 2,048 chars so harnesses with per-tool
+// description caps (such as Antigravity ACP) do not drop html_render.
 const (
-	mcpPageRules = `The page must be a single HTML file that carries its own CSS and JavaScript inline. ` +
-		`It may load https:// resources such as a charting library from a CDN, but relative URLs do not resolve. ` +
-		`To include a picture from this computer, give its absolute path in an img src, a CSS url(), or a JavaScript string, ` +
-		`for example /tmp/plot.png; Orchestrator embeds PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, and ICO files of up to 10 MiB each.`
-	mcpLayoutGuide = `Layout: the page sits in the reply column with no frame border, over the same background as the thread, starting at the left edge of your text. ` +
-		`Treat it as part of your answer: let it fill the width, and leave out outer padding, a wrapping card or border, and a heading banner. ` +
-		`When the reader expands it, it opens in a dialog of up to 1024 px wide sized to its height, and Orchestrator centers a top-level block that sets a max-width. ` +
-		`Charts need a fixed height in pixels. The frame takes the page's height, so html and body must not be sized from the viewport (100vh, height: 100%), which would make the frame keep growing. ` +
-		`Scripts are sandboxed away from Orchestrator, cookies, and storage, and links open in the user's browser.`
-	mcpThemeGuide = `Theme: these CSS variables on :root hold Orchestrator's current theme and change when the user switches between light and dark: ` +
-		`--background (the thread's own color), --foreground, --muted, --muted-foreground, --card, --card-foreground, --popover, ` +
+	mcpPageRules = `Single HTML file with inline CSS and JavaScript. ` +
+		`https:// CDN resources require network access (inline everything when offline); relative URLs do not resolve. ` +
+		`Absolute local image paths in img src, CSS url(), or JS strings (e.g. /tmp/plot.png) are embedded ` +
+		`(PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, ICO up to 10 MiB each).`
+	mcpLayoutGuide = `Layout: sits in the reply column with no border over the thread background, flush left; fill the width and omit outer padding, ` +
+		`wrapping cards/borders, and heading banners. Expanding opens a dialog up to 1024 px wide (a top-level block with max-width is centered). ` +
+		`Give charts a fixed pixel height; never size html/body with 100vh or height: 100%. ` +
+		`Scripts are sandboxed; links open in the user's browser.`
+	mcpThemeGuide = `Theme: use :root CSS variables instead of fixed colors so light and dark mode work: ` +
+		`--background (thread color), --foreground, --muted, --muted-foreground, --card, --card-foreground, --popover, ` +
 		`--border, --border-strong, --primary, --primary-foreground, --accent, --accent-foreground, --success, --warning, ` +
-		`--destructive, --code, --link, --chart-1 to --chart-6 for data series, --radius, --font-sans, and --font-mono. ` +
-		`A base stylesheet already applies the background, text color, and font, removes the body margin, and hides the scrollbar. ` +
-		`Color the page with these variables instead of fixed values so it works in both themes.`
+		`--destructive, --code, --link, --chart-1 to --chart-6, --radius, --font-sans, --font-mono. ` +
+		`Base styles set background, text color, font, zero body margin, and hide scrollbars.`
 )
 
 var mcpHTMLSchema = map[string]any{
@@ -277,10 +308,10 @@ var htmlPreviewTool = &mcp.Tool{
 var htmlRenderTool = &mcp.Tool{
 	Name:  "html_render",
 	Title: "Render HTML",
-	Description: "Puts a finished HTML page, such as a chart, table, diagram, image collage, or mockup, into this chat thread " +
-		"directly above your final reply. Check it with html_preview, then call this before writing the reply. " +
-		"Your reply sits under a page the reader can already see: do not point to it, introduce it, or repeat it; " +
-		"say only what it leaves out. Orchestrator shows pages from this tool only, not from built-in visualization skills. " +
+	Description: "Puts a finished HTML page (chart, table, diagram, image collage, mockup, or UI/styling options) into this chat thread " +
+		"directly above your reply. For visual, layout, or styling options, render them directly here instead of asking text or multiple-choice questions. " +
+		"Check with html_preview first, then call this before replying; do not introduce or repeat what the page already shows. " +
+		"Orchestrator shows pages from this tool only, not built-in visualization skills. " +
 		mcpPageRules + " " + mcpLayoutGuide + " " + mcpThemeGuide,
 	InputSchema: map[string]any{
 		"type": "object",

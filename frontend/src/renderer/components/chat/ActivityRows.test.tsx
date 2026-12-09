@@ -81,11 +81,81 @@ describe("step rows and their threads", () => {
 		const edit = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Edit a.ts", detail: { protocol: "acp", toolKind: "edit", input: {} } } as Partial<ConversationActivity>)} />);
 		expect(edit.container.querySelector(".icon-file-pen")).not.toBeNull();
 		edit.unmount();
-		const other = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "list_issues", detail: { toolName: "list_issues", server: "linear", arguments: {} } } as Partial<ConversationActivity>)} />);
+		const issueTool = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "list_issues", detail: { toolName: "list_issues", server: "linear", arguments: {} } } as Partial<ConversationActivity>)} />);
+		expect(issueTool.container.querySelector(".icon-circle-dot")).not.toBeNull();
+		issueTool.unmount();
+		const other = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "ping", detail: { toolName: "ping", server: "custom", arguments: {} } } as Partial<ConversationActivity>)} />);
 		expect(other.container.querySelector(".icon-wrench")).not.toBeNull();
 		other.unmount();
 		const question = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Where?", detail: { protocol: "acp", toolKind: "other", input: { questions: [{ question: "Where?" }] } } } as Partial<ConversationActivity>)} />);
 		expect(question.container.querySelector(".icon-tool-question")).not.toBeNull();
+	});
+
+	it("names one read file in a chip with its icon, and leaves other targets plain", () => {
+		const { unmount } = render(
+			<ActivityRow activity={activity({ summary: "cat", detail: { command: "cat -n src/app.ts", output: "     1\ta", exitCode: 0 } })} />,
+		);
+		const chip = document.querySelector("[data-step-file-chip]");
+		expect(chip).toHaveTextContent("app.ts");
+		expect(chip?.querySelector("[data-file-icon]")).not.toBeNull();
+		unmount();
+
+		render(<ActivityRow activity={activity({ summary: "rg", detail: { command: "rg TODO src", output: "", exitCode: 1 } })} />);
+		expect(document.querySelector("[data-step-file-chip]")).toBeNull();
+		expect(document.querySelector('[data-step-chip="target"]')).toHaveTextContent("TODO");
+	});
+
+	it("renders clean human labels and compact chips for chained commands and operator-heavy web searches", () => {
+		const chained = `git grep -n 'always()' .github/workflows/ && echo "---" && git status -s && git fetch origin main`;
+		const cmd = render(<ActivityRow activity={activity({ summary: chained, detail: { command: chained, exitCode: 0 } })} />);
+		const cmdToggle = cmd.container.querySelector(".activity-row-toggle")!;
+		expect(cmdToggle).toHaveTextContent("Fetched updates");
+		expect(cmdToggle.textContent).not.toContain("&&");
+		fireEvent.click(cmdToggle);
+		expect(cmd.container.querySelector("[data-command-line]")).toHaveTextContent(chained);
+		cmd.unmount();
+
+		// A chained shell summary with no detail.command stays expandable onto the full command.
+		const bareChained = render(<ActivityRow activity={activity({ summary: chained, detail: {} })} />);
+		const bareToggle = bareChained.container.querySelector(".activity-row-toggle")!;
+		expect(bareToggle).toHaveTextContent("Fetched updates");
+		expect(bareToggle).not.toBeDisabled();
+		fireEvent.click(bareToggle);
+		expect(bareChained.container.querySelector("[data-command-line]")).toHaveTextContent(chained);
+		bareChained.unmount();
+
+		const rawQuery = 'site:docs.github.com "if: ${{ !cancelled() }}" OR "always()"';
+		const search = render(<ActivityRow activity={activity({ summary: `Searched the web for ${rawQuery}` })} />);
+		const searchToggle = search.container.querySelector(".activity-row-toggle")!;
+		expect(searchToggle.querySelector('[data-step-chip="site"]')).toHaveTextContent("docs.github.com");
+		expect(searchToggle.querySelector('[data-step-chip="query"]')).toHaveTextContent("if: ${{ !cancelled() }}, always()");
+		expect(searchToggle.textContent).not.toContain("site:");
+		expect(searchToggle.textContent).not.toContain(" OR ");
+		fireEvent.click(searchToggle);
+		expect(search.container.textContent).toContain(rawQuery);
+		search.unmount();
+
+		// A rawCommand-only row stays expandable onto the unwrapped command.
+		const rawOnly = render(<ActivityRow activity={activity({ summary: "npm", detail: { rawCommand: "bash -lc 'npm test'" } })} />);
+		const rawToggle = rawOnly.container.querySelector(".activity-row-toggle")!;
+		expect(rawToggle).not.toBeDisabled();
+		fireEvent.click(rawToggle);
+		expect(rawOnly.container.querySelector("[data-command-line]")).toHaveTextContent("$ npm test");
+		rawOnly.unmount();
+
+		// Non-command auto-review prose is kept intact rather than parsed as a shell command.
+		const netReview = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "auto_review",
+					summary: "Auto-approved network access to api.production.example.com (low risk)",
+					detail: { status: "approved", host: "api.production.example.com", riskLevel: "low" },
+				})}
+			/>,
+		);
+		expect(netReview.container.querySelector('[data-step-chip="target"]')).toHaveTextContent(
+			"Auto-approved network access to api.production.example.com (low risk)",
+		);
 	});
 
 	it("hangs a run's steps on one thread and an opened step's box under its icon, with no line of its own", () => {
@@ -116,9 +186,9 @@ describe("step rows and their threads", () => {
 		);
 		expect(container.querySelector("[data-activity-rail]")).toBeNull();
 		fireEvent.click(container.querySelector(".activity-row-toggle")!);
-		// Titled with its command, it opens straight onto the Shell card, no $ line again.
+		// Collapsed row shows the human label; opening reveals the $ command line and Shell card.
 		expect(container.querySelector("[data-activity-rail] [data-command-shell]")).not.toBeNull();
-		expect(container.querySelector("[data-command-line]")).toBeNull();
+		expect(container.querySelector("[data-command-line]")).toHaveTextContent("$ npm test");
 		// The row starts that line under its icon (styles.css), marked rather than found by `:has()`.
 		expect(container.querySelector(".activity-row-toggle")).toHaveAttribute("data-step-open");
 	});
@@ -266,7 +336,7 @@ describe("step rows and their threads", () => {
 		const subChevron = subButton.querySelector("svg.icon-chevron-right");
 		expect(subButton.querySelector(".activity-row-icon")).not.toBeNull();
 		expect(subButton.querySelector(".activity-summary-label")).not.toBeNull();
-		expect(subChevron?.getAttribute("class")).toContain("text-muted-foreground/40");
+		expect(subChevron?.getAttribute("class")).toContain("text-passive");
 		expect(subChevron?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
 		run.unmount();
 
@@ -311,11 +381,87 @@ describe("step rows and their threads", () => {
 		expect(reviewButton.querySelector("svg.icon-chevron-right")?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
 		autoReview.unmount();
 
+		const longAutoReview = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "auto_review",
+					summary: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend",
+					detail: { decision: "approve", command: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend" },
+				})}
+			/>,
+		);
+		expect(longAutoReview.container.querySelector("[data-step-chip='target']")?.textContent).toBe("Searched for ActivityRow +3");
+		longAutoReview.unmount();
+
 		const styles = readFileSync(resolve(import.meta.dirname, "../../styles.css"), "utf8");
 		expect(styles).toMatch(/\.activity-summary-label,\s*\.activity-row-label,\s*\.activity-row-target,\s*\.activity-row-icon\s*\{\s*transition:\s*none;/);
 		expect(styles).toContain(".activity-summary-button:hover .activity-summary-label");
 		expect(styles).toContain(".activity-summary-button:hover :is(.activity-row-target, .activity-row-icon)");
 		expect(styles).toContain(".group\\/cmdrow:hover :is(.activity-summary-label, .activity-row-label, .activity-row-target, .activity-row-icon)");
+	});
+
+	it("keeps a row's file chip neutral: it opens nothing, so it takes no file tint", () => {
+		const { container } = render(
+			<ActivityRow activity={activity({ summary: "cat", detail: { command: "cat -n src/app.ts", output: "     1\ta", exitCode: 0 } })} />,
+		);
+		const chip = container.querySelector("[data-step-file-chip]")!;
+		expect(chip.className).not.toMatch(/chat-file/);
+	});
+
+	it("chips both names of a renamed file", () => {
+		const { container } = render(
+			<ActivityRow
+				activity={activity({ activityKind: "file_change", summary: "Rename", detail: { files: [{ path: "/w/src/new.ts", oldPath: "/w/src/old.ts", status: "renamed", additions: 0, deletions: 0 }] } } as Partial<ConversationActivity>)}
+			/>,
+		);
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => chip.textContent);
+		expect(chips).toEqual(["old.ts", "new.ts"]);
+	});
+
+	it("chips the files an auto-approval allowed", async () => {
+		const { container, getByRole } = render(
+			<ActivityRow activity={activity({ activityKind: "auto_review", summary: "Edit files", detail: { status: "approved", files: ["/w/src/a.ts", "/w/docs/"] } } as Partial<ConversationActivity>)} />,
+		);
+		getByRole("button", { name: /Auto-approved/ }).click();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => `${chip.getAttribute("data-step-file-chip")}:${chip.textContent}`);
+		expect(chips).toEqual(["file:/w/src/a.ts", "dir:/w/docs/"]);
+		// A chip cut short still shows its whole path, in a tooltip.
+		for (const chip of container.querySelectorAll("[data-step-file-chip]")) {
+			expect(chip.getAttribute("data-slot")).toBe("tooltip-trigger");
+		}
+	});
+
+	it("chips every file and folder a step names", () => {
+		const chips = (command: string) => {
+			const view = render(<ActivityRow activity={activity({ summary: "run", detail: { command, output: "", exitCode: 0 } })} />);
+			const found = [...document.querySelectorAll("[data-step-file-chip]")].map((chip) => `${chip.getAttribute("data-step-file-chip")}:${chip.textContent}`);
+			view.unmount();
+			return found;
+		};
+		expect(chips("cat src/a.ts src/b.ts")).toEqual(["file:a.ts", "file:b.ts"]);
+		expect(chips("ls src/components")).toEqual(["dir:src/components"]);
+		expect(chips("echo done > notes.md")).toEqual(["file:notes.md"]);
+		expect(chips("git status")).toEqual([]);
+		// A listed file is a file; a glob or a name with no folder or extension stays text.
+		expect(chips("ls package.json")).toEqual(["file:package.json"]);
+		expect(chips("ls src/*.ts")).toEqual([]);
+		// A listing names one folder, ", " and all.
+		expect(chips("ls 'notes, old'")).toEqual(["dir:notes, old"]);
+	});
+
+	it("shows two edited files of one name with their folders", () => {
+		const { container } = render(
+			<FileChangeList
+				files={[
+					{ path: "src/a/index.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+					{ path: "src/b/index.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+					{ path: "src/c/app.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+				]}
+			/>,
+		);
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => chip.textContent);
+		expect(chips).toEqual(["a/index.ts", "b/index.ts", "app.ts"]);
 	});
 
 });

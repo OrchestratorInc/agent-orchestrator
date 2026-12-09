@@ -124,20 +124,36 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 			return ProviderSwitchSendResult{}, err
 		}
 	}
+	// A retry of a message still queued behind its switch finds the old agent running.
+	switched := !delivered || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)
 	if !delivered {
 		// A retry after the switch went through finds the target already active,
 		// and so does a window that picked the agent another one already brought
 		// in. Either way the message runs with what its sender picked.
 		if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
-			if _, err := s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{}); err != nil {
+			if request.QueueWhenBusy && request.ResumeTurnID == "" && len(s.queuedForSwitch(ctx, id)) > 0 {
+				// A message queued ahead takes the chat to another agent before this one
+				// runs, so it queues with the switch back to the agent it was sent to.
+				if msg.QueuedProviderSwitch, err = encodeQueuedProviderSwitch(request); err != nil {
+					return ProviderSwitchSendResult{}, err
+				}
+				switched = false
+			} else if _, err := s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{}); err != nil {
 				return ProviderSwitchSendResult{}, err
 			}
+		} else if request.QueueWhenBusy && request.ResumeTurnID == "" && s.switchWaitsForAgent(ctx, id, err) {
+			// The agent is still working. The message queues with the switch, which
+			// runs when the message's turn comes.
+			if msg.QueuedProviderSwitch, err = encodeQueuedProviderSwitch(request); err != nil {
+				return ProviderSwitchSendResult{}, err
+			}
+			switched = false
 		} else if err != nil {
 			return ProviderSwitchSendResult{}, err
 		}
 	}
 	turn, err := s.Send(ctx, id, msg)
-	result := ProviderSwitchSendResult{Turn: turn, Switched: true}
+	result := ProviderSwitchSendResult{Turn: turn, Switched: switched}
 	if err != nil {
 		return result, err
 	}
@@ -154,6 +170,218 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		}
 	}
 	return result, nil
+}
+
+// queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.
+type queuedProviderSwitch struct {
+	TargetHarness     domain.AgentHarness   `json:"targetHarness"`
+	IdempotencyKey    string                `json:"idempotencyKey,omitempty"`
+	Model             string                `json:"model,omitempty"`
+	Effort            string                `json:"effort,omitempty"`
+	FastMode          bool                  `json:"fastMode,omitempty"`
+	PermissionMode    domain.PermissionMode `json:"permissionMode,omitempty"`
+	Ultracode         bool                  `json:"ultracode,omitempty"`
+	AutoCompactWindow string                `json:"autoCompactWindow,omitempty"`
+}
+
+func encodeQueuedProviderSwitch(request domain.ProviderSwitchRequest) (string, error) {
+	encoded, err := json.Marshal(queuedProviderSwitch{
+		TargetHarness: request.TargetHarness, IdempotencyKey: request.IdempotencyKey,
+		Model: request.Model, Effort: request.Effort, FastMode: request.FastMode,
+		PermissionMode: request.PermissionMode, Ultracode: request.Ultracode,
+		AutoCompactWindow: request.AutoCompactWindow,
+	})
+	if err != nil {
+		return "", errors.Errorf("encode queued provider switch: %w", err)
+	}
+	return string(encoded), nil
+}
+
+// QueuedSwitchTarget is the agent a queued turn's stored switch names, or empty.
+func QueuedSwitchTarget(stored string) domain.AgentHarness {
+	var picked queuedProviderSwitch
+	if stored == "" || json.Unmarshal([]byte(stored), &picked) != nil {
+		return ""
+	}
+	return picked.TargetHarness
+}
+
+// waitsForQueuedSwitch reports whether the message is queued with a switch that
+// has not run yet.
+func (s *Service) waitsForQueuedSwitch(ctx context.Context, id domain.SessionID, clientMessageID string) bool {
+	return slices.ContainsFunc(s.queuedForSwitch(ctx, id), func(turn domain.QueuedTurn) bool {
+		return turn.ClientMessageID == clientMessageID
+	})
+}
+
+// queuedForSwitch lists the queued messages that wait on a switch.
+func (s *Service) queuedForSwitch(ctx context.Context, id domain.SessionID) []domain.QueuedTurn {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return nil
+	}
+	queued, err := s.store.ListQueuedBatch(ctx, conversation.ID, 0)
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(queued, func(turn domain.QueuedTurn) bool { return turn.ProviderSwitchJSON == "" })
+}
+
+// switchWaitsForAgent reports whether err refused a switch only because the
+// chat's agent has a turn running or messages queued, which a message sent with
+// the switch can wait out in the queue. An approval or question belongs to the
+// running turn, so the switch waits for its answer as that turn does. Any other
+// busy refusal (another handoff) has no drain coming to run the switch, so it
+// stays a refusal.
+func (s *Service) switchWaitsForAgent(ctx context.Context, id domain.SessionID, err error) bool {
+	var refusal *domain.ProviderSwitchError
+	if !errors.As(err, &refusal) ||
+		(refusal.Kind != domain.ProviderSwitchRefusalBusy && refusal.Kind != domain.ProviderSwitchRefusalPendingInteraction) {
+		return false
+	}
+	controller, controllerErr := s.Controller(id)
+	if controllerErr != nil {
+		return false
+	}
+	if controller.busy() {
+		return true
+	}
+	if refusal.Kind != domain.ProviderSwitchRefusalBusy || !errors.Is(err, ErrTurnRunning) {
+		return false
+	}
+	_, queueErr := controller.store.NextQueuedTurn(ctx, controller.conversation.ID)
+	return queueErr == nil
+}
+
+// queuedSwitchLimit bounds a switch the queue runs on its own; no request waits on it.
+const queuedSwitchLimit = 3 * time.Minute
+
+// runQueuedSwitch moves the chat to the agent its next queued message was sent
+// to, then lets the queue go on. A controller calls it when that message reaches
+// the head of the queue; it returns at once.
+func (s *Service) runQueuedSwitch(id domain.SessionID) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), queuedSwitchLimit)
+		defer cancel()
+		if err := s.switchForQueuedMessage(ctx, id); err != nil {
+			s.log.Warn("provider switch for a queued message", "session", id, "error", err)
+		}
+	}()
+}
+
+// pastQueuedSwitchLimit gives what must still run after a queued switch has spent
+// its limit a new one. Nothing else comes back for a queue left there.
+func pastQueuedSwitchLimit(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Err() == nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), queuedSwitchLimit)
+}
+
+func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionID) error {
+	unlock, err := s.lockProviderSwitch(ctx, id)
+	if err != nil {
+		// Another switch held the chat for the whole limit. Whatever it left queued
+		// is drained again, which asks for this switch anew if it is still wanted.
+		drainCtx, cancel := pastQueuedSwitchLimit(ctx)
+		defer cancel()
+		controller, controllerErr := s.Controller(id)
+		if controllerErr != nil {
+			return errors.Join(err, controllerErr)
+		}
+		return errors.Join(err, controller.drain(drainCtx))
+	}
+	defer unlock()
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	// Read under the lock: an earlier run may have switched for this message already.
+	queued, err := s.store.NextQueuedTurn(ctx, conversation.ID)
+	if errors.Is(err, domain.ErrNoQueuedTurn) || (err == nil && queued.ProviderSwitchJSON == "") {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var picked queuedProviderSwitch
+	err = json.Unmarshal([]byte(queued.ProviderSwitchJSON), &picked)
+	if err == nil {
+		request := domain.ProviderSwitchRequest{
+			TargetHarness: picked.TargetHarness, IdempotencyKey: picked.IdempotencyKey,
+			Model: picked.Model, Effort: picked.Effort, FastMode: picked.FastMode,
+			PermissionMode: picked.PermissionMode, Ultracode: picked.Ultracode,
+			AutoCompactWindow: picked.AutoCompactWindow, QueuedTurnID: queued.TurnID,
+		}
+		// The agent may be the picked one by now: another window switched to it, or
+		// the daemon restarted after the switch and before the message was released.
+		if err = s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
+			_, err = s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{})
+		}
+	}
+	var refusal *domain.ProviderSwitchError
+	var failure string
+	switched := err == nil
+	timedOut := !switched && ctx.Err() != nil
+	switch {
+	case switched:
+	case errors.Is(err, errQueuedSwitchMoved):
+		// The queue changed while the switch was being prepared, and the chat has not
+		// moved. The drain below starts again from the message that is next now.
+		err = nil
+	case !timedOut && errors.As(err, &refusal) && (refusal.Kind == domain.ProviderSwitchRefusalBusy ||
+		refusal.Kind == domain.ProviderSwitchRefusalPendingInteraction ||
+		refusal.Kind == domain.ProviderSwitchRefusalRecoveryRequired):
+		// Something has the agent again, or it is not up yet. The message stays
+		// queued, and the next drain comes back here.
+		return err
+	default:
+		// The switch cannot run, so the message fails where the user can see why
+		// and send it again, and the messages behind it go on. One that ran out of
+		// time fails too: no drain is coming to try it again.
+		failure = fmt.Sprintf("Could not switch to %s: %v", picked.TargetHarness, err)
+		if timedOut {
+			failure = fmt.Sprintf("Could not switch to %s in time. Send the message again.", picked.TargetHarness)
+		}
+	}
+	ctx, cancel := pastQueuedSwitchLimit(ctx)
+	defer cancel()
+	if failure != "" {
+		return errors.Join(err, s.failQueuedSwitch(ctx, id, conversation.ID, queued.TurnID, failure))
+	}
+	controller, controllerErr := s.Controller(id)
+	if controllerErr != nil {
+		return controllerErr
+	}
+	if switched {
+		return controller.drainAfterQueuedSwitch(ctx, queued.TurnID)
+	}
+	return controller.drain(ctx)
+}
+
+// failQueuedSwitch fails the queued message turnID, whose switch cannot run, and
+// lets the queue go on. The user may have cancelled or moved the message while the
+// switch was being prepared, so it fails only if it is still next in the queue.
+//
+// A failed switch can leave the chat with no agent: the new one did not start and
+// the old one did not come back. Nothing can cancel or move a queued message
+// then, and the gate keeps an agent from starting while the message is failed.
+func (s *Service) failQueuedSwitch(ctx context.Context, id domain.SessionID, conversationID, turnID, reason string) error {
+	gate := s.controllerGate(domain.SessionConversationOwner(id))
+	if err := gate.lock(ctx); err != nil {
+		return err
+	}
+	if controller, err := s.Controller(id); err == nil {
+		gate.unlock()
+		return controller.failQueuedSwitch(ctx, turnID, reason)
+	}
+	defer gate.unlock()
+	next, err := s.store.NextQueuedTurn(ctx, conversationID)
+	if errors.Is(err, domain.ErrNoQueuedTurn) || (err == nil && next.TurnID != turnID) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return s.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, reason, s.now())
 }
 
 // applyPicksToActiveTarget gives the agent already running the model, effort
@@ -423,7 +651,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	// Only a switch lets queued messages stay, and only those a failed turn's
 	// queue hold explains; an edit or a branch activation refuses them.
 	beginHandoff := func(ctx context.Context) (domain.ProviderSwitchResult, error) {
-		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx)
+		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx, request.QueuedTurnID)
 	}
 	if request.Force {
 		beginHandoff = source.BeginForcedBranchHandoff
@@ -438,7 +666,12 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 			}
 			source.AbortHandoff()
 		}
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: err.Error(), Cause: err}
+		detail := err.Error()
+		if errors.Is(err, ErrTurnRunning) {
+			// ErrTurnRunning's own text names a rollback; this refusal is a switch.
+			detail = "the agent is still working, or has queued messages to run; switch when it is idle"
+		}
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: detail, Cause: err}
 	}
 	*result = forced
 	result.FailedApprovals = request.Force && pending
