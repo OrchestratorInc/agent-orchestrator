@@ -291,6 +291,36 @@ export function scriptReferences(js: string): PageReference[] {
 	return found.sort((a, b) => a.index - b.index).map((entry) => entry.reference);
 }
 
+/**
+ * The files an import map (<script type="importmap">, JSON) names by path:
+ * each value in its imports and scopes that is a path ("./", "../" or "/"),
+ * resolved from the page like its markup. A bare import goes through the map
+ * to that file, so the file goes with the page. A value ending in "/" names
+ * a folder for a prefix, not a file; a URL on another site is not the page's.
+ * Nothing when it is not JSON, as a browser then ignores it.
+ */
+export function importMapFiles(json: string): string[] {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(json);
+	} catch {
+		return [];
+	}
+	if (!parsed || typeof parsed !== "object") return [];
+	const { imports, scopes } = parsed as { imports?: unknown; scopes?: unknown };
+	const tables = [imports, ...(scopes && typeof scopes === "object" ? Object.values(scopes as Record<string, unknown>) : [])];
+	const files: string[] = [];
+	for (const table of tables) {
+		if (!table || typeof table !== "object") continue;
+		for (const value of Object.values(table as Record<string, unknown>)) {
+			if (typeof value !== "string") continue;
+			const trimmed = value.trim();
+			if (/^(\.{1,2}\/|\/(?!\/))/.test(trimmed) && !trimmed.endsWith("/") && !files.includes(trimmed)) files.push(trimmed);
+		}
+	}
+	return files;
+}
+
 /** Whether a link's target path is a page: only pages a link opens are followed, not downloads. */
 function linksPage(href: string): boolean {
 	return /\.html?$/i.test(href.split(/[?#]/)[0]);
@@ -300,7 +330,8 @@ function linksPage(href: string): boolean {
  * Every URL the page loads a file from by markup: images (src, srcset, an
  * <svg> <image> or <use>), a <video>'s poster, <audio>, <track>, icons,
  * stylesheets and preloads, scripts (their src, and what an inline script
- * loads by a fixed path; see scriptReferences), frames, pages its links open,
+ * loads by a fixed path; see scriptReferences), the files an import map
+ * names (importMapFiles), frames, pages its links open,
  * a legacy background attribute, and url() and @import in its style blocks
  * and style attributes. URLs a script builds are not found, nor what an HTML
  * comment holds.
@@ -311,8 +342,10 @@ export function pageFileReferences(html: string): PageReference[] {
 	const push = (...urls: string[]) => found.push(...urls.map((url) => ({ url })));
 	// An inline script's paths are the page's own: it has no URL of its own.
 	for (const script of uncommented.matchAll(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi)) {
-		const src = attributes(script[1]).get("src");
+		const attrs = attributes(script[1]);
+		const src = attrs.get("src");
 		if (src) push(src);
+		else if ((attrs.get("type") ?? "").trim().toLowerCase() === "importmap") push(...importMapFiles(script[2]));
 		else found.push(...scriptReferences(script[2]).map(({ url }) => ({ url })));
 	}
 	const markup = uncommented.replace(/<script\b[\s\S]*?<\/script\s*>/gi, "");
