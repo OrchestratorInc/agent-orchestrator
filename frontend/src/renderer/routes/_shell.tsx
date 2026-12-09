@@ -102,6 +102,7 @@ import {
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
+import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
@@ -159,19 +160,6 @@ function SessionView(props: ComponentProps<typeof LoadedSessionView>) {
 }
 function preloadSessionView(): void {
 	void loadSessionView().catch(() => undefined);
-}
-
-const LAST_PROJECT_KEY = "ao.newTask.lastProject";
-
-/** The last project the user was in, while it still exists. */
-function lastProjectId(workspaces: WorkspaceSummary[]): string | undefined {
-	let id: string | null = null;
-	try {
-		id = localStorage.getItem(LAST_PROJECT_KEY);
-	} catch {
-		return undefined;
-	}
-	return workspaces.some((workspace) => workspace.id === id && !isScratchpadWorkspace(workspace)) ? id ?? undefined : undefined;
 }
 
 export const Route = createFileRoute("/_shell")({
