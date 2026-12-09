@@ -25,7 +25,8 @@ import { agentLabel } from "../../lib/agent-options";
 const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
 
 /** Antigravity's launch, as its ACP driver names it. */
-LAUNCH_TOOLS.add("invoke_subagent");
+const AGY_LAUNCH_TOOL = "invoke_subagent";
+LAUNCH_TOOLS.add(AGY_LAUNCH_TOOL);
 
 /** The child's report back to its caller; its payload is the report, not a step. */
 const HANDBACK_TOOL = "SubagentHandback";
@@ -50,6 +51,9 @@ LAUNCH_TOOLS.add("subagent_fork");
  */
 const ASYNC_RESULT = /^Async agent launched/;
 const DELIVERED_ELSEWHERE = /^This agent's report was delivered/;
+
+/** Copilot's note for a background launch. Rows stored before its driver marked them carry only this. */
+const STARTED_IN_BACKGROUND = /^Agent started in background with agent_id:/;
 
 export type SubagentState = "working" | "done" | "failed" | "stopped" | "unknown";
 
@@ -184,13 +188,19 @@ export function readSubagent(
 	const runAfterReport = lastRun !== undefined && (handback === undefined || allSteps.indexOf(lastRun) > allSteps.indexOf(handback));
 	// A step the child itself took after its latest report means it is on another
 	// turn, which will end in a report of its own. A nested child's steps say nothing
-	// about this one: it can keep working after its parent reported.
-	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
+	// about this one: it can keep working after its parent reported. Nor does what an
+	// Antigravity child said once it had reported ("Done; reported back"): its driver
+	// opens a run for any new work, so a message it finished starts none.
+	const closingMessage = (step: ConversationActivity) =>
+		launch.detail?.providerToolName === AGY_LAUNCH_TOOL && isChildMessage(step) && step.status === "completed";
+	const sinceReport = handback === undefined
+		? []
+		: allSteps.slice(allSteps.indexOf(handback) + 1).filter((step) => addressed(step) && !closingMessage(step));
 	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
 	// A background launch settles as soon as the child starts. The OpenCode, Codex,
 	// Copilot and Grok drivers say so in the detail; Claude says it in the result note.
-	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
+	const background = launch.detail?.background === true || ASYNC_RESULT.test(result) || STARTED_IN_BACKGROUND.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
 	const base = {
@@ -287,6 +297,50 @@ export function withSpawnedSessions(
 		return out;
 	});
 }
+
+/**
+ * Name the harness each launch ran under, for a session that changed harness since.
+ *
+ * A native launch records no harness, so its logo fell back to the session's current
+ * one: a Claude subagent turned into an OpenCode one the moment the session switched.
+ * The switch marker says which harness the session left, so every launch before it
+ * that names none ran under that one. A launch after the last switch is left alone and
+ * keeps falling back to the session's harness, which is still the one it ran under.
+ *
+ * Rows before `gapBeforeSequence` are an older window with unloaded history after it,
+ * so a switch past the gap says nothing about them: one may have happened unseen in
+ * between. A launch named before keeps the row it was given, so a turn that did not
+ * change is not drawn again.
+ */
+export function withLaunchHarness(items: ConversationItem[], gapBeforeSequence?: number): ConversationItem[] {
+	let left: string | undefined;
+	let changed = false;
+	let pastGap = false;
+	const out = items.slice();
+	for (let index = out.length - 1; index >= 0; index--) {
+		const item = out[index]!;
+		if (!pastGap && gapBeforeSequence !== undefined && item.sequence < gapBeforeSequence) {
+			pastGap = true;
+			left = undefined;
+		}
+		if (item.kind !== "activity") continue;
+		if (item.detail?.event === "provider_switch") {
+			left = stringOf(item.detail.sourceHarness) ?? left;
+			continue;
+		}
+		if (!left || item.detail?.harness || !isSubagentLaunch(item)) continue;
+		let named = namedLaunches.get(item);
+		if (named?.detail?.harness !== left) {
+			named = { ...item, detail: { ...item.detail, harness: left } };
+			namedLaunches.set(item, named);
+		}
+		out[index] = named;
+		changed = true;
+	}
+	return changed ? out : items;
+}
+
+const namedLaunches = new WeakMap<ConversationActivity, ConversationActivity>();
 
 export function launchedSession(launch: ConversationActivity): string | undefined {
 	return launch.activityKind === "ao_action" ? stringOf(launch.detail?.targetSessionId) : undefined;

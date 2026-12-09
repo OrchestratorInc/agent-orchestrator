@@ -992,7 +992,7 @@ export function TurnOutcome({
 					<Button type="button" variant="primary" size="sm" onClick={onConfigure} className="ml-[22px] w-fit">Set up DeepSeek</Button>
 					{error ? (
 						<details className="pl-[22px] text-sm text-muted-foreground">
-							<summary className="cursor-pointer">Technical details</summary>
+							<summary>Technical details</summary>
 							<div className="whitespace-pre-wrap wrap-anywhere pt-1">{linkifiedProviderErrorText(error)}</div>
 						</details>
 					) : null}
@@ -1006,7 +1006,7 @@ export function TurnOutcome({
 					) : null}
 					{technicalDetails ? (
 						<details className="group/details pl-[22px] text-xs text-passive">
-							<summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+							<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
 								<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
 								<span>Technical details</span>
 							</summary>

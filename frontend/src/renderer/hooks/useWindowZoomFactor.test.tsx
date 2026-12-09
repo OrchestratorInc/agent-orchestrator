@@ -3,12 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { useWindowZoomFactor } from "./useWindowZoomFactor";
 
-vi.mock("../lib/platform", () => ({ isMacPlatform: () => true }));
+const platform = vi.hoisted(() => ({ mac: true }));
+vi.mock("../lib/platform", () => ({ isMacPlatform: () => platform.mac, isWindowsPlatform: () => !platform.mac }));
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("macOS window zoom chrome", () => {
-	it("refreshes after native menu zoom and restores root tokens on unmount", async () => {
+describe("native window zoom chrome", () => {
+	it.each(["macOS", "Windows"])("refreshes after native menu zoom and restores %s root tokens on unmount", async (os) => {
+		platform.mac = os === "macOS";
 		let zoom = 1;
 		vi.spyOn(aoBridge.window, "getZoomFactor").mockImplementation(async () => zoom);
 		const off = vi.fn();
@@ -18,7 +20,7 @@ describe("macOS window zoom chrome", () => {
 		act(() => window.dispatchEvent(new Event("resize")));
 		await waitFor(() => expect(result.current).toBe(0.75));
 		expect(document.documentElement.style.getPropertyValue("--ao-window-zoom")).toBe("0.75");
-		expect(document.documentElement.style.getPropertyValue("--size-topbar-primary")).toBe("36px");
+		expect(document.documentElement.style.getPropertyValue("--size-topbar-primary")).toBe(os === "macOS" ? "36px" : "");
 		unmount();
 		expect(off).toHaveBeenCalledOnce();
 		expect(document.documentElement.style.getPropertyValue("--ao-window-zoom")).toBe("");

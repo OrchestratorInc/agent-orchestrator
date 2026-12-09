@@ -302,7 +302,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Primary row: Changes +X -Y */}
 			{showChanges ? (
 				<button
-					className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-changes-row"
 					onClick={() => jumpTo("files")}
@@ -337,7 +337,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Design: the frames on the session's canvas */}
 			{canvasAvailable && designFrames > 0 ? (
 				<button
-					className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					data-quick-details-row=""
 					data-testid="quick-details-design-row"
 					onClick={() => jumpTo("canvas")}
@@ -768,7 +768,7 @@ function QuickRow({
 	return (
 		<button
 			className={cn(
-				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+				"group flex w-full min-w-0 justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 				"items-center",
 				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground hover:text-foreground",
 			)}
