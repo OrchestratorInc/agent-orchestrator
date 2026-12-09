@@ -2,16 +2,14 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 type asyncChatSpawn struct {
@@ -72,7 +70,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	if in.prompt != "" {
 		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt); err != nil {
 			rollback()
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAsyncPromptQueueCauses, err))
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}
 		rec, err = m.getRecord(ctx, id)
 		if err != nil {
@@ -308,7 +306,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	m.logAsyncChatSpawnStage(id, "controller_start", stageStarted)
 	stageStarted = time.Now()
 	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
-		m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAsyncPromptDrainCauses, err)))
+		m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err))
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "queue_drain", stageStarted)
@@ -454,7 +452,7 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 // Queueing the opening brief again would send the user's task twice.
 func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRecord, releaseHarness func()) (RestoreResult, bool, error) {
 	if (rec.Kind != domain.KindWorker && rec.Kind != domain.KindOrchestrator) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat || m.chat == nil {
-		return RestoreResult{}, false, fmt.Errorf("retry start %s: %w", rec.ID, ports.ErrChatUnsupported)
+		return RestoreResult{}, false, errors.Errorf("retry start %s: %w", rec.ID, ports.ErrChatUnsupported)
 	}
 	if m.chat.HasLiveChatController(rec.ID) {
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionProvisioning, ""); err != nil {
@@ -543,7 +541,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		// a plain restart would leave an empty chat in a blank worktree.
 		fork, err := m.forkRetry(ctx, rec)
 		if err != nil {
-			return RestoreResult{}, false, fmt.Errorf("retry fork %s: %w", rec.ID, err)
+			return RestoreResult{}, false, errors.Errorf("retry fork %s: %w", rec.ID, err)
 		}
 		cfg.Fork = fork
 	}
@@ -624,15 +622,7 @@ func (m *Manager) setProvisionStateCause(
 	message string,
 	cause error,
 ) (domain.SessionRecord, error) {
-	// A failed start keeps the error ID of its cause next to the message: the
-	// API answered long ago, so the row is the only way the ID reaches anyone.
-	errorID := ""
-	if state == domain.SessionProvisionFailed {
-		if found, ok := errid.Of(cause); ok {
-			errorID = found.String()
-		}
-	}
-	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, errorID, m.clock()); err != nil {
+	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, m.clock()); err != nil {
 		return domain.SessionRecord{}, err
 	}
 	rec, err := m.getRecord(ctx, id)
@@ -651,7 +641,7 @@ func (m *Manager) setProvisionStateCause(
 func (m *Manager) FailInterruptedProvisioning(ctx context.Context) error {
 	recs, err := m.store.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("list sessions for interrupted starts: %w", err)
+		return errors.Errorf("list sessions for interrupted starts: %w", err)
 	}
 	_, err = m.failInterruptedProvisioningRecords(ctx, recs)
 	return err
@@ -666,7 +656,7 @@ func (m *Manager) failInterruptedProvisioningRecords(ctx context.Context, recs [
 		}
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionFailed,
 			"Orchestrator restarted before this session finished starting"); err != nil {
-			failures = append(failures, fmt.Errorf("session %s: %w", rec.ID, err))
+			failures = append(failures, errors.Errorf("session %s: %w", rec.ID, err))
 			retries = append(retries, rec)
 		}
 	}

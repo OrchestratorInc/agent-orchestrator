@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 var pinMu sync.Mutex
@@ -19,8 +17,7 @@ var pinMu sync.Mutex
 // pinDirectory uses the install directory only when it contains no sibling
 // executables. Shared installs get a shim so pinning ao cannot promote node,
 // git, or other tools ahead of the agent's selected runtime.
-func pinDirectory(exe, dataDir string) (_ string, err error) {
-	defer func() { err = atPlace(errid.AgentlaunchShimDirPrepareCauses, err) }()
+func pinDirectory(exe, dataDir string) (string, error) {
 	dir := pinnedDirForExecutable(exe)
 	if dir == "" {
 		return "", nil
@@ -116,8 +113,7 @@ func ensureWindowsAOExecutable(shimDir, executable string) error {
 	return ensureWindowsAOExecutableWithLink(shimDir, executable, os.Link)
 }
 
-func ensureWindowsAOExecutableWithLink(shimDir, executable string, link func(string, string) error) (err error) {
-	defer func() { err = atPlace(errid.AgentlaunchWindowsShimInstallCauses, err) }()
+func ensureWindowsAOExecutableWithLink(shimDir, executable string, link func(string, string) error) error {
 	target := filepath.Join(shimDir, "ao.exe")
 	sourceInfo, err := os.Stat(executable)
 	if err != nil {

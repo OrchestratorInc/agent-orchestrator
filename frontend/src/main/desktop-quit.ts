@@ -26,6 +26,10 @@ export function createDesktopQuitController(options: {
 	closeWindow(): void;
 	hideDock(): void;
 	quit(): void;
+	/** A quit ended hidden to the tray (telemetry). */
+	hidden?(): void;
+	/** The unsaved-draft guard kept the window a quit was hiding (telemetry). */
+	hideCanceled?(): void;
 }) {
 	let quitCompletelyRequested = false;
 	let hideDockOnWindowClosed = false;
@@ -48,6 +52,7 @@ export function createDesktopQuitController(options: {
 				options.closeWindow();
 			} else {
 				options.hideDock();
+				options.hidden?.();
 			}
 			return true;
 		},
@@ -55,8 +60,10 @@ export function createDesktopQuitController(options: {
 			if (!hideDockOnWindowClosed) return;
 			hideDockOnWindowClosed = false;
 			options.hideDock();
+			options.hidden?.();
 		},
 		windowCloseCanceled(): void {
+			if (hideDockOnWindowClosed) options.hideCanceled?.();
 			hideDockOnWindowClosed = false;
 		},
 		quitCompletely(): void {

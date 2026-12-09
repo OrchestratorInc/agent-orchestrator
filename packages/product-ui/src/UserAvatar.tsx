@@ -30,7 +30,7 @@ export function UserAvatar({ name, imageUrl, className }: UserAvatarProps) {
 	return (
 		<span
 			aria-hidden="true"
-			className={cn("relative inline-flex size-icon-sm shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-micro font-semibold text-muted-foreground", className)}
+			className={cn("relative inline-flex size-icon-sm shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-caption font-semibold text-muted-foreground", className)}
 		>
 			{loaded ? null : initials(normalizedName)}
 			{shouldLoad ? (

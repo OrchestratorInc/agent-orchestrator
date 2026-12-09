@@ -34,6 +34,12 @@ export type WorkerActionState = {
 	hasPr: boolean;
 	/** An Orchestrator Cloud session. */
 	cloud?: boolean;
+	/**
+	 * Shared with this person from another organization: the session is its
+	 * owner's to pin, rename, archive, resume or restore, so its menu offers
+	 * none of them, as the desktop's sidebar doesn't.
+	 */
+	shared?: boolean;
 };
 
 /**
@@ -44,6 +50,10 @@ export type WorkerActionState = {
  */
 export function workerContextActions(state: WorkerActionState): WorkerAction[] {
 	const actions: WorkerAction[] = [{ id: "open", title: "Open" }];
+	if (state.shared) {
+		if (state.hasPr) actions.push({ id: "openPr", title: "Review pull request" });
+		return actions;
+	}
 
 	if (state.terminated) {
 		if (state.restorable !== false) actions.push({ id: "restore", title: "Restore session" });

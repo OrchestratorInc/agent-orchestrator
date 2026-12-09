@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { captureMainError, reportDaemonFailure, installIpcErrorCapture, resetMainErrorCaptureForTests, sanitizeMainErrorCapture, setMainErrorSink, type MainErrorCapture } from "./main-error-capture";
 

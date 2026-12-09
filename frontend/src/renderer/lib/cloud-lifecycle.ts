@@ -1,5 +1,6 @@
 import type { WorkspaceSession } from "../types/workspace";
 import type { CloudCpClient } from "./cloud-cp";
+import { CloudCpError } from "./cloud-cp/errors";
 import { FREESTYLE_PROVIDER } from "./cloud-offering";
 import {
 	CLOUD_STARTUP_ERROR_CODES,
@@ -101,7 +102,9 @@ export function cloudLifecycleStage(session?: WorkspaceSession): CloudLifecycleS
  *   isWorkspaceStartupError), or AO gave up starting the worker (runtime
  *   "terminated"); the server explains why and the user can retry.
  * - "retrying": AO hit a startup problem but is still retrying in the
- *   background; the lifecycle loader stays up with the reason as a note.
+ *   background; the lifecycle loader stays up with the reason as a note. Its
+ *   code says which: provider_unavailable is a wait for the sandbox provider
+ *   ({@link cloudWaitingOnProvider}).
  * - "unavailable": the runtime was parked without a recorded startup reason;
  *   the pane explains that instead of rendering blank.
  */
@@ -111,7 +114,7 @@ export type CloudStartupProblem =
 		/** The request that recovers it (the shared model's): the worker's checkout, or the control plane's startup retry. */
 		recovery?: "workspace_checkout" | "startup_retry";
 	}
-	| { phase: "retrying"; message: string }
+	| { phase: "retrying"; message: string; code?: string }
 	| { phase: "unavailable"; message?: string };
 
 export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupProblem | undefined {
@@ -119,7 +122,7 @@ export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupPro
 	const problem = facts && sharedStartupProblem(facts);
 	switch (problem?.kind) {
 		case undefined: return undefined;
-		case "retrying": return { phase: "retrying", message: problem.message };
+		case "retrying": return { phase: "retrying", message: problem.message, ...(problem.code ? { code: problem.code } : {}) };
 		case "unavailable": return { phase: "unavailable", message: problem.message };
 		case "workspace_failed": return { phase: "failed", message: problem.message, code: problem.code, detail: problem.detail, at: problem.at, recovery: "workspace_checkout" };
 		case "startup_failed": return { phase: "failed", message: problem.message, code: problem.code, ...(problem.detail ? { detail: problem.detail } : {}), recovery: "startup_retry" };
@@ -150,6 +153,25 @@ export function isWorkspaceFailure(problem: CloudStartupProblem | undefined): pr
 }
 
 /**
+ * The startup error code of a session waiting for its sandbox provider to
+ * answer again (an outage, or calls that keep failing). The control plane
+ * keeps retrying and the session continues on its own; it is a wait, not a
+ * failure. An older control plane never sends it.
+ */
+export const PROVIDER_UNAVAILABLE_CODE = "provider_unavailable";
+
+/**
+ * Whether the control plane says the session is waiting on its sandbox
+ * provider while it keeps retrying: shown as that wait, not as a failure,
+ * and with nothing to click (a Resume or Retry would only ask the same
+ * provider again).
+ */
+export function cloudWaitingOnProvider(session?: WorkspaceSession): boolean {
+	const problem = cloudStartupProblem(session);
+	return problem?.phase === "retrying" && problem.code === PROVIDER_UNAVAILABLE_CODE;
+}
+
+/**
  * Whether the session's worker can answer workspace reads: it is connected and
  * its sandbox runs. A worker that has just connected can still be preparing
  * its workspace; cloud-worker-starting holds its reads back until it answers.
@@ -166,6 +188,18 @@ export function cloudWorkerAnswering(session?: WorkspaceSession): boolean {
  * startup. One of each is in flight per session; every caller shares it.
  */
 export type CloudSessionStartRequest = "resume" | "checkout" | "restore" | "retry";
+
+/**
+ * How long a start request may stay in flight before its callers are told the
+ * control plane did not answer. Every Retry and Resume waits on (or is
+ * disabled by) a request already in flight, so one that never settled (a
+ * dropped connection, a hung proxy) used to hold them forever: the click did
+ * nothing. The request itself may still finish; its slot is freed either way.
+ */
+export const START_REQUEST_TIMEOUT_MS = 45_000;
+
+/** The code of a start request that got no answer within {@link START_REQUEST_TIMEOUT_MS}. */
+export const START_REQUEST_TIMEOUT_CODE = "START_REQUEST_TIMEOUT";
 
 const startRequestsInFlight = new Map<string, Promise<unknown>>();
 const startRequestListeners = new Set<() => void>();
@@ -184,10 +218,24 @@ function shareStartRequest<T>(kind: CloudSessionStartRequest, orgId: string, ses
 	} catch (error) {
 		sent = Promise.reject(error);
 	}
-	const request = sent.finally(() => {
-		startRequestsInFlight.delete(key);
+	// The slot is freed when the request settles, or after the bound if it
+	// never does, so a hung resume never disables Retry for good. A request the
+	// person clicked (a retry or a workspace checkout) also fails then, so the
+	// click ends with an error to show; a resume or restore keeps settling as
+	// it always has.
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const free = () => {
+		clearTimeout(timer);
+		if (startRequestsInFlight.get(key) === request) startRequestsInFlight.delete(key);
 		notifyStartRequests();
-	});
+	};
+	const clicked = kind === "retry" || kind === "checkout";
+	const request: Promise<T> = clicked
+		? Promise.race([sent, new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new CloudCpError("The control plane did not answer in time.", { status: 0, code: START_REQUEST_TIMEOUT_CODE })), START_REQUEST_TIMEOUT_MS);
+		})]).finally(free)
+		: sent.finally(free);
+	if (!clicked) timer = setTimeout(free, START_REQUEST_TIMEOUT_MS);
 	startRequestsInFlight.set(key, request);
 	notifyStartRequests();
 	return request;

@@ -525,6 +525,10 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		if p.FailureReason != nil {
 			server.FailureReason = string(*p.FailureReason)
 		}
+		if p.Status == codexproto.McpServerStartupStateFailed &&
+			(server.FailureReason == string(codexproto.McpServerStartupFailureReasonReauthenticationRequired) || strings.Contains(server.Error, "is not logged in")) {
+			server.Status = mcpNeedsSignIn
+		}
 		return []ports.ChatEvent{{
 			Kind:       ports.ChatEventMCPServers,
 			MCPServers: []ports.ChatMCPServer{server},
@@ -1325,6 +1329,10 @@ type fileChangeDetail struct {
 	// PatchTruncated reports that the patch was cut at AO's cap, so a partial diff is
 	// never presented as a whole one.
 	PatchTruncated bool `json:"patchTruncated,omitempty"`
+	// WholeFile reports that Patch is the file's own contents, not a diff: Codex sends
+	// an added or deleted file whole. A client shows it as written, even when its text
+	// looks like a patch (a new `.patch` file).
+	WholeFile bool `json:"wholeFile,omitempty"`
 }
 
 // fileChanges converts the provider's per-file patches into AO's diff shape.
@@ -1344,6 +1352,7 @@ func fileChanges(changes []codexproto.FileUpdateChange) []fileChangeDetail {
 			Status: patchStatus(change.Kind.Type),
 			Patch:  change.Diff,
 		}
+		file.WholeFile = file.Status == diffStatusAdded || file.Status == diffStatusDeleted
 		if change.Kind.MovePath != nil && *change.Kind.MovePath != "" {
 			// A move is reported as an update carrying the destination, so the path
 			// AO shows is where the file ended up and OldPath is where it was.

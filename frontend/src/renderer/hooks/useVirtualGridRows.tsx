@@ -74,7 +74,7 @@ function sameLayout(a: GridLayout, b: GridLayout): boolean {
  * so, and the grid is measured before it is painted. Where there is no
  * layout to measure (a test environment) every card is built.
  */
-export function useVirtualGridRows(count: number, scrollElement?: HTMLElement | null) {
+export function useVirtualGridRows(count: number, scrollElement?: HTMLElement | null, aboveKey?: string) {
 	const [list, setList] = useState<HTMLElement | null>(null);
 	const scroller = scrollElement === undefined ? list : scrollElement;
 	// undefined until measured; null once measuring found no layout.
@@ -95,7 +95,9 @@ export function useVirtualGridRows(count: number, scrollElement?: HTMLElement | 
 		observer.observe(list);
 		observer.observe(scroller);
 		return () => observer.disconnect();
-	}, [list, scroller, count]);
+		// aboveKey changes when content above the list in the same scroller grows or
+		// folds, moving the list without resizing it or the scroller.
+	}, [list, scroller, count, aboveKey]);
 
 	useLayoutEffect(() => {
 		if (!layout || !scroller) return;

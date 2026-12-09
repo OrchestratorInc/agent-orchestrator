@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { APP_RETURN_URL, authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 

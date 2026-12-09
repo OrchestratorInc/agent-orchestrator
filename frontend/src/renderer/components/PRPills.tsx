@@ -101,7 +101,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 						{/* A long repository name gives way; the number always shows. */}
 						{repository ? <span className="min-w-0 shrink truncate font-medium">{repository}</span> : null}
 						<span className="shrink-0 font-medium">{t("pr.others.short", { number: pr.number })}</span>
-						{branch ? <GitBranch aria-hidden="true" className="size-icon-2xs shrink-0 text-passive" /> : null}
+						{branch ? <GitBranch aria-hidden="true" className="size-icon-xs shrink-0 text-passive" /> : null}
 						<span className="sr-only">{pr.title ? `, ${pr.title}` : ""}, {status}{branch ? `, ${t("pr.others.checkedOut")}` : ""}</span>
 					</button>
 				);
@@ -115,7 +115,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 							type="button"
 						>
 							{t("pr.others.earlier", { count: folded.length })}
-							<ChevronDown aria-hidden="true" className="size-icon-2xs shrink-0" />
+							<ChevronDown aria-hidden="true" className="size-icon-xs shrink-0" />
 						</button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
@@ -125,7 +125,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 								<DropdownMenuItem className="min-w-0 gap-2" key={prFocusKey(pr)} onSelect={() => onFocus(pr)}>
 									<state.icon aria-hidden="true" className={cn("size-icon-sm shrink-0", state.className)} />
 									<span className="min-w-0 flex-1 truncate"><span className="font-medium">{t("pr.others.short", { number: pr.number })}</span> <span className="text-muted-foreground">{pr.title}</span></span>
-									<span className="shrink-0 text-micro text-passive">{t(prStatusDot(pr).labelKey)}</span>
+									<span className="shrink-0 text-caption text-passive">{t(prStatusDot(pr).labelKey)}</span>
 								</DropdownMenuItem>
 							);
 						})}

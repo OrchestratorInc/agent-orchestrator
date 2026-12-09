@@ -1376,4 +1376,15 @@ func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 	if err != nil || !found || !rec.Metadata.LatestInteractionAt.Equal(interactionAt) {
 		t.Fatalf("worker latest interaction = %v (found=%v err=%v), want %v", rec.Metadata.LatestInteractionAt, found, err, interactionAt)
 	}
+
+	if _, err := h.svc.RelaySessionChatTurn(ctx, testSession, "/compact", "relay-sender-2", ports.MessageDeliveryOptions{
+		SenderName: "ao send on mac-pro", AuthoredByUser: true,
+	}); err != nil {
+		t.Fatalf("cold relay from outside a session: %v", err)
+	}
+	outside, found, err := h.st.ConversationMessageByClientID(ctx, conversation.ID, "relay-sender-2")
+	if err != nil || !found || outside.SenderDisplayName != "ao send on mac-pro" || outside.SenderSessionID != "" {
+		t.Fatalf("outside message sender = %q/%q (found=%v err=%v), want the given name and no session",
+			outside.SenderSessionID, outside.SenderDisplayName, found, err)
+	}
 }
