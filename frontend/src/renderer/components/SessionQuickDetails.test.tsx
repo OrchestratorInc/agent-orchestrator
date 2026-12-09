@@ -487,6 +487,55 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(openExternalMock).not.toHaveBeenCalled();
 	});
 
+	it("says a just-opened PR's checks are starting instead of a bare Open", () => {
+		const queryClient = makeQueryClient();
+		const now = Date.now();
+		const summary = (number: number, updatedAt: number) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open",
+			updatedAt: new Date(updatedAt).toISOString(),
+			detailsObservedAt: new Date(now).toISOString(),
+			ci: { state: "unknown", autoInjectCI: false, failingChecks: [], checks: [] },
+		});
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			// #151 was opened seconds ago; #152 has sat long enough that nothing checks it.
+			prs: [summary(151, now - 5_000), summary(152, now - 60 * 60_000)] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		const fact = (number: number) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci: "unknown",
+			review: "none",
+			mergeability: "unknown",
+			reviewComments: false,
+			updatedAt: new Date(now).toISOString(),
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [fact(151), fact(152), fact(153)] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const rows = screen.getAllByTestId("quick-details-pr-row");
+		const row = (number: number) => rows.find((candidate) => candidate.textContent?.includes(`#${number}`))!;
+		const starting = row(151).querySelector('[data-quick-row-meta] [data-checks-state="starting"]');
+		expect(starting).toHaveTextContent("Checks starting");
+		// The empty ring a running count fills from.
+		expect(starting?.querySelector("svg")).not.toBeNull();
+		expect(row(151).querySelector("[data-quick-row-meta]")).not.toHaveTextContent("Open");
+		// Nothing checks #152, and #153's details have not loaded: both stay a plain Open.
+		for (const number of [152, 153]) {
+			expect(row(number).querySelector('[data-checks-state="starting"]')).toBeNull();
+			expect(row(number)).toHaveTextContent("Open");
+		}
+	});
+
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {
 		const queryClient = makeQueryClient();
 		const pr = (number: number, statuses: string[], title?: string) => ({

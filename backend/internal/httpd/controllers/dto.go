@@ -4007,6 +4007,11 @@ type ProviderSwitchRequest struct {
 	// PermissionMode is the mode picked for the new agent; empty keeps the chat's.
 	PermissionMode string `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	Force          bool   `json:"force,omitempty"`
+	// QueueWhenBusy queues Message when the agent is still working instead of
+	// refusing the switch. The switch runs when the message's turn comes, after
+	// the messages queued ahead of it. The response then sets SwitchPending and
+	// names the agent still running in State.
+	QueueWhenBusy bool `json:"queueWhenBusy,omitempty"`
 	// ResumeTurnID is the usage-limited turn being resumed on the new agent. The
 	// handoff note hands its request over, which a failed turn's is otherwise left
 	// out of. It must still be the chat's latest turn, or the switch is refused.
@@ -4027,6 +4032,9 @@ type ProviderSwitchResponse struct {
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
 	SettingsUpdated         bool                             `json:"settingsUpdated,omitempty"`
 	Warnings                []string                         `json:"warnings,omitempty"`
+	// SwitchPending says Message is queued behind the agent still working and the
+	// switch has not run yet. A retry of that message says so too.
+	SwitchPending bool `json:"switchPending,omitempty"`
 }
 
 // SessionHistoryQuery pages GET /api/v1/sessions/{sessionId}/history.
@@ -4324,6 +4332,9 @@ type ConversationTurnResponse struct {
 	ID             string `json:"id"`
 	State          string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// SwitchTo is the agent a queued turn waits to switch to: its message was sent
+	// to that agent while another was working. The turns queued behind it run there.
+	SwitchTo string `json:"switchTo,omitempty"`
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
 	// AnchorSequence is where the turn sorts when that is not its first item's

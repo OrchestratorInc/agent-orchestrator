@@ -366,6 +366,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	return (
 		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="board" data-telemetry-surface="board" ref={boardRef} data-host-id={hostId} data-project-id={projectId}>
 			<PageTopbar
+				data-telemetry-zone="board.topbar"
 				lead={showWelcome ? undefined : (
 					<PageTopbarTitle
 						data-testid="board-topbar-label"
@@ -381,7 +382,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 
 			<div className={cn("min-h-0 flex-1 overflow-hidden", hostOffline && workspace && "opacity-75")} data-host-offline={hostOffline && workspace ? "" : undefined}>
 				{projectId && !guest && health.state !== "ok" && (!hostId || connected) ? (
-					<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground">
+					<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground" data-telemetry-zone="board.notice">
 						<AlertTriangle className="size-icon-md shrink-0 text-warning" aria-hidden="true" />
 						<span className="min-w-0 flex-1">{health.message}</span>
 						{health.state === "agent_setting_changed" || health.state === "duplicates" ? (
@@ -395,7 +396,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					</div>
 				) : null}
 			{workspace?.folderMissing ? (
-				<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground">
+				<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground" data-telemetry-zone="board.notice">
 					<AlertTriangle className="size-icon-md shrink-0 text-warning" aria-hidden="true" />
 					<span className="min-w-0 flex-1">{t("home.folderMissing")}</span>
 				</div>
@@ -403,6 +404,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			{projectId && isProvisioning ? (
 				<div
 					className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground"
+					data-telemetry-zone="board.notice"
 					role="status"
 				>
 					<span
@@ -415,9 +417,9 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				</div>
 			) : null}
 				{!hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError) ? (
-					<p className="py-10 text-center text-xs text-passive">{t("shell.couldNotLoadSessions")}</p>
+					<p className="py-10 text-center text-xs text-passive" data-telemetry-zone="board.empty">{t("shell.couldNotLoadSessions")}</p>
 				) : hostOffline && !workspace ? (
-					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty">
+					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">{hostLabel}</h2>
 							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
@@ -431,7 +433,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						offer={projectId && !hostId ? <ProjectImportOffer className="mt-8 w-full text-left" projectId={projectId} /> : null}
 					/>
 				) : searchMissed ? (
-					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty">
+					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty" data-telemetry-zone="board.empty">
 						<p className="text-control font-medium text-foreground" role="status">
 							{t("board.searchNoMatches", { query: deferredSearchQuery.trim() })}
 						</p>
@@ -469,7 +471,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			{hasArchive ? (
 				// Even 4px gap to the divider and the panel's bottom and left edges; the
 				// 30px button puts its text on the same line as the sidebar's Sign in.
-				<div className="flex shrink-0 items-center border-t border-border p-1">
+				<div className="flex shrink-0 items-center border-t border-border p-1" data-telemetry-zone="board.footer">
 					<Button
 						aria-haspopup="dialog"
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}

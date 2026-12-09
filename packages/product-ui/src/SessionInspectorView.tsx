@@ -391,7 +391,7 @@ export function SessionInspectorShellView({
 												aria-selected={selected}
 												data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
 												className={cn(
-													"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 outline-none in-data-dragging:cursor-grabbing!",
+													"inline-flex h-full min-w-0 flex-1 items-center gap-2 text-control leading-4 outline-none in-data-dragging:cursor-grabbing!",
 													closable ? "pl-2 pr-1.5" : "px-2",
 												)}
 												onClick={() => onViewChange(tab.id)}
@@ -435,7 +435,7 @@ export function SessionInspectorShellView({
 													<button
 														aria-label={closeTabLabel ? closeTabLabel(tab.label) : tab.label}
 														className={cn(
-															"relative isolate grid size-icon-md cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
+															"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
 															!selected && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 in-data-dragging:pointer-events-auto in-data-dragging:opacity-100",
 														)}
 														data-testid={`inspector-close-tab-${tab.id}`}
@@ -493,7 +493,7 @@ export function SessionInspectorShellView({
 									const addTab = (
 									<button
 										aria-label={resolvedAddTabLabel}
-										className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
+										className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
 										data-testid="inspector-add-tab"
 										title={resolvedAddTabLabel}
 										type="button"
@@ -857,7 +857,7 @@ export function InspectorPullRequestCardView({
 				</ExternalLink>
 				<span
 					className={cn(
-						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-3",
+						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-icon-xs",
 						"border-border text-foreground hover:bg-muted",
 						"h-5 px-1.5 text-caption leading-none font-medium",
 						prStateTone[pr.state],
@@ -1202,7 +1202,7 @@ function ReviewSourceLabel({
 			{marker ? (
 				<span
 					className={cn(
-						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-3",
+						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-icon-xs",
 						"border-border text-foreground hover:bg-muted",
 						"h-4 px-1.5 text-caption leading-none text-passive",
 					)}
@@ -1783,7 +1783,7 @@ function InlineCommentRow({
 		<div className="relative flex min-w-0 flex-col gap-1.5 py-2.5 text-xs">
 			<div
 				{...(canExpand ? { "aria-expanded": expanded, role: "button", tabIndex: 0 } : {})}
-				className={cn("w-full min-w-0 rounded-md py-1 text-left transition-colors", canExpand && "cursor-pointer hover:bg-interactive-hover/20")}
+				className={cn("w-full min-w-0 rounded-md py-1 text-left transition-colors", canExpand && "hover:bg-interactive-hover/20")}
 				onClick={canExpand ? () => setExpanded((current) => !current) : undefined}
 				onKeyDown={canExpand ? (event) => {
 					if (event.key === "Enter" || event.key === " ") {

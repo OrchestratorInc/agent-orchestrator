@@ -180,6 +180,9 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 		Short: "Print what one of this session's terminal tabs shows",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if readLines < 1 {
+				return usageError{errors.New("--lines must be above zero")}
+			}
 			out, err := ctx.readPane(cmd.Context(), args[0], readLines)
 			if err != nil {
 				return err
@@ -337,6 +340,9 @@ type runWaitFlags struct {
 func (f runWaitFlags) validate() error {
 	if !f.noWait && f.timeout <= 0 {
 		return usageError{errors.New("--timeout must be above zero (use --no-wait to skip waiting)")}
+	}
+	if !f.noWait && f.lines < 1 {
+		return usageError{errors.New("--lines must be above zero")}
 	}
 	return nil
 }

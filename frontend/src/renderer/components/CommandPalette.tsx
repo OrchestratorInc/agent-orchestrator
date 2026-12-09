@@ -16,6 +16,7 @@ import { apiClient, apiErrorCode } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import {
+	buildArtifactCommands,
 	buildChatSearchCommands,
 	buildCommands,
 	buildContentSearchCommands,
@@ -49,6 +50,11 @@ import {
 	commandPaletteFileSearchQueryOptions,
 } from "../lib/command-palette-file-search";
 import { iconForCommand } from "../lib/command-palette-icons";
+import { pickerArtifacts, rankArtifacts, searchArtifacts, type PickerArtifact } from "../lib/artifact-picker";
+import { readOpenedArtifacts } from "../lib/opened-artifacts";
+import { useAllArtifacts } from "../hooks/useAllArtifacts";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
+import { artifactFileIcon } from "./artifact-file-icon";
 import { startProblemReport } from "../lib/report-problem";
 import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, type PalettePreferences } from "../lib/palette-registry";
 import { previewDocumentThemeStyle } from "../lib/theme";
@@ -551,8 +557,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const locale = useLocaleStore((s) => s.locale);
 	const terminalClickMode = useUiStore((s) => s.terminalClickMode);
 	const chatSendKeyMode = useUiStore((s) => s.chatSendKeyMode);
+	const chatFollowUpMode = useUiStore((s) => s.chatFollowUpMode);
 	const windowTranslucency = useUiStore((s) => s.windowTranslucency);
 	const newDesktopUi = useUiStore((s) => s.newDesktopUi);
+	const pointerCursor = useUiStore((s) => s.pointerCursor);
 	const projectAvatars = useUiStore((s) => s.projectAvatars);
 	const renderMath = useUiStore((s) => s.renderMath);
 	const navigationGestures = useUiStore((s) => s.navigationGestures);
@@ -592,9 +600,11 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		locale,
 		terminalClickMode,
 		chatSendKeyMode,
+		chatFollowUpMode,
 		toggles: {
 			transparency: windowTranslucency,
 			"interface-v2": newDesktopUi,
+			"pointer-cursor": pointerCursor,
 			"project-avatars": projectAvatars,
 			"render-math": renderMath,
 			"open-orchestrator-on-project-click": openOrchestratorOnProjectClick,
@@ -604,7 +614,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			"developer-mode": developerMode,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, chatFollowUpMode, windowTranslucency, newDesktopUi, pointerCursor, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [
@@ -798,6 +808,25 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// shown but disabled: they may not match what is typed now, so neither a
 	// click, the arrow keys nor Enter can pick one until this query's rows land.
 	const sessionRowsStale = !sessionSearchRows.current;
+	// Artifacts whose name (or project) matches, best first; none until something is
+	// typed. Read only while the palette is open on its root list; closed, the
+	// palette neither reads them nor re-renders on their updates.
+	const artifactsShown = isOpen && view.mode === "root";
+	const { groups: artifactGroups, hostLabels: artifactHostLabels } = useAllArtifacts({ enabled: artifactsShown });
+	// The opens are read again each time the palette opens.
+	const openedArtifacts = useMemo(() => (artifactsShown ? readOpenedArtifacts() : NO_OPENED_ARTIFACTS), [artifactsShown]);
+	const searchingArtifacts = artifactsShown && query.trim() !== "";
+	const rankedArtifacts = useMemo(
+		() => (searchingArtifacts ? rankArtifacts(pickerArtifacts(artifactGroups, openedArtifacts, { includeBundles: true })) : NO_ARTIFACTS),
+		[searchingArtifacts, artifactGroups, openedArtifacts],
+	);
+	const artifactItems = useMemo(() => {
+		if (!searchingArtifacts) return [];
+		return buildArtifactCommands(searchArtifacts(rankedArtifacts, query), artifactHostLabels).map((item) => {
+			const Icon = item.action?.kind === "open-artifact" ? artifactFileIcon(item.action.row) : undefined;
+			return Icon ? { ...item, icon: <Icon aria-hidden="true" /> } : item;
+		});
+	}, [searchingArtifacts, query, rankedArtifacts, artifactHostLabels]);
 	const sessionSearchItems = useMemo(() => {
 		if (!sessionSearchSettled) return [];
 		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t);
@@ -824,7 +853,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			: rootItems;
 		// A message the session-text group already lists is not repeated as a chat row.
 		const settledChatItems = withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems);
-		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...settledChatItems], query, t);
+		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...settledChatItems], query, t);
 		// Recents are a jumping-off point, so they sit last, capped, and skip
 		// sessions Needs attention already lists. Once a query is typed, transcript
 		// matches follow the commands and sessions, ahead of files and chats.
@@ -845,7 +874,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		if (recents) return [...commandGroups, searchGroup];
 		const at = commandGroups.findIndex((group) => isSearchGroup(group.id as CommandItemModel["group"]));
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
-	}, [view.mode, rootItems, rootContextItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, t, i18n.resolvedLanguage]);
+	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, t, i18n.resolvedLanguage]);
 
 	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	// Rows a search found for an earlier query stay visible while the next one
@@ -1164,6 +1193,11 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						closePalette();
 						break;
 					}
+				case "open-artifact":
+					void navigate({ to: "/artifacts" });
+					useArtifactsViewStore.getState().requestOpenArtifact({ row: action.row, projectName: action.projectName });
+					closePalette();
+					break;
 				case "open-pr":
 					await aoBridge.app.openExternal(action.url);
 					if (!isCurrentRun()) break;
@@ -1864,3 +1898,6 @@ function HighlightedSnippet({ snippet }: { snippet: NonNullable<CommandItemModel
 		</span>
 	);
 }
+
+const NO_ARTIFACTS: readonly PickerArtifact[] = [];
+const NO_OPENED_ARTIFACTS: ReadonlyMap<string, number> = new Map();

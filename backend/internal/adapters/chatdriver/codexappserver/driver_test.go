@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1979,4 +1980,12 @@ func TestCodexResumedThreadKeepsTheUsersConfiguredServiceTier(t *testing.T) {
 	if tier, ok := params["serviceTier"]; ok {
 		t.Fatalf("serviceTier = %s, want it left to the user's config", tier)
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&AccountFactory{}).Open(t.Context(), ports.CodexAccountContext{})
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/codexappserver")
+	errorstest.RequireStackless(t, errConversationClosed)
+	errorstest.RequireStackless(t, errCodexUsageLimitExceeded)
+	errorstest.RequireStackless(t, ErrConnClosed)
 }

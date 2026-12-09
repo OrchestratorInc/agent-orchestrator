@@ -36,6 +36,12 @@ move the surface toward the guide in the smallest safe change. Build new UI
 from shadcn primitives (`components/ui/*`) where a component fits, and log a
 targeted migration when an existing mismatch needs broader work.
 
+Text strength, type size, icon size and corner radius are hard rules that CI
+checks (`frontend/src/renderer/design-system-guard.test.ts`). The allowed
+classes are listed in `AGENTS.md` under "Hard rules and boundaries" and in
+`DESIGN.md` under "Hard rules, checked by CI". Existing code is not precedent:
+take sizes from those tables, not from a neighbouring component.
+
 When showing or demoing frontend changes, run `ao preview [url]` from inside the
 session so the change renders in the desktop browser panel (the inspector rail's
 Browser tab); do not just describe it. A new `ao preview` target, `ao browser open`,
