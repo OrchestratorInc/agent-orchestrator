@@ -15,7 +15,6 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
@@ -212,7 +211,6 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 					</>
 				) : (
 					<>
-						<DropdownMenuLabel className="text-caption font-medium tracking-normal text-muted-foreground">{label}</DropdownMenuLabel>
 						{listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenConnectPage} t={t} />)}
 						<ConnectRow label={t("devices.connectAnother")} onSelect={startPairing} stay={stay} />
 					</>

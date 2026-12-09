@@ -78,6 +78,8 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByText("Connected")).toBeInTheDocument();
 		expect(screen.getByText("Last seen 2h ago")).toBeInTheDocument();
 		expect(screen.queryByText("Account devices (shared)")).toBeNull();
+		// The rows speak for themselves: no "Devices" heading over them.
+		expect(screen.queryByText("Devices")).toBeNull();
 		expect(screen.getByTestId("devices-connect")).toHaveTextContent("Connect another device");
 	});
 
