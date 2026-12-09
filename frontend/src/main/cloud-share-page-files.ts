@@ -516,6 +516,33 @@ export function pageImportMap(html: string): PageImportMapEntry[] | undefined {
 }
 
 /**
+ * The prefix entries of the page's import map ("utils/": "./lib/utils/")
+ * whose values are folders of the page's own, by path: a bare import under
+ * one loads a file there, which goes with the page. Entries for whole
+ * specifiers are found as the page's files (importMapFiles); its scopes are
+ * not read, as pageImportMap reads none.
+ */
+export function localImportPrefixes(html: string): PageImportMapEntry[] | undefined {
+	const uncommented = html.replace(/<!--[\s\S]*?-->/g, "");
+	for (const script of uncommented.matchAll(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi)) {
+		if ((attributes(script[1]).get("type") ?? "").trim().toLowerCase() !== "importmap") continue;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(script[2]);
+		} catch {
+			return undefined;
+		}
+		const imports = (parsed as { imports?: unknown } | null)?.imports;
+		if (!imports || typeof imports !== "object") return undefined;
+		const entries = Object.entries(imports as Record<string, unknown>)
+			.filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[0].endsWith("/") && entry[1].endsWith("/") && /^(\.{1,2}\/|\/(?!\/))/.test(entry[1].trim()))
+			.map(([key, value]) => ({ key, value: value.trim() }));
+		return entries.length > 0 ? entries : undefined;
+	}
+	return undefined;
+}
+
+/**
  * What a bare import loads through the page's import map, as a browser
  * resolves it: the entry for the whole specifier, else the longest prefix
  * entry it starts with. The map's value is what the page writes (the copy's
@@ -864,6 +891,10 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const importMaps = new Map<string, PageImportMapEntry[]>();
 	const pageMap = pageImportMap(html);
 	if (pageMap) importMaps.set(pageRelativePath, pageMap);
+	// Each page's import map prefixes that name its own folders (localImportPrefixes).
+	const localImportMaps = new Map<string, PageImportMapEntry[]>();
+	const pageLocal = localImportPrefixes(html);
+	if (pageLocal) localImportMaps.set(pageRelativePath, pageLocal);
 	// The highest folder each served path is reached through (climbedFolder).
 	const climbs = new Map<string, string>();
 
@@ -876,7 +907,18 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			const importMap = bare ? importMaps.get(scanned.documentServed) : undefined;
 			const mapped = importMap ? resolveImport(importMap, url) : undefined;
 			const target = mapped ? externalURL(mapped.url) : bare ? undefined : externalURL(url);
-			if (bare && !target) continue;
+			// Where the file is, and the file its path resolves from.
+			let path = url;
+			let base = from;
+			if (bare && !target) {
+				// A bare import under a prefix the map gives one of the page's folders:
+				// that file goes with the page. The map's value resolves from the page whose map it is.
+				const local = localImportMaps.get(scanned.documentServed);
+				const through = local ? resolveImport(local, url) : undefined;
+				if (!through) continue;
+				path = through.url;
+				base = scanned.documentServed;
+			}
 			if (target) {
 				const written = mapped ? mapped.value : url;
 				// Each integrity a tag asks for is its own use: each is checked against the copy.
@@ -896,7 +938,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				}
 				continue;
 			}
-			const result = referencedPath(url, from);
+			const result = referencedPath(path, base);
 			// A fragment alone names a symbol in the page itself, which works.
 			if (result === null) continue;
 			if ("path" in result && !svgUse && scannedKind(result.path) === "js") scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
@@ -905,7 +947,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			const key = "path" in result ? `${svgUse ? "use" : "path"}:${result.path}` : `ref:${reference}`;
 			// Every way a file is written counts: the link's root must hold the highest folder any climbs to.
 			if ("path" in result) {
-				const climbed = climbedFolder(url, from);
+				const climbed = climbedFolder(path, base);
 				const before = climbs.get(result.path);
 				climbs.set(result.path, before === undefined ? climbed : sharedFolder(before, climbed));
 			}
@@ -958,7 +1000,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const scannedServed = new Set<string>([pageRelativePath]);
 	// What each file names, by its path in the session's artifacts and how it
 	// is read, so it is read once however many paths serve it.
-	const readFiles = new Map<string, { references: PageReference[]; fingerprint?: string; importMap?: PageImportMapEntry[] } | null>();
+	const readFiles = new Map<string, { references: PageReference[]; fingerprint?: string; importMap?: PageImportMapEntry[]; localMap?: PageImportMapEntry[] } | null>();
 	// Reads running, and a wake-up for those waiting on the room they hold.
 	let reading = 0;
 	let wake: () => void = () => undefined;
@@ -1026,7 +1068,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				if (got === null) return;
 				used = Math.min(Buffer.byteLength(got.text), want);
 				const importMap = entry.kind === "html" ? pageImportMap(got.text) : undefined;
-				readFiles.set(entry.key, { references: referencesOf(entry.kind, got.text), ...(got.fingerprint === undefined ? {} : { fingerprint: got.fingerprint }), ...(importMap ? { importMap } : {}) });
+				const localMap = entry.kind === "html" ? localImportPrefixes(got.text) : undefined;
+				readFiles.set(entry.key, { references: referencesOf(entry.kind, got.text), ...(got.fingerprint === undefined ? {} : { fingerprint: got.fingerprint }), ...(importMap ? { importMap } : {}), ...(localMap ? { localMap } : {}) });
 			} catch (error) {
 				// One gone or refused since it was looked up is still listed as it resolved; only what it uses is not found.
 				if (!(error instanceof CloudShareError && error.code in FILE_ERRORS)) throw error;
@@ -1046,6 +1089,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			const documentServed = entry.kind === "html" ? served : entry.lookup.documentServed;
 			if (entry.kind === "js") scripts.set(served, { references, documents: new Set([documentServed]) });
 			if (got.importMap) importMaps.set(served, got.importMap);
+			if (got.localMap) localImportMaps.set(served, got.localMap);
 			return [{ served, documentServed, kind: entry.kind, references }];
 		});
 		// A script read for one page runs in every page that loads it, so its

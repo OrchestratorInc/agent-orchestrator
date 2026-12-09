@@ -390,6 +390,27 @@ describe("findPageFiles following what the page's files use", () => {
 		expect(found.skipped).toEqual([{ reference: "./lib/gone.js", reason: "missing", relativePath: "site/lib/gone.js" }]);
 	});
 
+	it("includes what a bare import loads through a prefix the import map gives a folder of the page's", async () => {
+		const files: Record<string, string> = {
+			"site/lib/utils/math.js": "export const add = (a, b) => a + b;",
+			"site/framed/inner.html": `<script type="importmap">{"imports": {"u/": "../lib/utils/"}}</script><script type="module">import "u/math.js"; import "u/none.js";</script>`,
+		};
+		const page = `<script type="importmap">{"imports": {"utils/": "./lib/utils/", "cdn/": "https://esm.sh/x/"}}</script>
+<script type="module">import { add } from "utils/math.js"; import "unmapped";</script><iframe src="framed/inner.html"></iframe>`;
+		const found = await findPageFiles(
+			"site/index.html",
+			page,
+			async (relative) => {
+				if (!(relative in files)) throw new CloudShareError("file_missing", "gone");
+				return { relativePath: relative, size: files[relative].length };
+			},
+			async (file) => (file.relativePath in files ? { text: files[file.relativePath] } : null),
+		);
+		// The framed page's map resolves from the framed page; a bare import no map gives a path is left alone.
+		expect(found.files.map((file) => file.path)).toEqual(["lib/utils/math.js", "framed/inner.html"]);
+		expect(found.skipped).toEqual([{ reference: "framed/inner.html → u/none.js", reason: "missing", relativePath: "site/lib/utils/none.js" }]);
+	});
+
 	it("reads only the page without a way to read its files", async () => {
 		const { files } = await findPageFiles("site/index.html", html, resolve);
 		expect(files.map((file) => file.path)).toEqual(["js/app.mjs", "css/site.css", "embed/chart.html", "about.html"]);
