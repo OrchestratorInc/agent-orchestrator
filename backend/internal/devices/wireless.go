@@ -143,7 +143,7 @@ func (s *Service) pair(ctx context.Context, pairer ports.DeviceWirelessPairer, r
 	}
 	tick := time.NewTicker(pairingPollEvery)
 	defer tick.Stop()
-	wait := func(deadline <-chan time.Time) bool {
+	wait := func(deadline <-chan struct{}) bool {
 		select {
 		case <-ctx.Done():
 			return false
@@ -154,15 +154,18 @@ func (s *Service) pair(ctx context.Context, pairer ports.DeviceWirelessPairer, r
 		}
 	}
 
-	scanBy := time.After(pairingScanWindow)
+	// The scan window bounds looking too: adb stuck looking still expires the
+	// code. Pairing, once a phone scanned, runs on ctx.
+	scanCtx, scanDone := context.WithTimeout(ctx, pairingScanWindow)
+	defer scanDone()
 	witness, _ := s.cfg.Provider.(ports.DevicePairingWitness)
 	var addr string
 	for polls, sightings, lookFails := 1, 0, 0; addr == ""; polls++ {
-		services, err := pairer.PairingServices(ctx)
+		services, err := pairer.PairingServices(scanCtx)
 		switch {
 		case err == nil:
 			addr, lookFails = services[run.name], 0
-		case ctx.Err() == nil:
+		case scanCtx.Err() == nil:
 			// One failure can be adb restarting; several in a row is adb broken,
 			// not a phone that never scanned.
 			lookFails++
@@ -174,14 +177,14 @@ func (s *Service) pair(ctx context.Context, pairer ports.DeviceWirelessPairer, r
 		if addr != "" {
 			break
 		}
-		if witness != nil && polls%pairingWitnessEvery == 0 && witness.SystemSeesPairing(ctx, run.name) {
+		if witness != nil && polls%pairingWitnessEvery == 0 && witness.SystemSeesPairing(scanCtx, run.name) {
 			sightings++
 			if sightings >= pairingBlockedAfter {
 				set(PairingFailed, localNetworkBlocked, nil)
 				return
 			}
 		}
-		if !wait(scanBy) {
+		if !wait(scanCtx.Done()) {
 			set(PairingExpired, "", nil)
 			return
 		}
@@ -198,7 +201,8 @@ func (s *Service) pair(ctx context.Context, pairer ports.DeviceWirelessPairer, r
 	}
 	set(PairingConnecting, "", nil)
 	// adb connects a paired phone by itself once it sees it on the network.
-	connectBy := time.After(pairingConnectWindow)
+	connectCtx, connectDone := context.WithTimeout(ctx, pairingConnectWindow)
+	defer connectDone()
 	for {
 		if listed, err := s.cfg.Provider.List(ctx); err == nil {
 			for _, d := range listed {
@@ -212,7 +216,7 @@ func (s *Service) pair(ctx context.Context, pairer ports.DeviceWirelessPairer, r
 				return
 			}
 		}
-		if !wait(connectBy) {
+		if !wait(connectCtx.Done()) {
 			set(PairingFailed, "Paired, but the phone did not connect. Check that it is on the same Wi-Fi network as this computer.", nil)
 			return
 		}
