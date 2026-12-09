@@ -871,10 +871,12 @@ describe("ChatWorkspace steering", () => {
 		);
 		expect(screen.queryByTestId("queued-message-dock")).not.toBeInTheDocument();
 		expect(screen.getByText("first queued")).toBeVisible();
+		expect(screen.getByTestId("last-request")).toHaveTextContent("first queued");
 
 		await act(async () => refuse?.(new Error("The running turn cannot take guidance.")));
 		const row = await screen.findByTestId("queued-message-queued-1");
 		expect(within(row).getByText("The running turn cannot take guidance.")).toBeVisible();
+		expect(screen.queryByTestId("last-request")?.textContent ?? "").not.toContain("first queued");
 	});
 
 	it("starts the steered segment at the click, not when the message was queued", async () => {

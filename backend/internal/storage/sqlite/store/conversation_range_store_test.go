@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,6 +90,14 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 	got = lastRequest()
 	if got == nil || got.ID != "steer-mine" || got.Kind != "steer" || got.Text != "Also run the full suite" || got.Opening {
 		t.Fatalf("last request = %+v, want the user's own steer", got)
+	}
+
+	typed := strings.Repeat("x", 3990)
+	prompt("turn-attached", typed+"\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-a1.png", domain.MessageOriginHuman, "", true)
+	prompt("turn-attachment-only", "Attached files (read these files in the workspace):\n- .ao/attachments/attachment-b2.png", domain.MessageOriginHuman, "", true)
+	got = lastRequest()
+	if got == nil || got.ID != "turn-attached-prompt" || got.Text != typed || got.Truncated {
+		t.Fatalf("last request = %+v, want the typed words without the attachment block or an attachment-only send", got)
 	}
 }
 
