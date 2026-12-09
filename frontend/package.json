@@ -149,6 +149,7 @@
 		"remark-parse": "11.0.0",
 		"semver": "^7.8.5",
 		"tailwind-merge": "^3.6.0",
+		"tldts": "^7.4.2",
 		"unified": "11.0.5",
 		"ws": "^8.21.1",
 		"zustand": "^5.0.14"

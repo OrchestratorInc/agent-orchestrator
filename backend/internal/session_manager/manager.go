@@ -1445,6 +1445,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		seed := m.seedRecord(cfg, project.Config, m.clock())
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
+		if cfg.ParentSessionID != "" {
+			_, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: read parent %s: %w", cfg.ParentSessionID, err)
+			}
+			if found {
+				seed.ParentSessionID = cfg.ParentSessionID
+			}
+		}
 		// Visible from its first row: without this, a view that opens the session
 		// before beginAsyncChatSpawn reads a ready session with no controller.
 		if asyncChat {
@@ -7549,6 +7558,11 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 				cfg.OrchestratorSessionID = string(orchestratorID)
 			}
 		}
+		parentID, err := m.reportingParent(ctx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		cfg.ParentSessionID = string(parentID)
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,
@@ -7709,6 +7723,18 @@ func (m *Manager) activeOrchestratorSessionID(ctx context.Context, project domai
 		}
 	}
 	return "", false, nil
+}
+
+func (m *Manager) reportingParent(ctx context.Context, id domain.SessionID) (domain.SessionID, error) {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil || !found || rec.ParentSessionID == "" {
+		return "", err
+	}
+	parent, found, err := m.store.GetSession(ctx, rec.ParentSessionID)
+	if err != nil || !found || parent.Kind == domain.KindOrchestrator || parent.IsTerminated {
+		return "", err
+	}
+	return parent.ID, nil
 }
 
 func (m *Manager) writeSystemPromptFile(id domain.SessionID, systemPrompt string) (string, error) {

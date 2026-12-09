@@ -142,6 +142,18 @@ type ReportRecord struct {
 	AcknowledgedAt     time.Time
 	LastError          string
 	DeliveryBatchID    string
+	TargetSessionID    SessionID
+}
+
+// ReportLane is the queue a report waits in.
+type ReportLane struct {
+	ProjectID ProjectID
+	Target    SessionID
+}
+
+// Lane returns the report's queue.
+func (r ReportRecord) Lane() ReportLane {
+	return ReportLane{ProjectID: r.ProjectID, Target: r.TargetSessionID}
 }
 
 // ErrInvalidReport reports an invalid report or delivery transition input.
