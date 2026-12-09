@@ -102,6 +102,7 @@ import {
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
+import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
@@ -159,19 +160,6 @@ function SessionView(props: ComponentProps<typeof LoadedSessionView>) {
 }
 function preloadSessionView(): void {
 	void loadSessionView().catch(() => undefined);
-}
-
-const LAST_PROJECT_KEY = "ao.newTask.lastProject";
-
-/** The last project the user was in, while it still exists. */
-function lastProjectId(workspaces: WorkspaceSummary[]): string | undefined {
-	let id: string | null = null;
-	try {
-		id = localStorage.getItem(LAST_PROJECT_KEY);
-	} catch {
-		return undefined;
-	}
-	return workspaces.some((workspace) => workspace.id === id && !isScratchpadWorkspace(workspace)) ? id ?? undefined : undefined;
 }
 
 export const Route = createFileRoute("/_shell")({
@@ -1400,19 +1388,29 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const windowTranslucencyRestartRequired = useWindowTranslucencyRestartRequired();
 	const activeWindowTranslucent = windowTranslucent && !windowTranslucencyRestartRequired;
 
-	// Match the native window background to the sidebar fill, following both the
+	const nativeBackgroundToken = isWindows && onboardingCoversShell ? "--background" : "--sidebar";
+	// Match the native window background to the visible surface, following both the
 	// mode and the color theme. Deferred a frame so data-theme and
 	// data-style-theme have been applied before the token is read. A translucent
 	// window paints no background, and the read forces a whole-document style
 	// recalc mid-switch, so it is skipped there.
 	useEffect(() => {
 		if (activeWindowTranslucent) return;
-		const frame = requestAnimationFrame(() => {
-			const color = resolveCssColorToHex("--sidebar");
-			if (color) void aoBridge.theme?.setWindowBackground(color);
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi]);
+		const syncColors = () => {
+			const color = resolveCssColorToHex(nativeBackgroundToken);
+			if (color) {
+				const symbolColor = isWindows ? resolveCssColorToHex("--fg-muted") : null;
+				void aoBridge.theme?.setWindowBackground(color, symbolColor ?? undefined);
+			}
+		};
+		const frame = requestAnimationFrame(syncColors);
+		const observer = isWindows ? new MutationObserver(syncColors) : null;
+		observer?.observe(document.documentElement, { attributeFilter: ["data-style-theme"] });
+		return () => {
+			cancelAnimationFrame(frame);
+			observer?.disconnect();
+		};
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
