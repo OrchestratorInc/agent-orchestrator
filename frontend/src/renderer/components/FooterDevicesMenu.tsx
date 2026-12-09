@@ -205,6 +205,7 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 							draggable={false}
 							src={devicesEmptyIphone}
 						/>
+						<DropdownMenuSeparator />
 						<DropdownMenuItem
 							className="justify-center bg-interactive-hover text-foreground [&_svg]:text-foreground"
 							data-testid="devices-connect"
