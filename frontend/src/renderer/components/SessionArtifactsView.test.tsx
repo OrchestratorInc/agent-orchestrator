@@ -1226,15 +1226,23 @@ describe("SessionArtifactsView", () => {
 		client.setQueryDefaults(key, { staleTime: Infinity });
 		client.setQueryData(key, versions);
 		client.setQueryData([...key, 1], { ...versions[1], content: "# Older revision" });
+		const liveViewer = screen.getByTestId("artifact-view");
+		expect(liveViewer).toHaveAttribute("data-active", "true");
 		const filename = screen.getByRole("button", { name: "plan.md" });
 		await userEvent.click(filename);
 		await userEvent.click(screen.getByRole("menuitem", { name: "Version history" }));
 		const history = await screen.findByRole("menu", { name: "Version history" });
 		await userEvent.click(within(history).getAllByRole("menuitem")[1]!);
+		expect(screen.getByTestId("artifact-view")).toBe(liveViewer);
+		expect(liveViewer).toHaveAttribute("data-active", "false");
 		await userEvent.click(filename);
 		const label = "Add latest version to GitHub issue";
 		await userEvent.click(screen.getByRole("menuitem", { name: label }));
 		expect(screen.getByRole("dialog", { name: label })).toBeVisible();
+		await userEvent.keyboard("{Escape}");
+		await userEvent.click(screen.getByRole("button", { name: "Back to current" }));
+		expect(screen.getByTestId("artifact-view")).toBe(liveViewer);
+		expect(liveViewer).toHaveAttribute("data-active", "true");
 	});
 
 	it("returns keyboard focus to the filename after closing the GitHub issue dialog", async () => {
