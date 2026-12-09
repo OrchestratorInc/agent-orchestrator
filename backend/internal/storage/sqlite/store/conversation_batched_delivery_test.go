@@ -211,3 +211,23 @@ func TestPagedSnapshotCarriesOnlyItsOwnBatches(t *testing.T) {
 		before = snapshot.OldestSequence
 	}
 }
+
+func TestQueuedBatchKeepsUserAuthoredAutomation(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "message-feedback", Text: "move this control", ClientMessageID: "feedback",
+		Origin: domain.MessageOriginAutomation, AuthoredByUser: true,
+	}, "feedback", histClock.Add(time.Second)); err != nil || !created {
+		t.Fatalf("append: created=%v err=%v", created, err)
+	}
+
+	preview, err := s.ListQueuedBatch(ctx, conversation, 0)
+	if err != nil || len(preview) != 1 || !preview[0].AuthoredByUser {
+		t.Fatalf("list = %+v, %v; want the user-authored message", preview, err)
+	}
+	batch, err := s.ClaimQueuedBatch(ctx, conversation, true, 0, histClock.Add(time.Minute))
+	if err != nil || len(batch) != 1 || !batch[0].AuthoredByUser {
+		t.Fatalf("claim = %+v, %v; want the user-authored message", batch, err)
+	}
+}
