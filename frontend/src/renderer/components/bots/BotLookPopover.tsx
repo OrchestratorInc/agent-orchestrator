@@ -48,7 +48,7 @@ export function BotLookPopover({ name, look, onChange, size = "lg", mascotClassN
 							) : null}
 							<BotMascot color={look} size={size} className={cn(shadow && "relative", mascotClassName)} />
 							<span aria-hidden="true" className="absolute -right-0.5 -bottom-0.5 flex size-5 items-center justify-center rounded-full bg-secondary text-foreground ring-2 ring-background">
-								<Pencil className="size-3" />
+								<Pencil className="size-icon-xs" />
 							</span>
 						</Button>
 					</PopoverTrigger>

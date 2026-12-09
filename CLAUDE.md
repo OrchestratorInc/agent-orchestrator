@@ -18,7 +18,10 @@ only reads from its own `NativeMessagingHosts` directory: written only by an
 explicit `ao browser chrome setup`, removed by `remove`, pointing at a wrapper
 under `~/.ao` and holding no AO state. Likewise `ao service install` writes
 one launchd/systemd user service file (removed by `ao service uninstall`)
-holding only the `ao serve --foreground` command line and environment.
+holding only the `ao serve --foreground` command line and environment. The CLI installer
+(`scripts/install.sh`) writes one `~/.local/bin/ao` launcher (or
+`$AO_INSTALL_BIN_DIR/ao`) that runs `~/.ao/host/current/resources/daemon/ao`
+and holds no AO state.
 `frontend/src/main.ts` pins Electron's `userData` to
 `~/.ao/electron`; do not remove that override. See the hard rule in `AGENTS.md`.
 
@@ -32,6 +35,12 @@ When current code conflicts with the guide, preserve functional behavior and
 move the surface toward the guide in the smallest safe change. Build new UI
 from shadcn primitives (`components/ui/*`) where a component fits, and log a
 targeted migration when an existing mismatch needs broader work.
+
+Text strength, type size, icon size and corner radius are hard rules that CI
+checks (`frontend/src/renderer/design-system-guard.test.ts`). The allowed
+classes are listed in `AGENTS.md` under "Hard rules and boundaries" and in
+`DESIGN.md` under "Hard rules, checked by CI". Existing code is not precedent:
+take sizes from those tables, not from a neighbouring component.
 
 When showing or demoing frontend changes, run `ao preview [url]` from inside the
 session so the change renders in the desktop browser panel (the inspector rail's

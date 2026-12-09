@@ -1,12 +1,15 @@
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -180,6 +183,9 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
 	r.Get("/sessions/{sessionId}/renders/{renderId}", c.renderFile)
 	r.Post("/sessions/{sessionId}/renders/{renderId}/artifact", c.saveRenderArtifact)
+	r.Post("/sessions/{sessionId}/media", c.publishMedia)
+	r.Get("/sessions/{sessionId}/media/{mediaId}", c.mediaFile)
+	r.Post("/sessions/{sessionId}/media/{mediaId}/artifact", c.saveMediaArtifact)
 	r.Get("/reviews/{reviewId}/conversation/models", c.reviewModels)
 	r.Patch("/reviews/{reviewId}/conversation/settings", c.reviewSetSettings)
 	r.Get("/reviews/{reviewId}/conversation", c.reviewSnapshot)
@@ -1049,6 +1055,11 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	settledThrough, err := optionalPositiveInt64(query.Get("settledThrough"))
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "settledThrough must be a positive integer", nil)
+		return
+	}
 	var snapshot chatsvc.Snapshot
 	if paged, ok := c.Svc.(pagedConversationService); ok {
 		snapshot, err = paged.SnapshotPage(r.Context(), session, before, after, limit)
@@ -1060,6 +1071,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	response := conversationSnapshotResponse(snapshot)
+	leaveOutSettledRows(&response, settledThrough, query.Get("settledDigest"))
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
@@ -1094,6 +1106,56 @@ func capActivityOutput(detail map[string]any, limit int) {
 	}
 	detail["output"] = output[:head] + outputElision + output[tail:]
 	detail["outputBytes"] = len(output)
+}
+
+// leaveOutSettledRows drops the rows after the floor up to through when the client's digest of them matches.
+// Sound only while every change to a stored row raises its revision.
+func leaveOutSettledRows(out *ConversationSnapshotResponse, through int64, digest string) {
+	if through <= out.AfterSequence || out.AfterSequence <= 0 || out.HasMoreBefore || digest == "" {
+		return
+	}
+	if settledRowsDigest(out.Messages, out.Activities, out.AfterSequence, through) != digest {
+		return
+	}
+	messages := out.Messages[:0]
+	for _, message := range out.Messages {
+		if message.Sequence > through {
+			messages = append(messages, message)
+		}
+	}
+	activities := out.Activities[:0]
+	for _, activity := range out.Activities {
+		if activity.Sequence > through {
+			activities = append(activities, activity)
+		}
+	}
+	out.Messages, out.Activities, out.SettledThrough = messages, activities, through
+}
+
+// settledRowsDigest must match the renderer's settledRowsDigest: the row count, then the 64-bit
+// FNV-1a hash of "id:sequence:revision;" per row in sequence order, as count-%016x.
+func settledRowsDigest(messages []ConversationMessageResponse, activities []ConversationActivityResponse, after, through int64) string {
+	type row struct {
+		id                 string
+		sequence, revision int64
+	}
+	rows := make([]row, 0, len(messages)+len(activities))
+	for _, message := range messages {
+		if message.Sequence > after && message.Sequence <= through {
+			rows = append(rows, row{message.ID, message.Sequence, message.Revision})
+		}
+	}
+	for _, activity := range activities {
+		if activity.Sequence > after && activity.Sequence <= through {
+			rows = append(rows, row{activity.ID, activity.Sequence, activity.Revision})
+		}
+	}
+	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.sequence, b.sequence) })
+	hash := fnv.New64a()
+	for _, entry := range rows {
+		_, _ = fmt.Fprintf(hash, "%s:%d:%d;", entry.id, entry.sequence, entry.revision)
+	}
+	return fmt.Sprintf("%d-%016x", len(rows), hash.Sum64())
 }
 
 func optionalPositiveInt64(raw string) (int64, error) {
@@ -1184,6 +1246,14 @@ func chatUserMessage(req SendConversationMessageRequest, sessionID string) (port
 // sendConversationMessageResponse reports an accepted send. An empty turn means
 // the client message id was already delivered. Reporting the duplicate
 // explicitly lets a retrying client stop rather than assume a new turn began.
+// queuedSwitchTarget is the agent a turn still in the queue waits to switch to.
+func queuedSwitchTarget(turn domain.ConversationTurn) string {
+	if turn.State != domain.TurnStateQueued {
+		return ""
+	}
+	return string(chatsvc.QueuedSwitchTarget(turn.ProviderSwitchJSON))
+}
+
 func sendConversationMessageResponse(turn domain.ConversationTurn) SendConversationMessageResponse {
 	return SendConversationMessageResponse{
 		TurnID:         turn.ID,
@@ -1668,6 +1738,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 			Artifacts:       turnArtifactsPayload(turn.Artifacts),
 			Plan:            turnPlanPayload(turn.Plan),
 			RolledBack:      turn.RolledBackAt != nil,
+			SwitchTo:        queuedSwitchTarget(turn),
 		})
 	}
 

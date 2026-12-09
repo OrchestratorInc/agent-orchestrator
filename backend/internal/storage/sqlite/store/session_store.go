@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -29,7 +29,7 @@ func (s *Store) CreateSession(ctx context.Context, rec domain.SessionRecord) (do
 // key. The caller launches only when fresh is true.
 func (s *Store) CreateClientRequestSession(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	if rec.ClientRequestID == "" || rec.ClientRequestHash == "" {
-		return domain.SessionRecord{}, false, fmt.Errorf("client request id and hash are required")
+		return domain.SessionRecord{}, false, errors.Errorf("client request id and hash are required")
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -47,11 +47,11 @@ func (s *Store) getSessionByClientRequestID(ctx context.Context, q *gen.Queries,
 		return domain.SessionRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionRecord{}, false, fmt.Errorf("find client request %s: %w", key, err)
+		return domain.SessionRecord{}, false, errors.Errorf("find client request %s: %w", key, err)
 	}
 	session, err := q.GetSession(ctx, row.ID)
 	if err != nil {
-		return domain.SessionRecord{}, false, fmt.Errorf("load client request session %s: %w", row.ID, err)
+		return domain.SessionRecord{}, false, errors.Errorf("load client request session %s: %w", row.ID, err)
 	}
 	rec := rowToRecord(session)
 	rec.ClientRequestID = key
@@ -66,10 +66,10 @@ func (s *Store) CommitClientRequestSession(ctx context.Context, id domain.Sessio
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.CommitClientRequestSession(ctx, id)
 	if err != nil {
-		return fmt.Errorf("commit client request session %s: %w", id, err)
+		return errors.Errorf("commit client request session %s: %w", id, err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("client request session %s is missing", id)
+		return errors.Errorf("client request session %s is missing", id)
 	}
 	return nil
 }
@@ -79,7 +79,7 @@ func (s *Store) CommitClientRequestSession(ctx context.Context, id domain.Sessio
 // durable launch-complete marker.
 func (s *Store) CreateAutomationSession(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	if rec.AutomationRunID == nil {
-		return domain.SessionRecord{}, false, fmt.Errorf("automation run id is required")
+		return domain.SessionRecord{}, false, errors.Errorf("automation run id is required")
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -99,20 +99,20 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 			return rowToRecord(gen.GetSessionRow(existing)), false, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return domain.SessionRecord{}, false, fmt.Errorf("find session for automation run %s: %w", *rec.AutomationRunID, err)
+			return domain.SessionRecord{}, false, errors.Errorf("find session for automation run %s: %w", *rec.AutomationRunID, err)
 		}
 	}
 
 	if rec.BotRepoID != "" {
 		owner, err := q.GetBotRepoOwner(ctx, rec.BotRepoID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
+			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
 		}
 		if err != nil {
-			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
+			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
 		}
 		if owner != rec.BotID {
-			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
+			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
 		}
 	}
 
@@ -126,12 +126,12 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		num, err = q.NextSessionNum(ctx, optionalProjectID(rec.ProjectID))
 	}
 	if err != nil {
-		return domain.SessionRecord{}, false, fmt.Errorf("next session num for %s: %w", rec.ProjectID, err)
+		return domain.SessionRecord{}, false, errors.Errorf("next session num for %s: %w", rec.ProjectID, err)
 	}
 	// A deleted session's number is never handed out again.
 	floor, err := q.GetSessionNumFloor(ctx, prefix)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return domain.SessionRecord{}, false, fmt.Errorf("session num floor for %s: %w", rec.ProjectID, err)
+		return domain.SessionRecord{}, false, errors.Errorf("session num floor for %s: %w", rec.ProjectID, err)
 	}
 	if num <= floor {
 		num = floor + 1
@@ -140,7 +140,7 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		rec.ID = domain.SessionID(fmt.Sprintf("%s-%d", prefix, num))
 		exists, err := q.SessionIDExists(ctx, rec.ID)
 		if err != nil {
-			return domain.SessionRecord{}, false, fmt.Errorf("check session id %s: %w", rec.ID, err)
+			return domain.SessionRecord{}, false, errors.Errorf("check session id %s: %w", rec.ID, err)
 		}
 		if !exists {
 			break
@@ -160,7 +160,7 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 				return rowToRecord(gen.GetSessionRow(existing)), false, nil
 			}
 		}
-		return domain.SessionRecord{}, false, fmt.Errorf("insert session %s: %w", rec.ID, err)
+		return domain.SessionRecord{}, false, errors.Errorf("insert session %s: %w", rec.ID, err)
 	}
 	return rec, true, nil
 }
@@ -183,7 +183,7 @@ func (s *Store) SetSessionProvisionedWorkspace(
 		ID:                id,
 	})
 	if err != nil {
-		return false, fmt.Errorf("record provisioned workspace for %s: %w", id, err)
+		return false, errors.Errorf("record provisioned workspace for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -217,7 +217,7 @@ func (s *Store) SetSessionBranchNaming(ctx context.Context, id domain.SessionID,
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetSessionBranchNaming(ctx, gen.SetSessionBranchNamingParams{ID: id, BranchNaming: naming}); err != nil {
-		return fmt.Errorf("record branch naming for %s: %w", id, err)
+		return errors.Errorf("record branch naming for %s: %w", id, err)
 	}
 	return nil
 }
@@ -227,7 +227,7 @@ func (s *Store) ClearSessionBranchNaming(ctx context.Context) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.ClearSessionBranchNaming(ctx); err != nil {
-		return fmt.Errorf("clear interrupted branch naming: %w", err)
+		return errors.Errorf("clear interrupted branch naming: %w", err)
 	}
 	return nil
 }
@@ -242,7 +242,7 @@ func (s *Store) SetTaskPreparationBase(ctx context.Context, id domain.SessionID,
 		ID:          id,
 	})
 	if err != nil {
-		return false, fmt.Errorf("record task preparation base for %s: %w", id, err)
+		return false, errors.Errorf("record task preparation base for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -266,7 +266,7 @@ func (s *Store) SetSessionProvisionState(
 		ID:             id,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set provision state for %s: %w", id, err)
+		return false, errors.Errorf("set provision state for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -281,7 +281,7 @@ func (s *Store) SetSessionProvisionSteps(
 ) error {
 	raw, err := json.Marshal(steps)
 	if err != nil {
-		return fmt.Errorf("encode provision steps for %s: %w", id, err)
+		return errors.Errorf("encode provision steps for %s: %w", id, err)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -290,7 +290,7 @@ func (s *Store) SetSessionProvisionSteps(
 		UpdatedAt:      now,
 		ID:             id,
 	}); err != nil {
-		return fmt.Errorf("set provision steps for %s: %w", id, err)
+		return errors.Errorf("set provision steps for %s: %w", id, err)
 	}
 	return nil
 }
@@ -300,7 +300,7 @@ func (s *Store) SetSessionProvisionSteps(
 func (s *Store) SetSessionBranchState(ctx context.Context, id domain.SessionID, state domain.SessionBranchState) (bool, error) {
 	raw, err := json.Marshal(state)
 	if err != nil {
-		return false, fmt.Errorf("encode branch state for %s: %w", id, err)
+		return false, errors.Errorf("encode branch state for %s: %w", id, err)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -309,7 +309,7 @@ func (s *Store) SetSessionBranchState(ctx context.Context, id domain.SessionID, 
 		ID:          id,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set branch state for %s: %w", id, err)
+		return false, errors.Errorf("set branch state for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -345,7 +345,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		ID:                  id,
 	})
 	if err != nil {
-		return false, fmt.Errorf("promote task preparation %s: %w", id, err)
+		return false, errors.Errorf("promote task preparation %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -356,25 +356,25 @@ func (s *Store) DeleteTaskPreparation(ctx context.Context, id domain.SessionID) 
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("begin delete task preparation %s: %w", id, err)
+		return false, errors.Errorf("begin delete task preparation %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM change_log
 WHERE session_id = ?
   AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND is_task_preparation = 1)`, id, id); err != nil {
-		return false, fmt.Errorf("delete task preparation %s change log: %w", id, err)
+		return false, errors.Errorf("delete task preparation %s change log: %w", id, err)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ? AND is_task_preparation = 1`, id)
 	if err != nil {
-		return false, fmt.Errorf("delete task preparation %s: %w", id, err)
+		return false, errors.Errorf("delete task preparation %s: %w", id, err)
 	}
 	rows, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("delete task preparation %s rows affected: %w", id, err)
+		return false, errors.Errorf("delete task preparation %s rows affected: %w", id, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit delete task preparation %s: %w", id, err)
+		return false, errors.Errorf("commit delete task preparation %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -414,7 +414,7 @@ func (s *Store) SetSessionHibernated(ctx context.Context, id domain.SessionID, e
 		ExpectedRevision: expectedRevision,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set session hibernation for %s: %w", id, err)
+		return false, errors.Errorf("set session hibernation for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -428,7 +428,7 @@ func (s *Store) MarkHarnessSessionsStale(ctx context.Context, harness domain.Age
 		Since: sql.NullTime{Time: at, Valid: true}, Version: version, Harness: harness,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("mark %s sessions stale: %w", harness, err)
+		return 0, errors.Errorf("mark %s sessions stale: %w", harness, err)
 	}
 	return rows, nil
 }
@@ -441,7 +441,7 @@ func (s *Store) SetSessionVersionSwitchFailed(ctx context.Context, id domain.Ses
 	if _, err := s.qw.SetSessionVersionSwitchFailed(ctx, gen.SetSessionVersionSwitchFailedParams{
 		FailedAt: sql.NullTime{Time: at, Valid: true}, Version: version, ID: id,
 	}); err != nil {
-		return fmt.Errorf("record version switch failure for %s: %w", id, err)
+		return errors.Errorf("record version switch failure for %s: %w", id, err)
 	}
 	return nil
 }
@@ -451,7 +451,7 @@ func (s *Store) SetSessionVersionSwitchFailed(ctx context.Context, id domain.Ses
 func (s *Store) ListVersionRefreshChatCandidates(ctx context.Context, idleBefore time.Time) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListVersionRefreshChatCandidates(ctx, idleBefore)
 	if err != nil {
-		return nil, fmt.Errorf("list chats for version refresh: %w", err)
+		return nil, errors.Errorf("list chats for version refresh: %w", err)
 	}
 	return ids, nil
 }
@@ -461,7 +461,7 @@ func (s *Store) ListVersionRefreshChatCandidates(ctx context.Context, idleBefore
 func (s *Store) ListVersionRefreshTerminalCandidates(ctx context.Context, idleBefore time.Time) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListVersionRefreshTerminalCandidates(ctx, idleBefore)
 	if err != nil {
-		return nil, fmt.Errorf("list terminals for version refresh: %w", err)
+		return nil, errors.Errorf("list terminals for version refresh: %w", err)
 	}
 	return ids, nil
 }
@@ -470,7 +470,7 @@ func (s *Store) ListVersionRefreshTerminalCandidates(ctx context.Context, idleBe
 func (s *Store) CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error) {
 	rows, err := s.qr.CountStaleBinarySessions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("count stale-binary sessions: %w", err)
+		return nil, errors.Errorf("count stale-binary sessions: %w", err)
 	}
 	out := make(map[domain.AgentHarness]int64, len(rows))
 	for _, row := range rows {
@@ -487,7 +487,7 @@ func (s *Store) SetSessionRuntimeReleased(ctx context.Context, id domain.Session
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionRuntimeReleased(ctx, gen.SetSessionRuntimeReleasedParams{ID: id, LaunchID: launchID})
 	if err != nil {
-		return false, fmt.Errorf("set session runtime release for %s: %w", id, err)
+		return false, errors.Errorf("set session runtime release for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -502,7 +502,7 @@ func (s *Store) UpdateSessionModel(ctx context.Context, id domain.SessionID, mod
 		Model: model,
 	})
 	if err != nil {
-		return false, fmt.Errorf("update session model for %s: %w", id, err)
+		return false, errors.Errorf("update session model for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -516,7 +516,7 @@ func (s *Store) UpdateSessionEffort(ctx context.Context, id domain.SessionID, ef
 		ID: id, Effort: effort,
 	})
 	if err != nil {
-		return false, fmt.Errorf("update session effort for %s: %w", id, err)
+		return false, errors.Errorf("update session effort for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -531,7 +531,7 @@ func (s *Store) SetSessionRoleAgent(ctx context.Context, id domain.SessionID, ag
 		RoleAgent: string(agent),
 	})
 	if err != nil {
-		return false, fmt.Errorf("set session role agent for %s: %w", id, err)
+		return false, errors.Errorf("set session role agent for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -552,7 +552,7 @@ func (s *Store) UpdateSessionArtifactOutput(ctx context.Context, id domain.Sessi
 		SessionOutputType: string(outputType),
 	})
 	if err != nil {
-		return false, fmt.Errorf("update session artifact output for %s: %w", id, err)
+		return false, errors.Errorf("update session artifact output for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -581,7 +581,7 @@ func (s *Store) UpdateBrowserCapabilityVerifier(
 		ExpectedControllerGeneration:   expected.ControllerGeneration,
 	})
 	if err != nil {
-		return false, fmt.Errorf("update browser capability verifier for %s: %w", id, err)
+		return false, errors.Errorf("update browser capability verifier for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -607,7 +607,7 @@ func (s *Store) UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(
 	deliveryID string,
 ) (bool, error) {
 	if deliveryID == "" || strings.ContainsRune(deliveryID, ' ') {
-		return false, fmt.Errorf("semantic delivery id %q is invalid", deliveryID)
+		return false, errors.Errorf("semantic delivery id %q is invalid", deliveryID)
 	}
 	params := activitySignalProjectionParams(rec, expectedRevision)
 	params.AcceptedDeliveryID = deliveryID
@@ -619,7 +619,7 @@ func (s *Store) updateSessionFromActivitySignal(ctx context.Context, id domain.S
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.UpdateSessionFromActivitySignal(ctx, params)
 	if err != nil {
-		return false, fmt.Errorf("update session %s from activity signal: %w", id, err)
+		return false, errors.Errorf("update session %s from activity signal: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -635,7 +635,7 @@ func (s *Store) SemanticDeliveryAccepted(ctx context.Context, id domain.SessionI
 		ID: id, DeliveryID: deliveryID, RuntimeLaunchID: runtimeLaunchID,
 	})
 	if err != nil {
-		return false, fmt.Errorf("read accepted delivery %s for session %s: %w", deliveryID, id, err)
+		return false, errors.Errorf("read accepted delivery %s for session %s: %w", deliveryID, id, err)
 	}
 	return accepted, nil
 }
@@ -690,7 +690,7 @@ func (s *Store) RecordSessionLatestUserPrompt(ctx context.Context, id domain.Ses
 		return err
 	})
 	if err != nil {
-		return false, fmt.Errorf("record latest user prompt for session %s: %w", id, err)
+		return false, errors.Errorf("record latest user prompt for session %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -710,10 +710,10 @@ func (s *Store) ClaimChatControllerGeneration(
 		ID:                   id,
 	})
 	if err != nil {
-		return fmt.Errorf("claim chat controller generation for %s: %w", id, err)
+		return errors.Errorf("claim chat controller generation for %s: %w", id, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("claim chat controller generation for %s: chat session not found", id)
+		return errors.Errorf("claim chat controller generation for %s: chat session not found", id)
 	}
 	return nil
 }
@@ -731,7 +731,7 @@ func (s *Store) RenameSession(ctx context.Context, id domain.SessionID, displayN
 		UpdatedAt:   updatedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("rename session %s: %w", id, err)
+		return false, errors.Errorf("rename session %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -753,7 +753,7 @@ func (s *Store) RenameSessionIfDisplayName(
 		UpdatedAt:          updatedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("rename session %s if unchanged: %w", id, err)
+		return false, errors.Errorf("rename session %s if unchanged: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -769,7 +769,7 @@ func (s *Store) SetSessionPinned(ctx context.Context, id domain.SessionID, isPin
 		UpdatedAt: updatedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set session pinned %s: %w", id, err)
+		return false, errors.Errorf("set session pinned %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -781,13 +781,13 @@ func (s *Store) SetSessionPinned(ctx context.Context, id domain.SessionID, isPin
 func (s *Store) MarkSessionMoved(ctx context.Context, id domain.SessionID, move domain.SessionMove, updatedAt time.Time) (bool, error) {
 	data, err := json.Marshal(move)
 	if err != nil {
-		return false, fmt.Errorf("encode session move %s: %w", id, err)
+		return false, errors.Errorf("encode session move %s: %w", id, err)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.MarkSessionMoved(ctx, gen.MarkSessionMovedParams{ID: id, MovedTo: string(data), UpdatedAt: updatedAt, MoveStarted: move.MoveID})
 	if err != nil {
-		return false, fmt.Errorf("mark session %s moved: %w", id, err)
+		return false, errors.Errorf("mark session %s moved: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -799,7 +799,7 @@ func (s *Store) EndSessionMoveStarted(ctx context.Context, id domain.SessionID, 
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.EndSessionMoveStarted(ctx, gen.EndSessionMoveStartedParams{UpdatedAt: updatedAt, ID: id})
 	if err != nil {
-		return false, fmt.Errorf("end session move %s: %w", id, err)
+		return false, errors.Errorf("end session move %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -813,7 +813,7 @@ func (s *Store) EndSessionMoveStartedFor(ctx context.Context, id domain.SessionI
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.EndSessionMoveStartedFor(ctx, gen.EndSessionMoveStartedForParams{UpdatedAt: updatedAt, ID: id, MoveStarted: moveID})
 	if err != nil {
-		return false, fmt.Errorf("end session move %s: %w", id, err)
+		return false, errors.Errorf("end session move %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -825,7 +825,7 @@ func (s *Store) SetSessionMoveConversationPlaced(ctx context.Context, id domain.
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionMoveConversationPlaced(ctx, gen.SetSessionMoveConversationPlacedParams{UpdatedAt: updatedAt, ID: id})
 	if err != nil {
-		return false, fmt.Errorf("set session move conversation placed %s: %w", id, err)
+		return false, errors.Errorf("set session move conversation placed %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -837,7 +837,7 @@ func (s *Store) SetSessionMoveStarted(ctx context.Context, id domain.SessionID, 
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionMoveStarted(ctx, gen.SetSessionMoveStartedParams{MoveStarted: moveID, UpdatedAt: updatedAt, ID: id})
 	if err != nil {
-		return false, fmt.Errorf("set session move started %s: %w", id, err)
+		return false, errors.Errorf("set session move started %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -867,7 +867,7 @@ func (s *Store) SetSessionPreviewURL(ctx context.Context, id domain.SessionID, p
 		UpdatedAt:  updatedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set preview url for session %s: %w", id, err)
+		return false, errors.Errorf("set preview url for session %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -883,7 +883,7 @@ func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.Sess
 		UpdatedAt:          updatedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set terminate-on-pr-merge for session %s: %w", id, err)
+		return false, errors.Errorf("set terminate-on-pr-merge for session %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -898,7 +898,7 @@ func (s *Store) SetSessionAutoInjectReview(ctx context.Context, id domain.Sessio
 		UpdatedAt:        updatedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set auto-inject review for session %s: %w", id, err)
+		return false, errors.Errorf("set auto-inject review for session %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -949,7 +949,7 @@ func (s *Store) SetSessionReviewerConfig(
 	defer s.writeMu.Unlock()
 	encoded, err := marshalAgentConfig(config)
 	if err != nil {
-		return false, fmt.Errorf("set reviewer config for %s: %w", id, err)
+		return false, errors.Errorf("set reviewer config for %s: %w", id, err)
 	}
 	rows, err := s.qw.SetSessionReviewerConfig(ctx, gen.SetSessionReviewerConfigParams{
 		ReviewerHarness:     harness,
@@ -958,7 +958,7 @@ func (s *Store) SetSessionReviewerConfig(
 		ID:                  id,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set reviewer config for %s: %w", id, err)
+		return false, errors.Errorf("set reviewer config for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -973,7 +973,7 @@ func (s *Store) SetSessionAutoReview(ctx context.Context, id domain.SessionID, e
 		ID:                id,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set auto review for %s: %w", id, err)
+		return false, errors.Errorf("set auto review for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -1002,21 +1002,21 @@ func (s *Store) DeleteSession(ctx context.Context, id domain.SessionID) (bool, e
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("begin delete seed session: %w", err)
+		return false, errors.Errorf("begin delete seed session: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.txQueries(tx)
 
 	isSeed, err := q.SessionIsSeed(ctx, id)
 	if err != nil {
-		return false, fmt.Errorf("delete seed session: probe seed state for %s: %w", id, err)
+		return false, errors.Errorf("delete seed session: probe seed state for %s: %w", id, err)
 	}
 	if !isSeed {
 		// Commit the empty tx so we don't leak a transaction. Critically, do
 		// NOT touch change_log here — for a live session that contains real
 		// session_created / session_updated CDC events.
 		if err := tx.Commit(); err != nil {
-			return false, fmt.Errorf("delete seed session: commit no-op: %w", err)
+			return false, errors.Errorf("delete seed session: commit no-op: %w", err)
 		}
 		return false, nil
 	}
@@ -1029,7 +1029,7 @@ func (s *Store) DeleteSession(ctx context.Context, id domain.SessionID) (bool, e
 	// string literals from DELETE statements (see queries/changelog.sql and
 	// queries/sessions.sql for the documented workaround context).
 	if _, err := tx.ExecContext(ctx, `DELETE FROM change_log WHERE session_id = ?`, id); err != nil {
-		return false, fmt.Errorf("delete seed session: clear change log for %s: %w", id, err)
+		return false, errors.Errorf("delete seed session: clear change log for %s: %w", id, err)
 	}
 	res, err := tx.ExecContext(ctx, `
 DELETE FROM sessions
@@ -1044,14 +1044,14 @@ WHERE id = ?
   AND latest_assistant_update = ''
   AND native_transcript_path = ''`, id)
 	if err != nil {
-		return false, fmt.Errorf("delete seed session %s: %w", id, err)
+		return false, errors.Errorf("delete seed session %s: %w", id, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("delete seed session %s: rows affected: %w", id, err)
+		return false, errors.Errorf("delete seed session %s: rows affected: %w", id, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("delete seed session: commit: %w", err)
+		return false, errors.Errorf("delete seed session: commit: %w", err)
 	}
 	return n > 0, nil
 }
@@ -1103,7 +1103,7 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	}
 	for _, query := range sessionDeleteDrains {
 		if err := s.drainSessionRows(ctx, query, id); err != nil {
-			return false, fmt.Errorf("delete session %s: clear history: %w", id, err)
+			return false, errors.Errorf("delete session %s: clear history: %w", id, err)
 		}
 	}
 
@@ -1111,7 +1111,7 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("delete session %s: begin: %w", id, err)
+		return false, errors.Errorf("delete session %s: begin: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -1126,10 +1126,10 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO session_num_floors (id_prefix, max_num) VALUES (?, ?)
 ON CONFLICT (id_prefix) DO UPDATE SET max_num = MAX(max_num, excluded.max_num)`, prefix, num); err != nil {
-		return false, fmt.Errorf("delete session %s: record number floor: %w", id, err)
+		return false, errors.Errorf("delete session %s: record number floor: %w", id, err)
 	}
 	if err := foldDeletedSessionAccountUsage(ctx, s.txQueries(tx), id); err != nil {
-		return false, fmt.Errorf("delete session %s: keep account usage: %w", id, err)
+		return false, errors.Errorf("delete session %s: keep account usage: %w", id, err)
 	}
 	// Retries and branches point at earlier turns and branches with ON DELETE
 	// RESTRICT, which SQLite enforces even when the cascade below removes the
@@ -1141,29 +1141,29 @@ UPDATE conversation_branches
 SET parent_branch_id = NULL, fork_after_turn_id = NULL, replaced_turn_id = NULL
 WHERE conversation_id IN (`+sessionCascadedConversations+`)
   AND (parent_branch_id IS NOT NULL OR fork_after_turn_id IS NOT NULL OR replaced_turn_id IS NOT NULL)`, id); err != nil {
-		return false, fmt.Errorf("delete session %s: unlink branches: %w", id, err)
+		return false, errors.Errorf("delete session %s: unlink branches: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 UPDATE conversation_turns SET retry_of_turn_id = NULL
 WHERE conversation_id IN (`+sessionCascadedConversations+`)
   AND retry_of_turn_id IS NOT NULL`, id); err != nil {
-		return false, fmt.Errorf("delete session %s: unlink retries: %w", id, err)
+		return false, errors.Errorf("delete session %s: unlink retries: %w", id, err)
 	}
 	// Raw ExecContext for the same sqlc DELETE-parsing reason as DeleteSession.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM change_log WHERE session_id = ?`, id); err != nil {
-		return false, fmt.Errorf("delete session %s: clear change log: %w", id, err)
+		return false, errors.Errorf("delete session %s: clear change log: %w", id, err)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ? AND is_terminated = 1`, id)
 	if err != nil {
-		return false, fmt.Errorf("delete session %s: %w", id, err)
+		return false, errors.Errorf("delete session %s: %w", id, err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
-		return false, fmt.Errorf("delete session %s: rows affected: %w", id, err)
+		return false, errors.Errorf("delete session %s: rows affected: %w", id, err)
 	} else if n == 0 {
 		return false, nil
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("delete session %s: commit: %w", id, err)
+		return false, errors.Errorf("delete session %s: commit: %w", id, err)
 	}
 	return true, nil
 }
@@ -1180,7 +1180,7 @@ func deletableTerminatedSession(ctx context.Context, q rowQueryer, id domain.Ses
 		return projectID, 0, false, nil
 	}
 	if err != nil {
-		return projectID, 0, false, fmt.Errorf("delete session %s: read: %w", id, err)
+		return projectID, 0, false, errors.Errorf("delete session %s: read: %w", id, err)
 	}
 	var shared bool
 	if err := q.QueryRowContext(ctx, `
@@ -1191,10 +1191,10 @@ SELECT EXISTS (
     SELECT 1 FROM conversations
     WHERE current_session_id = ?1 AND id NOT IN (`+sessionCascadedConversations+`)
 )`, id).Scan(&shared); err != nil {
-		return projectID, 0, false, fmt.Errorf("delete session %s: check shared history: %w", id, err)
+		return projectID, 0, false, errors.Errorf("delete session %s: check shared history: %w", id, err)
 	}
 	if shared {
-		return projectID, 0, false, fmt.Errorf("delete session %s: %w", id, domain.ErrSessionHistoryShared)
+		return projectID, 0, false, errors.Errorf("delete session %s: %w", id, domain.ErrSessionHistoryShared)
 	}
 	return projectID, num, true, nil
 }
@@ -1223,7 +1223,7 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 		return domain.SessionRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionRecord{}, false, fmt.Errorf("get session %s: %w", id, err)
+		return domain.SessionRecord{}, false, errors.Errorf("get session %s: %w", id, err)
 	}
 	return getSessionRowToRecord(row), true, nil
 }
@@ -1236,7 +1236,7 @@ func (s *Store) GetSessionByAutomationRunID(ctx context.Context, id domain.Autom
 		return domain.SessionRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionRecord{}, false, fmt.Errorf("get automation session %s: %w", id, err)
+		return domain.SessionRecord{}, false, errors.Errorf("get automation session %s: %w", id, err)
 	}
 	return rowToRecord(gen.GetSessionRow(row)), true, nil
 }
@@ -1245,7 +1245,7 @@ func (s *Store) GetSessionByAutomationRunID(ctx context.Context, id domain.Autom
 func (s *Store) ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
 	rows, err := s.qr.ListSessionsByProject(ctx, optionalProjectID(project))
 	if err != nil {
-		return nil, fmt.Errorf("list sessions for %s: %w", project, err)
+		return nil, errors.Errorf("list sessions for %s: %w", project, err)
 	}
 	return mapListSessionsByProjectRows(rows), nil
 }
@@ -1254,7 +1254,7 @@ func (s *Store) ListSessions(ctx context.Context, project domain.ProjectID) ([]d
 func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
 	rows, err := s.qr.ListAllSessions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list all sessions: %w", err)
+		return nil, errors.Errorf("list all sessions: %w", err)
 	}
 	return mapListAllSessionsRows(rows), nil
 }
@@ -1265,7 +1265,7 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error) {
 	rows, err := s.qr.ListPreviewSessions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list preview sessions: %w", err)
+		return nil, errors.Errorf("list preview sessions: %w", err)
 	}
 	out := make([]domain.SessionRecord, 0, len(rows))
 	for _, r := range rows {
@@ -1282,7 +1282,7 @@ func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord
 func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListChatHibernationCandidates(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list chat hibernation candidates: %w", err)
+		return nil, errors.Errorf("list chat hibernation candidates: %w", err)
 	}
 	return ids, nil
 }
@@ -1292,7 +1292,7 @@ func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.Ses
 func (s *Store) ListReleasedArchivedSessions(ctx context.Context) ([]domain.ArchivedSession, error) {
 	rows, err := s.qr.ListReleasedArchivedSessions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list released archived sessions: %w", err)
+		return nil, errors.Errorf("list released archived sessions: %w", err)
 	}
 	out := make([]domain.ArchivedSession, 0, len(rows))
 	for _, row := range rows {
@@ -1311,7 +1311,7 @@ func (s *Store) ListReleasedArchivedSessions(ctx context.Context) ([]domain.Arch
 func (s *Store) ListTurnFailureCandidates(ctx context.Context, harness domain.AgentHarness) ([]domain.TurnFailureCandidate, error) {
 	rows, err := s.qr.ListTurnFailureCandidates(ctx, harness)
 	if err != nil {
-		return nil, fmt.Errorf("list turn failure candidates: %w", err)
+		return nil, errors.Errorf("list turn failure candidates: %w", err)
 	}
 	out := make([]domain.TurnFailureCandidate, 0, len(rows))
 	for _, r := range rows {
@@ -1633,7 +1633,7 @@ func marshalAgentConfig(cfg domain.AgentConfig) (string, error) {
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
-		return "", fmt.Errorf("marshal agent config: %w", err)
+		return "", errors.Errorf("marshal agent config: %w", err)
 	}
 	return string(data), nil
 }

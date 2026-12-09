@@ -27,8 +27,8 @@ for (const mode of ["light", "dark"]) {
 			});
 			await expect(button).toHaveCSS("color", foreground);
 		}
-		await expect(button).toHaveCSS("transition-property", /gap/);
-		await expect(button).toHaveCSS("transition-property", /padding-inline/);
+		await expect(button).not.toHaveCSS("transition-property", /gap/);
+		await expect(button).not.toHaveCSS("transition-property", /padding-inline/);
 		await expect(actions.getByRole("button", { name: "Run a cue", exact: true })).toHaveCount(0);
 		await button.hover();
 		const hoverFill = await button.evaluate((element) => getComputedStyle(element, "::before").backgroundColor);

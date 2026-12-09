@@ -144,7 +144,7 @@ export function SessionTopbarActions({
 								}}
 								variant="quiet"
 							>
-								<OrchestratorReplyIcon className="size-icon-md" reply={orchestratorReply} surface="topbar" />
+								<OrchestratorReplyIcon className="size-icon-sm" reply={orchestratorReply} surface="topbar" />
 								<span data-compact-label>{t("shell.orchestrator")}</span>
 							</Button>
 						</span>
@@ -208,6 +208,7 @@ export function SessionTopbarActions({
 						<TooltipTrigger asChild>
 							<Button type="button" size="sm"
 								data-telemetry-id="topbar.open_board"
+								data-ao-target="board"
 								aria-label={t("shell.board")}
 								data-priority="secondary"
 								disabled={startingOrchestrator}
@@ -215,7 +216,7 @@ export function SessionTopbarActions({
 								style={noDragStyle}
 								variant="quiet"
 							>
-								<LayoutDashboard className="size-icon-md" aria-hidden="true" />
+								<LayoutDashboard className="size-icon-sm" aria-hidden="true" />
 								<span data-compact-label>{t("shell.board")}</span>
 							</Button>
 						</TooltipTrigger>
@@ -226,6 +227,7 @@ export function SessionTopbarActions({
 							<span className="inline-flex" style={noDragStyle}>
 								<Button type="button" size="sm"
 									data-telemetry-id="topbar.new_task"
+									data-ao-target="new-chat"
 									aria-label={t("shell.newTask")}
 									data-priority="primary"
 									disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
@@ -235,7 +237,7 @@ export function SessionTopbarActions({
 									}}
 									variant="primary"
 								>
-									<Plus className="size-icon-md" aria-hidden="true" />
+									<Plus className="size-icon-sm" aria-hidden="true" />
 									<span data-compact-label>{t("newTask.task")}</span>
 								</Button>
 							</span>
