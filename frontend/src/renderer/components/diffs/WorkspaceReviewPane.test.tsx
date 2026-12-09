@@ -393,7 +393,11 @@ describe("WorkspaceReviewPane", () => {
 		const edited = { ...workspace([{ ...file, fileFingerprint: "file-2" }]), workspaceVersion: "workspace-2" };
 		const model = annotation();
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const response = (version: string, change: string) => ({ data: { sessionId: "sess-1", workspaceVersion: version, groups: [{ repository: "", patch: `diff --git a/src/App.tsx b/src/App.tsx\n+${change}\n`, truncated: false, includedPaths: ["src/App.tsx"], deferred: [] }] } });
+		// The file ends at its change, so the pane reads its contents for full context.
+		const response = (version: string, change: string) => ({ data: { sessionId: "sess-1", workspaceVersion: version, groups: [{ repository: "", patch: `diff --git a/src/App.tsx b/src/App.tsx\n+${change} ends-at-eof\n`, truncated: false, includedPaths: ["src/App.tsx"], deferred: [] }] } });
+		getMock.mockImplementation(async (_url: string, init: { params: { query: { side: string } } }) => ({ data: { binary: false, content: "a\n", revision: `rev-${init.params.query.side}`, truncated: false } }));
+		const contentReads = () => getMock.mock.calls.filter(([url]) => url === "/api/v1/sessions/{sessionId}/workspace/file/revision").length;
+		const shownPartial = () => screen.getByTestId("code-view").querySelector("[data-partial]")?.getAttribute("data-partial");
 		let finish: (value: unknown) => void = () => {};
 		postMock
 			.mockResolvedValueOnce(response("workspace-1", "first"))
@@ -403,6 +407,8 @@ describe("WorkspaceReviewPane", () => {
 		const lineFeedback = () => screen.getAllByRole("button", { name: "Add feedback" })[1];
 		const view = render(pane(reviewTarget(data)));
 		expect(await screen.findByTestId("review-patch")).toHaveTextContent("first");
+		await waitFor(() => expect(shownPartial()).toBe("false"));
+		const readsBeforeEdit = contentReads();
 
 		// The file watcher refetches the shown read after the edit; the daemon refuses its old version.
 		await act(() => client.invalidateQueries({ queryKey: ["session-workspace-diffs", "sess-1"] }));
@@ -413,6 +419,9 @@ describe("WorkspaceReviewPane", () => {
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(3));
 		expect(screen.getByTestId("review-patch")).toHaveTextContent("first");
 		expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
+		// The kept diff keeps its own contents; reading now would return the new version's lines.
+		expect(shownPartial()).toBe("false");
+		expect(contentReads()).toBe(readsBeforeEdit);
 		await userEvent.click(lineFeedback());
 		expect(model.begin).toHaveBeenLastCalledWith(expect.objectContaining({ line: 7, workspaceVersion: "workspace-1", fileFingerprint: "file-1" }));
 

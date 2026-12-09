@@ -455,13 +455,17 @@ export function WorkspaceReviewPane({
 	const endOfFileContents = useQueries({
 		queries: endOfFileFiles.map((file) => {
 			const metadata = metadataByPath.get(file.path);
+			// A diff kept from an older version uses only contents already read
+			// for it: a read now would return the new version's lines.
+			const revision = revisionByPath.get(file.path);
+			const kept = revision != null && revision.workspaceVersion !== workspaceVersion;
 			return {
-				queryKey: filesReviewEndOfFileQueryKey(sessionId, scope, selectionKey, file.path, file.fileFingerprint ?? "", metadata ? patchIdentity(metadata) : "", hostId),
+				queryKey: filesReviewEndOfFileQueryKey(sessionId, scope, selectionKey, file.path, (kept ? revision.fileFingerprint : file.fileFingerprint) ?? "", metadata ? patchIdentity(metadata) : "", hostId),
 				queryFn: ({ signal }) => {
 					if (!metadata) throw new Error(t("files.error.loadFile"));
 					return prefetchFullContext(viewedSessionKey, (activeSignal) => loadDiffFiles(metadata, activeSignal), signal);
 				},
-				enabled: metadata != null,
+				enabled: metadata != null && !kept,
 				retry: false,
 				staleTime: Infinity,
 			};
