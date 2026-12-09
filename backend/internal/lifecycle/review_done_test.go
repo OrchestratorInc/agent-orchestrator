@@ -50,6 +50,16 @@ func (s *noticeStore) MarkReviewRunNoticeSent(_ context.Context, id string) (boo
 	return false, nil
 }
 
+func (s *noticeStore) ClearReviewRunNotice(_ context.Context, id string) (bool, error) {
+	for i := range s.runs {
+		if s.runs[i].ID == id && s.runs[i].WorkerNotice == domain.ReviewWorkerNoticePending {
+			s.runs[i].WorkerNotice = domain.ReviewWorkerNoticeNone
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *noticeStore) RecordReviewRunNoticeFailure(_ context.Context, id, sendErr string, at time.Time) (bool, error) {
 	for i := range s.runs {
 		if s.runs[i].ID == id && s.runs[i].WorkerNotice == domain.ReviewWorkerNoticePending {
@@ -770,7 +780,7 @@ func TestReviewDoneChangesRequestedBeforeSCMObservation(t *testing.T) {
 }
 
 func TestReviewDoneNotice_RequiresSessionAndRunAutoInjectPolicy(t *testing.T) {
-	t.Run("run captured enabled then session toggle off is not delivered", func(t *testing.T) {
+	t.Run("run captured enabled then reviewed session toggle off settles without delivery", func(t *testing.T) {
 		m, st, msg := newNoticeManager(t)
 		rec := st.sessions["w-1"]
 		rec.AutoInjectReview = false
@@ -782,14 +792,78 @@ func TestReviewDoneNotice_RequiresSessionAndRunAutoInjectPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(msg.msgs) != 0 {
-			t.Fatalf("messages = %v, want zero when session AutoInjectReview is false", msg.msgs)
+			t.Fatalf("messages = %v, want zero when reviewed session AutoInjectReview is false", msg.msgs)
 		}
-		if got := st.notice("run-1"); got != domain.ReviewWorkerNoticePending {
-			t.Fatalf("notice = %q, want pending", got)
+		if got := st.notice("run-1"); got != domain.ReviewWorkerNoticeNone {
+			t.Fatalf("notice = %q, want cleared (%q)", got, domain.ReviewWorkerNoticeNone)
+		}
+		pendingSessions, err := st.ListSessionsWithPendingReviewRunNotices(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pendingSessions) != 0 {
+			t.Fatalf("pending sessions = %v, want none after settle", pendingSessions)
+		}
+
+		// Re-enabling AutoInjectReview later must not retro-deliver the settled notice.
+		rec.AutoInjectReview = true
+		st.sessions["w-1"] = rec
+		if err := m.DeliverReviewDoneNotices(ctx, "w-1"); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero after re-enabling AutoInjectReview", msg.msgs)
 		}
 	})
 
-	t.Run("run captured disabled then session toggle on is not delivered", func(t *testing.T) {
+	t.Run("requester toggle off still delivers when reviewed worker toggle is on", func(t *testing.T) {
+		m, st, msg := newNoticeManager(t)
+		orch := working("orch-1")
+		orch.AutoInjectReview = false
+		st.sessions["orch-1"] = orch
+		run := doneRun("run-1", domain.ReviewRunCompleted, domain.VerdictApproved, "555", "LGTM")
+		run.SessionID = "w-1"
+		run.RequesterSessionID = "orch-1"
+		st.runs = []domain.ReviewRun{run}
+		st.reviews[donePR] = []domain.PullRequestReview{observedReview("555")}
+
+		if err := m.DeliverReviewDoneNotices(ctx, "orch-1"); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 1 {
+			t.Fatalf("messages = %d, want 1 delivered to requester", len(msg.msgs))
+		}
+		if got := st.notice("run-1"); got != domain.ReviewWorkerNoticeSent {
+			t.Fatalf("notice = %q, want sent", got)
+		}
+	})
+
+	t.Run("requester toggle on still skips and settles when reviewed worker toggle is off", func(t *testing.T) {
+		m, st, msg := newNoticeManager(t)
+		orch := working("orch-1")
+		orch.AutoInjectReview = true
+		st.sessions["orch-1"] = orch
+		worker := st.sessions["w-1"]
+		worker.AutoInjectReview = false
+		st.sessions["w-1"] = worker
+		run := doneRun("run-1", domain.ReviewRunCompleted, domain.VerdictApproved, "555", "LGTM")
+		run.SessionID = "w-1"
+		run.RequesterSessionID = "orch-1"
+		st.runs = []domain.ReviewRun{run}
+		st.reviews[donePR] = []domain.PullRequestReview{observedReview("555")}
+
+		if err := m.DeliverReviewDoneNotices(ctx, "orch-1"); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero when reviewed worker AutoInjectReview is false", msg.msgs)
+		}
+		if got := st.notice("run-1"); got != domain.ReviewWorkerNoticeNone {
+			t.Fatalf("notice = %q, want cleared", got)
+		}
+	})
+
+	t.Run("run captured disabled then session toggle on settles without delivery", func(t *testing.T) {
 		m, st, msg := newNoticeManager(t)
 		run := doneRun("run-1", domain.ReviewRunCompleted, domain.VerdictApproved, "555", "LGTM")
 		run.AutoInjectReview = false
@@ -801,6 +875,9 @@ func TestReviewDoneNotice_RequiresSessionAndRunAutoInjectPolicy(t *testing.T) {
 		}
 		if len(msg.msgs) != 0 {
 			t.Fatalf("messages = %v, want zero when run AutoInjectReview is false", msg.msgs)
+		}
+		if got := st.notice("run-1"); got != domain.ReviewWorkerNoticeNone {
+			t.Fatalf("notice = %q, want cleared", got)
 		}
 	})
 

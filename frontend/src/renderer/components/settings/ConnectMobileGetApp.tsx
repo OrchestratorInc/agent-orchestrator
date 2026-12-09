@@ -57,7 +57,7 @@ export function ConnectMobileGetApp() {
 						data-active={showQR}
 						onClick={() => setShowQR((v) => !v)}
 					>
-						<QrCode className="size-4" aria-hidden="true" />
+						<QrCode className="size-icon-md" aria-hidden="true" />
 					</Button>
 				</div>
 			</div>

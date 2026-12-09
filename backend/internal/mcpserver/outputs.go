@@ -20,7 +20,7 @@ var (
 	sessionFields = map[string]any{
 		"id": textOut, "displayName": textOut, "status": textOut, "statusReadiness": textOut, "activity": textOut,
 		"kind": textOut, "harness": textOut, "mode": textOut, "model": textOut, "projectId": textOut, "branch": textOut,
-		"isTerminated": boolOut, "provisionState": textOut, "provisionError": textOut, "lastEventAt": textOut,
+		"isTerminated": boolOut, "provisionState": textOut, "provisionError": textOut, "lastTurnError": textOut, "lastEventAt": textOut,
 	}
 	sessionOut = object(sessionFields)
 )
@@ -40,10 +40,17 @@ var toolOutputs = map[string]map[string]any{
 	"project_list": object(map[string]any{
 		"projects": listOf(object(map[string]any{"id": textOut, "name": textOut, "path": textOut, "kind": textOut, "orchestratorAgent": textOut})),
 	}),
-	"session_list":   object(map[string]any{"sessions": listOf(sessionOut), "total": intOut, "nextCursor": textOut}),
-	"session_get":    sessionOut,
-	"session_read":   object(map[string]any{"offset": intOut, "total": intOut, "turns": anyOut}),
-	"session_search": object(map[string]any{"query": textOut, "total": intOut, "limit": intOut, "offset": intOut, "sort": textOut, "group": textOut, "results": anyOut, "coverage": anyOut}),
+	"project_instructions_get":    object(map[string]any{"projectId": textOut, "workerInstructions": textOut, "orchestratorInstructions": textOut}),
+	"project_instructions_update": object(map[string]any{"projectId": textOut, "workerInstructions": textOut, "orchestratorInstructions": textOut}),
+	"session_list":                object(map[string]any{"sessions": listOf(sessionOut), "total": intOut, "nextCursor": textOut}),
+	"session_get":                 sessionOut,
+	"session_read":                object(map[string]any{"offset": intOut, "total": intOut, "turns": anyOut}),
+	"session_search": object(map[string]any{
+		"total": intOut, "coverage": anyOut,
+		"results": listOf(object(map[string]any{
+			"sessionId": textOut, "sessionName": textOut, "projectId": textOut, "harness": textOut, "sessionState": textOut, "snippet": textOut, "createdAt": textOut, "reviewId": textOut, "messageId": textOut,
+		})),
+	}),
 	"session_wait": object(map[string]any{
 		"timedOut": boolOut,
 		"sessions": listOf(object(withField(sessionFields, "error", textOut))),

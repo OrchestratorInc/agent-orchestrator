@@ -19,6 +19,8 @@ vi.mock("../../hooks/useBotCreation", () => ({ useStartBotCreation: () => ({ sta
 vi.mock("../../hooks/useBots", () => ({
 	useBots: () => ({ data: state.bots }),
 	useBotLastMessage: (homeSessionId?: string) => ({ data: homeSessionId ? lastMessages[homeSessionId] ?? null : null }),
+	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+	useSetBotObjective: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
 vi.mock("./DeleteBotDialog", () => ({
 	DeleteBotDialog: ({ bot, open }: { bot: { name: string }; open: boolean }) =>
@@ -55,7 +57,7 @@ describe("BotsSidebarSection", () => {
 		state.enabled = true;
 		state.pathname = "/";
 		state.bots = [];
-		useBotPendingStore.setState({ creating: [], deleting: {} });
+		useBotPendingStore.setState({ deleting: {} });
 		for (const key of Object.keys(lastMessages)) delete lastMessages[key];
 	});
 
@@ -66,13 +68,13 @@ describe("BotsSidebarSection", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
-	it("lists each bot with its newest chat line and opens its chat", async () => {
+	it("lists each bot by face and name only, with no chat line or time, and opens its chat", async () => {
 		state.bots = [bot({}), bot({ id: "b2", name: "Docs bot", homeSessionId: "home-2" })];
 		lastMessages["home-1"] = { text: "Started a worker for the login bug.", at: new Date().toISOString(), fromUser: false };
 		lastMessages["home-2"] = { text: "Update the README", at: new Date().toISOString(), fromUser: true };
 		renderSection();
-		expect(screen.getByText("Started a worker for the login bug.")).toBeInTheDocument();
-		expect(screen.getByText("You: Update the README")).toBeInTheDocument();
+		expect(screen.queryByText("Started a worker for the login bug.")).not.toBeInTheDocument();
+		expect(screen.queryByText("You: Update the README")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Open Docs bot" }));
 		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "b2" } });
 	});
@@ -89,25 +91,6 @@ describe("BotsSidebarSection", () => {
 		renderSection();
 		await userEvent.click(screen.getByRole("button", { name: "New bot" }));
 		expect(start).toHaveBeenCalledTimes(1);
-	});
-
-	it("shows a Creating… row for each bot on its way in, and + stays available for another", async () => {
-		state.bots = [bot({})];
-		useBotPendingStore.setState({ creating: [{ key: "k2", name: "Bot 2", color: "orange" }, { key: "k3", name: "Bot 3", color: "yellow" }] });
-		renderSection();
-		expect(screen.getByLabelText("Bot 2: Creating…")).toHaveAttribute("aria-busy", "true");
-		expect(screen.getByLabelText("Bot 3: Creating…")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Open Bot 2" })).not.toBeInTheDocument();
-		const plus = screen.getByRole("button", { name: "New bot" });
-		expect(plus).toBeEnabled();
-		await userEvent.click(plus);
-		expect(start).toHaveBeenCalledTimes(1);
-	});
-
-	it("shows the first bot's Creating… row before the list has any bot", () => {
-		useBotPendingStore.setState({ creating: [{ key: "k1", name: "Bot 1", color: "blue" }] });
-		renderSection();
-		expect(screen.getByLabelText("Bot 1: Creating…")).toBeInTheDocument();
 	});
 
 	it("shows a bot being deleted as Deleting…, with no way to open it or its menu", () => {

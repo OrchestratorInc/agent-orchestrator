@@ -36,6 +36,7 @@ type reviewNoticeStore interface {
 	ListPendingReviewRunNotices(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error)
 	ListSessionsWithPendingReviewRunNotices(ctx context.Context) ([]domain.SessionID, error)
 	MarkReviewRunNoticeSent(ctx context.Context, id string) (bool, error)
+	ClearReviewRunNotice(ctx context.Context, id string) (bool, error)
 	RecordReviewRunNoticeFailure(ctx context.Context, id, sendErr string, at time.Time) (bool, error)
 }
 
@@ -108,7 +109,7 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	if err != nil || !ok {
 		return err
 	}
-	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited || !rec.AutoInjectReview {
+	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
 		return nil
 	}
 	runs, err := store.ListPendingReviewRunNotices(ctx, id)
@@ -119,6 +120,19 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	isChat := chatOK && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 	for _, run := range runs {
 		if !run.AutoInjectReview {
+			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		reviewed, reviewedOK, err := m.store.GetSession(ctx, run.SessionID)
+		if err != nil {
+			return err
+		}
+		if !reviewedOK || !reviewed.AutoInjectReview {
+			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
+				return err
+			}
 			continue
 		}
 		// Keep notices in the order the passes were requested: a later pass
@@ -139,12 +153,15 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 		if err != nil || !ready {
 			return err
 		}
-		latest, latestOK, err := m.store.GetSession(ctx, id)
+		latest, latestOK, err := m.store.GetSession(ctx, run.SessionID)
 		if err != nil {
 			return err
 		}
 		if !latestOK || !latest.AutoInjectReview {
-			return nil
+			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
+				return err
+			}
+			continue
 		}
 		sendCtx := ctx
 		if isChat {

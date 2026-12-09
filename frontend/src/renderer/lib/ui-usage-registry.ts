@@ -1,6 +1,7 @@
 import { APP_SHORTCUTS, type AppShortcutId } from "../../shared/shortcuts";
 import { isUiSurface, UI_SURFACES, type UiSurface } from "./ui-surfaces";
 import { COMPOSER_ERROR_CODES } from "./composer-send-failure";
+import { enMessages } from "../i18n/messages";
 
 // Closed vocabularies for UI usage telemetry, imported by the call sites and by
 // the sanitizer so the two cannot drift. Only these ids, counts and durations
@@ -61,8 +62,25 @@ export const UI_CONTROLS = [
 	"inspector.tab_subagents",
 	"inspector.tab_background_tasks",
 	"inspector.tab_pr",
+	// Inspector contents
+	"inspector.pr_link",
+	"inspector.comment_send_to_agent",
+	"inspector.comment_resolve",
+	"inspector.comment_view_in_file",
+	"inspector.review_send_to_agent",
+	"inspector.review_rerequest",
+	"inspector.review_open_in_browser",
 	// Board
 	"board.card",
+	"board.pr_link",
+	"board.pr_comments",
+	"board.issue_link",
+	"board.artifact_link",
+	"board.artifact_list_toggle",
+	"board.open_artifacts",
+	// New task and artifacts
+	"task.start",
+	"artifacts.open",
 	// Toasts and banners
 	"toast.action",
 	"toast.dismiss",
@@ -213,6 +231,51 @@ export function isErrorCode(value: unknown): value is ErrorCode {
 	return typeof value === "string" && (ERROR_CODES as readonly string[]).includes(value);
 }
 
+/**
+ * Whether a value is a key of the app's message catalog. An error toast is
+ * named by the catalog key of its title (`shell.copyFailed`), never its text.
+ */
+export function isToastMessageKey(value: unknown): value is string {
+	return typeof value === "string" && Object.hasOwn(enMessages, value);
+}
+
+/**
+ * The named parts of a surface a dead click can land on. The part's DOM root
+ * carries `data-telemetry-zone="<zone>"`; a dead click reports the nearest one,
+ * so "the board has dead clicks" becomes "people click the column header".
+ * Zones are product names for a region, not a DOM path, and a dead click
+ * outside every zone reports none. Only surfaces being looked into are zoned.
+ */
+export const UI_ZONES = [
+	// Board
+	"board.topbar",
+	"board.notice",
+	"board.empty",
+	"board.column_header",
+	"board.column_body",
+	"board.footer",
+	// Settings pages (the surface says which page)
+	"settings.section_heading",
+	"settings.row_label",
+	"settings.row",
+	// Files tab
+	"files.header",
+	"files.tree",
+	"files.review",
+	"files.preview",
+	"files.message",
+] as const;
+export type UiZone = (typeof UI_ZONES)[number];
+
+const UI_ZONE_SET = new Set<string>(UI_ZONES);
+
+export function isUiZone(value: unknown): value is UiZone {
+	return typeof value === "string" && UI_ZONE_SET.has(value);
+}
+
+/** The most `dead_click_zones` rows one summary carries. */
+export const DEAD_CLICK_ZONE_ROWS_MAX = 60;
+
 /** Where an attachment came from. */
 export const ATTACHMENT_SOURCES = ["paste", "drop", "picker"] as const;
 export type AttachmentSource = (typeof ATTACHMENT_SOURCES)[number];
@@ -271,6 +334,7 @@ export const USAGE_SUMMARY_COUNTERS = [
 	"send_button_count",
 	"steer_count",
 	"queue_count",
+	"queued_steer_count",
 	"send_with_attachment_count",
 	"attachment_add_paste_count",
 	"attachment_add_drop_count",
@@ -299,7 +363,36 @@ export const USAGE_SUMMARY_COUNTERS = [
 	"error_shown_count",
 	"error_toast_count",
 	"retry_click_count",
+	// Browser panel: what people and agents do inside it. Counts only, never
+	// an address.
+	"browser_user_navigation_addressbar_count",
+	"browser_user_navigation_link_count",
+	"browser_agent_navigation_count",
+	"browser_user_tab_new_count",
+	"browser_device_preset_change_count",
+	"browser_devtools_open_count",
 ] as const;
+
+/** Browser panel actions the usage summary counts. */
+export const BROWSER_USAGE_KINDS = [
+	"addressbar_navigation",
+	"link_navigation",
+	"agent_navigation",
+	"tab_new",
+	"device_preset_change",
+	"devtools_open",
+] as const;
+
+export type BrowserUsageKind = (typeof BROWSER_USAGE_KINDS)[number];
+
+export const BROWSER_USAGE_COUNTERS: Record<BrowserUsageKind, DirectCounter> = {
+	addressbar_navigation: "browser_user_navigation_addressbar_count",
+	link_navigation: "browser_user_navigation_link_count",
+	agent_navigation: "browser_agent_navigation_count",
+	tab_new: "browser_user_tab_new_count",
+	device_preset_change: "browser_device_preset_change_count",
+	devtools_open: "browser_devtools_open_count",
+};
 
 export type UsageSummaryCounter = (typeof USAGE_SUMMARY_COUNTERS)[number];
 
@@ -402,6 +495,24 @@ function sanitizeShortcutStats(value: unknown): Properties[] | undefined {
 	return rows.length ? rows : undefined;
 }
 
+function sanitizeDeadClickZones(value: unknown): Properties[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const seen = new Set<string>();
+	const rows: Properties[] = [];
+	for (const entry of value) {
+		if (rows.length >= DEAD_CLICK_ZONE_ROWS_MAX) break;
+		if (!entry || typeof entry !== "object") continue;
+		const raw = entry as Properties;
+		if (!isUiSurface(raw.surface) || !isUiZone(raw.zone)) continue;
+		const key = `${raw.surface}|${raw.zone}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const n = count(raw.dead_click_count);
+		if (n) rows.push({ surface: raw.surface, zone: raw.zone, dead_click_count: n });
+	}
+	return rows.length ? rows : undefined;
+}
+
 export const UI_USAGE_EVENTS = [
 	"ao.surfaces.viewed",
 	"ao.features.first_used",
@@ -442,6 +553,8 @@ export function sanitizeUiUsageProperties(event: string, properties?: Properties
 			set("error_kind", oneOf(properties?.error_kind, ERROR_KINDS));
 			// A known daemon or provider code, never a message.
 			set("error_code", isErrorCode(properties?.error_code) ? properties.error_code : undefined);
+			// The catalog key of an error toast's title, never the title.
+			set("toast_key", isToastMessageKey(properties?.toast_key) ? properties.toast_key : undefined);
 			break;
 		}
 		case "ao.ui.usage_summary": {
@@ -454,6 +567,7 @@ export function sanitizeUiUsageProperties(event: string, properties?: Properties
 			set("surfaces", sanitizeSurfaceStats(properties?.surfaces));
 			set("controls", sanitizeControlStats(properties?.controls));
 			set("shortcuts", sanitizeShortcutStats(properties?.shortcuts));
+			set("dead_click_zones", sanitizeDeadClickZones(properties?.dead_click_zones));
 			break;
 		}
 	}

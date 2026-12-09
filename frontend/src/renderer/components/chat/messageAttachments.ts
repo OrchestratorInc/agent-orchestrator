@@ -118,7 +118,7 @@ export function formatAttachmentSize(bytes: number): string {
 export const ATTACHMENT_TILE_CLASS = "relative flex h-16 w-32 min-w-0 select-none flex-col justify-between overflow-hidden break-all rounded-md border border-border bg-interactive-hover p-2 text-left text-caption leading-tight text-muted-foreground";
 
 /** A tile's type tag: a tiny control, so slightly rounded rather than a pill (DESIGN.md radius). */
-export const ATTACHMENT_TILE_PILL_CLASS = "inline-flex h-4 shrink-0 items-center rounded-xs border border-border px-1.5 text-micro whitespace-nowrap";
+export const ATTACHMENT_TILE_PILL_CLASS = "inline-flex h-4 shrink-0 items-center rounded-xs border border-border px-1.5 text-caption whitespace-nowrap";
 
 /**
  * An opaque fill for whatever covers a tile. `bg-background` is clear in a

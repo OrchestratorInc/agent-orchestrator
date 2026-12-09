@@ -299,7 +299,7 @@ export function ShellAgentIcon({ agent, done }: { agent: ShellAgent; done: boole
 	const { t } = useTranslation();
 	const state = shellAgentBadgeState(agent, done);
 	return (
-		<span className="relative grid size-icon-base place-items-center" data-shell-agent-state={state}>
+		<span className="relative grid size-icon-md place-items-center" data-shell-agent-state={state}>
 			<AgentAvatar className="size-icon-sm!" decorative provider={agent.harness} />
 			{state ? (
 				<>

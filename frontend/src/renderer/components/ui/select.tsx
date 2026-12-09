@@ -30,14 +30,14 @@ function SelectTrigger({
 			data-slot="select-trigger"
 			data-size={size}
 			className={cn(
-				"button-raised flex w-fit items-center justify-between gap-2 rounded-(--radius-control) border [--button-color:var(--secondary)] text-secondary-foreground px-3 py-2 text-sm whitespace-nowrap transition-[color,box-shadow,background-color,border-color] duration-moderate ease-out outline-none motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive data-[placeholder]:text-muted-foreground data-[size=default]:h-control-board data-[size=sm]:h-control-form *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-icon-base [&_svg:not([class*='text-'])]:text-muted-foreground",
+				"button-raised flex w-fit items-center justify-between gap-2 rounded-(--radius-control) border [--button-color:var(--secondary)] text-secondary-foreground px-3 py-2 text-sm whitespace-nowrap transition-[color,box-shadow,background-color,border-color] duration-moderate ease-out outline-none motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive data-[placeholder]:text-muted-foreground data-[size=default]:h-control-board data-[size=sm]:h-control-form *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-icon-md [&_svg:not([class*='text-'])]:text-muted-foreground",
 				className,
 			)}
 			{...props}
 		>
 			{children}
 			<SelectPrimitive.Icon asChild>
-				<ChevronDownIcon className="size-icon-base opacity-50" />
+				<ChevronDownIcon className="size-icon-md text-muted-foreground" />
 			</SelectPrimitive.Icon>
 		</SelectPrimitive.Trigger>
 	);
@@ -130,7 +130,7 @@ function SelectScrollUpButton({ className, ...props }: React.ComponentProps<type
 			className={cn("flex cursor-default items-center justify-center py-1", className)}
 			{...props}
 		>
-			<ChevronUpIcon className="size-icon-base" />
+			<ChevronUpIcon className="size-icon-md" />
 		</SelectPrimitive.ScrollUpButton>
 	);
 }
@@ -145,7 +145,7 @@ function SelectScrollDownButton({
 			className={cn("flex cursor-default items-center justify-center py-1", className)}
 			{...props}
 		>
-			<ChevronDownIcon className="size-icon-base" />
+			<ChevronDownIcon className="size-icon-md" />
 		</SelectPrimitive.ScrollDownButton>
 	);
 }

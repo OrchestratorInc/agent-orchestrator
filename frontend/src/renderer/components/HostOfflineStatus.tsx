@@ -22,7 +22,7 @@ export function HostOfflineStatus({ host, label, updatedAt }: { host: RemoteHost
 		: host?.failureReason === "unauthorized"
 			? <Button type="button" size="sm" variant="secondary" onClick={() => useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true })}>{t("remote.editHost", { label })}</Button>
 			: <Button type="button" size="sm" variant="secondary" aria-label={t("remote.retryHost", { label })} disabled={!shell?.retryRemoteHosts} onClick={() => shell?.retryRemoteHosts?.()}>
-				<RotateCw className="size-3.5" aria-hidden="true" />
+				<RotateCw className="size-icon-sm" aria-hidden="true" />
 				{t("remote.retry")}
 			</Button>;
 	return (

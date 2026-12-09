@@ -28,6 +28,8 @@ on:
       - "frontend/scripts/tmux-version.mjs"
       - "scripts/bootstrap-self-hosted.sh"
       - "scripts/setup-self-hosted.sh"
+      - "scripts/install.sh"
+      - "scripts/install.test.sh"
 
 permissions:
   contents: read
@@ -80,6 +82,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential file pkg-config
+      # Older refs predate release telemetry and still produce artifacts.
+      - name: Configure release telemetry
+        id: release-telemetry
+        if: inputs.version != '' && hashFiles('frontend/scripts/verify-release-telemetry.mjs') != ''
+        env:
+          RELEASE_POSTHOG_KEY: ${{ vars.AO_RELEASE_POSTHOG_KEY }}
+        run: |
+          version=$(node -p "require('./package.json').version.trim()")
+          # Keep in sync with publishedVersion in backend/internal/daemon/daemon.go.
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]{12}|-rc\.[0-9]+)?$ ]]; then
+            exit 0
+          fi
+          if [ -z "${RELEASE_POSTHOG_KEY//[[:space:]]/}" ]; then
+            echo "::error::AO_RELEASE_POSTHOG_KEY is required for release artifacts." >&2
+            exit 1
+          fi
+          echo "AO_RELEASE_POSTHOG_KEY=$RELEASE_POSTHOG_KEY" >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
       # No frontend `npm ci`: these scripts need only Node built-ins.
       - name: Build host package
         run: |
@@ -87,6 +107,9 @@ jobs:
           npm run build:tmux
           npm run build:acp-runtime
           npm run build:host
+      - name: Verify baked release telemetry
+        if: steps.release-telemetry.outputs.enabled == 'true'
+        run: node scripts/verify-release-telemetry.mjs --daemon-only
       - name: Smoke-test host package
         run: |
           set -euo pipefail
@@ -106,6 +129,10 @@ jobs:
           "$resources/daemon/ao" hosts --help >/dev/null
           "$resources/acp-runtime/node/bin/node" --version
           "$resources/tmux/bin/tmux" -V
+      # The one-line installer (scripts/install.sh) against this package, in a throwaway HOME.
+      - name: Test install.sh with this package
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/install.test.sh frontend/dist-host/ao-host-linux-arm64.tar.gz
       # glibc 2.34, the package's floor. PR runs only: a slow mirror must not hold up a release.
       - name: Install on Amazon Linux 2023
         if: github.event_name == 'pull_request'

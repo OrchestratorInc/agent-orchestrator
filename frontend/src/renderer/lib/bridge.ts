@@ -95,6 +95,18 @@ export const aoBridge: AoBridge =
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => (typeof document !== "undefined" ? document.hasFocus() : true),
+			onFocused: (listener: (focused: boolean) => void) => {
+				if (typeof window === "undefined") return () => undefined;
+				const onFocus = () => listener(true);
+				const onBlur = () => listener(false);
+				window.addEventListener("focus", onFocus);
+				window.addEventListener("blur", onBlur);
+				return () => {
+					window.removeEventListener("focus", onFocus);
+					window.removeEventListener("blur", onBlur);
+				};
+			},
 		},
 		theme: {
 			set: async () => undefined,
@@ -190,6 +202,9 @@ export const aoBridge: AoBridge =
 				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 				return new Uint8Array(await response.arrayBuffer());
 			},
+			fetchShared: async () => {
+				throw new AoError("SHARED_ARTIFACT_NEEDS_DESKTOP", "Reading a shared artifact needs the desktop app");
+			},
 			openFolder: async () => {
 				throw new Error("Opening a folder needs the desktop app");
 			},
@@ -240,6 +255,14 @@ export const aoBridge: AoBridge =
 			},
 			copyWorkspacePath: async () => {
 				throw new Error("Desktop app is required to copy a workspace path.");
+			},
+		},
+		localFile: {
+			inspect: async () => {
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
+			},
+			openInDefaultApp: async () => {
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
 			},
 		},
 		telemetry: {
@@ -374,6 +397,7 @@ export const aoBridge: AoBridge =
 			selectProfile: async () => undefined,
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
+			onUsage: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -529,6 +553,7 @@ export const aoBridge: AoBridge =
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => {
 				throw new Error("Cloud provider sign-in requires the desktop app.");

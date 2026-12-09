@@ -2,12 +2,14 @@ import type { ProjectSource } from "@aoagents/product-ui";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Cloud, Folder, Folders, FolderOpen, GitFork, MessageSquarePlus, Star } from "@/components/app-icons";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
+import { takeEarlierLaunchQuitIntroChat, useIntroChat } from "../lib/intro-chat";
+import { reportOnboardingStep } from "../lib/onboarding-telemetry";
 import { getProjectLastOpenedAt } from "../lib/project-history";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -21,6 +23,8 @@ import {
 } from "../types/workspace";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
+import { IntroChat } from "./onboarding/IntroChat";
+import { openAddProjectForFunnel } from "./onboarding/FirstTaskFunnel";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { dragStyle } from "./PageTopbar";
 import { Badge } from "./ui/badge";
@@ -52,9 +56,9 @@ const RECENT_PROJECT_LIMIT = 3;
 const HOME_BUTTON_CLASS =
 	"flex w-full items-center gap-3 rounded-lg bg-card px-4 py-3 transition-[background-color] duration-fast ease-out hover:bg-accent hover:text-foreground";
 const HOME_ICON_SLOT_CLASS =
-	"grid size-8 shrink-0 place-items-center text-muted-foreground [&_svg]:size-4";
+	"grid size-8 shrink-0 place-items-center text-muted-foreground [&_svg]:size-icon-md";
 const HOME_PROJECT_ICON_CLASS =
-	"grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground [&_svg]:size-4";
+	"grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground [&_svg]:size-icon-md";
 const HOME_SECTION_TITLE_CLASS =
 	"text-base font-medium tracking-tight text-foreground";
 
@@ -103,7 +107,7 @@ function ProjectRow({ project, onClick, emptyTimeLabel }: { project: WorkspaceSu
 				<span className="flex items-center gap-1.5">
 					<span className="block truncate font-medium text-foreground">{project.name}</span>
 					{project.folderMissing ? (
-						<Badge variant="warning" className="h-4 shrink-0 px-1.5 text-2xs">{t("home.folderMissing")}</Badge>
+						<Badge variant="warning" className="h-4 shrink-0 px-1.5 text-caption">{t("home.folderMissing")}</Badge>
 					) : null}
 				</span>
 			</span>
@@ -140,12 +144,14 @@ function HomeActionCard({
 }
 
 export function HomePage() {
+	// The chat-first onboarding's chat takes Home's place until it ends.
+	const introChat = useIntroChat();
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
 			{/* The welcome page has no header. On macOS an invisible strip keeps
 			    the top edge draggable without moving the content. */}
 			{dragStyle ? <div aria-hidden="true" className="absolute inset-x-0 top-0 z-chrome h-toolbar" style={dragStyle} /> : null}
-			<HomePageContent />
+			{introChat.open ? <IntroChat /> : <HomePageContent />}
 		</div>
 	);
 }
@@ -179,6 +185,13 @@ function HomePageContent() {
 			workspaceStartupState === "loading" ||
 			(!workspaceQuery.isSuccess && !workspaceQuery.isError) ||
 			requirementsBlocked);
+	// The launch after one that quit mid-chat: the chat is shown once, so Home
+	// opens with Add Project, as for control.
+	useEffect(() => {
+		if (showStartup || !takeEarlierLaunchQuitIntroChat()) return;
+		reportOnboardingStep("intro_chat", "abandoned");
+		openAddProjectForFunnel();
+	}, [showStartup]);
 	if (showStartup) return <DaemonStartupLoader />;
 
 	const requestSource = (source: ProjectSource | "cloud") => {
@@ -215,7 +228,7 @@ function HomePageContent() {
 								type="button"
 								variant="link"
 							>
-								<Star className="size-3.5" aria-hidden="true" />
+								<Star className="size-icon-sm" aria-hidden="true" />
 								{t("home.starUs")}
 							</Button>
 						</div>

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -85,7 +86,7 @@ type lifecycleStack struct {
 // turn is running; a session change brings it back to its 2 s tick at once.
 const turnFailureIdleTick = 30 * time.Second
 
-func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, runtime ports.Runtime, messenger ports.AgentMessenger, notifier notificationSink, telemetry ports.EventSink, agents ports.AgentResolver, logger *slog.Logger, sessionChanges <-chan struct{}) *lifecycleStack {
+func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, runtime ports.Runtime, messenger ports.AgentMessenger, notifier notificationSink, agentEvents ports.AgentEvents, telemetry ports.EventSink, agents ports.AgentResolver, logger *slog.Logger, sessionChanges <-chan struct{}) *lifecycleStack {
 	lcm := lifecycle.New(store, messenger,
 		lifecycle.WithNotificationSink(notifier),
 		lifecycle.WithTelemetry(telemetry),
@@ -97,6 +98,7 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		lifecycle.WithStartupSignalGate(startupSignalGatesInput(agents)),
 		lifecycle.WithUrgentNudgeGate(urgentNudgeWaitingInputSafe(agents)),
 		lifecycle.WithDataDir(dataDir),
+		lifecycle.WithAgentEvents(agentEvents),
 	)
 	reaperStart := make(chan struct{})
 	rp := reaper.New(lcm, store, runtime, reaper.Config{Logger: logger, StartAfter: reaperStart})
@@ -1023,6 +1025,23 @@ func (c chatLauncher) AbortChatHandoff(id domain.SessionID) {
 
 func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopChat(ctx, id)
+}
+
+// createdPRClaimer hands the pull requests an agent just opened to the session
+// service, which claims them in the background. The chat service starts before
+// the session service exists, so it holds this late-bound handle; a report that
+// arrives before Bind is dropped, leaving the PR to branch attribution and the
+// agent's own claim.
+type createdPRClaimer struct {
+	sessions atomic.Pointer[sessionsvc.Service]
+}
+
+func (c *createdPRClaimer) Bind(svc *sessionsvc.Service) { c.sessions.Store(svc) }
+
+func (c *createdPRClaimer) ClaimCreatedPRs(id domain.SessionID, urls []string) {
+	if svc := c.sessions.Load(); svc != nil {
+		svc.ClaimCreatedPRs(id, urls)
+	}
 }
 
 // reviewPRRefresher lets a review trigger fetch a worker's PR fresh from the

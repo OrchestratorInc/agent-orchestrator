@@ -20,6 +20,8 @@ import { SelectionAskButton } from "./diffs/SelectionAskButton";
 import { codeReference, useCodeSelection } from "./diffs/useCodeSelection";
 import { usePersistentGutterUtility } from "./diffs/usePersistentGutterUtility";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
+import { filePathBasename } from "../../shared/local-file";
+import { openLocalFileInDefaultApp } from "../lib/open-default-app";
 import { fileManagerName } from "./ArtifactActionsMenu";
 import { Button } from "./ui/button";
 
@@ -150,7 +152,7 @@ export function ReadOnlyFileView({
 		}
 		return source.kind === "artifact"
 			? <BinaryArtifactPreview key={`${sessionId}:${detail.path}`} path={detail.path} sessionId={sessionId} local={!hostId && !source.cloud} />
-			: <PanelMessage>{t("files.binaryUnavailable")}</PanelMessage>;
+			: <BinaryFilePreview key={`${sessionId}:${detail.path}`} path={detail.path} sessionId={sessionId} local={!hostId && (source.kind === "workspace" || source.kind === "local") && Boolean(window.ao?.localFile)} />;
 	}
 	if (detail.contentTruncated) {
 		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(detail.size) })}</PanelMessage>;
@@ -237,17 +239,56 @@ export function ReadOnlyFileView({
 function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
 	const { t } = useTranslation();
 	const open = useOpenSessionArtifacts();
-	const extension = /\.[^.]+$/.exec(path.split("/").pop() ?? "")?.[0];
+	const [openingDefault, setOpeningDefault] = useState(false);
+	const extension = /\.[^.]+$/.exec(filePathBasename(path))?.[0];
+	const openDefault = async () => {
+		setOpeningDefault(true);
+		try {
+			await openLocalFileInDefaultApp({ sessionId, path, root: "artifact" });
+		} finally {
+			setOpeningDefault(false);
+		}
+	};
 	return (
 		<PanelMessage action={local ? (
 			<div className="flex flex-col items-center gap-2">
-				<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path, targetId: "file-manager" })}>
-					{t("artifacts.showIn", { name: fileManagerName() })}
-				</Button>
+				<div className="flex flex-wrap items-center justify-center gap-2">
+					{window.ao?.localFile ? (
+						<Button size="sm" variant="secondary" disabled={openingDefault} onClick={() => void openDefault()}>
+							{t("files.openInDefaultApp")}
+						</Button>
+					) : null}
+					<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path, targetId: "file-manager" })}>
+						{t("artifacts.showIn", { name: fileManagerName() })}
+					</Button>
+				</div>
 				{open.error ? <p role="alert" className="text-destructive">{open.error.message}</p> : null}
 			</div>
 		) : undefined}>
 			{t(extension ? "files.previewUnavailableType" : "files.previewUnavailable", { type: extension })}
+		</PanelMessage>
+	);
+}
+
+/** An unsupported workspace or local binary file can still open in its OS default app on desktop. */
+function BinaryFilePreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
+	const { t } = useTranslation();
+	const [openingDefault, setOpeningDefault] = useState(false);
+	const openDefault = async () => {
+		setOpeningDefault(true);
+		try {
+			await openLocalFileInDefaultApp({ sessionId, path });
+		} finally {
+			setOpeningDefault(false);
+		}
+	};
+	return (
+		<PanelMessage action={local ? (
+			<Button size="sm" variant="secondary" disabled={openingDefault} onClick={() => void openDefault()}>
+				{t("files.openInDefaultApp")}
+			</Button>
+		) : undefined}>
+			{t("files.binaryUnavailable")}
 		</PanelMessage>
 	);
 }

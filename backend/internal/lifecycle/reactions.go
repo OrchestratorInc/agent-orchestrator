@@ -118,6 +118,11 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	if err := m.ReconcileSessionOutputType(ctx, id); err != nil {
 		slog.Default().Warn("lifecycle: reconcile session output type", "session", id, "err", err)
 	}
+	if !o.Merged && !o.Closed {
+		m.mu.Lock()
+		delete(m.teardownAdmitted, id)
+		m.mu.Unlock()
+	}
 	// A PR reaching a terminal state (merged or closed) no longer ends the
 	// session on its own: a session may own several PRs. Terminate only when no
 	// open PR remains and at least one of them merged. The observer persists the
@@ -1161,8 +1166,21 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		if err != nil {
 			return sendOnceSuppressed, err
 		}
-		if !found || !rec.AutoInjectReview {
+		if !found {
 			return sendOnceSuppressed, nil
+		}
+		if !rec.AutoInjectReview {
+			// Settle the key as seen so re-enabling AutoInjectReview later does
+			// not retro-inject suppressed comments or reviews in bulk.
+			m.react.mu.Lock()
+			defer m.react.mu.Unlock()
+			m.react.seen[key] = sig
+			if prURL != "" {
+				if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+					return sendOnceAccounted, err
+				}
+			}
+			return sendOnceAccounted, nil
 		}
 		if chat, ok := m.store.(reviewNoticeChatStore); ok && strings.HasPrefix(key, "comment:") && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			// A Chat relay queues a turn rather than pasting into a pane, and

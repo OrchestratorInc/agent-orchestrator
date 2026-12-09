@@ -199,7 +199,7 @@ export function CreateProjectAgentSheet({
 						CloseButton={ProjectSheetCloseButton}
 						Description={Dialog.Description}
 						Title={Dialog.Title}
-						closeIcon={<X className="size-icon-base" aria-hidden="true" />}
+						closeIcon={<X className="size-icon-md" aria-hidden="true" />}
 						closeLabel={t("createProject.closeAgents")}
 						disabled={isBusy}
 						leadingAction={
@@ -212,7 +212,7 @@ export function CreateProjectAgentSheet({
 									disabled={isBusy}
 								onClick={displayedOnBack.current}
 								>
-									<ChevronLeft className="size-4" aria-hidden="true" />
+									<ChevronLeft className="size-icon-md" aria-hidden="true" />
 								</Button>
 							) : undefined
 						}
@@ -270,7 +270,7 @@ export function CreateProjectAgentSheet({
 								disabled={!canSubmit}
 								className={cn(
 									"gap-2",
-									(isCreating || isInitializing) && "before:size-3.5 before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
+									(isCreating || isInitializing) && "before:size-icon-sm before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
 								)}
 							>
 								{
@@ -400,7 +400,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 					menuItemClassName="settings-agent-menu-item"
 					renderTrigger={() => (
 						<span className="flex min-w-0 items-center gap-2">
-							{selectedOption ? <AgentAvatar provider={selectedOption.id} className="size-icon-lg" /> : null}
+							{selectedOption ? <AgentAvatar provider={selectedOption.id} className="size-icon-md" /> : null}
 							<span className="min-w-0 truncate">{selectedOption?.label ?? placeholder}</span>
 							{setupHint}
 						</span>
@@ -461,7 +461,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 				renderTrigger={() => (
 					<span className="flex min-w-0 items-center gap-2">
 						{selectedOption ? (
-							<AgentAvatar provider={selectedOption.id} className="size-icon-base" decorative />
+							<AgentAvatar provider={selectedOption.id} className="size-icon-md" decorative />
 						) : null}
 						<span className="min-w-0 truncate text-control text-foreground" title={selectedOption?.label ?? placeholder}>
 							{selectedOption?.label ?? placeholder}
@@ -512,7 +512,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 					<SelectValue placeholder={placeholder}>
 						{selectedOption ? (
 							<span className="flex min-w-0 items-center gap-3">
-								<AgentAvatar provider={selectedOption.id} className="size-icon-lg" decorative />
+								<AgentAvatar provider={selectedOption.id} className="size-icon-md" decorative />
 								<span className="min-w-0 truncate">{selectedOption.label}</span>
 								{setupHint}
 							</span>

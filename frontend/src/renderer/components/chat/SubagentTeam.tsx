@@ -125,7 +125,7 @@ export function SubagentTeam({
 					))}
 				</span>
 				<span className="flex min-w-0 items-baseline gap-2">
-					<span className="shrink-0 text-xs font-medium text-foreground/85 group-hover/run:text-foreground">
+					<span className="shrink-0 text-xs font-medium text-foreground group-hover/run:text-foreground">
 						{t("chat.subagent.count", { count: agents.length })}
 					</span>
 					<TeamSummary counts={counts} />
@@ -133,7 +133,7 @@ export function SubagentTeam({
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+						"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
 						open && "rotate-90",
 					)}
 				/>
@@ -215,17 +215,17 @@ function TeamSummary({ counts }: { counts: StateCounts }) {
 		parts.push({ key: "failed", text: t("chat.subagent.summary.failed", { count: counts.failed }), className: "text-destructive" });
 	}
 	if (counts.stopped) {
-		parts.push({ key: "stopped", text: t("chat.subagent.summary.stopped", { count: counts.stopped }), className: "text-muted-foreground/70" });
+		parts.push({ key: "stopped", text: t("chat.subagent.summary.stopped", { count: counts.stopped }), className: "text-passive" });
 	}
 	if (counts.unknown) {
-		parts.push({ key: "unknown", text: t("chat.subagent.summary.unknown", { count: counts.unknown }), className: "text-muted-foreground/70" });
+		parts.push({ key: "unknown", text: t("chat.subagent.summary.unknown", { count: counts.unknown }), className: "text-passive" });
 	}
 	if (parts.length === 0) return null;
 	return (
 		<span className="min-w-0 truncate text-xs tabular-nums">
 			{parts.map((part, index) => (
 				<Fragment key={part.key}>
-					{index > 0 ? <span className="text-muted-foreground/50"> · </span> : null}
+					{index > 0 ? <span className="text-passive"> · </span> : null}
 					<span className={part.className}>{part.text}</span>
 				</Fragment>
 			))}
@@ -268,7 +268,7 @@ export function SubagentRowButton({
 			<SubagentAvatar harness={harness} state={agent.state} centered />
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="flex min-w-0 items-baseline gap-2">
-					<span className="min-w-0 truncate text-xs font-medium text-foreground/85 group-hover/agent:text-foreground">
+					<span className="min-w-0 truncate text-xs font-medium text-foreground group-hover/agent:text-foreground">
 						{agent.title}
 					</span>
 					<SubagentTypeLabel agent={agent} />
@@ -277,11 +277,11 @@ export function SubagentRowButton({
 			</span>
 			<span className="flex shrink-0 items-center gap-2">
 				<StateGlyph state={agent.state} />
-				{elapsed ? <span className="text-caption tabular-nums text-muted-foreground/70">{elapsed}</span> : null}
+				{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/agent:text-muted-foreground",
+						"size-icon-xs shrink-0 text-passive transition-transform group-hover/agent:text-muted-foreground",
 						expanded && "rotate-90",
 					)}
 				/>
@@ -343,7 +343,7 @@ function InlineSubagentRow({
 /** The provider's agent type, unless it is the default one that says nothing. */
 export function SubagentTypeLabel({ agent }: { agent: Subagent }) {
 	if (!agent.agentType || agent.agentType === DEFAULT_AGENT_TYPE) return null;
-	return <span className="shrink-0 text-caption text-muted-foreground/70">{agent.agentType}</span>;
+	return <span className="shrink-0 text-caption text-passive">{agent.agentType}</span>;
 }
 
 /** How long the child has worked, or did: counting while it works, hidden under a second. */
@@ -405,13 +405,13 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 		);
 	} else if (state === "stopped") {
 		glyph = (
-			<span className="flex items-center gap-1 text-caption text-muted-foreground/70">
-				<Square aria-hidden="true" className="size-2.5" />
+			<span className="flex items-center gap-1 text-caption text-passive">
+				<Square aria-hidden="true" className="size-icon-glyph" />
 				{t("chat.subagent.state.stopped")}
 			</span>
 		);
 	} else {
-		glyph = <span className="text-caption text-muted-foreground/70">{t("chat.subagent.state.unknown")}</span>;
+		glyph = <span className="text-caption text-passive">{t("chat.subagent.state.unknown")}</span>;
 	}
 	return (
 		<>
@@ -442,7 +442,7 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 	let value: string;
 	if (agent.state === "failed" && agent.error) {
 		value = `error:${agent.error}`;
-		text = <span className="text-destructive/90">{firstLine(agent.error)}</span>;
+		text = <span className="text-destructive">{firstLine(agent.error)}</span>;
 	} else if (agent.state === "done" && agent.report) {
 		value = "report";
 		text = firstLine(plainText(agent.report));
