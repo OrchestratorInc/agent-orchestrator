@@ -8,6 +8,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -104,6 +105,31 @@ func TestBackgroundTasksACPNativeReadFailureDoesNotPretendEmpty(t *testing.T) {
 	c.closed = true
 	if _, err := c.BackgroundTasks(context.Background()); !errors.Is(err, errConversationClosed) {
 		t.Fatal(err)
+	}
+}
+
+func TestBackgroundTasksNativeListKeepsAnnouncedSubagentRuns(t *testing.T) {
+	native := func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		return []ports.ChatBackgroundTask{{ID: "dev", Kind: "shell", State: "running", Stoppable: true}}, nil
+	}
+	c := &conversation{backgroundTasks: native, announcedSubagents: &AnnouncedSubagents{}}
+	// Subagent runs are only observed, so the reading is partial before any is.
+	tasks, err := c.BackgroundTasks(context.Background())
+	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "dev" {
+		t.Fatalf("tasks=%+v err=%v; want the native list, partial", tasks, err)
+	}
+	now := time.Now()
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID("child-a"), Kind: "agent", State: "running"}, now)
+	// A shell the agent launched is in the native list already.
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: "call_dev", Kind: "shell", State: "running"}, now)
+	tasks, err = c.BackgroundTasks(context.Background())
+	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 2 || tasks[0].ID != "dev" || tasks[1].ID != announcedTaskID("child-a") {
+		t.Fatalf("tasks=%+v err=%v; want the native list and the subagent run, partial", tasks, err)
+	}
+	// Without announced subagents the native list is the whole inventory.
+	c = &conversation{backgroundTasks: native}
+	if tasks, err := c.BackgroundTasks(context.Background()); err != nil || len(tasks) != 1 {
+		t.Fatalf("tasks=%+v err=%v; want the native list, complete", tasks, err)
 	}
 }
 
@@ -325,5 +351,324 @@ func TestBackgroundTaskOutputNeedsAProviderSource(t *testing.T) {
 	tasks, _ := c.BackgroundTasks(context.Background())
 	if len(tasks) != 1 || tasks[0].Kind != "agent" || tasks[0].Command != "" {
 		t.Fatal(tasks)
+	}
+}
+
+func TestBackgroundTasksACPReplayDoesNotReportFinishedJobs(t *testing.T) {
+	conv := replayConversation()
+	conv.beginHistoryReplay("session-1")
+	launch := func(id string, final acpsdk.ToolCallStatus, output any) []acpsdk.SessionUpdate {
+		return []acpsdk.SessionUpdate{
+			{ToolCall: &acpsdk.SessionUpdateToolCall{ToolCallId: acpsdk.ToolCallId(id), Title: "npm run dev", Kind: acpsdk.ToolKindExecute,
+				Status: acpsdk.ToolCallStatusInProgress, RawInput: map[string]any{"command": "npm run dev", "run_in_background": true}}},
+			{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: acpsdk.ToolCallId(id), Status: acpsdk.Ptr(final), RawOutput: output}},
+		}
+	}
+	updates := launch("done", acpsdk.ToolCallStatusCompleted, "Command running in background with ID: b1.")
+	updates = append(updates, launch("broke", acpsdk.ToolCallStatusFailed, "boom")...)
+	// A launch with its own job handle outlives the tool call, so it stays listed.
+	updates = append(updates, launch("handle", acpsdk.ToolCallStatusCompleted, map[string]any{"task_id": "job", "backgrounded": true})...)
+	// A job that a later replayed stop call settled is over too.
+	updates = append(updates, launch("stopped-launch", acpsdk.ToolCallStatusCompleted, map[string]any{"task_id": "stopped-job", "backgrounded": true})...)
+	updates = append(updates,
+		acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{ToolCallId: "stop", Title: "stop", Kind: acpsdk.ToolKindOther,
+			Status: acpsdk.ToolCallStatusInProgress, RawInput: map[string]any{"task_id": "stopped-job"}}},
+		acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: "stop", Status: acpsdk.Ptr(acpsdk.ToolCallStatusCompleted), RawOutput: map[string]any{"status": "stopped"}}},
+	)
+	for _, update := range updates {
+		if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: "session-1", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := conv.drainAndFinishReplay(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tasks := conv.backgroundObserved.Snapshot(time.Now())
+	if len(tasks) != 1 || tasks[0].ID != "job" || tasks[0].State != "running" {
+		t.Fatalf("tasks after replay = %+v, want only the running job", tasks)
+	}
+}
+
+func TestBackgroundTasksACPRestoresStartTimeAcrossRestartAndReconnect(t *testing.T) {
+	dataDir := t.TempDir()
+	sessionID := "ses-acp-test"
+	store := backgroundtasks.NewFileStore(dataDir)
+
+	c1 := &conversation{
+		tools:              make(map[string]*toolState),
+		backgroundObserved: backgroundtasks.Tracker{SessionID: sessionID, Store: store},
+	}
+
+	launchTime := time.Now().Add(-10 * time.Minute).Truncate(time.Millisecond).UTC()
+	tool1 := &toolState{
+		id:        "tool-launch-1",
+		kind:      acpsdk.ToolKindExecute,
+		status:    acpsdk.ToolCallStatusInProgress,
+		rawInput:  map[string]any{"command": "make test", "run_in_background": true},
+		startedAt: launchTime,
+	}
+	c1.tools[tool1.id] = tool1
+	c1.observeBackgroundTool(tool1)
+
+	// Tool completes and returns native task handle.
+	completed := acpsdk.ToolCallStatusCompleted
+	tool1.status = completed
+	tool1.rawOutput = map[string]any{"task_id": "native-job-1"}
+	c1.observeBackgroundTool(tool1)
+
+	tasks1, err := c1.BackgroundTasks(context.Background())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks1) != 1 || tasks1[0].StartedAt == nil || !tasks1[0].StartedAt.Equal(launchTime) {
+		t.Fatalf("first ACP task start time = %+v, want %v", tasks1, launchTime)
+	}
+
+	// Simulate restart / reconnect: new conversation with fresh tools and tracker connecting to same store.
+	c2 := &conversation{
+		tools:              make(map[string]*toolState),
+		backgroundObserved: backgroundtasks.Tracker{SessionID: sessionID, Store: backgroundtasks.NewFileStore(dataDir)},
+	}
+
+	// Provider replays the tool call after reconnect with a newer timestamp.
+	replayTime := time.Now().Truncate(time.Millisecond).UTC()
+	toolReplay := &toolState{
+		id:        "tool-launch-1",
+		kind:      acpsdk.ToolKindExecute,
+		status:    acpsdk.ToolCallStatusCompleted,
+		rawInput:  map[string]any{"command": "make test", "run_in_background": true},
+		rawOutput: map[string]any{"task_id": "native-job-1"},
+		startedAt: replayTime,
+	}
+	c2.tools[toolReplay.id] = toolReplay
+	c2.observeBackgroundTool(toolReplay)
+
+	tasks2, err := c2.BackgroundTasks(context.Background())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks2) != 1 || tasks2[0].StartedAt == nil || !tasks2[0].StartedAt.Equal(launchTime) {
+		t.Fatalf("reconnected ACP task did not restore launch start time: %+v, want %v", tasks2, launchTime)
+	}
+
+	// Settle the old run.
+	c2.backgroundObserved.Finish("native-job-1", "completed", time.Now())
+
+	// A new run of the same task ID starts from zero (its own new start time).
+	newLaunchTime := time.Now().Truncate(time.Millisecond).UTC()
+	tool2 := &toolState{
+		id:        "tool-launch-2",
+		kind:      acpsdk.ToolKindExecute,
+		status:    acpsdk.ToolCallStatusCompleted,
+		rawInput:  map[string]any{"command": "make test", "run_in_background": true},
+		rawOutput: map[string]any{"task_id": "native-job-1"},
+		startedAt: newLaunchTime,
+	}
+	c2.tools[tool2.id] = tool2
+	c2.observeBackgroundTool(tool2)
+
+	tasks3, err := c2.BackgroundTasks(context.Background())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks3) != 1 || tasks3[0].StartedAt == nil || !tasks3[0].StartedAt.Equal(newLaunchTime) {
+		t.Fatalf("new run did not reset start time: got %+v, want %v", tasks3, newLaunchTime)
+	}
+}
+
+func TestBackgroundTasksACPNativeReadPersistsStartTime(t *testing.T) {
+	store := backgroundtasks.NewMemoryStore()
+	start := time.Now().Add(-20 * time.Minute).Truncate(time.Millisecond).UTC()
+	c := &conversation{
+		sessionID: "native-session",
+		backgroundObserved: backgroundtasks.Tracker{
+			SessionID: "native-session",
+			Store:     store,
+		},
+		backgroundTasks: func(_ context.Context, _ *acpsdk.ClientSideConnection, _ acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+			return []ports.ChatBackgroundTask{
+				{ID: "native-task-1", RunID: "run-1", StartedAt: &start},
+			}, nil
+		},
+	}
+
+	tasks, err := c.BackgroundTasks(context.Background())
+	if err != nil || len(tasks) != 1 || tasks[0].StartedAt == nil || !tasks[0].StartedAt.Equal(start) {
+		t.Fatalf("first native read failed: tasks=%+v err=%v", tasks, err)
+	}
+
+	// Stored time is persisted in store.
+	stored, ok := store.GetStartedAt("native-session", "native-task-1", "run-1")
+	if !ok || !stored.Equal(start) {
+		t.Fatalf("stored start time = %v, want %v", stored, start)
+	}
+
+	// Later native read where provider omits optional StartedAt restores stored time.
+	c.backgroundTasks = func(_ context.Context, _ *acpsdk.ClientSideConnection, _ acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		return []ports.ChatBackgroundTask{
+			{ID: "native-task-1", RunID: "run-1", StartedAt: nil},
+		}, nil
+	}
+
+	tasks2, err := c.BackgroundTasks(context.Background())
+	if err != nil || len(tasks2) != 1 || tasks2[0].StartedAt == nil || !tasks2[0].StartedAt.Equal(start) {
+		t.Fatalf("re-read did not restore stored start time: %+v, err=%v", tasks2, err)
+	}
+}
+
+func TestBackgroundTasksACPNativeReadRunIDMismatch(t *testing.T) {
+	dataDir := t.TempDir()
+	sessionID := "session-mismatch"
+	store := backgroundtasks.NewFileStore(dataDir)
+
+	c := &conversation{
+		sessionID: sessionID,
+		tools:     make(map[string]*toolState),
+		backgroundObserved: backgroundtasks.Tracker{
+			SessionID: sessionID,
+			Store:     store,
+		},
+	}
+
+	launchTime := time.Now().Add(-15 * time.Minute).Truncate(time.Millisecond).UTC()
+	tool := &toolState{
+		id:        "tool-call-1",
+		kind:      acpsdk.ToolKindExecute,
+		status:    acpsdk.ToolCallStatusCompleted,
+		rawInput:  map[string]any{"command": "pytest", "run_in_background": true},
+		rawOutput: map[string]any{"task_id": "native-job-mismatch"},
+		startedAt: launchTime,
+	}
+	c.tools[tool.id] = tool
+	c.observeBackgroundTool(tool)
+
+	// Case 1: Provider returns mismatched RunID with nil StartedAt.
+	c.backgroundTasks = func(_ context.Context, _ *acpsdk.ClientSideConnection, _ acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		return []ports.ChatBackgroundTask{
+			{ID: "native-job-mismatch", RunID: "provider-different-run", StartedAt: nil},
+		}, nil
+	}
+
+	tasks, err := c.BackgroundTasks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || tasks[0].StartedAt == nil || !tasks[0].StartedAt.Equal(launchTime) {
+		t.Fatalf("mismatched RunID did not restore start time: %+v, want %v", tasks, launchTime)
+	}
+
+	// Case 2: Provider returns empty RunID with nil StartedAt.
+	c.backgroundTasks = func(_ context.Context, _ *acpsdk.ClientSideConnection, _ acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		return []ports.ChatBackgroundTask{
+			{ID: "native-job-mismatch", RunID: "", StartedAt: nil},
+		}, nil
+	}
+
+	tasks2, err := c.BackgroundTasks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks2) != 1 || tasks2[0].StartedAt == nil || !tasks2[0].StartedAt.Equal(launchTime) {
+		t.Fatalf("empty RunID did not restore start time: %+v, want %v", tasks2, launchTime)
+	}
+	if tasks2[0].RunID != "tool-call-1" {
+		t.Fatalf("empty RunID was not resolved to observed RunID: got %q, want %q", tasks2[0].RunID, "tool-call-1")
+	}
+}
+
+func TestBackgroundTasksACPNativeReadDoesNotReuseAnArbitraryRun(t *testing.T) {
+	dataDir := t.TempDir()
+	sessionID := "session-reused-task"
+	store := backgroundtasks.NewFileStore(dataDir)
+
+	first := time.Now().Add(-40 * time.Minute).Truncate(time.Millisecond).UTC()
+	second := time.Now().Add(-20 * time.Minute).Truncate(time.Millisecond).UTC()
+	for runID, at := range map[string]time.Time{"run-1": first, "run-2": second} {
+		if err := store.SetStartedAt(sessionID, "reused-task", runID, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := &conversation{
+		sessionID: sessionID,
+		tools:     make(map[string]*toolState),
+		backgroundObserved: backgroundtasks.Tracker{
+			SessionID: sessionID,
+			Store:     store,
+		},
+	}
+
+	// The native read names no run, so the current run is unknown. With
+	// several stored runs, guessing would count a new run from an old start.
+	c.backgroundTasks = func(_ context.Context, _ *acpsdk.ClientSideConnection, _ acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		return []ports.ChatBackgroundTask{{ID: "reused-task", RunID: "", StartedAt: nil}}, nil
+	}
+	tasks, err := c.BackgroundTasks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || tasks[0].StartedAt != nil {
+		t.Fatalf("reused task ID picked an arbitrary run's start: %+v", tasks)
+	}
+	if tasks[0].RunID != "" {
+		t.Fatalf("reused task ID invented a run: %q", tasks[0].RunID)
+	}
+
+	// With exactly one stored run, reusing it is unambiguous.
+	store = backgroundtasks.NewFileStore(t.TempDir())
+	if err := store.SetStartedAt(sessionID, "single-task", "only-run", first); err != nil {
+		t.Fatal(err)
+	}
+	c.backgroundObserved.Store = store
+	c.backgroundTasks = func(_ context.Context, _ *acpsdk.ClientSideConnection, _ acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		return []ports.ChatBackgroundTask{{ID: "single-task", RunID: "", StartedAt: nil}}, nil
+	}
+	tasks, err = c.BackgroundTasks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || tasks[0].StartedAt == nil || !tasks[0].StartedAt.Equal(first) {
+		t.Fatalf("sole stored run was not reused: %+v", tasks)
+	}
+	if tasks[0].RunID != "only-run" {
+		t.Fatalf("sole stored run resolved to %q", tasks[0].RunID)
+	}
+}
+
+func TestBackgroundTasksACPReplayWithoutStoredTimeDoesNotSetNow(t *testing.T) {
+	dataDir := t.TempDir()
+	sessionID := "session-no-fallback"
+	store := backgroundtasks.NewFileStore(dataDir)
+
+	c := &conversation{
+		sessionID: sessionID,
+		tools:     make(map[string]*toolState),
+		backgroundObserved: backgroundtasks.Tracker{
+			SessionID: sessionID,
+			Store:     store,
+		},
+	}
+
+	// Tool call replayed with zero startedAt and no prior stored time.
+	tool := &toolState{
+		id:        "tool-replayed-1",
+		kind:      acpsdk.ToolKindExecute,
+		status:    acpsdk.ToolCallStatusCompleted,
+		rawInput:  map[string]any{"command": "sleep 100", "run_in_background": true},
+		rawOutput: map[string]any{"task_id": "native-sleep-1"},
+		startedAt: time.Time{},
+	}
+	c.tools[tool.id] = tool
+	c.observeBackgroundTool(tool)
+
+	tasks, err := c.BackgroundTasks(context.Background())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("expected 1 task, got %d", len(tasks))
+	}
+	if tasks[0].StartedAt != nil {
+		t.Fatalf("expected StartedAt to remain nil when no start time was known, got %v", tasks[0].StartedAt)
 	}
 }

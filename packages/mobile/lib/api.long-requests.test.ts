@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initializeFolder, prepareClone } from "./localProject/api";
 import { sendConversationMessage, stageConversationAttachments } from "./chat/api";
-import { apiRequest, openSessionDevice, restoreSession, SETUP_LIVENESS_INTERVAL_MS, SETUP_LIVENESS_MISSES, SETUP_LIVENESS_TIMEOUT_MS } from "./api";
+import { apiRequest, artifactSnapshotPartHashes, openSessionDevice, prepareArtifactSnapshot, restoreSession, SETUP_LIVENESS_INTERVAL_MS, SETUP_LIVENESS_MISSES, SETUP_LIVENESS_TIMEOUT_MS } from "./api";
 import { LANE_LIMIT, laneKey, requestLanes } from "./requestLanes";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
@@ -28,7 +28,7 @@ beforeEach(() => {
 		return new Promise<Response>((resolve, reject) => {
 			init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
 			// A Setup runs on; everything else answers at once, unless the machine sleeps.
-			if (/\/(restore|device\/open|clone\/prepare|initialize|attachments)$/.test(path) || new Headers(init?.headers).has("X-AO-Attachment-Upload") || machineAsleep) return;
+			if (/\/(restore|device\/open|clone\/prepare|initialize|attachments|artifact-snapshots|part-hashes)$/.test(path) || new Headers(init?.headers).has("X-AO-Attachment-Upload") || machineAsleep) return;
 			const answer = () => resolve(new Response(path.endsWith("/identity") ? JSON.stringify({ hostId: "h1" }) : "{}", { status: 200 }));
 			if (path.endsWith("/identity") && identityRoundTripMs > 0) setTimeout(answer, identityRoundTripMs);
 			else answer();
@@ -123,4 +123,23 @@ it("checks a machine once for all the Setups running on it", async () => {
 	for (let i = 0; i < 2; i++) void restoreSession(config, `shared${i}`).catch(() => undefined);
 	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_INTERVAL_MS);
 	expect(started.filter((line) => line.endsWith("/identity"))).toHaveLength(1);
+});
+
+// Copying and hashing a large file to publish it runs inside the request, so
+// it outlasts a read's timeout; a machine that stops answering fails it in
+// seconds rather than leaving Publish at 0% for minutes.
+it("waits on a snapshot only while its machine answers", async () => {
+	const calls = [
+		prepareArtifactSnapshot(config, "s1", "big.md").then(() => "done", (error: unknown) => error),
+		artifactSnapshotPartHashes(config, "s1", "snap", "", 8 << 20).then(() => "done", (error: unknown) => error),
+	];
+	const settled = [false, false];
+	calls.forEach((call, index) => void call.then(() => { settled[index] = true; }));
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect(settled).toEqual([false, false]);
+	expect(started).toContain("GET /api/v1/identity");
+
+	machineAsleep = true;
+	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_MISSES * (SETUP_LIVENESS_INTERVAL_MS + SETUP_LIVENESS_TIMEOUT_MS));
+	expect((await Promise.all(calls)).every((result) => result instanceof Error)).toBe(true);
 });

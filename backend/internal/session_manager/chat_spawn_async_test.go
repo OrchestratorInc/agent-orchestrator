@@ -46,12 +46,12 @@ type failReadyProvisionStore struct {
 	failed bool
 }
 
-func (s *failReadyProvisionStore) SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message, errorID string, now time.Time) (bool, error) {
+func (s *failReadyProvisionStore) SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error) {
 	if state == domain.SessionProvisionReady && !s.failed {
 		s.failed = true
 		return false, errors.New("ready write failed")
 	}
-	return s.fakeStore.SetSessionProvisionState(ctx, id, state, message, errorID, now)
+	return s.fakeStore.SetSessionProvisionState(ctx, id, state, message, now)
 }
 
 // seedRecordingStore keeps the provision state each session row was first

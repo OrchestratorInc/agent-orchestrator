@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
+import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { ArtifactsView } from "./ArtifactsView";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
@@ -64,13 +65,40 @@ const mocks = vi.hoisted(() => ({
 	shared: [] as CloudCpSharedArtifact[],
 	sharedFailed: false,
 	refetchShared: vi.fn(),
+	/** The Cloud sign-in Recently opened is kept for; signed out by default. */
+	cloudCp: { ready: false, baseUrl: "", userId: "" },
+	/** What the control plane says of a link that opens (SharedArtifactFrame's onViewed). */
+	sharedView: {
+		name: "roadmap.md", contentType: "text/markdown", size: 1, updatedAt: "2030-01-01T00:00:00Z",
+		contentUrl: "https://roadmap.share.test/?vt=secret-token", access: "anyone", viewerUrl: "https://orchestrator.inc/artifact/roadmap",
+	} as Record<string, unknown>,
 }));
 vi.mock("../hooks/useSharedArtifacts", () => ({
 	sharedArtifactsQueryKey: ["shared-artifacts"],
 	useSharedArtifacts: () => ({ data: mocks.sharedFailed ? undefined : mocks.shared, isError: mocks.sharedFailed, refetch: mocks.refetchShared }),
 }));
+vi.mock("./SharedArtifactThumbnail", () => ({
+	SharedArtifactThumbnail: ({ row, previewLive }: { row: { shared?: { linkId: string } }; previewLive: boolean }) => (
+		<span data-link-id={row.shared?.linkId} data-live={String(previewLive)} data-testid="shared-artifact-thumbnail" />
+	),
+}));
 vi.mock("./SharedArtifactFrame", () => ({
-	SharedArtifactFrame: ({ linkId, title }: { linkId: string; title: string }) => <iframe data-link-id={linkId} data-testid="shared-artifact-preview" title={title} />,
+	// The control plane's answer is played by buttons: "Link opens" for a view that
+	// succeeded (as this account), "Link gone" for a 404, which shows the unavailable action.
+	SharedArtifactFrame: ({ linkId, title, onViewed, onFailed, unavailableAction }: {
+		linkId: string;
+		title: string;
+		onViewed?: (view: Record<string, unknown>, account: { baseUrl: string; userId: string }) => void;
+		onFailed?: (reason: "not_found" | "error") => void;
+		unavailableAction?: import("react").ReactNode;
+	}) => (
+		<div>
+			<iframe data-link-id={linkId} data-testid="shared-artifact-preview" title={title} />
+			<button type="button" onClick={() => onViewed?.({ ...mocks.sharedView, linkId }, { baseUrl: mocks.cloudCp.baseUrl, userId: mocks.cloudCp.userId })}>Link opens</button>
+			<button type="button" onClick={() => onFailed?.("not_found")}>Link gone</button>
+			{unavailableAction}
+		</div>
+	),
 }));
 vi.mock("../hooks/useKeptArtifacts", () => ({
 	keptArtifactsQueryKey: ["kept-artifacts"],
@@ -102,7 +130,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useRemoteWorkspaces: () => ({ data: mocks.remoteWorkspaces ?? [], failedHostIds: mocks.remoteFailedHostIds, refetch: mocks.remoteRefetch }),
 }));
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ client: { deleteSessionArtifact: mocks.deleteCloudArtifact } }),
+	useCloudCp: () => ({ client: { deleteSessionArtifact: mocks.deleteCloudArtifact }, ...mocks.cloudCp }),
 }));
 vi.mock("../hooks/useCloudArtifacts", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useCloudArtifacts")>(),
@@ -251,8 +279,13 @@ describe("ArtifactsView", () => {
 		mocks.shared = [];
 		mocks.sharedFailed = false;
 		mocks.refetchShared.mockReset();
+		mocks.cloudCp = { ready: false, baseUrl: "", userId: "" };
+		window.localStorage.clear();
+		useRecentlyOpenedStore.setState({ key: null, entries: [] });
 		window.localStorage.removeItem("ao.artifacts.view");
-		useArtifactsViewStore.setState({ view: "gallery", collapsedSections: [], pinnedArtifactIds: [] });
+		// These tests are about the one list (Library under All); Recently opened
+		// repeats recent cards above it and is folded away here. Its own tests open it.
+		useArtifactsViewStore.setState({ view: "gallery", collapsedSections: ["recent"], pinnedArtifactIds: [] });
 		vi.stubGlobal("IntersectionObserver", class {
 			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
 			observe() { this.callback([{ isIntersecting: true }]); }
@@ -283,11 +316,12 @@ describe("ArtifactsView", () => {
 		useUiStore.getState().clearGlobalToast();
 	});
 
-	it("lists every artifact once, newest first, with its machine and owner, in no sections", () => {
+	it("lists every artifact once in Library, newest first, with its machine and owner, under Recently opened", () => {
 		renderView();
 
 		expect(screen.getByRole("heading", { level: 1, name: "Artifacts" })).not.toHaveClass("sr-only");
-		expect(screen.queryAllByRole("region")).toHaveLength(0);
+		// All has two sections: Recently opened (folded in these tests) and Library.
+		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
 		expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
 		const gallery = within(artifactList());
 		expect(gallery.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
@@ -462,7 +496,7 @@ describe("ArtifactsView", () => {
 		const user = userEvent.setup();
 		mocks.workspaces = [withArtifacts[0]];
 		// A section collapsed before sections were removed hides nothing.
-		useArtifactsViewStore.setState({ collapsedSections: ["project:ao"] });
+		useArtifactsViewStore.setState({ collapsedSections: ["project:ao", "recent"] });
 		renderView();
 		expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
 		expect(screen.getAllByRole("listitem")).toHaveLength(2);
@@ -1596,5 +1630,279 @@ describe("ArtifactsView", () => {
 		expect(screen.queryByRole("button", { name: "Create artifact" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Open agent settings" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness" });
+	});
+});
+
+describe("ArtifactsView Recently opened", () => {
+	const KEY = "ao.artifacts.recentlyOpened.v1:https://cp.test|user-1";
+	const stored = () => JSON.parse(window.localStorage.getItem(KEY) ?? "null") as { version: number; entries: Array<Record<string, unknown>> } | null;
+	const opened = (linkId: string, openedAt: string, name = `${linkId}.md`) => ({
+		linkId, name, contentType: "text/markdown", access: "anyone", updatedAt: "2020-01-01T00:00:00Z", openedAt,
+		viewerUrl: `https://orchestrator.inc/artifact/${linkId}`,
+	});
+	const seed = (entries: unknown[]) => window.localStorage.setItem(KEY, JSON.stringify({ version: 1, entries }));
+	const recentList = () => screen.getByRole("list", { name: "Recently opened" });
+
+	afterEach(() => vi.unstubAllGlobals());
+	beforeEach(() => {
+		mocks.workspaces = withArtifacts;
+		mocks.remoteWorkspaces = [];
+		mocks.remoteHosts = [];
+		mocks.remoteFailedHostIds = [];
+		mocks.shareAccess = new Map();
+		mocks.kept = [];
+		mocks.shared = [];
+		mocks.sharedFailed = false;
+		mocks.cloudArtifacts = false;
+		mocks.capture.mockReset();
+		mocks.cloudCp = { ready: true, baseUrl: "https://cp.test", userId: "user-1" };
+		window.localStorage.clear();
+		useRecentlyOpenedStore.setState({ key: null, entries: [] });
+		useArtifactsViewStore.setState({ view: "gallery", sort: "updated", collapsedSections: [], pinnedArtifactIds: [] });
+		vi.stubGlobal("IntersectionObserver", class {
+			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+			observe() { this.callback([{ isIntersecting: true }]); }
+			disconnect() {}
+		});
+		vi.stubGlobal("ResizeObserver", class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		});
+	});
+
+	it("shows Recently opened above Library under All: opened links and own recent artifacts, newest first, six at most", () => {
+		seed([opened("roadmap", "2026-10-10T12:00:00Z"), opened("brief", "2026-10-12T09:00:00Z")]);
+		renderView();
+		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
+		const names = within(recentList()).getAllByRole("listitem").map((item) => item.textContent ?? "");
+		expect(names).toEqual([
+			expect.stringContaining("brief.md"),
+			expect.stringContaining("artifacts-user-flow.html"),
+			expect.stringContaining("roadmap.md"),
+			expect.stringContaining("pricing.md"),
+			expect.stringContaining("caching-options.md"),
+		]);
+		expect(within(recentList()).getAllByText("Cloud · Shared with you")).toHaveLength(2);
+		// Someone else's link says when it was opened; one's own files, when they changed.
+		expect(within(recentList()).getAllByRole("listitem")[0]!.querySelector("time")?.textContent).toMatch(/^Opened /);
+		expect(within(recentList()).getAllByRole("listitem")[1]!.querySelector("time")?.textContent).not.toMatch(/^Opened /);
+		// Library is the one list as before: own artifacts, not the links only opened.
+		expect(within(artifactList()).queryByText("roadmap.md")).not.toBeInTheDocument();
+		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(3);
+	});
+
+	it("keeps two rows: past two in list view, and the gallery hides cards past two rows by width", async () => {
+		const user = userEvent.setup();
+		seed([opened("a1", "2026-10-13T00:00:00Z"), opened("a2", "2026-10-13T01:00:00Z"), opened("a3", "2026-10-13T02:00:00Z"), opened("a4", "2026-10-13T03:00:00Z"), opened("a5", "2026-10-13T04:00:00Z"), opened("a6", "2026-10-13T05:00:00Z"), opened("a7", "2026-10-13T06:00:00Z")]);
+		renderView();
+		const items = within(recentList()).getAllByRole("listitem");
+		expect(items).toHaveLength(6);
+		expect(items.slice(0, 2).every((item) => !item.className.includes("hidden"))).toBe(true);
+		expect(items[2]).toHaveClass("hidden", "@lg:block");
+		expect(items[5]).toHaveClass("hidden", "@2xl:block");
+		await user.click(screen.getByRole("button", { name: "List view" }));
+		expect(within(recentList()).getAllByRole("listitem")).toHaveLength(2);
+	});
+
+	it("shows the one list as before with a search, a filter or another location", async () => {
+		const user = userEvent.setup();
+		seed([opened("roadmap", "2026-10-12T00:00:00Z")]);
+		renderView();
+		await user.click(within(screen.getByRole("group", { name: "Artifact location" })).getByRole("button", { name: "On this machine" }));
+		expect(screen.queryByRole("region", { name: "Recently opened" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "Library" })).not.toBeInTheDocument();
+		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(3);
+	});
+
+	it("records a link opened from its web page once it opens, without its view token, and lists it", async () => {
+		const user = userEvent.setup();
+		renderView();
+		act(() => useArtifactsViewStore.getState().requestOpenSharedArtifact({
+			linkId: "roadmap", name: "roadmap.md", contentType: "text/markdown", updatedAt: "2030-01-01T00:00:00Z", access: "anyone",
+		}));
+		const dialog = within(await screen.findByRole("dialog", { name: "roadmap.md" }));
+		// Nothing is listed before the control plane says it opens.
+		expect(stored()).toBeNull();
+		await user.click(dialog.getByRole("button", { name: "Link opens" }));
+		const saved = stored();
+		expect(saved?.entries).toEqual([expect.objectContaining({ linkId: "roadmap", name: "roadmap.md", access: "anyone", viewerUrl: "https://orchestrator.inc/artifact/roadmap" })]);
+		expect(JSON.stringify(saved)).not.toContain("secret-token");
+		expect(JSON.stringify(saved)).not.toContain("contentUrl");
+		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.recent_recorded", { source: "link", access: "anyone", evicted: false });
+		await user.keyboard("{Escape}");
+		expect(within(recentList()).getByText("roadmap.md")).toBeInTheDocument();
+	});
+
+	it("records nothing when the link does not open", async () => {
+		const user = userEvent.setup();
+		renderView();
+		act(() => useArtifactsViewStore.getState().requestOpenSharedArtifact({
+			linkId: "roadmap", name: "roadmap.md", contentType: "text/markdown", updatedAt: "2030-01-01T00:00:00Z", access: "anyone",
+		}));
+		const dialog = within(await screen.findByRole("dialog", { name: "roadmap.md" }));
+		await user.click(dialog.getByRole("button", { name: "Link gone" }));
+		expect(stored()).toBeNull();
+		expect(mocks.capture).not.toHaveBeenCalledWith("ao.artifacts.recent_open_failed", expect.anything());
+	});
+
+	it("records a link opened from Shared with me, and moves it up when opened again", async () => {
+		const user = userEvent.setup();
+		mocks.shared = [{
+			linkId: "q3-report", name: "q3-report.html", contentType: "text/html", size: 10, updatedAt: "2020-01-01T00:00:00Z",
+			access: "restricted", via: "direct", teams: [], sharedAt: "2020-01-01T00:00:00Z",
+		}];
+		mocks.sharedView = { ...mocks.sharedView, name: "q3-report.html", contentType: "text/html", access: "restricted", viewerUrl: undefined };
+		renderView();
+		await user.click(within(artifactList()).getByRole("button", { name: /^q3-report\.html/ }));
+		await user.click(within(screen.getByRole("dialog", { name: "q3-report.html" })).getByRole("button", { name: "Link opens" }));
+		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.recent_recorded", { source: "shared_with_me", access: "restricted", evicted: false });
+		await user.keyboard("{Escape}");
+		// Listed in both: recently opened, and still shared with them in Library.
+		expect(within(recentList()).getAllByRole("listitem")[0]).toHaveTextContent("q3-report.html");
+		expect(within(artifactList()).getByText("q3-report.html")).toBeInTheDocument();
+
+		mocks.capture.mockReset();
+		await user.click(within(recentList()).getByRole("button", { name: /^q3-report\.html/ }));
+		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.recent_opened", { owner: "shared" });
+		await user.click(within(screen.getByRole("dialog", { name: "q3-report.html" })).getByRole("button", { name: "Link opens" }));
+		expect(mocks.capture).not.toHaveBeenCalledWith("ao.artifacts.recent_recorded", expect.anything());
+		expect(stored()?.entries).toHaveLength(1);
+		mocks.sharedView = { ...mocks.sharedView, name: "roadmap.md", contentType: "text/markdown", access: "anyone", viewerUrl: "https://orchestrator.inc/artifact/roadmap" };
+	});
+
+	it("does not record the person's own link, even one published from another computer", async () => {
+		const user = userEvent.setup();
+		const sharedView = mocks.sharedView;
+		mocks.sharedView = { ...sharedView, you: { owner: true, shareId: "s1", grantCount: 0 } };
+		onTestFinished(() => { mocks.sharedView = sharedView; });
+		renderView();
+		act(() => useArtifactsViewStore.getState().requestOpenSharedArtifact({
+			linkId: "roadmap", name: "roadmap.md", contentType: "text/markdown", updatedAt: "2030-01-01T00:00:00Z", access: "anyone",
+		}));
+		await user.click(within(await screen.findByRole("dialog", { name: "roadmap.md" })).getByRole("button", { name: "Link opens" }));
+		expect(stored()).toBeNull();
+		expect(mocks.capture).not.toHaveBeenCalledWith("ao.artifacts.recent_recorded", expect.anything());
+	});
+
+	it("records another account's link published from this computer, hidden while its file is listed", async () => {
+		const user = userEvent.setup();
+		const own = session("ao-1", "Design", [{ name: "local.md", updatedAt: "2026-10-11T10:00:00Z" }]);
+		own.artifactFiles![0]!.shareUrl = "https://orchestrator.inc/artifact/roadmap";
+		mocks.workspaces = [{ id: "ao", name: "agent-orchestrator", path: "/code/ao", sessions: [own] }];
+		renderView();
+		act(() => useArtifactsViewStore.getState().requestOpenSharedArtifact({
+			linkId: "roadmap", name: "roadmap.md", contentType: "text/markdown", updatedAt: "2030-01-01T00:00:00Z", access: "anyone",
+		}));
+		await user.click(within(await screen.findByRole("dialog", { name: "roadmap.md" })).getByRole("button", { name: "Link opens" }));
+		expect(stored()?.entries.map((entry) => entry.linkId)).toEqual(["roadmap"]);
+		await user.keyboard("{Escape}");
+		expect(within(recentList()).queryByText("roadmap.md")).not.toBeInTheDocument();
+	});
+
+	it("removes one link, and clears the list after asking", async () => {
+		const user = userEvent.setup();
+		seed([opened("roadmap", "2026-10-12T00:00:00Z"), opened("brief", "2026-10-12T01:00:00Z")]);
+		renderView();
+		await user.click(within(recentList()).getAllByRole("button", { name: "Remove from Recently opened" })[0]!);
+		expect(stored()?.entries.map((entry) => entry.linkId)).toEqual(["roadmap"]);
+		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.recent_removed", { action: "remove", count: 1 });
+
+		await user.click(screen.getByRole("button", { name: "Clear" }));
+		const dialog = within(await screen.findByRole("dialog", { name: "Clear Recently opened?" }));
+		await user.click(dialog.getByRole("button", { name: "Clear" }));
+		expect(stored()).toBeNull();
+		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.recent_removed", { action: "clear", count: 1 });
+		// Own recent artifacts stay; they are not stored, so nothing clears them.
+		expect(within(recentList()).queryByText("roadmap.md")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
+	});
+
+	it("offers to forget a link that is gone when opened from Recently opened", async () => {
+		const user = userEvent.setup();
+		seed([opened("roadmap", "2026-10-12T00:00:00Z")]);
+		renderView();
+		await user.click(within(recentList()).getByRole("button", { name: /^roadmap\.md/ }));
+		const dialog = within(screen.getByRole("dialog", { name: "roadmap.md" }));
+		await user.click(dialog.getByRole("button", { name: "Link gone" }));
+		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.recent_open_failed", { reason: "not_found" });
+		await user.click(dialog.getByRole("button", { name: "Remove from Recently opened" }));
+		expect(stored()).toBeNull();
+		expect(screen.queryByRole("dialog", { name: "roadmap.md" })).not.toBeInTheDocument();
+	});
+
+	it("folds Recently opened away and remembers it", async () => {
+		const user = userEvent.setup();
+		seed([opened("roadmap", "2026-10-12T00:00:00Z")]);
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Recently opened" }));
+		expect(screen.queryByRole("list", { name: "Recently opened" })).not.toBeInTheDocument();
+		expect(useArtifactsViewStore.getState().collapsedSections).toContain("recent");
+	});
+
+	it("hides other people's links while signed out, and never shows one account's to another", () => {
+		seed([opened("roadmap", "2026-10-12T00:00:00Z")]);
+		mocks.cloudCp = { ready: false, baseUrl: "https://cp.test", userId: "user-1" };
+		const { unmount } = renderView();
+		expect(screen.queryByText("roadmap.md")).not.toBeInTheDocument();
+		unmount();
+		mocks.cloudCp = { ready: true, baseUrl: "https://cp.test", userId: "user-2" };
+		renderView();
+		expect(screen.queryByText("roadmap.md")).not.toBeInTheDocument();
+		expect(within(recentList()).getAllByRole("listitem")).toHaveLength(3);
+	});
+
+	it("draws other people's links live on their Recently opened cards, their pages first in the live cap", () => {
+		seed([
+			{ ...opened("deck", "2026-10-13T00:00:00Z", "deck.html"), contentType: "text/html" },
+			{ ...opened("chart", "2026-10-12T23:00:00Z", "chart.png"), contentType: "image/png" },
+		]);
+		renderView();
+		const thumbnails = within(recentList()).getAllByTestId("shared-artifact-thumbnail");
+		expect(thumbnails.map((item) => [item.dataset.linkId, item.dataset.live])).toEqual([["deck", "true"], ["chart", "false"]]);
+		// Library keeps its icon-only shared cards and its own live previews.
+		expect(within(artifactList()).queryByTestId("shared-artifact-thumbnail")).not.toBeInTheDocument();
+	});
+
+	it("keeps both sections while selecting, with other people's links not selectable", async () => {
+		const user = userEvent.setup();
+		seed([opened("roadmap", "2026-10-12T00:00:00Z")]);
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Select" }));
+		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
+		expect(within(recentList()).getByRole("checkbox", { name: "Select roadmap.md" })).toBeDisabled();
+		expect(within(recentList()).queryByRole("button", { name: "Remove from Recently opened" })).not.toBeInTheDocument();
+	});
+
+	it("draws no live shared page while Recently opened is folded", async () => {
+		const user = userEvent.setup();
+		seed([{ ...opened("deck", "2026-10-13T00:00:00Z", "deck.html"), contentType: "text/html" }]);
+		renderView();
+		expect(within(recentList()).getByTestId("shared-artifact-thumbnail")).toHaveAttribute("data-live", "true");
+		await user.click(screen.getByRole("button", { name: "Recently opened" }));
+		expect(screen.queryByTestId("shared-artifact-thumbnail")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Recently opened" }));
+		expect(within(recentList()).getByTestId("shared-artifact-thumbnail")).toHaveAttribute("data-live", "true");
+	});
+
+	it("clears only the links shown, keeping one published from this computer", async () => {
+		const user = userEvent.setup();
+		const own = session("ao-1", "Design", [{ name: "mine.md", updatedAt: "2026-10-11T10:00:00Z" }]);
+		own.artifactFiles![0]!.shareUrl = "https://orchestrator.inc/artifact/mine";
+		mocks.workspaces = [{ id: "ao", name: "agent-orchestrator", path: "/code/ao", sessions: [own] }];
+		seed([opened("mine", "2026-10-12T00:00:00Z"), opened("roadmap", "2026-10-12T01:00:00Z")]);
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Clear" }));
+		await user.click(within(await screen.findByRole("dialog", { name: "Clear Recently opened?" })).getByRole("button", { name: "Clear" }));
+		expect(stored()?.entries.map((entry) => entry.linkId)).toEqual(["mine"]);
+		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.recent_removed", { action: "clear", count: 1 });
+	});
+
+	it("shows opened links even with no artifacts of one's own", () => {
+		mocks.workspaces = withoutArtifacts;
+		seed([opened("roadmap", "2026-10-12T00:00:00Z")]);
+		renderView();
+		expect(within(recentList()).getByText("roadmap.md")).toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "Library" })).not.toBeInTheDocument();
 	});
 });

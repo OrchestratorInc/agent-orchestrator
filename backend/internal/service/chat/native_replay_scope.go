@@ -2,7 +2,8 @@ package chat
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -23,7 +24,7 @@ func (s *Service) nativeReplayRows(ctx context.Context, active domain.Conversati
 		if !known {
 			branch, err := s.store.ConversationBranch(ctx, active.ConversationID, turn.BranchID)
 			if err != nil {
-				return ConversationRows{}, fmt.Errorf("read native replay ownership: %w", err)
+				return ConversationRows{}, errors.Errorf("read native replay ownership: %w", err)
 			}
 			eligible = branch.ProviderScopeID == active.ProviderScopeID
 			branches[turn.BranchID] = eligible

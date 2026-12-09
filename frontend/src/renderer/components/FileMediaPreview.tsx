@@ -14,12 +14,14 @@ import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { ZoomableImage } from "./ZoomableImage";
 
-export function FileMediaPreview({ active = true, hostId, kind, path, sessionId, source, version, side = "after" }: {
+export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, sessionId, source, version, side = "after" }: {
 	/** False while the pane is mounted but hidden, such as an inactive file tab: a video pauses then. */
 	active?: boolean;
 	side?: "before" | "after";
  hostId?: string;
 	kind: FileMediaKind;
+	/** Main-process token URL when source.kind === "local". */
+	mediaUrl?: string;
 	path: string;
 	sessionId: string;
 	source: FilesSource;
@@ -35,10 +37,10 @@ export function FileMediaPreview({ active = true, hostId, kind, path, sessionId,
 	const base = hostId ? remoteBaseUrl : getApiBaseUrl();
 	// Use the streamed preview route: the image-diff blob route buffers whole
 	// revisions and caps them at 16 MiB, which is too small for recordings.
-	const rawUrl = source.kind === "snapshot" ? base === undefined ? undefined : snapshotBlobUrl(base,sessionId,path,source,side) : source.kind === "artifact" ? artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion) : base === undefined ? undefined
+	const rawUrl = source.kind === "local" ? mediaUrl : source.kind === "snapshot" ? base === undefined ? undefined : snapshotBlobUrl(base,sessionId,path,source,side) : source.kind === "artifact" ? artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion) : base === undefined ? undefined
 		: `${base}/api/v1/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true&v=${encodeURIComponent(version)}`;
 	// A cloud file's URL already carries its version.
-	const src = source.kind === "artifact" && rawUrl && !source.cloud ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
+	const src = (source.kind === "local" || (source.kind === "artifact" && !source.cloud)) && rawUrl ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
 	// Only the daemon needs the renderer Origin; the control plane sends no CORS headers, so a cross-origin request to it would fail on a localhost control plane.
 	const crossOrigin = src === undefined || (source.kind === "artifact" && source.cloud) ? undefined : mediaCrossOrigin(src);
 	// An artifact's current image or video: its comment workspace shows this same file, where it was.

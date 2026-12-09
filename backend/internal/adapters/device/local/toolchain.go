@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -159,6 +161,32 @@ func writeRevokedWrapper(path string) error {
 	return writeExecutable(path, script)
 }
 
+// writeSessionWrapper writes a session's session-wide command over its
+// per-platform ones (see Provider.BindSessionCommand).
+func writeSessionWrapper(path string, commands map[ports.DevicePlatform]string) error {
+	for _, c := range commands {
+		if strings.ContainsRune(c, '\n') {
+			return errors.New("lease wrapper arguments must not contain newlines")
+		}
+	}
+	if len(commands) == 1 {
+		for _, c := range commands {
+			return writeExecutable(path, "#!/bin/sh\n# Written by AO: this session's only device's command.\nexec "+shellQuote(c)+" \"$@\"\n")
+		}
+	}
+	platforms := make([]string, 0, len(commands))
+	for platform := range commands {
+		platforms = append(platforms, string(platform))
+	}
+	sort.Strings(platforms)
+	script := "#!/bin/sh\n# Written by AO: this session holds a device per platform.\n" +
+		"echo 'This session has an iOS and an Android device. Run the command of the one you mean:' >&2\n"
+	for _, platform := range platforms {
+		script += "echo " + shellQuote("  "+platform+": "+commands[ports.DevicePlatform(platform)]) + " >&2\n"
+	}
+	return writeExecutable(path, script+"exit 2\n")
+}
+
 // Files next to a lease's command: the command touches leaseUsedFile on every
 // run, and leaseAsleepFile marks a device shut down for going unused.
 const (
@@ -174,9 +202,9 @@ const (
 // down for going unused: the command starts it again with `ao device open`
 // and then runs itself afresh, since a restarted emulator comes back under a
 // new serial and the open rewrites this command for it.
-func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID string) error {
+func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID string, platform ports.DevicePlatform) error {
 	dir := filepath.Dir(path)
-	for _, part := range append([]string{shim, path, aoCommand, sessionID}, flags...) {
+	for _, part := range append([]string{shim, path, aoCommand, sessionID, string(platform)}, flags...) {
 		if strings.ContainsRune(part, '\n') {
 			return errors.New("lease wrapper arguments must not contain newlines")
 		}
@@ -197,11 +225,11 @@ func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID s
 		": > " + shellQuote(used) + " 2>/dev/null\n" +
 		"if [ -e " + shellQuote(asleep) + " ]; then\n" +
 		"  if [ -n \"$AO_DEVICE_WOKEN\" ]; then\n" +
-		"    echo \"This session's device did not start again. Run \\`ao device open\\` to start it.\" >&2\n" +
+		"    echo \"This session's device did not start again. Run \\`ao device open --platform " + string(platform) + "\\` to start it.\" >&2\n" +
 		"    exit 1\n" +
 		"  fi\n" +
 		"  echo \"Starting this session's device again: it was shut down while unused.\" >&2\n" +
-		"  AO_SESSION_ID=" + shellQuote(sessionID) + " " + shellQuote(aoCommand) + " device open >/dev/null || exit 1\n" +
+		"  AO_SESSION_ID=" + shellQuote(sessionID) + " " + shellQuote(aoCommand) + " device open --platform " + shellQuote(string(platform)) + " >/dev/null || exit 1\n" +
 		"  AO_DEVICE_WOKEN=1 exec " + shellQuote(path) + " \"$@\"\n" +
 		"fi\n" +
 		"exec " + shellQuote(shim) + " \"$@\" " + strings.Join(quoted, " ") + "\n"

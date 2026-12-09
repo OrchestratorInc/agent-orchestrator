@@ -79,6 +79,17 @@ describe("device video url", () => {
 	});
 });
 
+describe("a session with a device of each platform", () => {
+	it("names the platform on every stream route, and only then", () => {
+		expect(deviceInputURL(cfg, "ao-1", "ios", "UDID-1", true)).toBe("ws://192.168.1.20:3011/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1&pace=1&platform=ios");
+		expect(deviceInputURL(cfg, "ao-1", "android", "emulator-5554", true)).toBe("ws://192.168.1.20:3011/api/v1/sessions/ao-1/device/hub/vendor/serve-emu/ws?device=emulator-5554&video=0&pace=1&platform=android");
+		expect(deviceMjpegURL(cfg, "ao-1", "UDID-1", true)).toBe("http://192.168.1.20:3011/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.mjpeg?repeat=0&platform=ios");
+		expect(deviceAvccURL(cfg, "ao-1", "UDID-1", true)).toBe("http://192.168.1.20:3011/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.avcc?platform=ios");
+		expect(deviceVideoURL(cfg, "ao-1", "emulator-5554", true)).toBe("ws://192.168.1.20:3011/api/v1/sessions/ao-1/device/hub/vendor/serve-emu/ws?device=emulator-5554&frame-meta=1&platform=android");
+		expect(deviceScreenshotRequest(cfg, "ao-1", "android").url).toBe("http://192.168.1.20:3011/api/v1/sessions/ao-1/device/screenshot?platform=android");
+	});
+});
+
 describe("missingPlatforms", () => {
 	it("says what each platform this machine cannot run is missing, one line each", () => {
 		expect(missingPlatforms([

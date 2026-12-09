@@ -1,0 +1,98 @@
+package usage
+
+import (
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
+)
+
+// CloudReport builds the usage page's report from Cloud usage the caller
+// read from the control plane (GET /me/token-usage/hours), priced with the same prices and bucketed the
+// same way as local usage, so the page shows both alike.
+//
+// An hour counts where it starts, as a local event counts at its time: it is
+// in the report when its start is within [Since, Until), in the period its
+// start falls in. The control plane keeps whole UTC hours, so in a zone whose
+// offset is not whole hours (+05:30) an hour that crosses a local midnight
+// counts in full on the day it started. An hour that carries no counted
+// request and no tokens (every response in it went without usage) adds
+// nothing and is left out. The control plane keeps no service tier or one-hour
+// cache write split, so Cloud usage is priced at standard rates with every
+// cache write at the five-minute rate.
+func (r *ReportReader) CloudReport(days, offset int, timeZone string, hours []domain.CloudUsageHour) (domain.UsageReport, error) {
+	report, periodOf, err := r.window(days, offset, timeZone)
+	if err != nil {
+		return domain.UsageReport{}, err
+	}
+	var snapshot *pricing.Snapshot
+	if r.pricing != nil {
+		snapshot = r.pricing.Snapshot()
+	}
+	events := make([]domain.UsageReportEvent, 0, len(hours))
+	for _, hour := range hours {
+		if hour.Hour.Before(report.Since) || !hour.Hour.Before(report.Until) {
+			continue
+		}
+		if hour.Requests <= 0 && hour.InputTokens <= 0 && hour.CacheCreationInputTokens <= 0 &&
+			hour.CacheReadInputTokens <= 0 && hour.OutputTokens <= 0 {
+			continue
+		}
+		events = append(events, cloudEvent(snapshot, hour))
+	}
+	return r.build(report, periodOf, events), nil
+}
+
+func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.UsageReportEvent {
+	provider, billing := cloudProvider(snapshot, hour.Upstream, hour.Model)
+	write := max(hour.CacheCreationInputTokens, 0)
+	uncached := max(hour.InputTokens, 0) + write
+	cached := max(hour.CacheReadInputTokens, 0)
+	output := max(hour.OutputTokens, 0)
+	var zero int64
+	event := domain.UsageReportEvent{
+		CreatedAt: hour.Hour, ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model,
+		// InputTokens is left out: an hour's sum must not be read as one
+		// request's long context.
+		Tokens:           domain.UsageTokenMetrics{CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &output},
+		CacheWriteTokens: &write, CacheWrite1hTokens: &zero,
+		Harness: hour.Harness, SessionID: hour.SessionID, ProjectID: hour.ProjectID, SessionTitle: hour.SessionTitle,
+		Requests: max(hour.Requests, 1),
+	}
+	if snapshot == nil {
+		return event
+	}
+	estimate, err := snapshot.Estimate(domain.ModelUsageEvent{
+		ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model, Tokens: event.Tokens,
+		ProviderUsageJSON: syntheticProviderUsage(write, 0),
+	})
+	if err != nil || estimate.TotalNanos == nil {
+		return event
+	}
+	event.Costs = domain.UsageEventCosts{
+		InputCostNanos: estimate.InputNanos, CachedInputCostNanos: estimate.CachedInputNanos,
+		OutputCostNanos: estimate.OutputNanos, EstimatedCostNanos: estimate.TotalNanos,
+		PricingVersion: estimate.PricingVersion,
+	}
+	return event
+}
+
+// cloudProvider names the provider a Cloud model API bills as. A gateway
+// (OpenRouter, OpenCode) is priced as the one provider whose catalog has the
+// model, if exactly one does.
+func cloudProvider(snapshot *pricing.Snapshot, upstream, model string) (domain.UsageProviderID, string) {
+	switch strings.ToLower(strings.TrimSpace(upstream)) {
+	case "anthropic":
+		return domain.UsageProviderAnthropic, "anthropic"
+	case "openai", "chatgpt":
+		return domain.UsageProviderOpenAI, "openai"
+	}
+	billing := snapshot.ProviderForModel(model)
+	switch billing {
+	case "anthropic":
+		return domain.UsageProviderAnthropic, billing
+	case "openai":
+		return domain.UsageProviderOpenAI, billing
+	}
+	return "", billing
+}

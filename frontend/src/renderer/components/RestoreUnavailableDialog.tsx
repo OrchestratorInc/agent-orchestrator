@@ -97,7 +97,7 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 								onClick={recreate}
 								disabled={busy || checkingProject}
 							>
-								{busy ? <Loader2 className="size-icon-base animate-spin" aria-hidden="true" /> : null}
+								{busy ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : null}
 								{checkingProject
 									? t("restoreUnavailable.checkingProject")
 									: hasOrchestratorAgent || !session.cloud?.orgId

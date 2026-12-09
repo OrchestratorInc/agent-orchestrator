@@ -1,12 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { useRestoreSession } from "../hooks/useRestoreSession";
-import { useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
-import type { WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST } from "./hosts";
-import { useNavigateToSession } from "./navigate-to-session";
+import { appI18n } from "../i18n/instance";
+import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
+import { anchorSpells, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
+import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 
 export type SessionLinkSource = {
@@ -68,7 +71,10 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const restoreSession = useRestoreSession();
 	const queryClient = useQueryClient();
+	const openAppLink = useAppLinkNavigation(remoteHostId);
 	return useCallback((url: string) => {
+		const place = parseAppLink(url);
+		if (place) return openAppLink(place);
 		const artifact = parseArtifactLink(url);
 		const target = parseSessionLink(url) ?? artifact;
 		if (!target) {
@@ -120,5 +126,116 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 		if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);
 		return true;
-	}, [navigateToSession, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
+	}, [navigateToSession, openAppLink, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
+}
+
+type KnownProjects = { find: (id: string) => AppLinkProject | undefined; complete: boolean };
+
+/**
+ * The projects a link may name, read from the caches when it is clicked, so
+ * no chat subscribes to project lists just in case. A remote host's chat names
+ * that host's projects; any other chat names local, own Cloud and shared Cloud
+ * projects. `complete` is true only when every list a project could be in has
+ * loaded: only then is an unlisted project gone.
+ */
+function knownProjects(queryClient: QueryClient, remoteHostId: string | undefined): KnownProjects {
+	if (remoteHostId) {
+		const state = queryClient.getQueryState<WorkspaceSummary[]>(remoteWorkspaceQueryKey(remoteHostId));
+		const workspaces = state?.data ?? [];
+		return { find: (id) => workspaces.some((workspace) => workspace.id === id) ? { cloud: false } : undefined, complete: state?.status === "success" };
+	}
+	const cache = queryClient.getQueryCache();
+	const local = queryClient.getQueryState<WorkspaceSummary[]>(workspaceQueryOptions.queryKey);
+	const cloud = cache.findAll({ queryKey: cloudProjectsQueryKey });
+	const shared = cache.findAll({ queryKey: sharedCloudWorkspacesQueryKey });
+	// A Cloud list that never ran (signed out, Cloud off) is no list; one still
+	// loading or failed leaves the answer open, so the link is trusted.
+	const cloudSettled = [...cloud, ...shared].every((query) => query.state.status === "success" || (query.state.status === "pending" && query.state.fetchStatus === "idle"));
+	const ids = (queries: typeof cloud) => queries.flatMap((query) => ((query.state.data ?? []) as Array<{ id: string }>).map((project) => project.id));
+	const cloudIds = new Set([...ids(cloud), ...ids(shared)]);
+	const localProjects = local?.data ?? [];
+	return {
+		find: (id) => {
+			const project = localProjects.find((workspace) => workspace.id === id);
+			if (project) return { cloud: project.kind === CLOUD_PROJECT_KIND };
+			return cloudIds.has(id) ? { cloud: true } : undefined;
+		},
+		complete: local?.status === "success" && cloudSettled,
+	};
+}
+
+/**
+ * Opens an in-app place link (app-links.ts) in this window: Settings and
+ * project settings as their dialog, the rest as routes, then its section
+ * anchor. A missing project or section lands on the nearest page and says so.
+ * A project not yet known (its lists still loading) opens at once rather than
+ * waiting: the link is trusted, as when a list fails to load.
+ */
+function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLinkTarget) => boolean {
+	const navigate = useNavigate();
+	const router = useRouter();
+	const queryClient = useQueryClient();
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	// Only the latest link's anchor may report that it was not found.
+	const latest = useRef(0);
+
+	return useCallback((target: AppLinkTarget) => {
+		const request = ++latest.current;
+		const notify = (title: string) => showGlobalToast(title, undefined, { tone: "info", placement: "top-center", dismissible: true, dedupeKey: "app-link:notice" });
+		const projects = knownProjects(queryClient, remoteHostId);
+		const listed = "projectId" in target && projects.find(target.projectId) !== undefined;
+		const plan = planAppLink(target, projects.complete || listed ? projects.find : undefined, Boolean(remoteHostId));
+		if ("notice" in plan && plan.notice) notify(plan.notice);
+		const anchor = "anchor" in plan ? plan.anchor : undefined;
+		// Scroll to the section once its page is on screen, and only while it stays there
+		// and no newer link has replaced it. `destination` is a route's path; Settings has none.
+		const reveal = (destination?: string) => {
+			if (!anchor) return;
+			const stillThere = () => request === latest.current && (destination === undefined ? useUiStore.getState().settingsModal !== null : router.state.location.pathname === destination);
+			if (!stillThere()) return;
+			// Settings (a dialog, or a page in the new interface) draws its open page in
+			// .settings-dialog-body, beside hidden covered layers; a page's sections are in the shell's main column.
+			const root = () => !stillThere()
+				? null
+				: destination === undefined
+					? [...document.querySelectorAll<HTMLElement>(".settings-dialog-body")].filter((body) => body.getClientRects().length > 0).at(-1) ?? null
+					: document.querySelector("main");
+			void revealAnchor(anchor, root, localizedAnchorLabels(anchor)).then((found) => {
+				if (!found && stillThere()) notify(missingAnchorNotice(anchor));
+			});
+		};
+		if (plan.open === "settings") {
+			openGlobalSettings(plan.section);
+			reveal();
+		} else if (plan.open === "projectSettings") {
+			openProjectSettings(plan.projectId, { ...(plan.section ? { section: plan.section } : {}), ...(remoteHostId ? { hostId: remoteHostId } : {}) });
+			reveal();
+		} else {
+			const to = plan.open === "project" ? projectNavigateTarget(plan.projectId, remoteHostId) : { to: plan.open };
+			// A page can hold the navigation for a confirmation (an attachment still
+			// preparing); the section is looked for once the route actually changes.
+			const destination = router.buildLocation(to).pathname;
+			void navigate(to).then(() => reveal(destination));
+		}
+		return true;
+	}, [navigate, openGlobalSettings, openProjectSettings, queryClient, remoteHostId, router, showGlobalToast]);
+}
+
+/**
+ * An anchor names a label as it reads in English (`#appearance`); the app may
+ * show it in another language. The labels to look for: each English string
+ * the anchor spells, as the app currently shows it.
+ */
+function localizedAnchorLabels(anchor: string): string[] {
+	const english = (appI18n.getResourceBundle("en", "translation") ?? {}) as Record<string, unknown>;
+	const labels = new Set<string>();
+	for (const [key, value] of Object.entries(english)) {
+		if (typeof value !== "string" || !anchorSpells(anchor, value)) continue;
+		// The key comes from the catalog itself, so it is one t() knows.
+		const shown = (appI18n.t as (key: string) => unknown)(key);
+		if (typeof shown === "string" && shown) labels.add(shown);
+	}
+	return [...labels];
 }

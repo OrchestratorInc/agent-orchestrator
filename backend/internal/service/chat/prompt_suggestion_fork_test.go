@@ -255,15 +255,14 @@ func TestPromptSuggestionForkRecordsReturnedChildBeforeLoadFailure(t *testing.T)
 	if _, err := h.svc.RunPromptSuggestionTask(t.Context(), testSession, turnID, domain.HarnessCodex, suggestionForkConfig(), "Suggest"); err == nil {
 		t.Fatal("load failure lost")
 	}
-	if _, err := os.Stat(journal); err != nil {
-		t.Fatal("failed cleanup lost durable child ID", err)
+	parent.mu.Lock()
+	deleted := append([]string(nil), parent.deleted...)
+	parent.mu.Unlock()
+	if len(deleted) != 1 || deleted[0] != "returned-before-load" {
+		t.Fatalf("deleted=%v", deleted)
 	}
-	records, err := h.svc.ExportSideChatLaunch(t.Context(), "suggestions")
-	if err != nil || len(records) != 1 || !records[0].CleanupOnly || records[0].Harness != domain.HarnessCodex {
-		t.Fatalf("cleanup ownership=%+v %v", records, err)
-	}
-	if strings.Contains(string(records[0].LaunchConfig), "Suggest") {
-		t.Fatal("prompt persisted in cleanup record")
+	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed delete kept its retry record", err)
 	}
 }
 
