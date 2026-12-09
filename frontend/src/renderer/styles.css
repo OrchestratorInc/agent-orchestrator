@@ -9161,6 +9161,18 @@ html[data-new-desktop-ui] [role="menu"] > [role="separator"] {
  * option panel has a 1px edge and 4px of padding, so the gap is 5px and the
  * panel takes 10 + 5 = 15px. Cmd+K's rows sit 7px in (a 1px edge and a 6px
  * margin), so its panel takes 17px. */
+/* A segmented choice in a menu: the track is as wide as a row and takes the
+ * row's corner; its segments sit 3px in and take that corner less 3px. */
+:root {
+	--radius-menu-track: var(--radius-md);
+	--radius-menu-segment: calc(var(--radius-menu-track) - 3px);
+}
+
+html[data-new-desktop-ui] {
+	--radius-menu-track: var(--radius-overlay-row);
+	--radius-menu-segment: calc(var(--radius-menu-track) - 3px);
+}
+
 html[data-new-desktop-ui] {
 	--radius-overlay-row: var(--radius-control);
 	--radius-overlay: calc(var(--radius-overlay-row) + 5px);
