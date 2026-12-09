@@ -713,6 +713,12 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("worker-1").tagName).toBe("CODE");
 	});
 
+	it("keeps a web link clickable without fetching its site icon when link icons are off", () => {
+		const { container } = renderWithQueries(<ChatMarkdown linkIcons={false} text="[details](https://example.com/run)" />);
+		expect(screen.getByRole("link", { name: "details" })).toHaveAttribute("href", "https://example.com/run");
+		expect(container.querySelector("[data-link-favicon]")).toBeNull();
+	});
+
 	it("opens links while streaming, as once settled", async () => {
 		const onSessionLinkOpen = vi.fn();
 		const onLinkOpen = vi.fn();
