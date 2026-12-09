@@ -468,7 +468,7 @@ const BrowseRow = memo(function BrowseRow({ id, item, query, active, checked, so
 			onClick={() => onToggle(item)}
 			onDoubleClick={() => onAdd(item)}
 			onPointerMove={onHover}
-			className={cn("flex cursor-default items-center gap-2.5 rounded-md px-2 py-1.5", active && "bg-interactive-hover")}
+			className={cn("flex items-center gap-2.5 rounded-md px-2 py-1.5", active && "bg-interactive-hover")}
 		>
 			<Checkbox checked={checked} tabIndex={-1} aria-hidden="true" onClick={(event) => { event.stopPropagation(); onToggle(item); }} />
 			<Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />

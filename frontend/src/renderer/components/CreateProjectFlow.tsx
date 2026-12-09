@@ -2350,7 +2350,7 @@ function ProjectImportDialog({
 											) : null}
 										</div>
 										<div className="flex items-center justify-between gap-3 py-1">
-											<Label htmlFor="githubRepoPrivate" className="flex cursor-pointer items-center gap-2.5 min-w-0">
+											<Label htmlFor="githubRepoPrivate" className="flex items-center gap-2.5 min-w-0">
 												{isPrivate ? (
 													<Lock className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 												) : (

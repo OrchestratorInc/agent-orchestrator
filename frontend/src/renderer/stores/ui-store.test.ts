@@ -932,6 +932,41 @@ describe("Interface v2 default", () => {
 	});
 });
 
+describe("Pointer cursor preference", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		delete document.documentElement.dataset.pointerCursor;
+		vi.resetModules();
+	});
+
+	it("defaults to off, persists toggles, and syncs the document attribute", async () => {
+		const { pointerCursorStorageKey, readStoredPointerCursor } = await import("../lib/pointer-cursor");
+		const store = await bootStore();
+
+		expect(store.getState().pointerCursor).toBe(false);
+		expect(readStoredPointerCursor()).toBe(false);
+		expect(document.documentElement.dataset.pointerCursor).toBeUndefined();
+
+		store.getState().setPointerCursor(true);
+		expect(store.getState().pointerCursor).toBe(true);
+		expect(window.localStorage.getItem(pointerCursorStorageKey)).toBe("true");
+		expect(document.documentElement.dataset.pointerCursor).toBe("true");
+
+		store.getState().setPointerCursor(false);
+		expect(store.getState().pointerCursor).toBe(false);
+		expect(window.localStorage.getItem(pointerCursorStorageKey)).toBe("false");
+		expect(document.documentElement.dataset.pointerCursor).toBeUndefined();
+	});
+
+	it("restores an enabled preference on boot", async () => {
+		window.localStorage.setItem("ao.pointerCursor", "true");
+		const { readStoredPointerCursor } = await import("../lib/pointer-cursor");
+
+		expect(readStoredPointerCursor()).toBe(true);
+		expect((await bootStore()).getState().pointerCursor).toBe(true);
+	});
+});
+
 describe("retired new sidebar design switch", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
