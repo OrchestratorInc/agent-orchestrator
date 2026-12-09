@@ -5,7 +5,61 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+// The snapshot names the user's newest typed message even when it is far older
+// than the page, skipping automation, other sessions' messages and queued prompts.
+func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	at := histClock
+	prompt := func(turnID, text string, origin domain.MessageOrigin, sender string, settle bool) {
+		t.Helper()
+		at = at.Add(time.Second)
+		if _, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+			ID: turnID + "-prompt", Text: text, Origin: origin, SenderSessionID: sender, Continuation: turnID == "turn-continue",
+		}, turnID, at); err != nil {
+			t.Fatalf("append %s: %v", turnID, err)
+		}
+		if !settle {
+			return
+		}
+		if err := s.BindTurnToProvider(ctx, turnID, "provider-"+turnID, at); err != nil {
+			t.Fatalf("bind %s: %v", turnID, err)
+		}
+		if err := s.SettleTurn(ctx, conversation, "provider-"+turnID, domain.TurnStateCompleted, "", at); err != nil {
+			t.Fatalf("settle %s: %v", turnID, err)
+		}
+	}
+	lastRequest := func() *domain.ConversationLastRequest {
+		t.Helper()
+		page, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.LastRequest
+	}
+
+	prompt("turn-brief", "Build the pinned header", domain.MessageOriginHuman, "", true)
+	for i, turnID := range []string{"turn-ci-1", "turn-ci-2", "turn-ci-3"} {
+		seedToolTurn(t, s, conversation, session, turnID, 1, at.Add(time.Duration(i+1)*time.Second))
+	}
+	at = at.Add(10 * time.Second)
+	prompt("turn-peer", "From another session", domain.MessageOriginHuman, "peer-session", true)
+	if got := lastRequest(); got == nil || got.MessageID != "turn-brief-prompt" || !got.Opening {
+		t.Fatalf("last request = %+v, want the opening brief", got)
+	}
+
+	prompt("turn-user", "Now make it collapsible", domain.MessageOriginHuman, "", true)
+	prompt("turn-continue", "Continue", domain.MessageOriginHuman, "", true)
+	prompt("turn-queued", "Still waiting in the queue", domain.MessageOriginHuman, "", false)
+	got := lastRequest()
+	if got == nil || got.MessageID != "turn-user-prompt" || got.Text != "Now make it collapsible" || got.Opening {
+		t.Fatalf("last request = %+v, want the newest typed message", got)
+	}
+}
 
 // A client that holds the history reads only the rows after its floor.
 func TestConversationSnapshotRangeReadsOnlyTheTail(t *testing.T) {

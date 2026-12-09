@@ -1155,6 +1155,15 @@ export interface McpServer {
 	origin?: string;
 }
 
+export interface ConversationLastRequest {
+	messageId: string;
+	sequence: number;
+	text: string;
+	truncated?: boolean;
+	createdAt: string;
+	opening?: boolean;
+}
+
 export interface ConversationSnapshot {
 	switchingTurnId?: string;
 	supportsFileReferences?: boolean;
@@ -1188,6 +1197,7 @@ export interface ConversationSnapshot {
 	/** Undefined until the provider reports. Distinct from a conversation using
 	 *  nothing, so the meter is withheld rather than drawn empty. */
 	usage?: ConversationUsage;
+	lastRequest?: ConversationLastRequest;
 	/**
 	 * When history was last summarized to reclaim context, or absent if never.
 	 *
