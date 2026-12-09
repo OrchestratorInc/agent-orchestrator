@@ -61,21 +61,28 @@ export function createListenPortScanner(onPort: (port: number) => void): (chunk:
 }
 
 // slog's TextHandler, and its default handler before the daemon installs its own.
-const DAEMON_LOG_LEVEL = /^(?:time=\S+ level=|\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d )([A-Z]+)/;
+const DAEMON_LOG_LEVEL = /^(?:time=\S+ level=|\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d )(TRACE|DEBUG|INFO|WARN|ERROR)\b/;
 
 // daemon.log has every record, so desktop.log keeps warnings, errors and non-log lines.
-export function createDaemonStderrFilter(forward: (level: "warn" | "error", line: string) => void): (chunk: string) => void {
+export function createDaemonStderrFilter(forward: (level: "warn" | "error", line: string) => void) {
 	let pending = "";
-	return (chunk) => {
-		pending += chunk;
-		const lines = pending.split("\n");
-		pending = lines.pop() ?? "";
-		for (const line of lines) {
-			const level = DAEMON_LOG_LEVEL.exec(line)?.[1];
-			if (level === "WARN") forward("warn", line);
-			else if (level === "ERROR") forward("error", line);
-			else if (level === undefined && line.trim()) forward("error", line);
-		}
+	const copy = (line: string) => {
+		const level = DAEMON_LOG_LEVEL.exec(line)?.[1];
+		if (level === "WARN") forward("warn", line);
+		else if (level === "ERROR") forward("error", line);
+		else if (level === undefined && line.trim()) forward("error", line);
+	};
+	return {
+		write(chunk: string) {
+			pending += chunk;
+			const lines = pending.split("\n");
+			pending = lines.pop() ?? "";
+			lines.forEach(copy);
+		},
+		end() {
+			copy(pending);
+			pending = "";
+		},
 	};
 }
 

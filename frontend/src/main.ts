@@ -3190,9 +3190,10 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		child.stderr?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
 			appendDaemonOutput(text);
-			copyStderr(text);
+			copyStderr.write(text);
 			scanStderr(text);
 		});
+		child.stderr?.on("end", () => copyStderr.end());
 	}
 
 	const handshakePath = runFilePath();
