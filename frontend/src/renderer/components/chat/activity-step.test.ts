@@ -260,6 +260,15 @@ describe("describeCommandStep", () => {
 		// A bundled or abbreviated option that takes a value takes the next word.
 		expect(done("timeout -vs TERM 30 npm test")).toBe("Ran tests");
 		expect(done("timeout --sig TERM 30 npm test")).toBe("Ran tests");
+		expect(done("timeout INF npm test")).toBe("Ran tests");
+		expect(done("timeout Infinitys npm test")).toBe("Ran tests");
+		// The unit stays lowercase, so `5S` is not a duration.
+		expect(done("timeout 5S npm test")).toBe("Ran 5S");
+	});
+
+	it("rejects a long non-duration word after timeout without stalling", () => {
+		const word = `${"1".repeat(100_000)}x`;
+		expect(done(`timeout ${word} npm test`)).toBe(`Ran ${word}`);
 	});
 
 	it("looks past shell grammar to the program it runs", () => {

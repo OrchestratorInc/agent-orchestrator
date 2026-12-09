@@ -2114,7 +2114,7 @@ function timeoutCommandIndex(words: string[], index: number): number {
 		}
 		break;
 	}
-	return TIMEOUT_DURATION.test(words[index] ?? "") ? index + 1 : index;
+	return TIMEOUT_NUMBER.test((words[index] ?? "").replace(/[smhd]$/, "")) ? index + 1 : index;
 }
 
 function toSegment(segmentWords: Word[]): Segment | undefined {
@@ -2319,8 +2319,9 @@ const SHELL_KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "un
 const PROBES = new Set(["which", "type", "hash", "whereis"]);
 const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "exec", "nice"]);
 const TIMEOUTS = new Set(["timeout", "gtimeout"]);
-// GNU timeout's duration: a strtod number, then an optional unit, as in `.2s`, `1.5m` or `1d`.
-const TIMEOUT_DURATION = /^\+?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|inf(?:inity)?)[smhd]?$/;
+// The number in GNU timeout's duration, as strtod reads it (`.2`, `1e2`, `INF`); the unit is
+// stripped first because it stays lowercase. No two digit runs overlap, so long words stay fast.
+const TIMEOUT_NUMBER = /^\+?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|inf(?:inity)?)$/i;
 // The wrapper flags that take the next word as their value: `sudo -u postgres`, `env -u DEBUG`.
 const WRAPPER_VALUE_FLAGS: Partial<Record<string, ReadonlySet<string>>> = {
 	sudo: new Set(["-u", "-g", "-U", "-C", "-D", "-p", "-r", "-t", "-T", "--user", "--group", "--other-user", "--chdir", "--prompt", "--role", "--type"]),
