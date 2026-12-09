@@ -88,6 +88,7 @@ import {
 } from "../types/workspace";
 import {
 	getSessionRowIndicator,
+	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -639,8 +640,8 @@ function SessionStatusDot({ session, indicator }: {
 	// A working agent shows the spinner even when its PR has a state to flag:
 	// the agent may be on another PR, and the hover card has the PR detail.
 	// The marker returns once the agent stops.
-	const working = indicator === "working";
-	const marker = working ? null : indicator;
+	const working = isSessionRowWorkingIndicator(indicator);
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	// Filled until the user has opened the session since it last changed.
 	const unread = useSessionUnread(session);
 	const previous = useRef(marker);
@@ -666,7 +667,11 @@ function SessionStatusDot({ session, indicator }: {
 					popped={popped}
 				/>
 			) : working ? (
-				<SessionActivityGlyph data-session-spinner="" data-session-status={session.status} state="working" />
+				<SessionActivityGlyph
+					data-session-spinner=""
+					data-session-status={session.status}
+					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
+				/>
 			) : (
 				<SessionActivityGlyph
 					data-session-idle={stopped ? "stopped" : "idle"}
@@ -1902,7 +1907,7 @@ const ProjectItem = memo(function ProjectItem({
 		() => visibleSessions.map((session) => getSessionRowIndicator(session)),
 		[visibleSessions],
 	);
-	const projectWorking = !projectNeedsInput && sessionIndicators.includes("working");
+	const projectWorking = !projectNeedsInput && sessionIndicators.some(isSessionRowWorkingIndicator);
 	const projectHasUnread = useSessionReadStore((state) => {
 		if (projectNeedsInput || projectWorking) return false;
 		return visibleSessions.some(
@@ -4054,6 +4059,7 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 /** A detailed row's activity, in words, where the time otherwise sits. */
 const ACTIVITY_LABEL_KEYS = {
 	working: "shell.activityWorking",
+	fixing_ci: "shell.activityFixingCi",
 	input: "shell.activityInput",
 	review: "shell.activityReview",
 	ready: "shell.activityReady",
@@ -4061,10 +4067,11 @@ const ACTIVITY_LABEL_KEYS = {
 } as const;
 
 // The words take their mark's colour, so a glance down the right edge sorts
-// the list: blue is working, amber is a question, red is something to fix,
-// green is ready. A review is yours to do but nothing is wrong, so it stays quiet.
+// the list: blue is working, pink is fixing CI, amber is a question, red is
+// something to fix, green is ready. A review is yours to do but nothing is wrong, so it stays quiet.
 const ACTIVITY_LABEL_TONE = {
 	working: "text-status-working",
+	fixing_ci: "text-status-validating",
 	input: "text-status-in-review",
 	attention: "text-destructive",
 	ready: "text-status-ready",
@@ -4347,7 +4354,7 @@ const SessionRow = memo(function SessionRow({
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
-	const working = indicator === "working";
+	const working = isSessionRowWorkingIndicator(indicator);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -4356,7 +4363,7 @@ const SessionRow = memo(function SessionRow({
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
 	const shimmer = working && !active;
-	const marker = working ? null : indicator;
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
@@ -4472,7 +4479,7 @@ const SessionRow = memo(function SessionRow({
 				}}
 			>
 				<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-				{shimmer ? <span aria-hidden="true" className="sidebar-working-shimmer"><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
+				{shimmer ? <span aria-hidden="true" className={cn("sidebar-working-shimmer", indicator === "fixing_ci" && "sidebar-working-shimmer--validating")}><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 			</span>
 			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 			{cloud && !detailed ? <CloudMark /> : null}

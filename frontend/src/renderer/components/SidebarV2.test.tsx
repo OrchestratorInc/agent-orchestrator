@@ -616,6 +616,42 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
+	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const activeProject: WorkspaceSummary = {
+			...workspace,
+			sessions: [
+				{
+					...session,
+					id: "proj-1-work",
+					title: "build feature",
+					activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
+				},
+				{
+					...session,
+					id: "proj-1-ci",
+					title: "repair checks",
+					scmStatus: "ci_failed",
+					kanbanColumn: "validating",
+					displayStatus: "Fixing CI failures",
+					activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
+				},
+			],
+		};
+		renderSidebar({ workspaces: [activeProject] });
+
+		const workingActivity = screen.getByRole("button", { name: "Open build feature" }).querySelector("[data-session-activity]");
+		expect(workingActivity).toHaveAttribute("data-session-activity", "working");
+		expect(workingActivity).toHaveClass("text-status-working");
+		expect(workingActivity).toHaveTextContent("Working");
+
+		const fixingActivity = screen.getByRole("button", { name: "Open repair checks" }).querySelector("[data-session-activity]");
+		expect(fixingActivity).toHaveAttribute("data-session-activity", "fixing_ci");
+		expect(fixingActivity).toHaveClass("text-status-validating");
+		expect(fixingActivity).toHaveTextContent("Fixing CI");
+		expect(fixingActivity?.querySelector("[data-session-spinner]")).toHaveClass("session-spinner", "text-status-validating");
+	});
+
 	it("marks a projectless session's second line with the dashed tile and its label", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });

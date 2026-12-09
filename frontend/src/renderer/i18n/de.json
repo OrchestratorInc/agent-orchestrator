@@ -2632,6 +2632,7 @@
 	"shell.addOrchestrator": "Orchestrator hinzufügen",
 	"shell.removeFromList": "Aus Liste entfernen",
 	"shell.activityWorking": "Arbeitet",
+	"shell.activityFixingCi": "CI wird behoben",
 	"shell.activityInput": "Braucht Eingabe",
 	"shell.activityReview": "Review",
 	"shell.activityReady": "Bereit zum Mergen",

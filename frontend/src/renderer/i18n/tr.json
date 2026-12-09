@@ -3090,6 +3090,7 @@
 	"shell.addOrchestrator": "Orkestratör ekle",
 	"shell.removeFromList": "Listeden kaldır",
 	"shell.activityWorking": "Çalışıyor",
+	"shell.activityFixingCi": "CI düzeltiliyor",
 	"shell.activityInput": "Yanıt bekliyor",
 	"shell.activityReview": "İnceleme",
 	"shell.activityReady": "Birleştirmeye hazır",
