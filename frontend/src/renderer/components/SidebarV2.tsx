@@ -2979,7 +2979,15 @@ function SessionsSectionHeader({
 					</TooltipTrigger>
 					<TooltipContent>{t("shell.newSession")}</TooltipContent>
 				</Tooltip>
-				<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-new-session-menu="">
+				{/* Keeps its icons: the avatars name each project, and New project's
+				    folder lines up with them. */}
+				<DropdownMenuContent align="end" className="menu-keeps-icons max-h-96 min-w-56 overflow-y-auto" data-new-session-menu="">
+					{/* A project that is not listed yet starts here, above the list it joins. */}
+					<DropdownMenuItem data-testid="new-session-menu-new-project" onSelect={() => requestCreateProject()}>
+						<FolderPlus aria-hidden="true" className="size-icon-md" />
+						<span className="min-w-0 flex-1 truncate">{t("shell.newProject")}</span>
+					</DropdownMenuItem>
+					<DropdownMenuSeparator />
 					<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.newSessionIn")}</DropdownMenuLabel>
 					<DropdownMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
 						<ProjectlessMark className="size-4" />

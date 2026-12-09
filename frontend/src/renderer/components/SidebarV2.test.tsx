@@ -685,11 +685,23 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const menu = document.querySelector<HTMLElement>("[data-new-session-menu]")!;
 		// A project's row also holds its icon, whose fallback is the name's initial.
 		const items = within(menu).getAllByRole("menuitem");
-		expect(items).toHaveLength(2);
-		expect(items[0]).toHaveTextContent("Projectless");
-		expect(items[1]).toHaveTextContent("Project One");
+		expect(items).toHaveLength(3);
+		// New project leads, above the list it would join.
+		expect(items[0]).toHaveTextContent("New project");
+		expect(items[1]).toHaveTextContent("Projectless");
+		expect(items[2]).toHaveTextContent("Project One");
 		await user.click(within(menu).getByRole("menuitem", { name: /Project One/ }));
 		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
+	});
+
+	it("starts a new project from the top of the Sessions +", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project, adhoc] });
+		const before = useUiStore.getState().createProjectNonce;
+
+		await user.click(screen.getByRole("button", { name: "New session" }));
+		await user.click(screen.getByTestId("new-session-menu-new-project"));
+		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
 	});
 
 	it("switches the orchestrator rows' density and order from the Orchestrators ⋯ menu, and saves them", async () => {
