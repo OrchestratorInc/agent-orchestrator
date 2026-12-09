@@ -630,6 +630,31 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(detail?.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
 	});
 
+	it("says what a detailed row's session is doing on its second line, with the harness logo for hover", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const reviewing = { ...session, displayStatus: "Reviewing" };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [reviewing] }] });
+
+		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
+		// The daemon's phrase replaces the project name; the project keeps its icon.
+		expect(detail?.querySelector("[data-session-detail-text]")).toHaveTextContent("Reviewing");
+		expect(detail).not.toHaveTextContent("Project One");
+		// The harness logo is in the line, shown only while the row is hovered.
+		expect(detail?.querySelector("[data-session-harness]")).toHaveClass("hidden", "group-hover/session-row:inline-flex");
+	});
+
+	it("ends a pinned idle detailed row's second line with its pin, not the time", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const pinned = { ...session, isPinned: true, lastInteractionAt: "2026-06-30T00:00:00Z" };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
+
+		const row = screen.getByRole("button", { name: "Open fix login" });
+		expect(row.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
+		expect(row.querySelector("[data-session-message-age]")).toBeNull();
+		// The hover bar has no second pin mark for a detailed row.
+		expect(document.querySelector("[data-session-pin-mark]")).toBeNull();
+	});
+
 	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		const activeProject: WorkspaceSummary = {
