@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	activeExperimentIds,
 	availableExperiments,
@@ -19,15 +19,40 @@ const IOS_ONLY: ExperimentDefinition = { id: "ios-only", title: "iOS", descripti
 const NATIVE: ExperimentDefinition = { id: "native", title: "Native", description: "Native.", nativeModule: "AONative", addedIn: "2.5.0" };
 const DEV: ExperimentDefinition = { id: "dev", title: "Dev", description: "Dev.", devOnly: true, addedIn: "2.5.0" };
 
-// The saved switches arrive only when a test releases them.
-const storage = vi.hoisted(() => {
-	let release: (raw: string | null) => void = () => {};
-	const saved = new Promise<string | null>((resolve) => { release = resolve; });
-	return { saved, release: (raw: string | null) => release(raw) };
-});
-vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: () => storage.saved, setItem: async () => {} } }));
-vi.mock("react-native", () => ({ NativeModules: {}, Platform: { OS: "ios" } }));
-vi.mock("expo-modules-core", () => ({ requireOptionalNativeModule: () => null }));
+type Phone = {
+	getItem?: () => Promise<string | null>;
+	setItem?: () => Promise<void>;
+	os?: "ios" | "android";
+	dev?: boolean;
+	nativeModules?: readonly string[];
+};
+
+// A fresh store on a phone of the test's choosing, listing A, B, IOS_ONLY, NATIVE and DEV.
+async function storeOn(phone: Phone = {}) {
+	vi.resetModules();
+	vi.stubGlobal("__DEV__", phone.dev ?? false);
+	vi.doMock("@react-native-async-storage/async-storage", () => ({ default: {
+		getItem: phone.getItem ?? (async () => null),
+		setItem: phone.setItem ?? (async () => {}),
+	} }));
+	vi.doMock("react-native", () => ({ NativeModules: {}, Platform: { OS: phone.os ?? "android" } }));
+	vi.doMock("expo-modules-core", () => ({
+		requireOptionalNativeModule: (name: string) => (phone.nativeModules?.includes(name) ? {} : null),
+	}));
+	const experiments = [A, B, IOS_ONLY, NATIVE, DEV];
+	vi.doMock("./registry", () => ({ EXPERIMENTS: experiments, EXPERIMENT_IDS: experiments.map((experiment) => experiment.id) }));
+	return import("./store");
+}
+
+function deferred() {
+	let resolve: (raw: string | null) => void = () => {};
+	const promise = new Promise<string | null>((done) => { resolve = done; });
+	return { promise, resolve };
+}
+
+const ALL_ON = JSON.stringify({ enabled: true, chosen: { alpha: true, "beta-two": true, "ios-only": true, native: true, dev: true } });
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 const release: ExperimentEnvironment = { platform: "android", dev: false, hasNativeModule: () => false };
 const ids = [A.id, B.id];
@@ -70,14 +95,73 @@ describe("experiments", () => {
 
 	// Start-up code runs before the saved switches arrive, when everything reads off.
 	it("wait for the saved switches when asked, instead of reading off", async () => {
-		vi.stubGlobal("__DEV__", true);
-		const { experimentOn, experimentOnWhenLoaded } = await import("./store");
-		const answer = experimentOnWhenLoaded("sample");
-		expect(experimentOn("sample")).toBe(false);
-		storage.release(JSON.stringify({ enabled: true, chosen: { sample: true } }));
+		const saved = deferred();
+		const getItem = vi.fn(() => saved.promise);
+		const store = await storeOn({ getItem });
+		const answer = store.experimentOnWhenLoaded(A.id);
+		expect(store.experimentOn(A.id)).toBe(false);
+		saved.resolve(ALL_ON);
 		await expect(answer).resolves.toBe(true);
-		expect(experimentOn("sample")).toBe(true);
-		vi.unstubAllGlobals();
+		expect(store.experimentOn(A.id)).toBe(true);
+		await store.loadExperiments();
+		expect(getItem).toHaveBeenCalledTimes(1);
+	});
+
+	// What a person who never opened Settings › Experimental, or whose phone lost
+	// the saved switches, gets: nothing runs, and nothing throws.
+	it("stay off with nothing saved, unreadable storage or damaged data", async () => {
+		for (const getItem of [async () => null, async () => "{", async () => "null", () => Promise.reject(new Error("disk"))]) {
+			const store = await storeOn({ getItem });
+			await expect(store.experimentOnWhenLoaded(A.id)).resolves.toBe(false);
+			expect(store.activeExperiments()).toEqual([]);
+		}
+	});
+
+	it("keep working when the switches cannot be saved", async () => {
+		const store = await storeOn({ setItem: () => Promise.reject(new Error("disk full")) });
+		await store.loadExperiments();
+		store.setExperimentsEnabled(true);
+		store.setExperiment(A.id, true);
+		expect(store.experimentOn(A.id)).toBe(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
+
+	it("keep a switch flipped before the saved switches arrive", async () => {
+		const saved = deferred();
+		const store = await storeOn({ getItem: () => saved.promise });
+		const loaded = store.loadExperiments();
+		store.setExperimentsEnabled(true);
+		store.setExperiment(B.id, true);
+		saved.resolve(ALL_ON);
+		await loaded;
+		expect(store.activeExperiments()).toEqual([B.id]);
+	});
+
+	it("never run one this phone cannot, even when it was saved on", async () => {
+		const store = await storeOn({ getItem: async () => ALL_ON });
+		await store.loadExperiments();
+		expect(store.experimentsAvailable().map((experiment) => experiment.id)).toEqual([A.id, B.id]);
+		expect(store.activeExperiments()).toEqual([A.id, B.id]);
+		for (const id of [IOS_ONLY.id, NATIVE.id, DEV.id, "removed"]) expect(store.experimentOn(id)).toBe(false);
+
+		const devPhone = await storeOn({ getItem: async () => ALL_ON, os: "ios", dev: true, nativeModules: ["AONative"] });
+		await devPhone.loadExperiments();
+		expect(devPhone.activeExperiments()).toEqual([A.id, B.id, IOS_ONLY.id, NATIVE.id, DEV.id]);
+	});
+
+	it("tell listeners about every change", async () => {
+		const store = await storeOn({ getItem: async () => ALL_ON });
+		const listener = vi.fn();
+		const unsubscribe = store.subscribeExperiments(listener);
+		await store.loadExperiments();
+		store.setExperimentsEnabled(false);
+		expect(store.experimentOn(A.id)).toBe(false);
+		store.setExperimentsEnabled(true);
+		expect(store.experimentOn(A.id)).toBe(true);
+		expect(listener).toHaveBeenCalledTimes(3);
+		unsubscribe();
+		store.setExperiment(A.id, false);
+		expect(listener).toHaveBeenCalledTimes(3);
 	});
 
 	// Ids become telemetry property names (experiment_<id>) and a Sentry tag, so
