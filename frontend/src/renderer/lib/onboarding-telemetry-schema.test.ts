@@ -7,6 +7,7 @@ import {
 	ONBOARDING_EVENTS,
 	onboardingRateLimitKey,
 	sanitizeOnboardingProperties,
+	typedLengthBucket,
 } from "./onboarding-telemetry-schema";
 import { sanitizeRendererProperties } from "./telemetry";
 
@@ -138,6 +139,19 @@ describe("onboarding telemetry allowlist", () => {
 			.toEqual({ ...finished, reason: "start_failed" });
 	});
 
+	it("keeps an install method only from the closed list, and only for an install", () => {
+		const finished = { action: "agent_install", target: "codex", attempt: 1, outcome: "failed", reason: "install_failed" };
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, install_method: "official-installer" }))
+			.toEqual({ ...finished, install_method: "official-installer" });
+		// Successes carry it too, so each method's failure rate can be read.
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { action: "gh_install", target: "gh", attempt: 1, outcome: "succeeded", install_method: "winget" }))
+			.toEqual({ action: "gh_install", target: "gh", attempt: 1, outcome: "succeeded", install_method: "winget" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, install_method: "npm install -g @openai/codex" }))
+			.toEqual(finished);
+		const signIn = { action: "agent_sign_in", target: "codex", attempt: 1, outcome: "failed", reason: "start_failed" };
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...signIn, install_method: "npm" })).toEqual(signIn);
+	});
+
 	it("buckets activation time", () => {
 		expect(sanitizeOnboardingProperties("ao.onboarding.activated", { milestone: "first_message", time_since_completed_ms: 90_000, during_tour: true, run_kind: "first_run" }))
 			.toEqual({ milestone: "first_message", time_since_completed_ms: 90_000, time_bucket: "lt_5m", during_tour: true });
@@ -161,5 +175,28 @@ describe("onboarding telemetry allowlist", () => {
 		expect(onboardingRateLimitKey("ao.onboarding.action_started", { action: "agent_install", target: "codex", step: "tools" }))
 			.toBe("ao.onboarding.action_started:tools:agent_install:codex");
 		expect(onboardingRateLimitKey("ao.routes.viewed", { surface: "home" })).toBeUndefined();
+	});
+});
+
+describe("chat-first onboarding events", () => {
+	it("keeps only closed values and buckets, never typed text", () => {
+		expect(sanitizeOnboardingProperties("ao.onboarding.experiment_exposed", { experiment: "chat_first", variant: "chat", assigned_by: "cohort", cohort: 12 }))
+			.toEqual({ experiment: "chat_first", variant: "chat", assigned_by: "cohort" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "typed", input: "typed", typed_length_bucket: "21_80", text: "my repo at /Users/me/app" }))
+			.toEqual({ typed_length_bucket: "21_80" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "secret", input: "tap" })).toEqual({});
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_message_sent", { message_index: 2, typed_length_bucket: "nope" })).toEqual({ message_index: 2 });
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_reply_failed", { error_code: "REPLY_TIMEOUT", harness: "claude-code", duration_ms: 15_002, message: "boom" }))
+			.toEqual({ error_code: "REPLY_TIMEOUT", harness: "claude-code", duration_ms: 15_002 });
+	});
+
+	it("puts intro_chat at index 11 and entry on tour_project completion", () => {
+		expect(ONBOARDING_STEPS.indexOf("intro_chat")).toBe(11);
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "tour_project", entry: "chat_agent" })).toMatchObject({ step: "tour_project", entry: "chat_agent" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "tour_project", entry: "somewhere" })).not.toHaveProperty("entry");
+	});
+
+	it("buckets typed length", () => {
+		expect([1, 20, 21, 80, 81, 200, 201].map(typedLengthBucket)).toEqual(["1_20", "1_20", "21_80", "21_80", "81_200", "81_200", "201_plus"]);
 	});
 });

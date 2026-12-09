@@ -42,7 +42,7 @@ export type CreateProjectSetup = {
 	trackerIntake?: TrackerIntakeConfig;
 };
 
-const EMPTY_INTAKE: IntakeForm = { enabled: false, repo: "", assignee: "" };
+const EMPTY_INTAKE: IntakeForm = { enabled: false, repo: "", assignee: "", label: "" };
 const AGENT_MENU_WIDTH = "w-56! min-w-56! max-w-56!";
 type CreateProjectAgentSheetProps = {
 	preparedClonePath?: string;
@@ -199,7 +199,7 @@ export function CreateProjectAgentSheet({
 						CloseButton={ProjectSheetCloseButton}
 						Description={Dialog.Description}
 						Title={Dialog.Title}
-						closeIcon={<X className="size-icon-base" aria-hidden="true" />}
+						closeIcon={<X className="size-icon-md" aria-hidden="true" />}
 						closeLabel={t("createProject.closeAgents")}
 						disabled={isBusy}
 						leadingAction={
@@ -212,7 +212,7 @@ export function CreateProjectAgentSheet({
 									disabled={isBusy}
 								onClick={displayedOnBack.current}
 								>
-									<ChevronLeft className="size-4" aria-hidden="true" />
+									<ChevronLeft className="size-icon-md" aria-hidden="true" />
 								</Button>
 							) : undefined
 						}
@@ -224,7 +224,7 @@ export function CreateProjectAgentSheet({
 								: t("createProject.setupProject")
 						}
 					/>
-					{preparedClonePath ? <p className="px-4 pt-3 text-[12px] text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
+					{preparedClonePath ? <p className="px-4 pt-3 text-label text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
 					<ProjectSetupFormView
 						alert={
 							sheetError
@@ -270,7 +270,7 @@ export function CreateProjectAgentSheet({
 								disabled={!canSubmit}
 								className={cn(
 									"gap-2",
-									(isCreating || isInitializing) && "before:size-3.5 before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
+									(isCreating || isInitializing) && "before:size-icon-sm before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
 								)}
 							>
 								{
@@ -369,8 +369,9 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	const hasReadinessSnapshot = agents !== undefined;
 	const needsSetup = manageAgents && hasReadinessSnapshot && Boolean(selectedOption && !isLaunchableAgent(selectedOption));
 	const visibleOptions = manageAgents && hasReadinessSnapshot ? options.filter(isLaunchableAgent) : options;
-	// Local is Harness settings' default view, so only cloud needs to ask for one.
-	const management = useAgentManagementMenu(needsSetup ? value : undefined, hostId, manageView === "cloud" ? "cloud" : undefined);
+	// Named either way: with no view, Settings would follow the routed project, and
+	// a local project's picker can sit over a Cloud one.
+	const management = useAgentManagementMenu(needsSetup ? value : undefined, hostId, manageView);
 	const manageLabel = managementLabelOverride ?? (manageView === "cloud" ? t("agentSelector.manageCloud") : t("agentSelector.manage"));
 	const managementAction = manageAgents ? { label: manageLabel, onSelect: management.requestManagement } : undefined;
 	const setupHint = needsSetup ? <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null;
@@ -399,7 +400,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 					menuItemClassName="settings-agent-menu-item"
 					renderTrigger={() => (
 						<span className="flex min-w-0 items-center gap-2">
-							{selectedOption ? <AgentAvatar provider={selectedOption.id} className="size-icon-lg" /> : null}
+							{selectedOption ? <AgentAvatar provider={selectedOption.id} className="size-icon-md" /> : null}
 							<span className="min-w-0 truncate">{selectedOption?.label ?? placeholder}</span>
 							{setupHint}
 						</span>
@@ -460,7 +461,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 				renderTrigger={() => (
 					<span className="flex min-w-0 items-center gap-2">
 						{selectedOption ? (
-							<AgentAvatar provider={selectedOption.id} className="size-icon-base" decorative />
+							<AgentAvatar provider={selectedOption.id} className="size-icon-md" decorative />
 						) : null}
 						<span className="min-w-0 truncate text-control text-foreground" title={selectedOption?.label ?? placeholder}>
 							{selectedOption?.label ?? placeholder}
@@ -511,7 +512,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 					<SelectValue placeholder={placeholder}>
 						{selectedOption ? (
 							<span className="flex min-w-0 items-center gap-3">
-								<AgentAvatar provider={selectedOption.id} className="size-icon-lg" decorative />
+								<AgentAvatar provider={selectedOption.id} className="size-icon-md" decorative />
 								<span className="min-w-0 truncate">{selectedOption.label}</span>
 								{setupHint}
 							</span>

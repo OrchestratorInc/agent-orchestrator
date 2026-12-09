@@ -2,14 +2,13 @@ package droid
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -47,7 +46,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	}
 	home, err := factoryHome(env)
 	if err != nil {
-		return "", fmt.Errorf("droid: resolve config dir: %w", err)
+		return "", errors.Errorf("droid: resolve config dir: %w", err)
 	}
 	return filepath.Join(home, factoryDirName), nil
 }
@@ -140,7 +139,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("droid: read transcript sessions: %w", err)
+		return "", false, errors.Errorf("droid: read transcript sessions: %w", err)
 	}
 	for _, folder := range folders {
 		if err := ctx.Err(); err != nil {
@@ -151,7 +150,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		}
 		path := filepath.Join(sessionsDir, folder.Name(), file)
 		if err := check(path); err != nil {
-			return "", false, fmt.Errorf("droid: stat transcript: %w", err)
+			return "", false, errors.Errorf("droid: stat transcript: %w", err)
 		}
 	}
 	return found, found != "", nil
@@ -160,7 +159,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 func canonicalDroidNativeSessionID(value string) (string, error) {
 	parsed, err := uuid.Parse(strings.TrimSpace(value))
 	if err != nil {
-		return "", fmt.Errorf("droid: invalid native session id: %w", err)
+		return "", errors.Errorf("droid: invalid native session id: %w", err)
 	}
 	return parsed.String(), nil
 }

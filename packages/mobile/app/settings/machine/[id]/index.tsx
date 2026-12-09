@@ -8,7 +8,7 @@ import { environmentStatus, FORGET_MACHINE_MESSAGE } from "../../../../lib/envir
 import { haptics } from "../../../../lib/haptics";
 import { activeHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineDetail } from "../../../../lib/MachineDetail";
-import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
+import { hostIdFromMachineRoute, machineRouteId, machineRouteParams } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
 import { useTheme } from "../../../../lib/ThemeProvider";
@@ -24,7 +24,7 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorB
  * Settings only lists the machines; each row opens this page.
  */
 export default function MachineDetailScreen() {
-	const { id: segment } = useLocalSearchParams<{ id: string }>();
+	const { id: segment, key } = useLocalSearchParams<{ id: string; key?: string }>();
 	// A machine with no id yet is addressed by a stand-in (lib/machineRoute).
 	const id = hostIdFromMachineRoute(segment);
 	const router = useRouter();
@@ -58,7 +58,7 @@ export default function MachineDetailScreen() {
 			const [saved, selected] = await Promise.all([loadHosts(), activeHost()]);
 			// An older list could name the machine by the id it had before.
 			if (run !== reloadRun.current) return;
-			const current = id === null ? null : followHostId(heldRef.current ?? { id }, saved);
+			const current = id === null ? null : followHostId(heldRef.current ?? { id, unidentifiedKey: key }, saved);
 			if (current !== null && current !== id) router.setParams({ id: machineRouteId(current) });
 			const found = saved.find((candidate) => candidate.id === current) ?? null;
 			if (found) heldRef.current = found;
@@ -68,7 +68,7 @@ export default function MachineDetailScreen() {
 			if (run === reloadRun.current) setHost((current) => current ?? null);
 		}
 	// eslint-disable-next-line react-hooks/exhaustive-deps -- machineIds is the trigger to read again
-	}, [id, machineIds, router]);
+	}, [id, key, machineIds, router]);
 	useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
 	// A forget can't be called back, so the page stays until it lands: no swipe
@@ -82,9 +82,10 @@ export default function MachineDetailScreen() {
 
 	// The machine's id as last read: the route's may name it before it adopted one.
 	const hostId = host?.id;
+	const hostKey = host?.unidentifiedKey;
 	const edit = useCallback(() => {
-		if (hostId !== undefined) router.push({ pathname: "/settings/machine/[id]/edit", params: { id: machineRouteId(hostId) } });
-	}, [hostId, router]);
+		if (hostId !== undefined) router.push({ pathname: "/settings/machine/[id]/edit", params: machineRouteParams({ id: hostId, unidentifiedKey: hostKey }) });
+	}, [hostId, hostKey, router]);
 
 	// Titled for the machine. Memoized on the name, so a fleet poll that
 	// re-renders the page doesn't set the header's options again.

@@ -95,7 +95,7 @@ beforeEach(() => {
 	fixture.allSessions = [session("mac"), session("windows")];
 	fixture.hostStates = fixture.allSessions.map(s => ({
 		hostId: s.hostId, name: s.hostName, appearance: { symbol: "desktop" }, endpoints: [], config: null,
-		sessions: [s], connection: "open", notificationsUnread: 0, loading: false, error: null, errorStatus: null,
+		sessions: [s], reach: { phase: "connected", attempting: false }, connection: "open", notificationsUnread: 0, loading: false, error: null, errorStatus: null,
 		projects: [], projectsKnown: true, orchestrators: [], orchestratorId: null, stats: {}, lastSyncAt: 0,
 	}));
 	fixture.cardRenders = []; fixture.params = {}; fixture.summaries.clear();

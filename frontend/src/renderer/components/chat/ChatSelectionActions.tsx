@@ -1,5 +1,5 @@
 import { isMacPlatform } from "../../lib/platform";
-import { effectiveShortcutBindings, matchesAppShortcut, shortcutBindingLabel } from "../../../shared/shortcuts";
+import { matchesAppShortcut } from "../../../shared/shortcuts";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { useLatestCallback } from "../../hooks/useStable";
@@ -16,7 +16,8 @@ import { cn } from "../../lib/utils";
 import { Check, MessageSquare, MessageSquarePlus, Trash2, WandSparkles } from "@/components/app-icons";
 import { CommentMarkersContext, commentDraftForSelection } from "./AsideMarker";
 import { Button } from "../ui/button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useShortcutKeys } from "../ui/tooltip";
+import { shortcutKeysDescription } from "../ShortcutKeys";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 
 export const ANNOTATION_COMMENT_MAX_LENGTH = 1000;
@@ -52,11 +53,10 @@ export function ChatSelectionActions({
 	canAskAgent?: boolean;
 }) {
 	const { t } = useTranslation();
-	const overrides = useKeybindingsStore((state) => state.overrides);
-	const shortcutHint = effectiveShortcutBindings("add-selection-to-chat", isMacPlatform(), overrides)
-		.map((binding) => shortcutBindingLabel(binding, isMacPlatform())).join(" / ");
 	const translateDraft = useChatDraftTranslation();
 	const editing = Boolean(onRemove);
+	// The tooltip draws the keys for the eye only; this names them for screen readers.
+	const addKeys = useShortcutKeys(editing ? undefined : "add-selection-to-chat");
 	// In a shared Cloud session with comments, a passage of one message can
 	// start a comment for people; the box below then asks the agent.
 	const commentMarkers = useContext(CommentMarkersContext);
@@ -230,7 +230,7 @@ export function ChatSelectionActions({
 						data-selection-comment=""
 						onClick={() => startComment()}
 					>
-						<MessageSquare aria-hidden="true" className="size-3.5" />
+						<MessageSquare aria-hidden="true" className="size-icon-sm" />
 						{t("comment.action")}
 					</Button>
 				) : null}
@@ -244,7 +244,7 @@ export function ChatSelectionActions({
 						data-selection-ask-agent=""
 						onClick={() => setAskingAgent(true)}
 					>
-						<WandSparkles aria-hidden="true" className="size-3.5" />
+						<WandSparkles aria-hidden="true" className="size-icon-sm" />
 						{t("comment.askAgent")}
 					</Button>
 				) : null}
@@ -257,7 +257,7 @@ export function ChatSelectionActions({
 					disabled={pending}
 					aria-label={commentDraft ? t("comment.askAgentLabel") : t("chat.annotation.commentLabel")}
 					placeholder={commentDraft ? t("comment.askAgentPlaceholder") : t("chat.annotation.commentPlaceholder")}
-					className="board-scrollbar max-h-32 min-h-7 min-w-0 flex-1 resize-none self-center border-0 bg-transparent px-2 py-1 font-sans text-[13px] leading-5 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60"
+					className="board-scrollbar max-h-32 min-h-7 min-w-0 flex-1 resize-none self-center border-0 bg-transparent px-2 py-1 font-sans text-control leading-5 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60"
 					onFocus={() => setPinned(true)}
 					onChange={(event) => setComment(event.target.value)}
 					onKeyDown={(event) => {
@@ -282,7 +282,7 @@ export function ChatSelectionActions({
 								disabled={pending || checkingSide}
 								onClick={() => void activate(true)}
 							>
-								<MessageSquarePlus aria-hidden="true" className="size-3.5" />
+								<MessageSquarePlus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top">{t("sideChat.addToSideChat")}</TooltipContent>
@@ -299,7 +299,7 @@ export function ChatSelectionActions({
 								disabled={pending}
 								onClick={() => void run(onRemove, true)}
 							>
-								<Trash2 aria-hidden="true" className="size-3.5" />
+								<Trash2 aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top">{t("chat.annotation.remove")}</TooltipContent>
@@ -316,10 +316,13 @@ export function ChatSelectionActions({
 							disabled={pending}
 							onClick={() => void activate(false)}
 						>
-							<Check aria-hidden="true" className="size-3.5" />
+							<Check aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="top">{editing ? addLabel : `${addLabel}${shortcutHint ? ` (${shortcutHint})` : ""}`}</TooltipContent>
+					<TooltipContent side="top" shortcut={editing ? undefined : "add-selection-to-chat"}>
+							{addLabel}
+							{addKeys ? <span className="sr-only">{` (${shortcutKeysDescription(addKeys)})`}</span> : null}
+						</TooltipContent>
 				</Tooltip>
 				</>}
 				{error ? (

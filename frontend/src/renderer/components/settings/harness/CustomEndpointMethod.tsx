@@ -129,12 +129,12 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	const fieldLabelClass = "block text-xs leading-4 text-settings-muted";
 
 	return <div data-custom-endpoint-method="">
-		<Pressable aria-label={label} aria-expanded={open} aria-describedby={id + "-status"} data-login-method="" disabled={locked} onClick={onToggle} className="group/method relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60">
-			<Globe className="size-3.5 shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
+		<Pressable aria-label={label} aria-expanded={open} aria-describedby={id + "-status"} data-login-method="" disabled={locked} onClick={onToggle} className="group/method relative flex min-h-9 w-full items-center gap-2.5 px-3 py-2 transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
+			<Globe className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
 			<span className="min-w-0 flex-1 truncate text-control leading-5 text-settings-label">{label}</span>
 			<span id={id + "-status"} className={unusable ? "shrink-0 truncate text-xs leading-4 text-error" : "shrink-0 truncate text-xs leading-4 text-settings-muted"}>{trailing}</span>
-			{busy ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
-				: <ChevronDown className="size-3.5 shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
+			{busy ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+				: <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
 		</Pressable>
 		{open ? <div ref={rowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={onFieldKeyDown}>
 			{unusable ? <KeyWarning className="col-start-2">{t("settings.harness.endpoint.unusableSummary")}</KeyWarning> : null}

@@ -63,7 +63,7 @@ export function Avatar({ author, name }: { author: ArtifactCommentAuthor | null;
 	return (
 		<span
 			aria-hidden="true"
-			className={cn("inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-[8px] font-semibold text-white", artifactCommentAvatarColor(author?.id ?? name))}
+			className={cn("inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-caption font-semibold text-white", artifactCommentAvatarColor(author?.id ?? name))}
 			data-testid="artifact-comment-avatar"
 		>
 			{initials(name)}
@@ -197,7 +197,7 @@ function ReplyBox({ onSubmit }: { onSubmit: (body: string, clientId: string) => 
 				/>
 				{text.trim() ? (
 					<Button aria-label={t("artifactComments.sendReply")} disabled={sending} onClick={() => void submit()} size="icon-xs" type="button" variant="primary">
-						<ArrowUp aria-hidden="true" className="size-3.5" />
+						<ArrowUp aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				) : null}
 			</div>
@@ -270,7 +270,7 @@ function CommentItem({ aside, comment, comments, readOnly = false, reply, viewer
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button aria-label={t("artifactComments.commentActions")} className="-my-1" size="icon-xs" type="button" variant="quiet">
-								<MoreHorizontal aria-hidden="true" className="size-3.5" />
+								<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end">
@@ -373,7 +373,7 @@ function ThreadLine({ onExpand, thread, viewer }: { onExpand: () => void; thread
 			{/* Nothing when there are no replies yet. */}
 			{replies > 0 && <span className="sr-only">{t("artifactComments.replies", { count: replies })}</span>}
 			<span className="shrink-0 text-caption tabular-nums">{formatTimeTerse(latest.createdAt)}</span>
-			<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 opacity-60 group-hover:opacity-100" />
+			<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 opacity-60 group-hover:opacity-100" />
 		</button>
 	);
 }
@@ -413,19 +413,19 @@ function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, ve
 				</span>
 			) : sentTime ? (
 				<span className="flex min-w-0 shrink items-center gap-1 text-caption text-muted-foreground" data-testid="artifact-comments-sent">
-					<ArrowRight aria-hidden="true" className="size-3 shrink-0" />
+					<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
 					<span className="truncate">{t("artifactComments.sentAt", { time: sentTime })}</span>
 				</span>
 			) : null}
 			{actions && resolved ? (
-				<ThreadAction label={t("artifactComments.reopen")} onClick={() => setStatus("open")}><RotateCcw aria-hidden="true" className="size-3.5" /></ThreadAction>
+				<ThreadAction label={t("artifactComments.reopen")} onClick={() => setStatus("open")}><RotateCcw aria-hidden="true" className="size-icon-sm" /></ThreadAction>
 			) : null}
 			{actions && !resolved ? (
-				<ThreadAction label={t("artifactComments.resolve")} onClick={() => setStatus("resolved")}><Check aria-hidden="true" className="size-3.5" /></ThreadAction>
+				<ThreadAction label={t("artifactComments.resolve")} onClick={() => setStatus("resolved")}><Check aria-hidden="true" className="size-icon-sm" /></ThreadAction>
 			) : null}
 			{canSend ? (
 				<ThreadAction label={thread.sentToAgentAt ? t("artifactComments.sendAgain") : t("artifactComments.sendToAgent")} onClick={() => setSendOpen(true)}>
-					<Send aria-hidden="true" className="size-3.5" />
+					<Send aria-hidden="true" className="size-icon-sm" />
 				</ThreadAction>
 			) : null}
 		</>
@@ -638,7 +638,7 @@ export function ArtifactCommentsPanel({
 								type="button"
 							>
 								{t("artifactComments.resolvedSection", { n: resolvedThreads.length })}
-								{showResolved ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
+								{showResolved ? <ChevronDown aria-hidden="true" className="size-icon-sm" /> : <ChevronRight aria-hidden="true" className="size-icon-sm" />}
 							</button>
 							{showResolved ? resolvedThreads.map((thread) => thread.id === chosen?.id
 								? <div className="py-1" key={thread.id}>{threadView(thread)}</div>
@@ -663,7 +663,7 @@ export function ArtifactCommentsPanel({
 						onClick={onAddComment}
 						type="button"
 					>
-						<Plus aria-hidden="true" className="size-3.5 shrink-0" />{t("artifactComments.newPlaceholder")}
+						<Plus aria-hidden="true" className="size-icon-sm shrink-0" />{t("artifactComments.newPlaceholder")}
 					</button>
 				</div>
 			) : null}
@@ -741,7 +741,7 @@ export function ArtifactCommentsReadOnlyList({ className, comments, groups, onCl
 								type="button"
 							>
 								{t("artifactComments.resolvedSection", { n: resolvedCount })}
-								{showResolved ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
+								{showResolved ? <ChevronDown aria-hidden="true" className="size-icon-sm" /> : <ChevronRight aria-hidden="true" className="size-icon-sm" />}
 							</button>
 							{showResolved ? groups.resolved.map(section) : null}
 						</div>

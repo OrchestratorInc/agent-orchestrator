@@ -3,8 +3,6 @@ package acp
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os/exec"
 	"strings"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -67,8 +66,15 @@ func CommandProbeCleanup(launch Launch, workdir string, args func(sessionID stri
 		cmd := aoprocess.CommandContext(ctx, launch.Command, argv...)
 		cmd.Dir = workdir
 		cmd.Env = processenv.Merge(launch.Env)
+		// A child the CLI leaves behind can hold its output pipes open; without
+		// a bound, the wait outlives probeCommandTimeout.
+		cmd.WaitDelay = time.Second
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%s %s: %w: %s", launch.Command, strings.Join(argv, " "), err, bytes.TrimSpace(out))
+			if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+				// The CLI itself exited 0; only a leftover child kept the pipes open.
+				return nil
+			}
+			return errors.Errorf("%s %s: %w: %s", launch.Command, strings.Join(argv, " "), err, bytes.TrimSpace(out))
 		}
 		return nil
 	}
@@ -82,18 +88,18 @@ func spawnAgent(launch Launch, workdir string) (*process, error) {
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stdin pipe: %w", err)
+		return nil, errors.Errorf("stdin pipe: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stdout pipe: %w", err)
+		return nil, errors.Errorf("stdout pipe: %w", err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stderr pipe: %w", err)
+		return nil, errors.Errorf("stderr pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s: %w", launch.Command, err)
+		return nil, errors.Errorf("start %s: %w", launch.Command, err)
 	}
 
 	// ACP owns stdout. Always drain stderr separately so a verbose adapter cannot

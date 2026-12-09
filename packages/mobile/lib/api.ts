@@ -13,6 +13,8 @@ import { UnreachableError } from "./connectionError";
 import type { AttentionLevel } from "./theme";
 import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
+import { isAbortError, isTimeoutError, request } from "./request";
+import type { RequestPriority } from "./requestLanes";
 
 // ---- Types (subset of AO's DashboardSession we use on the phone) ------------
 
@@ -147,6 +149,12 @@ export type DashboardSession = {
 	autoInjectCI?: boolean;
 	/** Files in the session's artifact directory, newest first. */
 	artifacts?: SessionArtifact[];
+	/**
+	 * Set on an Orchestrator Cloud session someone in another organization
+	 * shared with this person: the organization it lives in, and what they may
+	 * do in it (once read) and the team it reached them through.
+	 */
+	cloudShare?: { orgId: string; role?: "viewer" | "editor"; via?: string };
 };
 
 export type OrchestratorLink = {
@@ -172,9 +180,15 @@ export type ProjectInfo = {
 	name: string;
 	kind?: "single_repo" | "workspace" | "scratch";
 	sessionPrefix?: string;
+	/** The checkout's git origin URL (https or ssh). Cloud projects carry it in the list; a machine's only in the detail. */
+	repo?: string;
 };
 
 export type ProjectDetail = ProjectInfo & {
+	/** GitHub's current owner/name for a github.com repo, after any rename or transfer. */
+	canonicalRepo?: string;
+	/** GitHub's id-based picture for the canonical repo's owner. */
+	canonicalOwnerAvatarUrl?: string;
 	agent?: string;
 	config?: {
 		agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
@@ -454,26 +468,33 @@ export const SETUP_LIVENESS_MISSES = 2;
  * Every daemon the phone connects to serves this (the endpoint race requires
  * it), so a refusal here is never a supported daemon's "not found".
  */
-async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
-	const probe = new AbortController();
-	const timer = setTimeout(() => probe.abort(), SETUP_LIVENESS_TIMEOUT_MS);
+// One check per machine at a time: every Setup running on it asks the same
+// question, and a check each would crowd the connections the Setups leave.
+const hostChecksInFlight = new Map<string, Promise<boolean>>();
+
+function hostAnswers(cfg: ServerConfig): Promise<boolean> {
+	const key = `${httpBase(cfg)}\n${cfg.hostId ?? ""}`;
+	const pending = hostChecksInFlight.get(key);
+	if (pending) return pending;
+	const check = askHost(cfg).finally(() => hostChecksInFlight.delete(key));
+	hostChecksInFlight.set(key, check);
+	return check;
+}
+
+async function askHost(cfg: ServerConfig): Promise<boolean> {
 	try {
-		const res = await Promise.race([
-			fetch(`${httpBase(cfg)}${API}/identity`, { method: "GET", signal: probe.signal }),
-			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new Error("liveness timeout")))),
-		]);
-		if (!res.ok) return false;
-		const body = await Promise.race([
-			res.json() as Promise<{ hostId?: unknown }>,
-			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new Error("liveness timeout")))),
-		]);
-		const hostId = typeof body?.hostId === "string" ? body.hostId : "";
-		// The same machine, when the phone knows which one it is talking to.
-		return hostId !== "" && (!cfg.hostId || hostId === cfg.hostId);
+		// The answer, body included, inside the liveness timeout (lib/request.ts).
+		// Out at once whatever the lane holds (counted, like the endpoint race's
+		// identity probes): queued behind reads, a sleeping machine was never noticed.
+		return await request(`${httpBase(cfg)}${API}/identity`, { method: "GET", timeoutMs: SETUP_LIVENESS_TIMEOUT_MS, lanePriority: "immediate" }, async (res) => {
+			if (!res.ok) return false;
+			const body = await res.json() as { hostId?: unknown };
+			const hostId = typeof body?.hostId === "string" ? body.hostId : "";
+			// The same machine, when the phone knows which one it is talking to.
+			return hostId !== "" && (!cfg.hostId || hostId === cfg.hostId);
+		});
 	} catch {
 		return false;
-	} finally {
-		clearTimeout(timer);
 	}
 }
 
@@ -525,50 +546,61 @@ export class ApiError extends Error {
 	}
 }
 
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean }): Promise<Response> {
+/** A request's place in its host's lane (requestLanes.ts); see req. */
+export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean };
+
+// `priority` overrides the method's place in the host's lane (requestLanes.ts):
+// a POST the app makes on its own, such as the chat's viewing heartbeat, is
+// "background" and leaves the slot kept for what the user does. "long" is for
+// a request that runs for minutes (a Setup, a device boot, a clone, a message
+// with images): it goes out at once, counted so the native stack is not asked
+// for more than it runs, but never holding a slot reads need (requestLanes.ts).
+// `whileHostAnswers` gives up on it once the machine stops answering.
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: RequestLaneOptions): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
-	// the call for the OS TCP timeout (~75-120s), freezing Kill/send and the poll.
-	const controller = new AbortController();
+	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
+	// Kill/send and the poll. lib/request.ts bounds it and honours init.signal.
 	const abortError = () => Object.assign(new Error("Request cancelled"), { name: "AbortError" });
 	if (init?.signal?.aborted) throw abortError();
+	// The request's one signal: the caller leaving, or (whileHostAnswers) losing
+	// the machine, which ends the request the way its timeout would: unreachable.
+	const controller = new AbortController();
 	const cancel = () => controller.abort();
 	init?.signal?.addEventListener("abort", cancel);
-	let rejectAbort!: () => void;
-	const aborted = new Promise<never>((_resolve, reject) => {
-		rejectAbort = () => reject(abortError());
-		controller.signal.addEventListener("abort", rejectAbort);
-	});
-	const timer = setTimeout(cancel, timeoutMs);
-	// Losing the machine ends the request the way its timeout would: unreachable.
 	const stopWatching = options?.whileHostAnswers ? watchHost(cfg, cancel) : undefined;
 	let received: Response | undefined;
 	let bodyText = "";
 	// Time to the answer's headers, reported once the request's outcome is known.
 	let headersMs = 0;
-	// A background while this is in flight leaves it out of the timings.
-	const startedIn = requestStartedIn();
+	// A background while this is in flight leaves it out of the timings. Both
+	// are taken again when the request leaves its lane: time in the queue is
+	// not the machine's.
+	let startedIn = requestStartedIn();
 	try {
 		const installId = cachedInstallId();
-		const startedAt = Date.now();
-		await Promise.race([aborted, (async () => {
-			received = await fetch(url, {
-				...init,
-				signal: controller.signal,
-				headers: {
-					...authHeaders(cfg),
-					"Content-Type": "application/json",
-					...(installId ? { "X-AO-Install-Id": installId } : {}),
-					...(init?.headers ?? {}),
-				},
-			});
+		let startedAt = Date.now();
+		await request(url, {
+			...init,
+			signal: controller.signal,
+			timeoutMs,
+			lanePriority: options?.priority,
+			onDispatch: () => { startedAt = Date.now(); startedIn = requestStartedIn(); },
+			headers: {
+				...authHeaders(cfg),
+				"Content-Type": "application/json",
+				...(installId ? { "X-AO-Install-Id": installId } : {}),
+				...(init?.headers ?? {}),
+			},
+		}, async (response) => {
+			received = response;
 			noteRequestAnswered(startedAt);
 			headersMs = Date.now() - startedAt;
 			// This boundary serves finite JSON responses, not SSE or downloads.
 			// Finish loading here so writes with no body consumer also release their
 			// timer, and /sessions cannot fan out while its body is still stalled.
-			bodyText = await received.text();
-		})()]);
+			bodyText = await response.text();
+		});
 	} catch (e) {
 		// Leaving a screen/host is not a connectivity failure. The poll owner
 		// invalidates its result before cancelling the shared request lifecycle.
@@ -576,7 +608,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		if (received && !received.ok) {
 			// Headers already prove an auth/contract failure even if its optional
 			// error envelope stalls. Never turn a 401 into a retryable timeout.
-		} else if ((e as { name?: string })?.name === "AbortError") {
+		} else if (isTimeoutError(e) || isAbortError(e)) {
 			// Timed out reaching the host (commonly a sleeping Tailscale peer).
 			captureMobileApiError(apiOperation(init?.method, path), "timeout", undefined, undefined, undefined, cfg.hostId, transportOf(cfg.endpointKind));
 			reportRequestTimed(null, transportOf(cfg.endpointKind), false, startedIn);
@@ -587,10 +619,8 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			throw new UnreachableError("offline", { cause: e });
 		}
 	} finally {
-		clearTimeout(timer);
 		stopWatching?.();
 		init?.signal?.removeEventListener("abort", cancel);
-		controller.signal.removeEventListener("abort", rejectAbort);
 	}
 	const res = received!;
 	// Once per answered request, by the kind of connection it went over. Timeouts
@@ -630,12 +660,12 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 
 /** A request that runs the project's Setup: waits as long as the daemon does, while the machine answers. */
 function setupReq(cfg: ServerConfig, path: string, init?: RequestInit): Promise<Response> {
-	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true });
+	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true, priority: "long" });
 }
 
 /** Shared authenticated JSON request boundary for focused mobile feature modules. */
-export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
-	return req(cfg, path, init, timeoutMs);
+export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number, options?: RequestLaneOptions): Promise<Response> {
+	return req(cfg, path, init, timeoutMs, options);
 }
 
 // ---- Reads ------------------------------------------------------------------
@@ -816,7 +846,38 @@ export type SessionDeviceLease = {
 	suspended?: boolean;
 	/** AO is booting the device now. */
 	starting?: boolean;
+	/** When the session opened it: of two, the newer is shown first. */
+	openedAt?: string;
 };
+
+/**
+ * The session's devices, at most one per platform: the one a viewer shows first
+ * (the only one, or the most recently opened) and every one, oldest first.
+ */
+export type SessionDevices = { lease: SessionDeviceLease | null; leases: SessionDeviceLease[] };
+
+/**
+ * The session's devices with one just opened in them: in place of the lease of
+ * its platform (a wake keeps its place), or added as the newest, which is the
+ * one the daemon answers as `lease`.
+ */
+export function withOpenedLease(held: SessionDevices | undefined, opened: SessionDeviceLease): SessionDevices {
+	const leases = held?.leases ?? [];
+	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
+	// A newer device of the platform, read while the open was on its way
+	// (opened elsewhere), stays: this answer is the older one.
+	if (at >= 0 && openedMs(leases[at]) > openedMs(opened)) return { lease: held?.lease ?? null, leases };
+	// Oldest first by when each was opened, as the daemon answers: a wake keeps
+	// its place, and a device opened in place of another is the newest.
+	const next = (at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened]).sort((a, b) => openedMs(a) - openedMs(b));
+	return { lease: next.at(-1) ?? null, leases: next };
+}
+
+/** When a lease was opened, in ms; one without a time counts as the oldest. */
+function openedMs(lease: SessionDeviceLease): number {
+	const ms = lease.openedAt ? Date.parse(lease.openedAt) : Number.NaN;
+	return Number.isNaN(ms) ? Number.MIN_SAFE_INTEGER : ms;
+}
 
 export type DeviceSummary = SessionDeviceLease["device"];
 
@@ -837,6 +898,16 @@ export async function getDeviceStatus(cfg: ServerConfig, init?: Pick<RequestInit
 	return (await res.json()) as DeviceStatus;
 }
 
+/**
+ * Whether device support is on, without platforms or the device list: the
+ * daemon answers it without asking the device tools (most of a second). A
+ * daemon from before the summary ignores it and sends the full status.
+ */
+export async function getDeviceSupport(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<DeviceStatus> {
+	const res = await req(cfg, `${API}/devices?summary=true`, init);
+	return (await res.json()) as DeviceStatus;
+}
+
 /** The simulator or emulator this session holds, or null. */
 export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
@@ -844,16 +915,29 @@ export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pic
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
 
+/** Every device the session holds; a daemon from before two per session reports its one. */
+export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDevices> {
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
+	const data = await res.json();
+	const lease = (data?.lease ?? null) as SessionDeviceLease | null;
+	const leases = Array.isArray(data?.leases) ? (data.leases as SessionDeviceLease[]) : lease ? [lease] : [];
+	return { lease, leases };
+}
+
 /** Leases (and boots, when it is off) a device for the session. */
 export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
-	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS);
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
 
-/** Releases the session's device; it keeps running unless `shutdown` powers it off too. */
-export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean } = {}): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown) }) });
+/**
+ * Releases the session's device; it keeps running unless `shutdown` powers it
+ * off too. `platform` names which of two; it is sent only then, so a daemon
+ * from before two devices per session never sees it.
+ */
+export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean; platform?: "ios" | "android" } = {}): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown), ...(options.platform ? { platform: options.platform } : {}) }) });
 }
 
 /**
@@ -861,9 +945,9 @@ export async function closeSessionDevice(cfg: ServerConfig, id: string, options:
  * provider leaves that button to the input socket (the daemon answers 409
  * DEVICE_BUTTON_UNSUPPORTED), so the caller sends it there instead.
  */
-export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents"): Promise<boolean> {
+export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents", platform?: "ios" | "android"): Promise<boolean> {
 	try {
-		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify({ button }) });
+		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify(platform ? { button, platform } : { button }) });
 		return true;
 	} catch (cause) {
 		if (cause instanceof ApiError && cause.code === "DEVICE_BUTTON_UNSUPPORTED") return false;
@@ -874,8 +958,8 @@ export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, bu
 export type DeviceStreamQuality = "high" | "balanced" | "low";
 
 /** Sets how much the session's device stream costs the link; the daemon resets it when the lease ends. */
-export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify({ quality }) });
+export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality, platform?: "ios" | "android"): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify(platform ? { quality, platform } : { quality }) });
 }
 
 /** The daemon's route for a file in a session's artifact folder, each segment escaped. */
@@ -1033,6 +1117,66 @@ export async function deleteArtifact(cfg: ServerConfig, sessionId: string, path:
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-files?path=${encodeURIComponent(path)}`, { method: "DELETE" });
 	const data = await res.json();
 	return mapSession(data?.session ?? data);
+}
+
+/**
+ * A machine's artifact prepared for publishing (daemon: artifact-snapshots).
+ * The daemon copied and hashed it, and for an HTML page the files it uses;
+ * it uploads the parts the phone presigns. It never publishes: the phone
+ * starts, presigns and finalizes the link with the person's Cloud sign-in.
+ */
+export type ArtifactSnapshot = {
+	id: string;
+	path: string;
+	name: string;
+	size: number;
+	sha256: string;
+	fingerprint: string;
+	/** For an HTML page: the files it uses, by the path its link serves them at. */
+	files: Array<{ path: string; artifactPath: string; size: number; sha256: string }>;
+	skipped: Array<{ reference: string; reason: string }>;
+	sentBytes: number;
+	totalBytes: number;
+	uploads: Array<{ file: string; partSize: number; parts: Array<{ partNumber: number; state: "pending" | "sending" | "done" | "failed"; etag?: string; error?: string }> }>;
+};
+
+/**
+ * Copying and hashing a large file can take a while, but only a machine that
+ * still answers is waited for: an unreachable one fails in seconds, as a
+ * Setup's long request does.
+ */
+const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+const SNAPSHOT_LANE: RequestLaneOptions = { whileHostAnswers: true, priority: "long" };
+
+function artifactSnapshotsPath(sessionId: string, id?: string): string {
+	const base = `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-snapshots`;
+	return id ? `${base}/${encodeURIComponent(id)}` : base;
+}
+
+export async function prepareArtifactSnapshot(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId), { ...init, method: "POST", body: JSON.stringify({ path }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function getArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId, id), init);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+/** One file's part hashes, for the part size its upload was started with; `file` is "" for the published file. */
+export async function artifactSnapshotPartHashes(cfg: ServerConfig, sessionId: string, id: string, file: string, partSize: number, init?: Pick<RequestInit, "signal">): Promise<Array<{ partNumber: number; sha256: string }>> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/part-hashes`, { ...init, method: "POST", body: JSON.stringify({ file, partSize }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).parts ?? [];
+}
+
+/** Hands the daemon presigned part URLs to send one file's parts to; it answers at once. */
+export async function uploadArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, file: string, parts: Array<{ partNumber: number; method: string; url: string; headers: Record<string, string>; size: number }>, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/uploads`, { ...init, method: "POST", body: JSON.stringify({ file, parts }) });
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function discardArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string): Promise<void> {
+	await req(cfg, artifactSnapshotsPath(sessionId, id), { method: "DELETE" });
 }
 
 function artifactVersionsPath(sessionId: string): string {
@@ -1257,7 +1401,7 @@ export async function registerPushDevice(
 	await req(cfg, `${API}/push/devices`, {
 		method: "POST",
 		body: JSON.stringify({ ...device, installId }),
-	});
+	}, undefined, { priority: "background" });
 }
 
 // Announce this device's identity to the daemon with no push token, so the
@@ -1273,7 +1417,7 @@ export async function announceDevice(
 	await req(cfg, `${API}/push/devices`, {
 		method: "POST",
 		body: JSON.stringify(device),
-	});
+	}, undefined, { priority: "background" });
 }
 
 // Unregister this device's push token (best-effort on disconnect/unpair). The
@@ -1325,7 +1469,8 @@ export type NotificationType =
 	| "pr_merged"
 	| "pr_closed_unmerged"
 	| "review_completed"
-	| "review_changes_requested";
+	| "review_changes_requested"
+	| "browser_approval";
 
 export type NotificationRecord = {
 	id: string;
@@ -1795,7 +1940,7 @@ export async function spawnSession(
 			// the phone depend on a desktop preference it cannot see.
 			mode: opts.mode ?? "chat",
 			kind: "worker",
-			attachments: opts.attachments?.length ? opts.attachments : undefined,
+			attachments: daemonAttachments(opts.attachments),
 			clientRequestId: opts.clientRequestId,
 		}),
 	});
@@ -1806,7 +1951,14 @@ export async function spawnSession(
 export type SpawnAttachmentInput = {
 	mimeType: string;
 	data: string;
+	/** The picked file's name. Orchestrator Cloud keeps it; a machine names the file from its type, so it is not sent there. */
+	name?: string;
 };
+
+/** A task's files as a machine takes them: type and bytes only. */
+function daemonAttachments(attachments: readonly SpawnAttachmentInput[] | undefined): { mimeType: string; data: string }[] | undefined {
+	return attachments?.length ? attachments.map(({ mimeType, data }) => ({ mimeType, data })) : undefined;
+}
 
 export async function getSession(cfg: ServerConfig, id: string): Promise<DashboardSession> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}`);
@@ -1830,7 +1982,7 @@ export async function delegateTask(
 			accountId: opts.accountId || undefined,
 			approvalMode: opts.approvalMode || undefined,
 			mode: opts.mode,
-			attachments: opts.attachments?.length ? opts.attachments : undefined,
+			attachments: daemonAttachments(opts.attachments),
 			clientRequestId: opts.clientRequestId,
 		}),
 	});

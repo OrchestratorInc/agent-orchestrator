@@ -728,9 +728,18 @@ func TestTriggerSpawnsNewReviewerAndRecordsRunAfterLaunch(t *testing.T) {
 	}
 }
 
+// stubKiroEffortProbe replaces the Kiro CLI version probe for one test.
+func stubKiroEffortProbe(t *testing.T, supported, known bool, version string) {
+	t.Helper()
+	original := kiroEffortProbe
+	kiroEffortProbe = func(context.Context) (bool, bool, string) { return supported, known, version }
+	t.Cleanup(func() { kiroEffortProbe = original })
+}
+
 func TestTriggerChecksPerPassKiroEffort(t *testing.T) {
 	// Kiro only warns about an unknown level and runs at the model default, so
 	// a per-pass level for a Kiro reviewer must fail before anything launches.
+	stubKiroEffortProbe(t, true, true, "2.37.1")
 	store := &fakeStore{}
 	launcher := &fakeLauncher{handle: "review-mer-1"}
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
@@ -746,6 +755,53 @@ func TestTriggerChecksPerPassKiroEffort(t *testing.T) {
 	res, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"})
 	if err != nil || !launcher.spawned || launcher.gotSpec.AgentConfig.Effort != "high" {
 		t.Fatalf("Trigger high = %+v, %v, spawned=%v effort=%q; want a Kiro pass at high", res, err, launcher.spawned, launcher.gotSpec.AgentConfig.Effort)
+	}
+}
+
+func TestTriggerRefusesPerPassKiroEffortOnCLIWithoutEffort(t *testing.T) {
+	// Kiro CLI before 2.6 has no `chat --effort`, and the reviewer adapter drops
+	// the level there. A level the pass asked for must fail the trigger, as it
+	// fails a Kiro worker spawn, instead of running at the model default (#9356).
+	stubKiroEffortProbe(t, false, true, "2.5.0")
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	_, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Kiro CLI 2.5.0 has no --effort; it needs 2.6.0 or newer") {
+		t.Fatalf("Trigger error = %v, want ErrInvalid naming the minimum version", err)
+	}
+	if launcher.spawned || len(store.runs) != 0 {
+		t.Fatalf("rejected trigger launched=%v runs=%d, want nothing started", launcher.spawned, len(store.runs))
+	}
+
+	// A pass without its own level still runs: inherited levels are dropped by
+	// the adapter on such a CLI, as before.
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{}); err != nil || !launcher.spawned {
+		t.Fatalf("Trigger without effort = %v, spawned=%v; want the pass to run", err, launcher.spawned)
+	}
+}
+
+func TestTriggerLeavesPerPassKiroEffortToTheCLIWhenTheVersionIsUnknown(t *testing.T) {
+	stubKiroEffortProbe(t, false, false, "")
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"}); err != nil || launcher.gotSpec.AgentConfig.Effort != "high" {
+		t.Fatalf("Trigger = %v, effort=%q; want the pass to run at high", err, launcher.gotSpec.AgentConfig.Effort)
+	}
+}
+
+func TestTriggerDoesNotProbeKiroForOtherReviewers(t *testing.T) {
+	probes := 0
+	original := kiroEffortProbe
+	kiroEffortProbe = func(context.Context) (bool, bool, string) { probes++; return false, true, "2.5.0" }
+	t.Cleanup(func() { kiroEffortProbe = original })
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerCodex, domain.AgentConfig{Effort: "high"}); err != nil || probes != 0 {
+		t.Fatalf("Codex trigger = %v with %d Kiro probes, want it to run without probing", err, probes)
 	}
 }
 

@@ -4,8 +4,9 @@ package procmem
 
 import (
 	"context"
-	"fmt"
 	"runtime"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/unix"
 )
@@ -32,13 +33,13 @@ func ReadSystem() (System, error) {
 	sys := System{CPUCount: runtime.NumCPU()}
 	total, err := unix.SysctlUint64("hw.memsize")
 	if err != nil {
-		return System{}, fmt.Errorf("procmem: read hw.memsize: %w", err)
+		return System{}, errors.Errorf("procmem: read hw.memsize: %w", err)
 	}
 	sys.TotalBytes = total
 
 	out, err := execRunner(context.Background(), "vm_stat")
 	if err != nil {
-		return System{}, fmt.Errorf("procmem: vm_stat: %w", err)
+		return System{}, errors.Errorf("procmem: vm_stat: %w", err)
 	}
 	stat, err := ParseVMStat(string(out))
 	if err != nil {

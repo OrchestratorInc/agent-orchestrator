@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Play, X } from "@/components/app-icons";
+import { MessageSquarePlus, Play, X } from "@/components/app-icons";
 import { isSupportedImageAttachment } from "../../hooks/useFileAttachments";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { cn } from "../../lib/utils";
@@ -17,7 +17,7 @@ const TILE_CLASS = "relative h-14 shrink-0 rounded-lg border border-border bg-in
 const SQUARE_CLASS = "size-14 overflow-hidden rounded-[inherit]";
 
 /**
- * A tile's corner remove control: a solid disc ringed in the composer's color,
+ * A tile's corner remove control: a solid disc with the tile's own border,
  * so it reads over any picture. Its look lives in `.composer-tile-remove`:
  * the `secondary` button fill turns clear in a translucent window.
  */
@@ -33,7 +33,7 @@ export function ComposerTileRemove({ label, disabled, onRemove }: { label: strin
 			onClick={onRemove}
 			className="composer-tile-remove absolute -right-1.5 -top-1.5 z-10 flex size-5 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
 		>
-			<X aria-hidden="true" className="size-3" strokeWidth={2.25} />
+			<X aria-hidden="true" className="size-icon-xs" strokeWidth={2.25} />
 		</Pressable>
 	);
 }
@@ -161,11 +161,11 @@ function VideoTile({ src, name, details, children }: { src?: string; name: strin
 				)}
 				<span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
 					<span className="flex size-6 items-center justify-center rounded-full bg-black/55 text-white">
-						<Play className="size-3 translate-x-px fill-current" />
+						<Play className="size-icon-xs translate-x-px fill-current" />
 					</span>
 				</span>
 				{duration === undefined ? null : (
-					<span className="pointer-events-none absolute bottom-1 left-1 rounded-xs bg-black/60 px-1 font-mono text-micro leading-4 text-white tabular-nums">
+					<span className="pointer-events-none absolute bottom-1 left-1 rounded-xs bg-black/60 px-1 font-mono text-caption leading-4 text-white tabular-nums">
 						{formatDuration(duration)}
 					</span>
 				)}
@@ -194,7 +194,7 @@ function FileCard({ name, bytes, children }: { name: string; bytes?: number; chi
 			</span>
 			<span className="flex min-w-0 flex-col gap-0.5 leading-tight">
 				<span className="truncate text-control text-foreground">{name}</span>
-				{details ? <span className="truncate text-sm-md text-muted-foreground tabular-nums">{details}</span> : null}
+				{details ? <span className="truncate text-label text-muted-foreground tabular-nums">{details}</span> : null}
 			</span>
 			{children}
 		</li>
@@ -248,7 +248,7 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
 	return (
 		<ThumbnailPage>
 			{/* Drawn at a readable size and scaled down, so it reads as a page in miniature. */}
-			<pre className="absolute left-0 top-0 m-0 w-[275%] origin-top-left scale-[0.364] overflow-hidden whitespace-pre-wrap break-all p-2.5 font-mono text-micro leading-snug text-black/75">
+			<pre className="absolute left-0 top-0 m-0 w-[275%] origin-top-left scale-[0.364] overflow-hidden whitespace-pre-wrap break-all p-2.5 font-mono text-caption leading-snug text-black/75">
 				{text}
 			</pre>
 		</ThumbnailPage>
@@ -281,6 +281,39 @@ export function ComposerPendingTile({ name, mimeType, statusLabel, cancelLabel, 
 				<span className="h-2 w-12 rounded-sm bg-surface motion-safe:animate-pulse" />
 			</span>
 			{cancel}
+		</li>
+	);
+}
+
+/**
+ * A comment from the design canvas riding with the message: what it says, and
+ * the element and frame it is on. In the composer it has a remove control,
+ * which deletes the comment; above a sent message it is read-only.
+ */
+export function CanvasCommentTile({
+	text,
+	frame,
+	target,
+	removeLabel,
+	onRemove,
+}: {
+	text: string;
+	frame: string;
+	target?: string;
+	removeLabel?: string;
+	onRemove?: () => void;
+}) {
+	const where = target ? `${target} · ${frame}` : frame;
+	return (
+		<li className={cn(TILE_CLASS, "flex w-56 items-center gap-2.5 p-1.5 pr-4")} title={`${text}\n${where}`}>
+			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-surface text-(--color-brand-logo-text)")}>
+				<MessageSquarePlus className="size-icon-md" />
+			</span>
+			<span className="flex min-w-0 flex-1 flex-col gap-1">
+				<span className="truncate text-sm text-foreground">{text}</span>
+				<span className="truncate text-caption text-muted-foreground">{where}</span>
+			</span>
+			{onRemove && removeLabel ? <ComposerTileRemove label={removeLabel} onRemove={onRemove} /> : null}
 		</li>
 	);
 }

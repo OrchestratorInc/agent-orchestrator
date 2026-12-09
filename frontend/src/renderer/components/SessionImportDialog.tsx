@@ -61,7 +61,7 @@ export function SessionImportDialog() {
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="session-import-dialog"
-				showCloseButton={!importing}
+				showCloseButton={false}
 				{...(dialog.kind === "project" ? { "aria-describedby": undefined } : {})}
 			>
 				{dialog.kind === "project" ? (
@@ -292,7 +292,7 @@ export function FolderImport({
 										className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
 										onClick={() => setShowOther(!showOther)}
 									>
-										<ChevronRight aria-hidden="true" className={cn("size-3.5 transition-transform", otherOpen && "rotate-90")} />
+										<ChevronRight aria-hidden="true" className={cn("size-icon-sm transition-transform", otherOpen && "rotate-90")} />
 										{t("sessionImport.otherFolders", { count: other.length })}
 									</Pressable>
 								) : null}
@@ -347,7 +347,7 @@ function PreviewState({ pending, error, empty, emptyText, children }: { pending:
 	if (pending) {
 		return (
 			<p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-				<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+				<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 				{t("sessionImport.reading")}
 			</p>
 		);
@@ -387,7 +387,7 @@ function ChatRow({
 }) {
 	const { t } = useTranslation();
 	return (
-		<label className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
+		<label data-pointer-control={disabled ? undefined : ""} className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectConversation", { title: chat.title })}
 				checked={checked}
@@ -420,7 +420,7 @@ function FolderRow({
 }) {
 	const { t } = useTranslation();
 	return (
-		<label className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
+		<label data-pointer-control={disabled ? undefined : ""} className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectFolder", { name: folder.name })}
 				checked={checked}
@@ -436,7 +436,7 @@ function FolderRow({
 			<span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
 				<span className="flex items-center gap-0.5" role="img" aria-label={folder.agents.map(agentLabel).join(", ")}>
 					{folder.agents.slice(0, MAX_FOLDER_LOGOS).map((agent) => (
-						<AgentAvatar key={agent} className="size-3.5" decorative provider={agent} />
+						<AgentAvatar key={agent} className="size-icon-sm" decorative provider={agent} />
 					))}
 					{folder.agents.length > MAX_FOLDER_LOGOS ? (
 						<span className="pl-0.5 tabular-nums">{t("sessionImport.offerMore", { count: folder.agents.length - MAX_FOLDER_LOGOS })}</span>

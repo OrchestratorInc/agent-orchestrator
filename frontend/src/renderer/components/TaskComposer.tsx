@@ -44,6 +44,7 @@ import { uploadCloudAttachment } from "../lib/cloud-attachments";
 import { readBlobAsBase64, toWireAttachments } from "../lib/attachment-uploads";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { reportCloudSessionCreateRequested } from "../lib/cloud-telemetry";
+import { COMPUTE_REFUSAL_CODES, computeRefusalFixedInSettings, computeRefusalText } from "../lib/compute";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
@@ -68,9 +69,14 @@ import {
 import { useModelCatalogAuthRecovery } from "../hooks/useModelCatalogAuthRecovery";
 import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
-import { ModelCatalogNotice } from "./ModelCatalogNotice";
+import { CloudAgentLoginNotice, ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
-import { CODER_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
+import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
+import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
+import { openCloudUpgrade } from "../lib/cloud-upgrade";
+import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
+import { startFreeCloudTrialCheckout } from "./FreeCloud";
 import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
 import { useModelTuning } from "./settings/ModelTuningControls";
@@ -266,7 +272,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	useEffect(() => setAccountPicks({}), [hostId]);
@@ -307,6 +313,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// project keeps the existing daemon flow untouched.
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
+	// The org's billing as the app reads it, watched (not fetched) so the free
+	// hour's trial button follows a refetch.
+	const cloudBillingCache = useQuery<CloudCpBillingSummary>({
+		queryKey: [...cloudBillingQueryKey, cloudOrg?.id ?? ""],
+		enabled: false,
+	});
+	// One Checkout at a time from the trial button.
+	const trialCheckoutPending = useRef(false);
 	const cloudOffering = useCloudOffering();
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudProject = (cloudProjects.data ?? []).find((project) => project.id === projectId);
@@ -317,7 +331,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
-	const preferenceContext = hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
+	// The org's own compute (its default cloud sandbox) is fixed in Settings >
+	// Compute, by owners and admins; a role the renderer does not know may try.
+	const computeAdmin = cloudOffering.org?.role === undefined || cloudOffering.canManageBilling;
+	const preferenceContext =hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
 	const persistedPreferences = useMemo(
 		() => readTaskComposerPreferences(preferenceContext),
 		[preferenceContext],
@@ -355,7 +372,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					if (!(file.data || file.file) || size > cloudMaxBytes) {
 						throw new TaskCreateError(t("newTask.cloudAttachmentTooLarge", {
 							size: Math.floor(cloudMaxBytes / (1024 * 1024)),
-							defaultValue: "AO Cloud takes files up to {{size}} MB each. Remove the larger ones to start this task.",
+							defaultValue: "Orchestrator Cloud takes files up to {{size}} MB each. Remove the larger ones to start this task.",
 						}), "CLOUD_ATTACHMENT_TOO_LARGE");
 					}
 					return file.data || !file.file ? file : { ...file, data: await readBlobAsBase64(file.file) };
@@ -381,6 +398,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 				};
 				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
+				// The name above is cut from the brief; a control plane that offers it
+				// titles the session from the brief instead, as a local task is named.
+				// A standalone agent's create does not take the field.
+				const naming = cloudOffering.features.includes(NAME_FROM_PROMPT_FEATURE) && input.brief.trim()
+					? { nameFromPrompt: true }
+					: {};
 				const orgId = cloudOrg.id;
 				let session;
 				if (isCloudStandalone) {
@@ -397,11 +420,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 					session = created.session;
 				} else if (files.length > 0) {
 					({ session } = await createCloudChatSessionWithFiles(cloudClient, orgId,
-						{ projectId: input.projectId, kind: "worker", ...body, interfaceMode: "chat" }, cloudFiles,
+						{ projectId: input.projectId, kind: "worker", ...body, ...naming, interfaceMode: "chat" }, cloudFiles,
 						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
 						{ idempotencyKey: input.clientRequestId }));
 				} else {
-					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body }, createOptions));
+					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body, ...naming }, createOptions));
 				}
 				// The session's Chat composer shows, and its turns keep, what the task
 				// was started with, as a local task's chat does.
@@ -428,7 +451,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					void invalidateCloudModelCatalogs(queryClient, { baseUrl: cloudBaseUrl, userId: cloudUserId, orgId: cloudOrg.id, agent: input.agent });
 				}
 				// The code drives the same fallbacks a local create error does ("Create as Terminal").
-				if (err instanceof CloudCpError) throw new TaskCreateError(err.message, err.code, undefined, err.status);
+				// The details word some refusals (what CREDITS_REQUIRED's credits were for).
+				if (err instanceof CloudCpError) throw new TaskCreateError(err.message, err.code, err.details, err.status);
 				// A task with files that left nothing behind is refused as final, to send again.
 				if (err instanceof CloudTaskFilesNeedChatError) throw new TaskCreateError(t("newTask.cloudAttachmentsStartedInTerminal", { defaultValue: err.message }), err.code);
 				if (err instanceof CloudTaskFilesUndeliveredError) throw new TaskCreateError(err.message, err.code);
@@ -1069,7 +1093,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		!(chatHarnesses ?? []).includes(selectedAgent);
 	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
-	const chatPermissionModes = permissionDiscovery.data?.get(selectedAgent);
+	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
 	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : "auto");
 	// An inherited or stale choice cannot invent an ACP mode. Use the agent's
@@ -1098,7 +1122,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	const requestedEffort = isCloudProject
+	const requestedEffort = listsModelVariants(selectedAgent)
+		? undefined
+		: isCloudProject
 		? effectiveEffort || undefined
 		: isStandalone
 		// Standalone sessions have no project role to inherit from. Send the
@@ -1149,6 +1175,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 					: cloudCatalogGap === "failed"
 						? t("newTask.cloudModelsFailed", { agent: selectedAgentLabel })
 						: undefined;
+	// A Cloud task runs on the account's own connection for its agent. With none
+	// that works (never connected, or refused since), the task cannot start, so
+	// Create waits for the connection instead of spawning a session that fails
+	// on its first turn. The project's own agent is chosen even when it is not
+	// ready, so this is checked here and not only in the picker.
+	const cloudAgentSignedOut = isCloudProject && cloudConnectionsQuery.isSuccess && selectedAgent !== "" &&
+		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection;
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
 	const canSubmit =
@@ -1163,7 +1196,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(!hostId || (agentsQuery.isSuccess && settings !== undefined)) &&
 		// Cloud refuses a model the account's own list lacks (MODEL_UNAVAILABLE),
 		// so the picker's warning asks for another before a send.
-		!cloudModelUnavailable(selectedModelOrMode);
+		!cloudModelUnavailable(selectedModelOrMode) &&
+		!cloudAgentSignedOut;
 	// Named for its remote origins; a local project that failed to load reports here too.
 	// A cloud project is not read locally, so a lookup made before it was known to be
 	// a cloud project must not linger as its error.
@@ -1211,7 +1245,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const modelWarningRetries = !(isCloudProject && cloudCatalog !== undefined &&
 		(cloudModelUnavailable(selectedModelOrMode) || projectModelUnavailable));
 	const modelWarning = isCloudProject
-		? cloudModelWarning ?? (localCatalogForCloud ? modelWarningText : undefined)
+		? cloudAgentSignedOut
+			? <CloudAgentLoginNotice agentLabel={selectedAgentLabel} onConnect={startAgentLogin} />
+			: cloudModelWarning ?? (localCatalogForCloud ? modelWarningText : undefined)
 		: modelAuthIssue && showModelNotice ? (
 		<ModelCatalogNotice
 			agentLabel={selectedAgentLabel}
@@ -1273,7 +1309,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
-		if (!projectId || !canSubmit || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
+		if (!projectId || !canSubmit || isSubmitting) {
+			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
+		}
 
 		setIsSubmitting(true);
 		setError(undefined);
@@ -1409,11 +1447,27 @@ export function useTaskLaunch({ projectId, hostId }: {
 				} else if (err.code === "BRANCH_ALREADY_EXISTS") {
 					setErrorAction("choose-branch");
 					message = err.message;
+				} else if (err.code && COMPUTE_REFUSAL_CODES.has(err.code)) {
+					// CREDITS_REQUIRED is answered with Top up, worded for what the credits
+					// were for (details.usage). A refusal of the org's own compute keeps
+					// the control plane's message and points an admin to Settings > Compute.
+					const usage = typeof err.details?.usage === "string" ? err.details.usage : undefined;
+					message = err.code === "CREDITS_REQUIRED" ? computeRefusalText(t, err.code, usage) ?? err.message : err.message;
+					setErrorAction(err.code === "CREDITS_REQUIRED"
+						? "top-up"
+						: computeRefusalFixedInSettings(err.code) && computeAdmin ? "open-compute" : undefined);
 				} else if (err.code === "BRANCH_CHECKED_OUT_ELSEWHERE") {
 					if (!isCloudProject && !isStandalone) {
 						setErrorAction("choose-branch");
 						message = t("newTask.branchInUse", { defaultValue: "That branch is open in another worktree. Choose a new branch to start this task." });
 					} else message = t("newTask.branchInUseElsewhere", { defaultValue: "That branch is open elsewhere. Choose another project or try again later." });
+				} else if (err.code === FREE_CLOUD_USED_CODE && isCloudProject) {
+					// The free hour is used: an owner or admin starts the trial from here,
+					// anyone else is told who can. Settings stays closed.
+					const manager = cloudOffering.canManageBilling;
+					if (manager) setErrorAction("free-cloud-used");
+					else message = t("cloudFree.createRefusedMember");
+					reportFreeCloudCardShown({ reason: "create_refused", manager, moveHere: false });
 				}
 			}
 			setError(message);
@@ -1493,7 +1547,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			setModelTouched(true);
 		}
-		if (pick.effort) {
+		if (pick.effort && !listsModelVariants(harness)) {
 			setEffort(pick.effort);
 			setEffortTouched(true);
 		}
@@ -1525,7 +1579,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	], [catalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
-		reasoningEffort: showEffort ? effectiveEffort || undefined : undefined,
+		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
 		// Display the inherited policy even when the daemon applies it at launch.
 		approvalMode: effectiveApproval,
 		...(requestedFast ? { fastMode: true } : {}),
@@ -1548,6 +1602,28 @@ export function useTaskLaunch({ projectId, hostId }: {
 		}
 		if (next.approvalMode && next.approvalMode !== turnSettings.approvalMode) setApprovalMode(next.approvalMode);
 		if (Boolean(next.fastMode) !== Boolean(turnSettings.fastMode)) setFastMode(Boolean(next.fastMode));
+	};
+	// The free hour is used: Start the trial in Checkout (the plan the free hour
+	// ran on), or choose a plan when the org can no longer start a trial.
+	const freeCloudTrialAction = (orgId: string): { label: string; onClick: () => void; input?: undefined } => {
+		const cached = orgId === cloudOrg?.id ? cloudBillingCache.data : queryClient.getQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId]);
+		const trialDays = freeCloudTrialOffer(cached)?.trialDays ?? 0;
+		return {
+			label: trialDays > 0 ? t("settings.billing.startTrial", { count: trialDays }) : t("cloudFree.choosePlan"),
+			onClick: () => {
+				if (trialDays <= 0) {
+					openCloudUpgrade("free_cloud_used");
+					return;
+				}
+				if (trialCheckoutPending.current) return;
+				trialCheckoutPending.current = true;
+				void startFreeCloudTrialCheckout(cloudClient, orgId).catch((cause: unknown) => {
+					setError(t("cloudFree.checkoutFailed", { message: cause instanceof Error ? cause.message : String(cause) }));
+				}).finally(() => {
+					trialCheckoutPending.current = false;
+				});
+			},
+		};
 	};
 
 	return {
@@ -1585,6 +1661,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 		errorAction: errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),
+		} : errorAction === "open-compute" ? {
+			label: t("compute.openSettings"),
+			onClick: () => openGlobalSettings("compute", { preserveProject: true }),
+		} : errorAction === "top-up" ? {
+			// Not enough credits: Settings > Billing has the balance and Top up.
+			label: t("settings.credits.topUp"),
+			onClick: () => openGlobalSettings("billing", { preserveProject: true }),
 		} : errorAction === "choose-branch" ? {
 			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
 			input: {
@@ -1599,7 +1682,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				setError(undefined);
 				setStatus(t("newTask.newBranchReady", { branch: branchDraft.trim(), defaultValue: "Branch {{branch}} selected for your next task." }));
 			},
-		} : undefined,
+		} : errorAction === "free-cloud-used" && cloudOrg?.id ? freeCloudTrialAction(cloudOrg.id) : undefined,
 		remoteLoadError,
 		// "Set one up in Settings" gets the way there. A remote host's agents are set up on that host.
 		remoteLoadErrorAction: !hostId && remoteLoadError === t("newTask.noReadyAgent") ? {

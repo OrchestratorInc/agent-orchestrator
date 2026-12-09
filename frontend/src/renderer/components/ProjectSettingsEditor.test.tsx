@@ -244,6 +244,37 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 	});
 });
 
+describe("Browser start setting", () => {
+	it("explains what a temporary browser is and that open browsers are unchanged", () => {
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<ProjectSettingsEditor initialValues={initialValues} section="general"
+				capabilities={{ workflow: true, sessionPrefix: true, intake: false, reviewer: true, requiredAgents: true, browserTemporary: true }}
+				details={[]} modelScope={() => ""} renderAgent={() => null} save={vi.fn().mockResolvedValue({})} />
+		</TooltipProvider></QueryClientProvider>);
+		const row = screen.getByTestId("setting-browserTemporary");
+		expect(within(row).getByText(/signed out.*no saved cookies or sign-ins.*new browsers/i)).toBeInTheDocument();
+	});
+
+	it("shows a refused save inline next to the changed browser setting", async () => {
+		const save = vi.fn().mockRejectedValue(new Error("Could not save."));
+		const onSaveState = vi.fn();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<ProjectSettingsEditor initialValues={initialValues} section="general"
+				capabilities={{ workflow: true, sessionPrefix: true, intake: false, reviewer: true, requiredAgents: true, browserTemporary: true }}
+				details={[]} modelScope={() => ""} renderAgent={() => null} save={save} onSaveState={onSaveState} />
+		</TooltipProvider></QueryClientProvider>);
+
+		await userEvent.click(screen.getByRole("button", { name: "Sessions start in" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /Temporary browser/ }));
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
+		expect(within(screen.getByTestId("setting-browserTemporary")).getByText(/Unsaved changes.*Could not save/)).toBeInTheDocument();
+	});
+});
+
 describe("orchestrator defaults refreshed from Chat", () => {
 	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>, onSaveState?: (state: { phase: string; dirty?: boolean }) => void, queryClient = new QueryClient()) {
 		return <QueryClientProvider client={queryClient}><TooltipProvider>

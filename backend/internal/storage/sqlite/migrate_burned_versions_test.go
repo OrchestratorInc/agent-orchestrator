@@ -290,7 +290,9 @@ var shippedMigrations = map[int64]string{
 	20261119090000000: "20261119090000000_allow_mastra_code_harness.sql",
 	20261119200201916: "20261119200201916_session_pr_footer_choice.sql",
 	20261121120000000: "20261121120000000_pr_merge_queue.sql",
+	20261123085539604: "20261123085539604_conversation_queue_hold.sql",
 	20261123090620327: "20261123090620327_automation_scratchpad_project.sql",
+	20261123180000000: "20261123180000000_browser_approval_notifications.sql",
 	20261124173817272: "20261124173817272_review_run_github_review_id_index.sql",
 	20261124180709139: "20261124180709139_review_reviewer_handle_index.sql",
 	20261124180938781: "20261124180938781_review_chat_active_index.sql",
@@ -308,6 +310,29 @@ var shippedMigrations = map[int64]string{
 	20261128072745042: "20261128072745042_conversation_turn_lineage_indexes.sql",
 	20261128100000000: "20261128100000000_chat_attachment_leases.sql",
 	20261128110000000: "20261128110000000_agent_limit_reading_org.sql",
+	20261128170539000: "20261128170539000_pr_review_thread_side.sql",
+	20261129095254135: "20261129095254135_session_provision_error_id.sql",
+	20261130123509238: "20261130123509238_allow_agy_limit_readings.sql",
+	20261130152106684: "20261130152106684_bots_schema_vocabulary.sql",
+	20261130152106924: "20261130152106924_bots.sql",
+	20261201073627152: "20261201073627152_bots_experience.sql",
+	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
+	20261202150000000: "20261202150000000_agent_accounts_agy.sql",
+	20261203143023430: "20261203143023430_drop_session_provision_error_id.sql",
+	20261203170000000: "20261203170000000_canvas.sql",
+	20261204100000000: "20261204100000000_session_bot_repos.sql",
+	20261204100002889: "20261204100002889_drop_bot_objective.sql",
+	20261204194542788: "20261204194542788_automation_continue_session.sql",
+	20261204164523378: "20261204164523378_remove_cues.sql",
+	20261204194446022: "20261204194446022_automation_prompt_any_length.sql",
+	20261205090000000: "20261205090000000_session_state_rollup.sql",
+	20261205071720950: "20261205071720950_turn_released_after_sequence.sql",
+	20261205125655954: "20261205125655954_automation_run_manual.sql",
+	20261205130000000: "20261205130000000_usage_browser_tool_switch.sql",
+	20261206130229175: "20261206130229175_sessions_cdc_preserved_updated_at.sql",
+	20261208095001276: "20261208095001276_report_target_session.sql",
+	20261208165929682: "20261208165929682_queued_turn_provider_switch.sql",
+	20261208193803682: "20261208193803682_usage_bindings_cdc_state_guard.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -345,7 +370,11 @@ func burnedVersion(v int64) bool {
 		// 20261101115405806 was the turn lineage indexes' draft number, and
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
-		v == 20261101115405806 || v == 20261126084920915
+		v == 20261101115405806 || v == 20261126084920915 ||
+		// 20261203003411701, 20261204103338141 and 20261204203649860 were the
+		// automation Run now column's numbers before main's 20261203143023430,
+		// 20261204164523378 and 20261205090000000 landed above them.
+		v == 20261203003411701 || v == 20261204103338141 || v == 20261204203649860
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

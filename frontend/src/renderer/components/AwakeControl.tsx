@@ -59,7 +59,7 @@ function MacAwakeControl({ className, tabIndex }: AwakeControlProps) {
 						onClick={stay.toggle}
 						className={cn(
 							NAV_ROW_HIGHLIGHT_HOST_CLASS,
-							"inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg disabled:opacity-50",
+							"inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg disabled:opacity-50",
 							// The shared navigation highlight owns both the selected fill and hover pill.
 							highlighted ? "text-foreground" : "text-muted-foreground",
 							className,
@@ -67,8 +67,8 @@ function MacAwakeControl({ className, tabIndex }: AwakeControlProps) {
 					>
 						<NavRowHighlight active={highlighted} disabled={!stay.supported} />
 						<span className="relative z-[1] grid place-items-center">
-							<Coffee className="size-icon-md" aria-hidden="true" />
-							{stay.attention && <TriangleAlert data-testid="awake-inactive-indicator" className="absolute -right-1 -top-1 size-2.5 fill-background text-error" strokeWidth={2.5} aria-hidden="true" />}
+							<Coffee className="size-icon-sm" aria-hidden="true" />
+							{stay.attention && <TriangleAlert data-testid="awake-inactive-indicator" className="absolute -right-1 -top-1 size-icon-glyph fill-background text-error" strokeWidth={2.5} aria-hidden="true" />}
 						</span>
 					</Pressable>
 				</TooltipTrigger>
@@ -126,12 +126,12 @@ function MacAwakeMenuItem({ stay }: { stay: StayAwake }) {
 		>
 			<span className={cn("relative grid shrink-0 place-items-center", problem && "mt-px")} data-awake-menu-icon="">
 				<Coffee aria-hidden="true" />
-				{awakeNeedsAttention(stay) ? <TriangleAlert className="absolute -right-1 -top-1 size-2.5! fill-background text-error" strokeWidth={2.5} aria-hidden="true" /> : null}
+				{awakeNeedsAttention(stay) ? <TriangleAlert className="absolute -right-1 -top-1 size-icon-glyph! fill-background text-error" strokeWidth={2.5} aria-hidden="true" /> : null}
 			</span>
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span>{t("awake.title", "Stay Awake")}</span>
 				{problem ? (
-					<span className="whitespace-pre-line text-[length:var(--font-size-xs)] leading-snug text-error">{problem}</span>
+					<span className="whitespace-pre-line text-caption leading-snug text-error">{problem}</span>
 				) : null}
 			</span>
 		</DropdownMenuSwitchItem>

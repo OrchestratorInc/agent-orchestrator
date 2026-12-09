@@ -5,6 +5,7 @@ const screenSource = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta
 const composerSource = readFileSync(new URL("./ChatComposer.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const cloudScreenSource = readFileSync(new URL("../cloud/CloudSessionScreen.tsx", import.meta.url), "utf8");
+const timelineSource = readFileSync(new URL("./ChatTimeline.tsx", import.meta.url), "utf8");
 
 describe("active turn controls", () => {
 	it("remounts the composer when a same-ID session changes host", () => {
@@ -25,7 +26,9 @@ describe("active turn controls", () => {
 
 	it("uses one composer control for queued/running sends and interruption", () => {
 		expect(composerSource).toContain("Boolean(activeTurn(snapshot))");
-		expect(composerSource).toContain("composerPrimaryAction({ active, hasDraft, hasAttachments:");
+		// Stop needs a turn the host can stop; a machine's daemon stops queued turns too.
+		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments:");
+		expect(screenSource).toContain("onInterrupt={() => void conversation.interrupt().catch(() => {})}");
 		expect(composerSource).toContain("interrupting ? <ActivityIndicator");
 	});
 
@@ -136,10 +139,16 @@ describe("the composer and the keyboard", () => {
 	// the JS thread busy for most of a second, and the keyboard came up over a
 	// composer still at the bottom: the padded root held it back.
 	it("rides the keyboard outside the conversation's root, by a transform", () => {
+		// The conversation's root is a real view inside the keyboard drag's
+		// gesture area: below Android 11 that area renders its children alone, and
+		// its own style (size, the missed-open padding) would be dropped.
+		const area = screenSource.indexOf("<KeyboardGestureArea");
 		const root = screenSource.indexOf("<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>");
+		const rootEnd = screenSource.indexOf("</KeyboardGestureArea>");
 		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
-		expect(root).toBeGreaterThan(-1);
-		expect(follower).toBeGreaterThan(root);
+		expect(root).toBeGreaterThan(area);
+		expect(rootEnd).toBeGreaterThan(root);
+		expect(follower).toBeGreaterThan(rootEnd);
 		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);
 	});
 	// The root padded for the keyboard shrank the list, which then chased its end
@@ -154,12 +163,27 @@ describe("the composer and the keyboard", () => {
 	// left it over the last line until the list jumped up after the keyboard.
 	it("pads the conversation for the composer fully open, local and Cloud alike", () => {
 		for (const source of [screenSource, cloudScreenSource]) {
-			expect(source).toContain("setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value))");
+			expect(source).toContain("useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS,");
+			// A composer that opened before takes its settled padding at once (composerOpening).
+			expect(source).toContain("if (!measured) return;\n\t\tsetComposerPadded(true);\n\t\tcomposerOpens.settledAt(padding);");
 			expect(source).toContain("openDeficit={composerDeficit}");
+			// Only a padding settled once the composer worked out its pill is remembered (useComposerPadding).
+			expect(source).toContain("openDeficitMeasured={composerMeasured}");
 			// Lines typed lift the conversation on the UI thread instead of through its padding.
 			expect(source).toContain("fieldGrowth={composerFieldGrowth}");
 			expect(source).toContain("composerGrowth={composerFieldGrowth}");
+			// The conversation opens already padded for it (ChatTimeline's `insetsPending`). A padding
+			// settled before the composer worked out its pill is short, so it does not end the wait:
+			// taken for the padding, the measured one could land with the reveal, and the conversation
+			// drew a frame short of its end (3 of 24 launches into a chat on an iPhone 17 Pro Max).
+			expect(source).toContain("insetsPending={!composerPadded}");
+			expect(source).not.toContain("insetsPending={composerHeight === 0}");
+			// Drawn alike before, its padding is known at its first layout, so the opening does not wait out the settle hidden.
+			expect(source).toContain("const known = composerOpens.laidOut(height, composerIsCard.current);\n\t\tif (known !== undefined) {\n\t\t\tsetComposerHeight(known);\n\t\t\tsetComposerPadded(true);\n\t\t}");
+			expect(source).toContain("composerOpens.settledAt(padding);");
 		}
+		// Measured once the field row has laid out (or a request card stands in), after the deficit is written.
+		expect(composerSource).toContain("if (openDeficitMeasured && !openDeficitMeasured.value && (!pillShown || pillBase.value > 0)) openDeficitMeasured.value = true;");
 	});
 	// Focus reaches JS late, so a pill opened by its own state opened after the keyboard had landed.
 	it("opens the pill with the keyboard, reading the shared values in each worklet", () => {
@@ -183,5 +207,47 @@ describe("the bar over the conversation", () => {
 		expect(screenSource).toContain('const CLEAR_HEADER = (SYSTEM_GLASS_HEADER && parseInt(String(Platform.Version), 10) >= 27) || Platform.OS === "android";');
 		expect(screenSource).toContain("if (!CLEAR_HEADER) return;");
 		expect(screenSource).not.toContain("headerBlurEffect");
+	});
+});
+
+describe("dragging the keyboard down", () => {
+	it("closes the keyboard only for a drag that reaches the composer", () => {
+		// iOS: the list's own interactive dismissal, which follows the finger only
+		// once it reaches the keyboard; "on-drag" would close it on any scroll.
+		expect(timelineSource).toContain('keyboardDismissMode={dragDismissesKeyboard && Platform.OS === "ios" ? "interactive" : "none"}');
+		expect(timelineSource).toContain("dragDismissesKeyboard = false,");
+		expect(screenSource).toContain("					dragDismissesKeyboard\n");
+		// Android: the same rule, driven by keyboard-controller ("ios" interpolator),
+		// never opening the keyboard on a swipe up.
+		expect(screenSource).toContain("<KeyboardGestureArea");
+		expect(screenSource).toContain('interpolator="ios"');
+		expect(screenSource).toContain("showOnSwipeUp={false}");
+		// Android takes hold at the composer's top edge, as drawn with every line typed.
+		expect(screenSource).toContain("offset={dragOffset}");
+		expect(screenSource).toContain("const dragOffset = keyboardDragOffset(composerDrawnHeight, chatKeyboard.restingInset);");
+		// Not on iOS: keyboard-controller's iOS offset reported the keyboard back
+		// at the offset's height after a drag let go, throwing the composer up.
+		expect(screenSource).not.toContain("textInputNativeID=");
+		// Android's drag takes over the keyboard's insets, which React Native reads
+		// as a close; the screen's touches hold that report back (useChatKeyboard).
+		expect(screenSource).toContain('{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}');
+	});
+
+	it("leaves a drag that starts on the composer to the composer", () => {
+		// The gesture area holds the conversation and closes before the composer,
+		// so a drag on a long draft or a card in the composer scrolls them and
+		// never takes the keyboard.
+		const areaEnd = screenSource.indexOf("</KeyboardGestureArea>");
+		expect(areaEnd).toBeGreaterThan(screenSource.indexOf("<KeyboardGestureArea"));
+		expect(areaEnd).toBeLessThan(screenSource.indexOf("<KeyboardFollower"));
+	});
+
+	it("drags the keyboard only on the session chat, the screen that does it on both platforms", () => {
+		const reviewerSource = readFileSync(new URL("../../app/reviewer/[reviewId].tsx", import.meta.url), "utf8");
+		const cloudReviewerSource = readFileSync(new URL("../cloud/CloudReviewerScreen.tsx", import.meta.url), "utf8");
+		for (const source of [cloudScreenSource, reviewerSource, cloudReviewerSource]) {
+			expect(source).not.toContain("dragDismissesKeyboard");
+			expect(source).not.toContain("KeyboardGestureArea");
+		}
 	});
 });

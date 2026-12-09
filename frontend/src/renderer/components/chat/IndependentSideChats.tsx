@@ -35,6 +35,7 @@ import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
 import { appI18n } from "../../i18n";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { useUiStore } from "../../stores/ui-store";
 import { INLINE_ATTACHMENT_BYTES, readBlobAsBase64, type OutgoingAttachment } from "../../lib/attachment-uploads";
 
@@ -195,7 +196,7 @@ export function SideComposer({
 									{draft.attachments.map((file, index) => (
 										<li
 											key={file.id}
-											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-[11px]"
+											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-caption"
 										>
 											{file.name}
 											<Button
@@ -206,7 +207,7 @@ export function SideComposer({
 												aria-label={t("sideChat.remove", { value1: file.name })}
 												onClick={() => onRemoveFile(index)}
 											>
-												<X className="size-3" />
+												<X className="size-icon-xs" />
 											</Button>
 										</li>
 									))}
@@ -217,7 +218,7 @@ export function SideComposer({
 									{files.map((file, index) => (
 										<li
 											key={`${file.name}-${index}`}
-											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-[11px]"
+											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-caption"
 										>
 											<span className="max-w-[120px] truncate" title={file.name}>
 												{file.name}
@@ -230,7 +231,7 @@ export function SideComposer({
 												aria-label={t("sideChat.remove", { value1: file.name })}
 												onClick={() => onRemoveFile(index + draft.attachments.length)}
 											>
-												<X className="size-3" />
+												<X className="size-icon-xs" />
 											</Button>
 										</li>
 									))}
@@ -328,7 +329,7 @@ export function SideComposer({
 								onClick={() => filePicker.current?.click()}
 								className="shrink-0"
 							>
-								<Plus aria-hidden="true" className="size-3.5" />
+								<Plus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 							<TurnSettingsBar
 								models={models}
@@ -348,11 +349,11 @@ export function SideComposer({
 							disabled={running && !canSend ? false : !canSend}
 						>
 							{running && !canSend ? (
-								<Square aria-hidden="true" className="size-2.5 fill-current" />
+								<Square aria-hidden="true" className="size-icon-glyph fill-current" />
 							) : sending ? (
-								<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							) : (
-								<ArrowUp aria-hidden="true" className="size-3.5" />
+								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							)}
 						</Button>
 					</div>
@@ -864,8 +865,24 @@ export function useIndependentSideChats(
 		});
 		void refreshCloseState();
 		void refreshList();
-		const timer = window.setInterval(() => { void refreshCloseState(); void refreshList(); }, 2000);
-		return () => { unsubscribe(); window.clearInterval(timer); };
+		const poll = () => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			void refreshCloseState();
+			void refreshList();
+		};
+		const onVisibilityChange = () => {
+			if (!document.hidden) {
+				void refreshCloseState();
+				void refreshList();
+			}
+		};
+		const timer = window.setInterval(poll, 2000);
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
+		return () => {
+			unsubscribe();
+			window.clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
 	}, [enabled, sessionId, creationScope, refreshCloseState, refreshList, reconcileCloseSummary]);
 
 	useEffect(() => {
@@ -939,10 +956,19 @@ export function useIndependentSideChats(
 			stream.addEventListener("changed", refreshSafely);
 			stream.addEventListener("snapshot", refreshSafely);
 		}
-		const timer = window.setInterval(refreshSafely, stream ? 3000 : 500);
+		const pollSnapshot = () => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			refreshSafely();
+		};
+		const onVisibilityChange = () => {
+			if (!document.hidden) refreshSafely();
+		};
+		const timer = window.setInterval(pollSnapshot, stream ? 3000 : 500);
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
 			alive = false;
 			window.clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
 			stream?.close();
 		};
 	}, [sessionId, activeId, baseUrl, snapshotRefreshKey, enabled, closeRevision, operationCurrent, creationScope]);
@@ -2003,7 +2029,7 @@ export function useIndependentSideChats(
 						aria-label={t("sideChat.newSideChat")}
 						onClick={() => void create(undefined, true).catch(() => undefined)}
 					>
-						<Plus aria-hidden="true" className="size-icon-md" />
+						<Plus aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</div>
 			</div>
@@ -2068,7 +2094,7 @@ export function useIndependentSideChats(
 		const input = activity.input!;
 		return (
 			<div key={activity.id} className="space-y-2 rounded-lg border border-border px-3 py-2 text-sm">
-				<p>{input.message}</p>
+				<ChatMarkdown safeOrigin text={input.message} className="whitespace-pre-wrap" />
 				{input.url && /^https?:\/\//i.test(input.url) ? (
 					<a className="underline" href={input.url} target="_blank" rel="noreferrer">
 						{t("sideChat.openRequestedUrl")}
@@ -2314,9 +2340,9 @@ export function useIndependentSideChats(
 						role="status"
 					>
 						{activeError ? (
-							<MessageSquare aria-hidden="true" className="size-5 text-muted-foreground" />
+							<MessageSquare aria-hidden="true" className="size-icon-lg text-muted-foreground" />
 						) : (
-							<Loader2 aria-hidden="true" className="size-5 animate-spin text-muted-foreground" />
+							<Loader2 aria-hidden="true" className="size-icon-lg animate-spin text-muted-foreground" />
 						)}
 						<p className="text-sm font-medium">
 							{activeError ? t("sideChat.sideChatIsUnavailable") : t("sideChat.openingSideChat")}

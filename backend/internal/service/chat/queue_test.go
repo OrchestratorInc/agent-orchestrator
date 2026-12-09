@@ -251,3 +251,22 @@ func TestNativeImagePolicyPreservesAnExistingDeliveryReceipt(t *testing.T) {
 		t.Fatalf("different send = %v; want a key conflict", err)
 	}
 }
+
+func TestPromotedQueuedTurnKeepsItsSenderName(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "/compact", ClientMessageID: "named", Origin: domain.MessageOriginAutomation,
+		AuthoredByUser: true, SenderDisplayName: "ao send on mac-pro",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 || calls[0].msg.SenderDisplayName != "ao send on mac-pro" {
+		t.Fatalf("the promoted steer lost its sender name: %+v", calls)
+	}
+}

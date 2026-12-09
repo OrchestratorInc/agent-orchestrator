@@ -2,8 +2,6 @@ package agentlaunch
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const aoBinaryName = "ao"
@@ -65,9 +65,18 @@ func RedactError(err error, configured map[string]string) error {
 	if message == err.Error() {
 		return err
 	}
-	return redactedError{message: message, cause: err}
+	redacted := redactedError{message: message, cause: err}
+	// A failure cause is a fixed name chosen by AO, never user text, so it is
+	// copied across for spawn telemetry. Only an error that had one gets the
+	// method: callers treat any FailureCause they find as real.
+	var adapter interface{ FailureCause() string }
+	if errors.As(err, &adapter) {
+		return redactedCausedError{redactedError: redacted, failureCause: adapter.FailureCause()}
+	}
+	return redacted
 }
 
+// redactedError deliberately has no Unwrap so the original cannot be reached.
 type redactedError struct {
 	message string
 	cause   error
@@ -77,20 +86,27 @@ func (e redactedError) Error() string { return e.message }
 
 func (e redactedError) Is(target error) bool { return errors.Is(e.cause, target) }
 
+type redactedCausedError struct {
+	redactedError
+	failureCause string
+}
+
+func (e redactedCausedError) FailureCause() string { return e.failureCause }
+
 // PinnedPATH prepends an AO-only directory to the supplied
 // PATH. It rejects executables not named ao because their directory cannot
 // guarantee the identity of a bare ao command.
 func PinnedPATH(executable func() (string, error), getenv func(string) string, configured map[string]string, dataDir string) (string, error) {
 	exe, err := executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve daemon executable: %w", err)
+		return "", errors.Errorf("resolve daemon executable: %w", err)
 	}
 	dir, err := pinDirectory(exe, dataDir)
 	if err != nil {
 		return "", err
 	}
 	if dir == "" {
-		return "", fmt.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
+		return "", errors.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
 	}
 	base := configuredPATH(configured, runtime.GOOS == "windows")
 	if base == "" {

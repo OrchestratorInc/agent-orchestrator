@@ -241,9 +241,12 @@ export function BrowserImportDialog({
 	return (
 		<Dialog open={open} onOpenChange={(next) => canClose && onOpenChange(next)}>
 			<DialogContent className={view === "result" ? `${settingsDialogContentClass} w-[min(30rem,calc(100vw-var(--space-8)))]` : settingsDialogContentClass} showCloseButton={false}>
-				<DialogClose asChild>
-					<CloseButton aria-label={t("common.close")} disabled={!canClose} floating />
-				</DialogClose>
+				{/* Cancel closes every other step; while the import runs the footer has none. */}
+				{view === "running" ? (
+					<DialogClose asChild>
+						<CloseButton aria-label={t("common.close")} disabled={!canClose} floating />
+					</DialogClose>
+				) : null}
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle className="settings-dialog-title">{t(view === "result" ? resultTitle : "settings.browserImport.title")}</DialogTitle>
 					<DialogDescription className={view === "result" ? "sr-only" : undefined}>{t("settings.browserImport.description")}</DialogDescription>
@@ -282,7 +285,7 @@ export function BrowserImportDialog({
 					) : null}
 					{view === "running" ? (
 						<div className="flex flex-1 flex-col items-center justify-center gap-5 py-12 text-center">
-							<LoaderCircle aria-hidden="true" className="size-8 animate-spin text-accent" />
+							<LoaderCircle aria-hidden="true" className="size-icon-display animate-spin text-accent" />
 							<div>
 								<p className="font-semibold">{t(`settings.browserImport.progress.${progress?.phase ?? "preparing"}`)}</p>
 								<p className="mt-1 text-xs text-muted-foreground">{t("settings.browserImport.progress.keepOpen")}</p>
@@ -382,7 +385,7 @@ function ImportForm({
 	const { t } = useTranslation();
 	if (loading) return (
 		<div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-			<LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+			<LoaderCircle aria-hidden="true" className="size-icon-md animate-spin" />
 			{t("settings.browserImport.detecting")}
 		</div>
 	);
@@ -412,7 +415,7 @@ function ImportForm({
 									<span className="flex w-full min-w-0 items-center gap-2">
 										<span className="min-w-0 flex-1 truncate">{candidate.name}</span>
 										{candidate.profilesDeferred ? null : <span className="text-xs text-muted-foreground">{t("settings.browserImport.profileCount", { count: candidate.profiles.length })}</span>}
-										{selected ? <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-accent" /> : null}
+										{selected ? <CheckCircle2 aria-hidden="true" className="size-icon-md shrink-0 text-accent" /> : null}
 									</span>
 								</SelectItem>
 							);
@@ -425,7 +428,7 @@ function ImportForm({
 				<>
 					{sourceLoading ? (
 						<div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-							<LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+							<LoaderCircle aria-hidden="true" className="size-icon-md animate-spin" />
 							{t("settings.browserImport.detecting")}
 						</div>
 					) : <ProfilesStep onChange={onSelectProfiles} selected={selectedProfileIds} source={source} />}
@@ -458,7 +461,7 @@ function ProfilesStep({ source, selected, onChange }: { source: BrowserImportSou
 				{source.profiles.map((profile) => {
 					const checked = selected.includes(profile.id);
 					return (
-					<label className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-foreground transition-[background-color,border-color,box-shadow] ${checked ? "border-accent bg-settings-menu-selected shadow-sm ring-1 ring-accent/40" : "border-border hover:bg-interactive-hover"}`} key={profile.id}>
+					<label className={`flex items-center gap-3 rounded-lg border p-3 text-foreground transition-[background-color,border-color,box-shadow] ${checked ? "border-accent bg-settings-menu-selected shadow-sm ring-1 ring-accent/40" : "border-border hover:bg-interactive-hover"}`} key={profile.id}>
 						<input
 							checked={checked}
 							className="size-4 accent-accent"
@@ -506,8 +509,8 @@ function OptionsStep({
 		<div className="space-y-5 border-t border-border pt-5">
 			<section className="space-y-2">
 				<h3 className="text-sm font-semibold">{t("settings.browserImport.dataTitle")}</h3>
-				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeCookies ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
-					<Cookie aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+				<label className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${includeCookies ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
+					<Cookie aria-hidden="true" className="size-icon-lg shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.cookies")}</span>
 						<span className="block text-xs text-muted-foreground">{t("settings.browserImport.cookiesDescription")}</span>
@@ -519,8 +522,8 @@ function OptionsStep({
 						{t(capabilityKey(source.cookieSupportReason))}
 					</p>
 				) : null}
-				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeHistory ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
-					<HistoryIcon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+				<label className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${includeHistory ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
+					<HistoryIcon aria-hidden="true" className="size-icon-lg shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.history")}</span>
 						<span className="block text-xs text-muted-foreground">{t("settings.browserImport.historyDescription")}</span>
@@ -576,17 +579,17 @@ function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: 
 						{ selected: includeHistory, Icon: HistoryIcon, label: "settings.browserImport.history" as const, count: entry.importedHistoryEntries },
 					].filter((item) => item.selected).map(({ Icon, label, count }) => (
 						<div className="flex items-center gap-3 border-t border-border py-3 text-sm" key={label}>
-							<Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+							<Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 							<span className="flex-1">{t(label)}</span>
 							<span className="sr-only">{t(count > 0 ? "settings.browserImport.finished" : "settings.browserImport.empty")}</span>
 							{count > 0
-								? <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
-								: <CircleMinus aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
+								? <CheckCircle2 aria-hidden="true" className="size-icon-md shrink-0 text-success" />
+								: <CircleMinus aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />}
 						</div>
 					))}
 					{entry.skippedCookies > 0 || entry.warnings.length > 0 ? (
 						<details className="border-t border-border py-3 text-xs text-muted-foreground">
-							<summary className="cursor-pointer">{t("settings.browserImport.importDetails")}{entry.skippedCookies > 0 ? ` · ${t("settings.browserImport.skippedCookies", { count: entry.skippedCookies })}` : ""}</summary>
+							<summary>{t("settings.browserImport.importDetails")}{entry.skippedCookies > 0 ? ` · ${t("settings.browserImport.skippedCookies", { count: entry.skippedCookies })}` : ""}</summary>
 							{entry.warnings.map((warning) => <p className="mt-2" key={warning.code}>{warningText(warning)}</p>)}
 							{includeCookies && entry.skippedCookies > 0 ? <p className="mt-2">{t("settings.browserImport.signInAgain")}</p> : null}
 						</details>
@@ -598,7 +601,7 @@ function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: 
 	);
 }
 
-function warningText(warning: BrowserImportWarning): string {
+export function warningText(warning: BrowserImportWarning): string {
 	return appI18n.t(warningKey(warning.code), { count: warning.count ?? 0 });
 }
 

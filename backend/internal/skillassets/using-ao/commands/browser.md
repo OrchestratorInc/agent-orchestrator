@@ -19,53 +19,51 @@ If the task first requires choosing, starting, or opening a preview target,
 read [preview.md](preview.md) and follow its static-file/project-runtime
 decision.
 
-Use the ordinary Orchestrator commands below. Orchestrator binds its browser engine to the current
-worker's visible Browser panel automatically; there is no separate native
-command, connection flag, profile, or setup step:
+Use `ao browser batch` as your default way to drive the browser. Every separate
+`ao browser` call costs a full turn (and can incur an approval check), and turns
+— not the browser — are what make browser tasks slow. Always pair an action with
+its follow-up `snapshot --interactive --delta` in the same batch (on a remote
+host where `AO_AGENT_BROWSER_URL` is set, `act` and `snapshot --delta` are not
+available — read [browser-remote.md](browser-remote.md) for the remote
+workflow):
 
 ```bash
-ao browser open http://localhost:5173
-ao browser act "the submit button"
-ao browser wait --text "Saved"
-ao browser errors
+# 1. Open and read the page in one call (first --delta call returns the full tree):
+ao browser batch <<'EOF'
+open http://localhost:5173/login
+snapshot --interactive --delta
+EOF
+
+# 2. Act and read only what changed in one call:
+ao browser batch <<'EOF'
+fill e3 "ada@example.test"
+fill e4 "correct-horse"
+click e2
+wait --text "Welcome"
+snapshot --interactive --delta
+EOF
 ```
 
-For "click/fill/etc. this element," reach for `ao browser act "<description>"`
-first instead of manually chaining `snapshot` then `click`/`fill`: it snapshots,
-finds the best-matching element by role/name/text (deterministic matching, not
-an LLM guess), performs `--action` on it (default `click`), and retries once
-automatically if the reference went stale between the snapshot and the action.
-Fall back to a manual `snapshot` and an explicit `click`/`fill`/... only when
+Orchestrator binds its browser engine to the current worker's visible Browser
+panel automatically; there is no separate native command, connection flag,
+profile, or setup step.
+
+For "click/fill/etc. this element" when you don't already have refs from a
+snapshot, reach for `act "<description>"` inside a batch instead of manually
+chaining `snapshot` then `click`/`fill`: it snapshots, finds the best-matching
+element by role/name/text (deterministic matching, not an LLM guess), performs
+`--action` on it (default `click`), and retries once automatically if the
+reference went stale between the snapshot and the action. Fall back to a manual
+`snapshot --interactive --delta` and an explicit `click`/`fill`/... only when
 `act` reports `ambiguous` or `no-match` (see below), or for actions it doesn't
 cover yet — `drag` and `select` always need a manual snapshot first, since
 matching two targets or an option's own text is out of scope for `act`.
 
-```bash
-ao browser fill e2 "hello"
-ao browser click e3
-ao browser snapshot --interactive
-```
+## Batching details
 
-## Do a multi-step task in one call
-
-Every `ao browser` command costs you a full turn, and turns, not the browser,
-are what make a browser task slow. When you already know the next several
-steps, run them as one `ao browser batch`. Look at the page once, then do the
-whole task in a second call:
-
-```bash
-ao browser batch --steps 'open http://localhost:5173/login
-snapshot --interactive'
-# snapshot shows: textbox "Email" [ref=e3], textbox "Password" [ref=e4],
-# heading "Sign in" [ref=e1], button "Sign in" [ref=e2]
-ao browser batch <<'EOF'
-act "Email" --action fill --value ada@example.test
-act "Password" --action fill --value correct-horse
-click e2
-wait --text "Welcome"
-get text body
-EOF
-```
+When you know the next several steps — or even when exploring one step at a time
+— run them in one `ao browser batch` (prefer heredoc `<<'EOF'` to avoid shell
+quoting mistakes):
 
 Each line is an ordinary `ao browser` command without the `ao browser` prefix,
 with shell-style quoting (no variables or globs; `#` lines are comments). A JSON
@@ -138,8 +136,9 @@ the page, `act Save --expect-text Saved` reports `already-satisfied` and the
 batch continues even if nothing was saved. When a step must cause a new change,
 pick a condition that is false before it runs (text or a URL that only appears
 afterwards, `--expect-navigation`, or `wait --text-gone` for something the step
-removes). Keep exploration of a page you have not read yet as
-single commands, and batch once you know the steps.
+removes). Even while exploring a page you have not read yet, pair each action
+with its follow-up `snapshot --interactive --delta` in one `batch` so you pay
+one turn instead of two.
 
 Element references such as `e1` are short-lived. After navigation or a substantial DOM replacement, take another snapshot. A stale reference fails explicitly and never falls through to another session or page.
 
@@ -247,7 +246,11 @@ cursor position. `press` accepts named keys and chords such as `Enter`,
 `click` and `drag` accept `--human`, which moves the pointer along a curved
 path instead of jumping straight to the element. Use it only when a page
 ignores an ordinary click because it watches pointer movement; it is slower and
-changes nothing else.
+changes nothing else. If `click <ref>` fails because the element is covered by
+`<html>` (off-viewport or inside a custom scroll container), batch `focus <ref>`,
+`press Enter` (for buttons and links) or `press Space` (for checkboxes and
+switches), and `snapshot --interactive --delta` instead of spending extra turns
+retrying `scrollintoview` + `click`.
 
 `--human` clicks and drags, and `screenshot`, need the Browser panel to be
 visible on screen: a hidden or covered window stops painting, and these
@@ -303,10 +306,13 @@ debugging surface, not a second browser; never copy its private CDP endpoint
 into agent output. Agent commands should open or close it only when the user
 explicitly asks; use the structured console, errors, and network commands for
 agent-side diagnosis without stealing window focus.
-Use `wait --load` after navigation, `--text-gone` or `--selector-gone` for
-transient UI, and `--dom-stable <ms>` after HMR or a dynamic render. Conditional
-waits retry through brief execution-context replacement during navigation and
-fail with `WAIT_TIMEOUT` when `--timeout` expires.
+Use `wait --load` after navigation, `--text` / `--url` to confirm a state
+transition, and `--text-gone` or `--selector-gone` for transient UI. Reserve
+`--dom-stable <ms>` for quiet local pages or HMR — on live, ad-heavy SPAs
+(countdowns, tickers, analytics), DOM mutations rarely pause and `--dom-stable`
+will often run until `--timeout`. Conditional waits retry through brief
+execution-context replacement during navigation and fail with `WAIT_TIMEOUT`
+when `--timeout` expires.
 
 Some sites refuse this browser: bot protection that keeps challenging it, or
 Google refusing to sign in from an embedded browser. `errors` then reports a
@@ -346,7 +352,10 @@ By default a session's browser uses the user's default browser profile, which
 is persistent: a site the user signed in to once stays signed in for every
 later session, and several sessions can use it at the same time. A session the
 user switched to Temporary (private) starts signed out and its data is cleared
-when the session ends. Profiles stay on this computer and are never copied
+when the session ends. So does a session in a project whose settings (General → Browser) say
+"Sessions start in: Temporary browser", unless the user picked a profile for that
+session. That setting applies when a session's browser is created: a browser
+already open keeps its profile, sign-ins, and data. Profiles stay on this computer and are never copied
 between machines.
 
 ```bash
@@ -355,8 +364,9 @@ ao browser status   # e.g. "Browser profile: Personal (persistent: ...)"
 
 - Run `ao browser status` when a page shows you signed out. If the profile is
   Temporary or not the one with the user's sign-ins, ask the user to pick a
-  profile from the Browser panel's menu (Profile) or set a default in Settings →
-  Browser. You cannot change profiles yourself; there is no profile flag.
+  profile for this session from the Browser panel's menu (Profile). Changing the
+  default in Settings → Browser does not override a project whose "Sessions start
+  in" setting is "Temporary browser". You cannot change profiles yourself; there is no profile flag.
 - If the user is not signed in to a site, ask them to sign in themselves in the
   Browser panel. Never type the user's passwords or one-time codes, and do not
   sign in on their behalf.

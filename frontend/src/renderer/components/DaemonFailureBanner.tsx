@@ -34,8 +34,10 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 	const details = status.details?.trim();
 	const hint = slowStartup ? "" : daemonFailureHint(status, t);
 	const title = slowStartup ? t("daemon.title.notReady") : daemonFailureTitle(status, t);
+	// Restarting the same build cannot open a database a newer one migrated.
 	const canRestart =
 		!slowStartup &&
+		status.exitReason !== "schema_newer" &&
 		(status.code === "not_ready" ||
 			// The binary can come back (an installer finishing, antivirus restoring it).
 			status.code === "binary_missing" ||
@@ -91,11 +93,11 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 			<div className="flex items-start gap-3">
 				{slowStartup ? (
 					<Clock3
-						className="mt-0.5 size-icon-base shrink-0 text-[var(--color-text-import-muted)]"
+						className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]"
 						aria-hidden="true"
 					/>
 				) : (
-					<AlertTriangle className="mt-0.5 size-icon-base shrink-0 text-error" aria-hidden="true" />
+					<AlertTriangle className="size-icon-md shrink-0 text-error" aria-hidden="true" />
 				)}
 				<div className="min-w-0 flex-1">
 					<p className="font-medium text-(--color-text-import-title)">{title}</p>
@@ -141,7 +143,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 					) : null}
 				</div>
 				{status.code ? (
-					<code className="shrink-0 rounded-md bg-(--color-bg-import-chip) px-1.5 py-0.5 font-mono text-micro text-[var(--color-text-import-muted)]">
+					<code className="shrink-0 rounded-md bg-(--color-bg-import-chip) px-1.5 py-0.5 font-mono text-caption text-[var(--color-text-import-muted)]">
 						{status.code}
 					</code>
 				) : null}

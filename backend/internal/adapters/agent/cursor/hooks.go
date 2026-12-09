@@ -3,8 +3,6 @@ package cursor
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -33,7 +32,18 @@ const (
 	// prefix without an embedded template to diff against.
 	cursorHookCommandPrefix           = "ao hooks cursor "
 	cursorLegacyPermissionHookCommand = cursorHookCommandPrefix + "permission-request"
+
+	cursorRulesDirName       = "rules"
+	cursorStandingRuleName   = "ao-agent-orchestrator.mdc"
+	cursorStandingRuleMarker = "agent-orchestrator: managed cursor standing instructions"
 )
+
+// cursorStandingRulePath is the AO-managed Cursor rule that carries standing
+// instructions. Cursor has no inline or file system-prompt flag: it reads
+// workspace rule files, so this is the only launch-time channel it honors.
+func cursorStandingRulePath(workspacePath string) string {
+	return filepath.Join(workspacePath, ".cursor", cursorRulesDirName, cursorStandingRuleName)
+}
 
 // cursorHookFile is the on-disk shape of .cursor/hooks.json. It is used by tests
 // to decode the written file. Cursor keys hooks by camelCase native event name.
@@ -125,9 +135,10 @@ var cursorManagedHooks = []cursorHookSpec{
 	{Event: "postToolUseFailure", Command: cursorHookCommandPrefix + "post-tool-use-failure"},
 }
 
-// GetAgentHooks installs AO's Cursor hooks into the worktree-local
-// .cursor/hooks.json file. Existing hook entries are preserved and duplicate
-// AO commands are not appended.
+// GetAgentHooks installs AO's Cursor workspace integration: the activity hooks
+// in the worktree-local .cursor/hooks.json file, and the AO-managed standing
+// rule that carries AO's role prompt. Existing hook entries are preserved and
+// duplicate AO commands are not appended.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -139,42 +150,140 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		slog.Default().Warn("cursor: failed to seed workspace trust; Cursor may show its trust prompt",
 			"sessionID", cfg.SessionID, "workspacePath", cfg.WorkspacePath, "error", err)
 	}
+	if err := installCursorStandingRule(ctx, cfg); err != nil {
+		return errors.Errorf("cursor.GetAgentHooks: %w", err)
+	}
 
 	hooksPath := cursorHooksPath(cfg.WorkspacePath)
 	topLevel, rawHooks, err := readCursorHooks(hooksPath)
 	if err != nil {
-		return fmt.Errorf("cursor.GetAgentHooks: %w", err)
+		return errors.Errorf("cursor.GetAgentHooks: %w", err)
 	}
 
 	for event, specs := range groupCursorHooksByEvent() {
 		var existing []cursorHookEntry
 		if err := parseCursorHookEvent(rawHooks, event, &existing); err != nil {
-			return fmt.Errorf("cursor.GetAgentHooks: %w", err)
+			return errors.Errorf("cursor.GetAgentHooks: %w", err)
 		}
 		existing = removeCursorLegacyPermissionHooks(event, existing)
 		for _, spec := range specs {
 			if index := cursorHookCommandIndex(existing, spec.Command); index >= 0 {
 				if err := existing[index].setFailClosed(spec.FailClosed); err != nil {
-					return fmt.Errorf("cursor.GetAgentHooks: update %s hook: %w", event, err)
+					return errors.Errorf("cursor.GetAgentHooks: update %s hook: %w", event, err)
 				}
 			} else {
 				entry, err := newCursorHookEntry(spec.Command, spec.FailClosed)
 				if err != nil {
-					return fmt.Errorf("cursor.GetAgentHooks: create %s hook: %w", event, err)
+					return errors.Errorf("cursor.GetAgentHooks: create %s hook: %w", event, err)
 				}
 				existing = append(existing, entry)
 			}
 		}
 		if err := marshalCursorHookEvent(rawHooks, event, existing); err != nil {
-			return fmt.Errorf("cursor.GetAgentHooks: %w", err)
+			return errors.Errorf("cursor.GetAgentHooks: %w", err)
 		}
 	}
 
 	if err := writeCursorHooks(hooksPath, topLevel, rawHooks); err != nil {
-		return fmt.Errorf("cursor.GetAgentHooks: %w", err)
+		return errors.Errorf("cursor.GetAgentHooks: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), cursorHooksFileName); err != nil {
-		return fmt.Errorf("cursor.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("cursor.GetAgentHooks: gitignore: %w", err)
+	}
+	return nil
+}
+
+// installCursorStandingRule writes AO's standing instructions to an
+// always-applied Cursor rule. Cursor exposes no system-prompt flag, so without
+// this rule a managed session runs with no AO role prompt at all (#6752).
+//
+// The rule is plain Markdown behind Cursor's documented .mdc frontmatter, the
+// same shape AO already ships in the Cursor ACP plugin
+// (chatdriver/cursoracp). Because the file lives in the worktree, it is picked
+// up on a fresh launch and again on `--resume` of the same worktree.
+//
+// A non-AO file at the same path is never overwritten: the session fails with
+// an actionable error rather than silently losing the role prompt, matching the
+// Crush adapter's behavior for its generated context file.
+func installCursorStandingRule(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	prompt, err := cursorSystemPromptText(cfg.SystemPrompt, cfg.SystemPromptFile)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+
+	rulePath := cursorStandingRulePath(cfg.WorkspacePath)
+	managed, err := isAOManagedCursorRule(rulePath)
+	if err != nil {
+		return err
+	}
+	if hookutil.FileExists(rulePath) && !managed {
+		return errors.Errorf("refusing to overwrite non-AO file at %s", rulePath)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(rulePath), 0o750); err != nil {
+		return errors.Errorf("create rules dir: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	body := "---\n" +
+		"description: Agent Orchestrator standing instructions for this managed session\n" +
+		"alwaysApply: true\n" +
+		"---\n\n" +
+		"<!-- " + cursorStandingRuleMarker + " -->\n\n" +
+		strings.TrimRight(prompt, "\n") + "\n"
+	if err := hookutil.AtomicWriteFile(rulePath, []byte(body), 0o600); err != nil {
+		return errors.Errorf("write standing rule: %w", err)
+	}
+	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(rulePath), cursorStandingRuleName); err != nil {
+		return errors.Errorf("gitignore: %w", err)
+	}
+	return ctx.Err()
+}
+
+// cursorSystemPromptText resolves the standing instructions, preferring the
+// file AO wrote under its own data dir and falling back to the inline text.
+func cursorSystemPromptText(inline, file string) (string, error) {
+	if strings.TrimSpace(file) != "" {
+		data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
+		if err != nil {
+			return "", errors.Errorf("read system prompt file: %w", err)
+		}
+		return strings.TrimRight(string(data), "\n"), nil
+	}
+	return strings.TrimRight(inline, "\n"), nil
+}
+
+func isAOManagedCursorRule(path string) (bool, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // path built from caller-owned workspace dir
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("read %s: %w", path, err)
+	}
+	return strings.Contains(string(data), cursorStandingRuleMarker), nil
+}
+
+// removeCursorStandingRule deletes AO's standing rule when it carries the AO
+// marker. A user-authored rule at the same path is left in place.
+func removeCursorStandingRule(workspacePath string) error {
+	rulePath := cursorStandingRulePath(workspacePath)
+	managed, err := isAOManagedCursorRule(rulePath)
+	if err != nil {
+		return err
+	}
+	if !managed {
+		return nil
+	}
+	if err := os.Remove(rulePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.Errorf("remove standing rule: %w", err)
 	}
 	return nil
 }
@@ -189,7 +298,7 @@ func (p *Plugin) InstallWorkspaceTrust(ctx context.Context, cfg ports.WorkspaceH
 		return errors.New("cursor.InstallWorkspaceTrust: WorkspacePath is required")
 	}
 	if err := ensureCursorWorkspaceTrusted(cfg); err != nil {
-		return fmt.Errorf("cursor.InstallWorkspaceTrust: %w", err)
+		return errors.Errorf("cursor.InstallWorkspaceTrust: %w", err)
 	}
 	return nil
 }
@@ -211,22 +320,25 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	}
 	topLevel, rawHooks, err := readCursorHooks(hooksPath)
 	if err != nil {
-		return fmt.Errorf("cursor.UninstallHooks: %w", err)
+		return errors.Errorf("cursor.UninstallHooks: %w", err)
 	}
 
 	for _, event := range cursorManagedEvents() {
 		var entries []cursorHookEntry
 		if err := parseCursorHookEvent(rawHooks, event, &entries); err != nil {
-			return fmt.Errorf("cursor.UninstallHooks: %w", err)
+			return errors.Errorf("cursor.UninstallHooks: %w", err)
 		}
 		entries = removeCursorManagedHooks(entries)
 		if err := marshalCursorHookEvent(rawHooks, event, entries); err != nil {
-			return fmt.Errorf("cursor.UninstallHooks: %w", err)
+			return errors.Errorf("cursor.UninstallHooks: %w", err)
 		}
 	}
 
 	if err := writeCursorHooks(hooksPath, topLevel, rawHooks); err != nil {
-		return fmt.Errorf("cursor.UninstallHooks: %w", err)
+		return errors.Errorf("cursor.UninstallHooks: %w", err)
+	}
+	if err := removeCursorStandingRule(workspacePath); err != nil {
+		return errors.Errorf("cursor.UninstallHooks: %w", err)
 	}
 	return nil
 }
@@ -242,7 +354,7 @@ func (p *Plugin) CleanupWorkspace(ctx context.Context, cfg ports.WorkspaceHookCo
 		return errors.New("cursor.CleanupWorkspace: WorkspacePath is required")
 	}
 	if err := removeCursorWorkspaceTrust(cfg); err != nil {
-		return fmt.Errorf("cursor.CleanupWorkspace: %w", err)
+		return errors.Errorf("cursor.CleanupWorkspace: %w", err)
 	}
 	return nil
 }
@@ -263,13 +375,13 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	}
 	_, rawHooks, err := readCursorHooks(hooksPath)
 	if err != nil {
-		return false, fmt.Errorf("cursor.AreHooksInstalled: %w", err)
+		return false, errors.Errorf("cursor.AreHooksInstalled: %w", err)
 	}
 
 	for _, event := range cursorManagedEvents() {
 		var entries []cursorHookEntry
 		if err := parseCursorHookEvent(rawHooks, event, &entries); err != nil {
-			return false, fmt.Errorf("cursor.AreHooksInstalled: %w", err)
+			return false, errors.Errorf("cursor.AreHooksInstalled: %w", err)
 		}
 		for _, hook := range entries {
 			if isCursorManagedHook(hook.Command) {
@@ -303,7 +415,7 @@ func ensureCursorWorkspaceTrusted(cfg ports.WorkspaceHookConfig) error {
 	}
 	absWorkspace, err := filepath.Abs(cfg.WorkspacePath)
 	if err != nil {
-		return fmt.Errorf("resolve workspace: %w", err)
+		return errors.Errorf("resolve workspace: %w", err)
 	}
 
 	trustPath := cursorWorkspaceTrustPath(base, absWorkspace)
@@ -315,7 +427,7 @@ func ensureCursorWorkspaceTrusted(cfg ports.WorkspaceHookConfig) error {
 		}
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("stat %s: %w", trustPath, err)
+		return errors.Errorf("stat %s: %w", trustPath, err)
 	}
 
 	if err := writeCursorWorkspaceTrustState(cfg, trustPath, absWorkspace); err != nil {
@@ -330,15 +442,15 @@ func ensureCursorWorkspaceTrusted(cfg ports.WorkspaceHookConfig) error {
 	}
 	data, err := json.MarshalIndent(trust, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode trust marker: %w", err)
+		return errors.Errorf("encode trust marker: %w", err)
 	}
 	data = append(data, '\n')
 
 	if err := os.MkdirAll(filepath.Dir(trustPath), 0o750); err != nil {
-		return fmt.Errorf("create trust dir: %w", err)
+		return errors.Errorf("create trust dir: %w", err)
 	}
 	if err := os.WriteFile(trustPath, data, 0o644); err != nil { //nolint:gosec // Cursor trust path is derived from AO-owned Cursor data dir plus workspace path.
-		return fmt.Errorf("write %s: %w", trustPath, err)
+		return errors.Errorf("write %s: %w", trustPath, err)
 	}
 	return nil
 }
@@ -353,7 +465,7 @@ func removeCursorWorkspaceTrust(cfg ports.WorkspaceHookConfig) error {
 	}
 	if statePath != "" {
 		if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove trust state %s: %w", statePath, err)
+			return errors.Errorf("remove trust state %s: %w", statePath, err)
 		}
 	}
 	return nil
@@ -368,7 +480,7 @@ func cursorWorkspaceTrustRemovalTarget(cfg ports.WorkspaceHookConfig) (trustPath
 				return state.TrustPath, state.WorkspacePath, statePath, nil
 			}
 		} else if !errors.Is(readErr, os.ErrNotExist) {
-			return "", "", "", fmt.Errorf("read trust state %s: %w", statePath, readErr)
+			return "", "", "", errors.Errorf("read trust state %s: %w", statePath, readErr)
 		}
 	}
 	base, err := cursorWorkspaceTrustBase(cfg)
@@ -377,7 +489,7 @@ func cursorWorkspaceTrustRemovalTarget(cfg ports.WorkspaceHookConfig) (trustPath
 	}
 	absWorkspace, err = filepath.Abs(cfg.WorkspacePath)
 	if err != nil {
-		return "", "", "", fmt.Errorf("resolve workspace: %w", err)
+		return "", "", "", errors.Errorf("resolve workspace: %w", err)
 	}
 	return cursorWorkspaceTrustPath(base, absWorkspace), absWorkspace, statePath, nil
 }
@@ -388,17 +500,17 @@ func removeCursorWorkspaceTrustAt(trustPath, absWorkspace string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read %s: %w", trustPath, err)
+		return errors.Errorf("read %s: %w", trustPath, err)
 	}
 	var trust cursorWorkspaceTrust
 	if err := json.Unmarshal(data, &trust); err != nil {
-		return fmt.Errorf("decode %s: %w", trustPath, err)
+		return errors.Errorf("decode %s: %w", trustPath, err)
 	}
 	if !trust.AOManaged || trust.WorkspacePath != absWorkspace {
 		return nil
 	}
 	if err := os.Remove(trustPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove %s: %w", trustPath, err)
+		return errors.Errorf("remove %s: %w", trustPath, err)
 	}
 	return nil
 }
@@ -411,14 +523,14 @@ func writeCursorWorkspaceTrustState(cfg ports.WorkspaceHookConfig, trustPath, ab
 	state := cursorWorkspaceTrustState{TrustPath: trustPath, WorkspacePath: absWorkspace}
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode trust state: %w", err)
+		return errors.Errorf("encode trust state: %w", err)
 	}
 	data = append(data, '\n')
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o750); err != nil {
-		return fmt.Errorf("create trust state dir: %w", err)
+		return errors.Errorf("create trust state dir: %w", err)
 	}
 	if err := os.WriteFile(statePath, data, 0o600); err != nil {
-		return fmt.Errorf("write trust state %s: %w", statePath, err)
+		return errors.Errorf("write trust state %s: %w", statePath, err)
 	}
 	return nil
 }
@@ -476,17 +588,17 @@ func readCursorHooks(hooksPath string) (topLevel, rawHooks map[string]json.RawMe
 		return topLevel, rawHooks, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", hooksPath, err)
+		return nil, nil, errors.Errorf("read %s: %w", hooksPath, err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
 		return topLevel, rawHooks, nil
 	}
 	if err := json.Unmarshal(data, &topLevel); err != nil {
-		return nil, nil, fmt.Errorf("parse %s: %w", hooksPath, err)
+		return nil, nil, errors.Errorf("parse %s: %w", hooksPath, err)
 	}
 	if hooksRaw, ok := topLevel["hooks"]; ok {
 		if err := json.Unmarshal(hooksRaw, &rawHooks); err != nil {
-			return nil, nil, fmt.Errorf("parse hooks in %s: %w", hooksPath, err)
+			return nil, nil, errors.Errorf("parse hooks in %s: %w", hooksPath, err)
 		}
 	}
 	return topLevel, rawHooks, nil
@@ -502,28 +614,28 @@ func writeCursorHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMe
 	} else {
 		hooksJSON, err := json.Marshal(rawHooks)
 		if err != nil {
-			return fmt.Errorf("encode hooks: %w", err)
+			return errors.Errorf("encode hooks: %w", err)
 		}
 		topLevel["hooks"] = hooksJSON
 		if _, ok := topLevel["version"]; !ok {
 			versionJSON, err := json.Marshal(cursorHooksSchemaVersion)
 			if err != nil {
-				return fmt.Errorf("encode version: %w", err)
+				return errors.Errorf("encode version: %w", err)
 			}
 			topLevel["version"] = versionJSON
 		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o750); err != nil {
-		return fmt.Errorf("create hook dir: %w", err)
+		return errors.Errorf("create hook dir: %w", err)
 	}
 	data, err := json.MarshalIndent(topLevel, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", hooksPath, err)
+		return errors.Errorf("encode %s: %w", hooksPath, err)
 	}
 	data = append(data, '\n')
 	if err := hookutil.AtomicWriteFile(hooksPath, data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", hooksPath, err)
+		return errors.Errorf("write %s: %w", hooksPath, err)
 	}
 	return nil
 }
@@ -597,7 +709,7 @@ func parseCursorHookEvent(rawHooks map[string]json.RawMessage, event string, tar
 		return nil
 	}
 	if err := json.Unmarshal(data, target); err != nil {
-		return fmt.Errorf("parse %s hooks: %w", event, err)
+		return errors.Errorf("parse %s hooks: %w", event, err)
 	}
 	return nil
 }
@@ -609,7 +721,7 @@ func marshalCursorHookEvent(rawHooks map[string]json.RawMessage, event string, e
 	}
 	data, err := json.Marshal(entries)
 	if err != nil {
-		return fmt.Errorf("encode %s hooks: %w", event, err)
+		return errors.Errorf("encode %s hooks: %w", event, err)
 	}
 	rawHooks[event] = data
 	return nil

@@ -77,10 +77,11 @@ vi.mock("./ProjectSettingsForm", () => ({
 }));
 
 vi.mock("./GlobalSettingsForm", () => ({
-	GlobalSettingsForm: ({ focusAgentId, hostId, section }: { focusAgentId?: string; hostId?: string; section: string }) => (
+	GlobalSettingsForm: ({ focusAgentId, hostId, harnessView, onHarnessViewChange, section }: { focusAgentId?: string; hostId?: string; harnessView?: string; onHarnessViewChange?: (view: "local" | "cloud") => void; section: string }) => (
 		<>
-			<div data-focus-agent={focusAgentId} data-host={hostId} data-testid="global-settings-section">{section}</div>
-			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span></div> : null}
+			<div data-focus-agent={focusAgentId} data-host={hostId} data-harness-view={harnessView} data-testid="global-settings-section">{section}</div>
+			{section === "harness" ? <button onClick={() => onHarnessViewChange?.("local")} type="button">Pick local agents</button> : null}
+			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span><button type="button">Toggle copy on select</button></div> : null}
 		</>
 	),
 }));
@@ -95,12 +96,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	},
 }));
 
-vi.mock("./CuesDialog", () => ({
-	CuesSettings: ({ projectId, onBusyChange }: { projectId: string; onBusyChange?: (busy: boolean) => void }) => (
-		<div data-testid="project-cues-settings">{projectId}<button onClick={() => onBusyChange?.(true)} type="button">Make cues busy</button></div>
-	),
-}));
-
 // Project settings › Sharing shows the whole project's sharing panel on the
 // page; the panel has its own suites.
 vi.mock("./ShareSessionDialog", () => ({
@@ -113,6 +108,16 @@ vi.mock("./ShareSessionDialog", () => ({
 vi.mock("./ProjectScriptsSettings", () => ({
 	ProjectScriptsSettings: ({ projectId }: { projectId: string }) => <div data-testid="project-scripts-settings">{projectId}</div>,
 	CloudProjectScriptsSettings: ({ projectId, cloudOrgId }: { projectId: string; cloudOrgId: string }) => <div data-testid="cloud-project-scripts-settings">{cloudOrgId}/{projectId}</div>,
+}));
+
+vi.mock("./ProjectInstructionsSettings", () => ({
+	ProjectInstructionsSettings: ({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: { phase: string; dirty?: boolean }) => void }) => (
+		<div data-testid="project-instructions-settings">
+			{projectId}
+			<button type="button" onClick={() => onSaveState?.({ phase: "idle", dirty: true })}>Mark instructions dirty</button>
+			<button type="button" onClick={() => onSaveState?.({ phase: "saved", dirty: false })}>Mark instructions clean</button>
+		</div>
+	),
 }));
 
 // The dialog reads the cloud gate to decide whether the Cloud nav page exists;
@@ -179,9 +184,12 @@ describe("SettingsDialog", () => {
 
 	afterEach(() => vi.restoreAllMocks());
 
-	function renderSettingsDialog() {
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		return render(<QueryClientProvider client={queryClient}><SettingsDialog /></QueryClientProvider>);
+	function settingsTree(props: { routedProjectIsCloud?: boolean } = {}, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+		return <QueryClientProvider client={queryClient}><SettingsDialog {...props} /></QueryClientProvider>;
+	}
+
+	function renderSettingsDialog(props: { routedProjectIsCloud?: boolean } = {}) {
+		return render(settingsTree(props));
 	}
 
 	async function swipeSettings(direction: "back" | "forward", target = screen.getByTestId("settings-page")) {
@@ -274,6 +282,14 @@ describe("SettingsDialog", () => {
 		expect(putMock).not.toHaveBeenCalled();
 	});
 
+	it("shows General for a page this project does not offer, as an in-app link to Sharing on a local project asks", async () => {
+		useUiStore.getState().openProjectSettings("proj-1", { section: "sharing" });
+		renderSettingsDialog();
+		await screen.findByRole("dialog");
+		expect(await screen.findByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		expect(screen.queryByRole("button", { name: "Sharing" })).toBeNull();
+	});
+
 	it.each(["Start request with invalid draft", "Start saving invalid draft"])("blocks swipes for %s", async (saveAction) => {
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderSettingsDialog();
@@ -294,6 +310,28 @@ describe("SettingsDialog", () => {
 		expect(screen.getByTestId("project-scripts-settings")).toHaveTextContent("proj-1");
 		expect(screen.queryByRole("button", { name: "Workspace setup" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Workspace cleanup" })).not.toBeInTheDocument();
+	});
+
+	it("gates the local Instructions page behind Developer mode and the Project instructions flag", async () => {
+		useUiStore.setState({ developerMode: false, projectInstructions: false });
+		useUiStore.getState().openProjectSettings("proj-1", { section: "instructions" });
+		renderSettingsDialog();
+		expect(await screen.findByRole("button", { name: "Scripts" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+
+		act(() => useUiStore.setState({ developerMode: true, projectInstructions: true }));
+		expect(await screen.findByRole("button", { name: "Instructions" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
+
+		// Unsaved drafts stay mounted if the flag is disabled from global settings until saved/cleared.
+		await userEvent.click(screen.getByRole("button", { name: "Mark instructions dirty" }));
+		act(() => useUiStore.setState({ projectInstructions: false }));
+		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
+		await userEvent.click(screen.getByRole("button", { name: "Mark instructions clean" }));
+		expect(screen.queryByTestId("project-instructions-settings")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		act(() => useUiStore.setState({ developerMode: false, projectInstructions: false }));
 	});
 
 	it("does not dismiss project settings while a save is pending", async () => {
@@ -319,27 +357,6 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Display name must be 100 characters or fewer");
 	});
 
-	it("keeps cue management in project settings without the project save action", async () => {
-		useUiStore.getState().openProjectSettings("proj-1");
-		renderSettingsDialog();
-
-		const cuesSection = await screen.findByRole("button", { name: "Cues" });
-		expect(cuesSection.querySelector(".icon-play")).not.toBeNull();
-		await userEvent.click(cuesSection);
-
-		expect(screen.getByTestId("project-cues-settings")).toHaveTextContent("proj-1");
-		expect(cuesSection).toHaveAttribute("data-active", "true");
-		expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
-	});
-
-	it("opens project settings on the cues page when the caller asks for it", async () => {
-		useUiStore.getState().openProjectSettings("proj-1", { section: "cues" });
-		renderSettingsDialog();
-
-		expect(await screen.findByTestId("project-cues-settings")).toHaveTextContent("proj-1");
-		expect(screen.getByRole("button", { name: "Cues" })).toHaveAttribute("data-active", "true");
-	});
-
 	it("loads a cloud project's settings from the control plane, not the local daemon", async () => {
 		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
 		useUiStore.getState().openProjectSettings("cloud-1");
@@ -349,8 +366,8 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("cloud-project-settings")).toHaveTextContent("org-1");
 		expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Agents" })).toBeInTheDocument();
-		// Scripts, environment and cues are project settings on Cloud projects too.
-		for (const section of ["Scripts", "Environment", "Cues"]) {
+		// Scripts and environment are project settings on Cloud projects too.
+		for (const section of ["Scripts", "Environment"]) {
 			expect(screen.getByRole("button", { name: section })).toBeInTheDocument();
 		}
 		expect(screen.queryByTestId("project-scripts-settings")).not.toBeInTheDocument();
@@ -438,12 +455,15 @@ describe("SettingsDialog", () => {
 	});
 
 	it("does not offer local environment or workspace scripts for a remote project", async () => {
+		useUiStore.setState({ developerMode: true, projectInstructions: true });
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
 
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Scripts" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+		useUiStore.setState({ developerMode: false, projectInstructions: false });
 	});
 
 	it("opens the requested global settings page", async () => {
@@ -471,6 +491,51 @@ describe("SettingsDialog", () => {
 		}
 	});
 
+	it("searches settings from the rail, opens a hit's page on its row, and clears on the first Escape", async () => {
+		useUiStore.getState().openGlobalSettings("mobile");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+
+		const field = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(field, "copy on sel");
+		expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+		const hit = within(screen.getByRole("listbox", { name: "Matching settings" })).getAllByRole("option")[0];
+		expect(hit).toHaveTextContent("Copy on selectGeneral");
+		expect(field).toHaveAttribute("aria-activedescendant", hit.id);
+
+		await userEvent.keyboard("{Enter}");
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
+		await vi.waitFor(() => expect(screen.getByTestId("copy-on-select-row")).toHaveClass("settings-focus-target"));
+
+		await userEvent.keyboard("{Escape}");
+		expect(field).toHaveValue("");
+		expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeInTheDocument();
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+		// The hit was a visit, so Back returns to the page the search started on.
+		await swipeSettings("back");
+		expect(screen.getByTestId("global-settings-section")).toHaveTextContent("mobile");
+
+		await userEvent.type(field, "zzzz");
+		expect(screen.getByRole("status")).toHaveTextContent("No matching settings");
+	});
+
+	it("clears a rail search query on Escape from a page control before closing Settings", async () => {
+		useUiStore.getState().openGlobalSettings("general");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+
+		const field = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(field, "copy on sel{Enter}");
+		screen.getByRole("button", { name: "Toggle copy on select" }).focus();
+
+		await userEvent.keyboard("{Escape}");
+		expect(field).toHaveValue("");
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+
+		await userEvent.keyboard("{Escape}");
+		expect(useUiStore.getState().settingsModal).toBeNull();
+	});
+
 	it("shows Remote hosts without Developer mode even while the connection switch is off", async () => {
 		useUiStore.setState({ developerMode: false, remoteHosts: false });
 		useUiStore.getState().openGlobalSettings("remoteHosts");
@@ -490,6 +555,61 @@ describe("SettingsDialog", () => {
 		expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("data-active", "true");
 		// Accounts are on each harness's Account tab; there is no page of their own.
 		expect(screen.queryByRole("button", { name: "Accounts" })).toBeNull();
+	});
+
+	it("opens the Cloud agents for a Manage agents action from a Cloud project that names no view", async () => {
+		useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "codex", preserveProject: true });
+		renderSettingsDialog({ routedProjectIsCloud: true });
+		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "cloud");
+	});
+
+	it("opens the Cloud agents for a Manage agents action from a Cloud project's settings", async () => {
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		useUiStore.getState().openGlobalSettings("harness", { preserveProject: true });
+		renderSettingsDialog();
+		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "cloud");
+	});
+
+	it("keeps a remote host's Manage agents action off the routed Cloud default", async () => {
+		useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "codex", hostId: "box-a", preserveProject: true });
+		renderSettingsDialog({ routedProjectIsCloud: true });
+		const form = await screen.findByTestId("global-settings-section");
+		expect(form).toHaveAttribute("data-host", "box-a");
+		expect(form).not.toHaveAttribute("data-harness-view");
+	});
+
+	it("follows a local project's settings over a routed Cloud project for a Manage agents action", async () => {
+		localWorkspacesState.ids = ["proj-1"];
+		useUiStore.getState().openProjectSettings("proj-1");
+		useUiStore.getState().openGlobalSettings("harness", { preserveProject: true });
+		renderSettingsDialog({ routedProjectIsCloud: true });
+		expect(await screen.findByTestId("global-settings-section")).not.toHaveAttribute("data-harness-view");
+	});
+
+	it("keeps the view the user picked when the Cloud default settles later, until a new request", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		useUiStore.getState().openGlobalSettings("harness", { preserveProject: true });
+		const view = render(settingsTree({}, queryClient));
+		await userEvent.click(await screen.findByRole("button", { name: "Pick local agents" }));
+		expect(screen.getByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "local");
+
+		view.rerender(settingsTree({ routedProjectIsCloud: true }, queryClient));
+		expect(screen.getByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "local");
+
+		act(() => useUiStore.getState().openGlobalSettings("harness", { preserveProject: true }));
+		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "cloud");
+	});
+
+	it("keeps the view a Manage agents action asks for, and names none outside a Cloud project", async () => {
+		useUiStore.getState().openGlobalSettings("harness", { harnessView: "local" });
+		const first = renderSettingsDialog({ routedProjectIsCloud: true });
+		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "local");
+		first.unmount();
+
+		act(() => useUiStore.getState().openGlobalSettings("harness"));
+		renderSettingsDialog();
+		expect(await screen.findByTestId("global-settings-section")).not.toHaveAttribute("data-harness-view");
 	});
 
 	it("forwards the remote host from a Manage agents action to Agents", async () => {
@@ -548,6 +668,12 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
 		expect(screen.queryByRole("button", { name: "Diagnostics" })).not.toBeInTheDocument();
 		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id)).not.toContain("diagnostics");
+	});
+
+	it("lists Connectors only in Developer mode", () => {
+		const ids = (developerMode: boolean) => visibleGlobalSettings({ cloudEnabled: true, developerMode, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id);
+		expect(ids(false)).not.toContain("connectors");
+		expect(ids(true)).toContain("connectors");
 	});
 
 	it("hides Diagnostics outside Developer mode even with its toggle left on", async () => {

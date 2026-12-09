@@ -3,11 +3,10 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -102,7 +101,7 @@ func (c *conversation) Steer(
 		if refusal := steerRefusal(err); refusal != nil {
 			return ports.ChatTurnRef{}, refusal
 		}
-		return ports.ChatTurnRef{}, fmt.Errorf("%s: %w", codexproto.MethodTurnSteer, err)
+		return ports.ChatTurnRef{}, errors.Errorf("%s: %w", codexproto.MethodTurnSteer, err)
 	}
 
 	turn := resp.TurnID
@@ -125,7 +124,7 @@ func (c *conversation) Steer(
 func (c *conversation) steerInput(ctx context.Context, msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
 	input, err := c.turnInput(ctx, msg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
 	}
 	return input, nil
 }
@@ -164,7 +163,7 @@ func steerRefusal(err error) error {
 				// The kind is carried through because it is what makes the refusal
 				// actionable: "wait for the compaction to finish" is advice, "this
 				// turn cannot be steered" is not.
-				return fmt.Errorf("%w: the provider is running a %s turn",
+				return errors.Errorf("%w: the provider is running a %s turn",
 					ports.ErrChatTurnNotSteerable, kind.TurnKind)
 			}
 		}
