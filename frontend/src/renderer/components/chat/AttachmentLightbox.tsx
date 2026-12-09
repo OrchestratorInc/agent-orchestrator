@@ -100,6 +100,9 @@ export function AttachmentLightbox({
 					onMouseUp={(event) => {
 						backdropPress.current &&= event.target === event.currentTarget;
 					}}
+					onMouseLeave={() => {
+						backdropPress.current = false;
+					}}
 					onClick={(event) => {
 						if (backdropPress.current && event.target === event.currentTarget) onOpenChange(false);
 						backdropPress.current = false;
