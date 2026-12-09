@@ -132,6 +132,21 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
 	}, 10_000);
 
+	it("swaps the code when a revoke removes devices, without calling it a pairing", async () => {
+		mocks.devices.mockResolvedValue([ipad]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
+		const fetched = mocks.code.mock.calls.length;
+
+		mocks.devices.mockResolvedValue([]);
+		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 4000 });
+		expect(screen.queryByText(/connected$/)).toBeNull();
+		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
+	}, 10_000);
+
 	it("hands keyboard focus to the next view when Connect or Back swaps it", async () => {
 		mocks.devices.mockResolvedValue([]);
 		const user = userEvent.setup();

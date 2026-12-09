@@ -138,11 +138,35 @@ export function FooterDevicesMenu({
 			return;
 		}
 		const added = devices.data.find((device) => device.kind !== "account" && !knownIds.current?.has(device.id));
-		if (!added) return;
+		if (!added) {
+			// A device gone is a revoke, which also drops unused codes: the code on
+			// screen is dead, so a fresh one replaces it. A removal is not a pairing.
+			const ids = new Set(devices.data.map((device) => device.id));
+			if ([...knownIds.current].some((id) => !ids.has(id))) {
+				knownIds.current = ids;
+				void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+			}
+			return;
+		}
 		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
 		// That code is spent: the next pairing fetches a fresh one.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
 	}, [devices.data, devices.dataUpdatedAt, pairing, queryClient, t]);
+
+	// A new connection password drops unused codes too, as on the Connect mobile page.
+	const password = status.data?.password;
+	const codePassword = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!pairing) {
+			codePassword.current = undefined;
+			return;
+		}
+		if (password === undefined) return;
+		if (codePassword.current !== undefined && codePassword.current !== password) {
+			void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+		}
+		codePassword.current = password;
+	}, [pairing, password, queryClient]);
 
 	useEffect(() => {
 		if (pairedName === null) return;
@@ -246,7 +270,7 @@ export function FooterDevicesMenu({
 				<TooltipContent side="top">{label}</TooltipContent>
 			</Tooltip>
 			{/* Keeps its icons: the device kinds and the QR mark name these rows faster than words. */}
-			<DropdownMenuContent align="end" className="menu-keeps-icons w-64" collisionPadding={8} data-footer-devices-menu="" side="top" sideOffset={8}>
+			<DropdownMenuContent align="end" className="menu-keeps-icons w-64 max-h-(--radix-dropdown-menu-content-available-height)! overflow-y-auto!" collisionPadding={8} data-footer-devices-menu="" side="top" sideOffset={8}>
 				{pairedName !== null ? (
 					<div className="flex flex-col items-center gap-2 px-2 pb-4 pt-5 text-center" data-devices-paired="" role="status">
 						<span className="grid size-7 place-items-center rounded-full bg-status-ready/15 text-status-ready">
