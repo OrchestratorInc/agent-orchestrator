@@ -75,6 +75,8 @@ export function FooterDevicesMenu({
 		queryKey: mobileStatusQueryKey,
 		queryFn: fetchMobileStatus,
 		enabled: open,
+		// A failure shows at once with Try again, as the list and code do.
+		retry: false,
 		// Through the connection's startup only, as on the Connect mobile page.
 		refetchInterval: (q) => (pairing ? mobileStatusRefetchInterval(q.state.data) : false),
 	});
@@ -194,6 +196,10 @@ export function FooterDevicesMenu({
 	// The list read for the baseline failed. The cached list is too old to use,
 	// so the code would wait forever: say so and offer the read again.
 	const listFailed = pairing && !baselineReady && devices.isError && devices.errorUpdatedAt >= pairStartedAt.current;
+	// Without the connection's status the code is never asked for, so a failed
+	// status read is offered again the same way.
+	const statusFailed = pairing && status.data === undefined && status.isError;
+	const loadFailed = listFailed || statusFailed;
 	const codeValue = (() => {
 		const pairingCode = code.data && !codeExpired ? code.data.code : "";
 		if (!data || !pairingCode || !baselineReady || !qrReady) return null;
@@ -257,34 +263,36 @@ export function FooterDevicesMenu({
 						<div className="relative grid aspect-square w-full place-items-center overflow-hidden border-b border-border bg-white" data-devices-pairing="">
 							{codeValue ? (
 								<PairingQr size={QR_SIZE} value={codeValue} />
-							) : listFailed || codeFailed ? (
+							) : loadFailed || codeFailed ? (
 								// The way to try again is a menu row below, so the keyboard reaches it.
 								<TriangleAlert aria-hidden="true" className="size-icon-md text-passive" />
 							) : (
 								<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
 							)}
-							<span className="sr-only" role="status">{listFailed ? t("devices.loadFailed") : codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
+							<span className="sr-only" role="status">{loadFailed ? t("devices.loadFailed") : codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
 						</div>
 						</div>
 						{/* No separator: the copy and the row under it sit where the empty
 						    state's do, so the words don't jump when Connect opens this. */}
-						{listFailed ? (
+						{loadFailed ? (
 							<MenuCopy data-devices-scan-copy="" title={t("devices.loadFailed")} />
 						) : (
 							<MenuCopy body={t("devices.scanBody")} data-devices-scan-copy="" title={t("devices.scanTitle")} />
 						)}
-						{listFailed || codeFailed ? (
+						{loadFailed || codeFailed ? (
 							// A menu row, not a button: menu content keeps Tab, and arrow keys only move between rows.
 							// As on the Connect mobile page, a failed code is offered again with Generate.
 							<DropdownMenuItem
-								data-testid={listFailed ? "devices-list-retry" : "devices-code-retry"}
+								data-testid={loadFailed ? "devices-list-retry" : "devices-code-retry"}
 								onSelect={(event) => {
 									event.preventDefault();
-									void (listFailed ? devices.refetch() : code.refetch());
+									if (!loadFailed) return void code.refetch();
+									if (statusFailed) void status.refetch();
+									if (listFailed) void devices.refetch();
 								}}
 							>
 								<RotateCw aria-hidden="true" />
-								{listFailed ? t("devices.retry") : t("mobile.generate")}
+								{loadFailed ? t("devices.retry") : t("mobile.generate")}
 							</DropdownMenuItem>
 						) : null}
 						<DropdownMenuItem
