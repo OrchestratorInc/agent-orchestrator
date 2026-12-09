@@ -972,7 +972,13 @@ function Timeline({
 			{loadingOlder ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : <AppSymbol name="history" size={iconSize.sm} color={t.textTertiary} />}
 			<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : "Load earlier messages"}</Text>
 		</Pressable>
-	) : null;
+	) : (
+		// The header row stays once the oldest message has loaded. Gone in the
+		// same update as the last page's rows, it shifted the row the list
+		// holds the reader by, and Android's list lost it: the screen showed
+		// blank, then the first message instead of what was being read.
+		<View />
+	);
 
 	return (
 		<WorkerSessionsProvider>

@@ -711,6 +711,13 @@ describe("earlier history", () => {
 		expect(source).toContain("if (fills && !nearsOlderHistory(offset, viewportHeight.current)) return;");
 	});
 
+	// Removing the header in the same update as the last page's rows moved the
+	// row Android holds the reader by: blank, then the thread's first message.
+	it("keeps the header row once the oldest message has loaded", () => {
+		expect(source).toContain("ListHeaderComponent={olderControl}");
+		expect(source).toMatch(/const olderControl = snapshot\.hasMoreBefore \?[\s\S]*?<\/Pressable>\n\t\) : \(\n[\s\S]*?<View \/>\n\t\);/);
+	});
+
 	// Right after a page lands, events sent before its rows mounted still read
 	// the old offset near the top: asking on them chained page after page.
 	it("does not ask on a scroll event from before the landed page mounted", () => {
