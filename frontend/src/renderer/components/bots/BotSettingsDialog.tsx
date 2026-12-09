@@ -1,13 +1,15 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { type AppIcon, Folder, GitPullRequest, Settings, ShieldCheck, Star } from "@/components/app-icons";
-import { useEffect, useRef, useState } from "react";
+import { type AppIcon, Folder, GitPullRequest, List, MessageSquare, Settings, ShieldCheck, Star } from "@/components/app-icons";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, type BotSettings, useSetBotObjective, useUpdateBot } from "../../hooks/useBots";
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
+import { type BotChatStyle, useBotChatStyle, useUiStore } from "../../stores/ui-store";
 import { ProviderMark } from "../chat/ProviderMark";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "../NavRowHighlight";
+import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
 import { SettingsRow } from "../settings/SettingsRow";
 import { SettingsSection } from "../settings/SettingsSection";
 import { Button } from "../ui/button";
@@ -84,6 +86,22 @@ function NameRow({ bot }: { bot: Bot }) {
 	);
 }
 
+/** How this bot's chat is drawn: its replies in bubbles, or the full chat. Saved on this machine. */
+function ChatStyleRow({ bot }: { bot: Bot }) {
+	const { t } = useTranslation();
+	const style = useBotChatStyle(bot.id);
+	const setStyle = useUiStore((state) => state.setBotChatStyle);
+	const options: { value: BotChatStyle; label: string; icon: ReactNode }[] = [
+		{ value: "bubbles", label: t("bots.settings.chatStyle.bubbles"), icon: <MessageSquare aria-hidden="true" /> },
+		{ value: "full", label: t("bots.settings.chatStyle.full"), icon: <List aria-hidden="true" /> },
+	];
+	return (
+		<SettingsRow label={t("bots.settings.chatStyle.label")} description={t("bots.settings.chatStyle.hint")}>
+			<SettingsOptionMenu aria-label={t("bots.settings.chatStyle.label")} value={style} options={options} onChange={(next) => setStyle(bot.id, next)} />
+		</SettingsRow>
+	);
+}
+
 function GeneralSection({ bot, onDelete }: { bot: Bot; onDelete: () => void }) {
 	const { t } = useTranslation();
 	const agent = bot.settings.orchestrator?.agent || bot.settings.worker?.agent;
@@ -101,6 +119,7 @@ function GeneralSection({ bot, onDelete }: { bot: Bot; onDelete: () => void }) {
 						</span>
 					</SettingsRow>
 				) : null}
+				<ChatStyleRow bot={bot} />
 			</SettingsSection>
 			<SettingsSection title={t("bots.settings.delete")} titleHidden grouped>
 				<SettingsRow label={<span className="text-error">{t("bots.settings.delete")}</span>} description={t("bots.settings.deleteHint")}>

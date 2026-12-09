@@ -1388,7 +1388,7 @@ function CloudSignInPanel({
 			<Button type="button" variant="secondary" size="icon" className="absolute left-3 top-3" aria-label={t("createProject.backToSource")} onClick={onBack}>
 				<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 			</Button>
-			<Cloud className="size-6 text-foreground" aria-hidden="true" />
+			<Cloud className="size-icon-display text-foreground" aria-hidden="true" />
 			<p className="text-control leading-5 text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
 			<Button disabled={disabled} onClick={onSignIn} type="button" variant="primary">
 				{t("shell.signInToAOCloud")}
@@ -1801,7 +1801,7 @@ function PlacementTiles({ tile, hasRemoteHosts, onLocal, onCloud }: { tile: Plac
 		<>
 			{tile(
 				"local",
-				<Laptop className="size-6" aria-hidden="true" />,
+				<Laptop className="size-icon-display" aria-hidden="true" />,
 				// With remote machines connected, the machine picker lives behind this tile.
 				hasRemoteHosts ? t("createProject.placementMachines") : t("createProject.placementLocal"),
 				hasRemoteHosts ? t("createProject.placementMachinesDesc") : t("createProject.placementLocalDesc"),
@@ -1809,7 +1809,7 @@ function PlacementTiles({ tile, hasRemoteHosts, onLocal, onCloud }: { tile: Plac
 			)}
 			{tile(
 				"cloud",
-				<Cloud className="size-6" aria-hidden="true" />,
+				<Cloud className="size-icon-display" aria-hidden="true" />,
 				t(copy.title),
 				t(copy.hint),
 				() => choose("cloud"),
@@ -1940,19 +1940,19 @@ function ImportSourcePicker({
 	const localSources: Array<{ source: ProjectSource; icon: ReactNode; label: string; description: string }> = [
 		{
 			source: "clone",
-			icon: <GitFork className="size-6" aria-hidden="true" />,
+			icon: <GitFork className="size-icon-display" aria-hidden="true" />,
 			label: t("createProject.cloneFromGit"),
 			description: t("createProject.cloneFromGitDesc"),
 		},
 		{
 			source: "local",
-			icon: <FolderClosed className="size-6" aria-hidden="true" />,
+			icon: <FolderClosed className="size-icon-display" aria-hidden="true" />,
 			label: t("createProject.openLocal"),
 			description: hostLabel ? t("remote.openExistingProjectDesc", { label: hostLabel }) : t("createProject.openLocalDesc"),
 		},
 		{
 			source: "workspace",
-			icon: <Folders className="size-6" aria-hidden="true" />,
+			icon: <Folders className="size-icon-display" aria-hidden="true" />,
 			label: t("createProject.addWorkspace"),
 			description: t("createProject.workspaceDesc"),
 		},
@@ -2016,7 +2016,7 @@ function ImportSourcePicker({
 					<div className="grid grid-cols-2 gap-3 px-4 pb-4">
 						{localSources.map(({ source, icon, label, description }) => tile(source, icon, label, description, () => onSelect(source)))}
 						{onCreateStandaloneAgent
-							? tile("standalone", <MessageSquarePlus className="size-6" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
+							? tile("standalone", <MessageSquarePlus className="size-icon-display" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
 							: null}
 					</div>
 				</motion.div>
@@ -2357,7 +2357,7 @@ function ProjectImportDialog({
 												) : null}
 											</div>
 											<div className="flex items-center justify-between gap-3 py-1">
-												<Label htmlFor="githubRepoPrivate" className="flex cursor-pointer items-center gap-2.5 min-w-0">
+												<Label htmlFor="githubRepoPrivate" className="flex items-center gap-2.5 min-w-0">
 													{isPrivate ? (
 														<Lock className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 													) : (
