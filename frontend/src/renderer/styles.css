@@ -8866,8 +8866,12 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tasks {
 	background: var(--color-bg-secondary);
 }
 
+/* A see-through window makes --color-bg-secondary a 5% tint, and the dock's
+   will-change wrapper stops a backdrop blur from reaching the transcript, so
+   transcript text showed through. The solid canvas is opaque and lands on the
+   same tone as the composer's tint over the window. */
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .chat-composer-tasks {
-	backdrop-filter: blur(20px);
+	background: var(--solid-bg-primary);
 }
 
 /* Controls share the centre panel's corner radius: buttons, inputs, select
