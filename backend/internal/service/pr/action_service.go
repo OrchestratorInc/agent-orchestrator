@@ -257,14 +257,22 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 	if err != nil {
 		return MergeResult{}, err
 	}
+	// From here a refusal means the PR moved on since AO last looked (a new
+	// head, a conflicting change on its base, a queue). The card still offers
+	// the merge that just failed, so ask the observer for a look now rather
+	// than at its next poll.
+	refuse := func(err error) (MergeResult, error) {
+		s.requestRefresh(tracked.URL)
+		return MergeResult{}, err
+	}
 	if !strings.EqualFold(fresh.PR.HeadSHA, expectedHead) {
-		return MergeResult{}, ErrPRHeadChanged
+		return refuse(ErrPRHeadChanged)
 	}
 	if fresh.PR.MergeQueue != nil {
-		return MergeResult{}, ErrPRQueued
+		return refuse(ErrPRQueued)
 	}
 	if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
-		return MergeResult{}, ErrPRPreconditions
+		return refuse(ErrPRPreconditions)
 	}
 	if fresh.PR.MergeQueueRequired {
 		return s.enqueue(ctx, tracked, ref, fresh, expectedHead, method)
@@ -278,9 +286,9 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		case errors.Is(err, ports.ErrSCMNotFound):
 			return MergeResult{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		case errors.Is(err, ports.ErrSCMHeadChanged):
-			return MergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
+			return refuse(errors.Errorf("%w: %w", ErrPRHeadChanged, err))
 		case errors.Is(err, ports.ErrSCMNotMergeable):
-			return MergeResult{}, errors.Errorf("%w: %w", ErrPRNotMergeable, err)
+			return refuse(errors.Errorf("%w: %w", ErrPRNotMergeable, err))
 		default:
 			return MergeResult{}, errors.Errorf("merge pull request: %w", err)
 		}
@@ -391,6 +399,12 @@ func (s *ActionService) recordQueue(ctx context.Context, prURL string, entry *do
 			s.logger.Warn("pr merge queue change succeeded but local persistence failed", "pr", prURL, "err", err)
 		}
 	}
+	s.requestRefresh(prURL)
+}
+
+// requestRefresh asks the observer for a sooner look at prURL, when one is
+// wired.
+func (s *ActionService) requestRefresh(prURL string) {
 	if s.refresher != nil {
 		s.refresher.RequestReviewRefresh(prURL)
 	}
@@ -910,9 +924,7 @@ func (s *ActionService) PostComment(ctx context.Context, request CommentRequest)
 		createdAt = s.clock().UTC()
 	}
 	s.storePostedComment(ctx, tracked, thread, posted, createdAt)
-	if s.refresher != nil {
-		s.refresher.RequestReviewRefresh(tracked.URL)
-	}
+	s.requestRefresh(tracked.URL)
 	return CommentResult{ID: posted.ID, URL: posted.URL, CreatedAt: createdAt}, nil
 }
 
