@@ -531,7 +531,7 @@ func stopOrphanHosts(dataDir, sessionID string) error {
 		if (sessionID != "" && h.sessionID != sessionID) || h.age < orphanHostMinAge || namesHost(dataDir, h.sessionID, h.pid) {
 			continue
 		}
-		if err := stopHostTree(h.pid); err != nil {
+		if err := stopHostTree(h); err != nil {
 			errs = append(errs, errors.Errorf("stop orphan chat host %s (pid %d): %w", h.sessionID, h.pid, err))
 		}
 	}

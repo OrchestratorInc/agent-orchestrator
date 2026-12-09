@@ -174,4 +174,4 @@ func hostFileBusy(err error) bool {
 // keeps running there; list them by command line if Windows users hit it.
 func listHostProcesses(string) ([]hostProcess, error) { return nil, nil }
 
-func stopHostTree(int) error { return nil }
+func stopHostTree(hostProcess) error { return nil }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
+	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
 
 // These tests delete a live host's chat-hosts/<session> directory, as a stale
@@ -94,6 +95,34 @@ func TestReconcileStopsHostsWhenChatHostsDirIsGone(t *testing.T) {
 	awaitGone(t, host, provider)
 }
 
+func TestStopHostTreeSkipsAReusedPID(t *testing.T) {
+	host, provider := startDetachedHost(t, t.TempDir(), "reused")
+
+	// The same pid with another start identity is a later process that reused
+	// the listed host's pid: it must not be signalled.
+	stale := hostProcess{pid: host, start: processStart(t, host) + "-earlier"}
+	if err := stopHostTree(stale); err != nil {
+		t.Fatal(err)
+	}
+	if !processalive.Alive(host) || !processalive.Alive(provider) {
+		t.Fatal("signalled a process whose start identity does not match the listed host")
+	}
+}
+
+// processStart returns pid's procmem start identity.
+func processStart(t *testing.T, pid int) string {
+	t.Helper()
+	ids, err := procmem.Identities(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ok := ids[pid]
+	if !ok || !id.Known() {
+		t.Fatalf("no start identity for pid %d", pid)
+	}
+	return id.Start
+}
+
 func withoutOrphanGrace(t *testing.T) {
 	old := orphanHostMinAge
 	orphanHostMinAge = 0
@@ -123,7 +152,8 @@ func startDetachedHost(t *testing.T, dataDir, sessionID string) (host, provider 
 	if err != nil {
 		t.Fatalf("chat host descriptor not published: %v", err)
 	}
-	t.Cleanup(func() { _ = stopHostTree(d.PID) })
+	start := processStart(t, d.PID)
+	t.Cleanup(func() { _ = stopHostTree(hostProcess{pid: d.PID, start: start}) })
 	transport := awaitAttach(t, d)
 	provider = requestProviderPID(t, transport, 1, "pid")
 	_ = transport.Stdin.Close()

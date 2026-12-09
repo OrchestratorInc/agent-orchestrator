@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
 
 func configureProviderProcess(cmd *exec.Cmd) {
@@ -56,27 +57,33 @@ func hostFileBusy(error) bool { return false }
 
 // listHostProcesses lists the live chat hosts serving dataDir.
 func listHostProcesses(dataDir string) ([]hostProcess, error) {
-	procs, err := processes()
+	ids, err := procmem.Identities(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	return hostProcesses(procs, dataDir, os.Getpid(), processArgs), nil
+	return hostProcesses(ids, dataDir, os.Getpid(), time.Now(), processArgs), nil
 }
 
 // stopHostTree stops a host that cannot be asked to stop, and the providers it
 // started, each of which leads its own process group.
-func stopHostTree(pid int) error {
+func stopHostTree(h hostProcess) error {
+	pid := h.pid
 	if pid <= 1 {
 		return nil
 	}
-	procs, err := processes()
+	ids, err := procmem.Identities(context.Background())
 	if err != nil {
 		return err
 	}
+	// Stopping earlier hosts can take seconds, and a host that exited meanwhile
+	// can have its pid reused. Signal only the process that was listed.
+	if id, ok := ids[pid]; !ok || !id.Known() || id.Start != h.start {
+		return nil
+	}
 	var providers []int
-	for _, p := range procs {
-		if p.ppid == pid && p.pid > 1 {
-			providers = append(providers, p.pid)
+	for child, id := range ids {
+		if id.PPID == pid && child > 1 {
+			providers = append(providers, child)
 		}
 	}
 	// Kill the host before its provider: a host whose provider exits removes
