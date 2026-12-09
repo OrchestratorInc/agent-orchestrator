@@ -16,7 +16,9 @@ import {
 import { EXPERIMENT_IDS, EXPERIMENTS, type ExperimentDefinition } from "./registry";
 
 // Settings › Experimental's switches, kept on the phone. Everything starts off
-// and stays off until loaded: an experiment never runs on a guess.
+// and stays off until loaded, so an experiment never runs on a guess. The one
+// exception is a switch the person flips themselves before then: it takes
+// effect at once, and is saved on top of the stored switches once they're read.
 
 const STORAGE_KEY = "ao.experiments";
 // Read this way so a test environment without the global still loads the module.
@@ -99,7 +101,8 @@ export function setExperiment(id: string, on: boolean): void {
 
 /**
  * For code outside React: whether an experiment is running now. Reads off
- * until the saved switches arrive, so code that runs at start-up uses
+ * until the saved switches arrive (unless the person flipped it on in Settings
+ * meanwhile), so code that runs at start-up uses
  * experimentOnWhenLoaded instead. Read it each time, not once: the switches can
  * change at any moment.
  */
@@ -107,7 +110,11 @@ export function experimentOn(id: string): boolean {
 	return isExperimentOn(state, id, experimentsAvailable());
 }
 
-/** Whether an experiment is running, once the saved switches have arrived. For code that runs at start-up. */
+/**
+ * Whether an experiment is running, once the saved switches have arrived or
+ * the read has failed (then only a switch flipped since counts). For code that
+ * runs at start-up.
+ */
 export async function experimentOnWhenLoaded(id: string): Promise<boolean> {
 	await loadExperiments();
 	return experimentOn(id);
