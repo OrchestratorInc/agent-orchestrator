@@ -92,7 +92,9 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message
+       conversation_turns.error_message,
+       conversation_turns.usage_limit_auto_resume,
+       conversation_turns.usage_limit_resets_at
 FROM session_conversation
 JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
@@ -2306,11 +2308,6 @@ WHERE armed.id = (
 SELECT * FROM conversation_turns
 WHERE usage_limit_auto_resume = 1
 ORDER BY usage_limit_resets_at, id;
-
--- When each listed session resumes a prompt a usage limit refused.
--- name: SelectSessionUsageLimitResumes :many
-SELECT handled_by_session_id, usage_limit_resets_at FROM conversation_turns
-WHERE usage_limit_auto_resume = 1 AND handled_by_session_id IN (sqlc.slice('session_ids'));
 
 -- A person stopping a session's agent takes back every resume scheduled for it.
 -- name: DisarmSessionConversationTurnAutoResume :execrows
