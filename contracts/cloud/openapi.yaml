@@ -3090,7 +3090,9 @@ paths:
         Start a new session from this one at one of its finished turns, the
         latest when turnId is omitted. The fork runs in the same project, on
         the same compute, with the same agent, model, mode and interface, and
-        is named "Fork of <title>" ("Fork N of <title>" after the first, and a
+        on the agent account the session is bound to (the caller's default
+        when it has none or that account was removed; FORK_AGENT_ACCOUNT_UNUSABLE
+        while it is signed out), and is named "Fork of <title>" ("Fork N of <title>" after the first, and a
         fork of a fork counts against the first original). It starts with the
         conversation up to that turn and the session's branch, commits and
         uncommitted files; its own branch is new. The agent resumes its own
@@ -15188,7 +15190,8 @@ components:
             FORK_ORCHESTRATOR, FORK_SOURCE_TERMINATED, FORK_SOURCE_BUSY,
             FORK_SOURCE_PREPARING, FORK_TURN_NOT_FINISHED,
             FORK_TURN_FILES_MISSING, FORK_OLDER_TURN_UNSUPPORTED,
-            FORK_WORKSPACE_PROJECT, FORK_NOT_GIT or FORK_NOT_ALLOWED. A client shows message and treats an unknown
+            FORK_WORKSPACE_PROJECT, FORK_NOT_GIT, FORK_NOT_ALLOWED or
+            FORK_AGENT_ACCOUNT_UNUSABLE. A client shows message and treats an unknown
             code the same way.
         message:
           type: string
