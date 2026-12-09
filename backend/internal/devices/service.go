@@ -5,8 +5,6 @@ package devices
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -811,10 +811,10 @@ func (s *Service) Setup(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(markerPath(s.cfg.DataDir)), 0o750); err != nil {
-		return Status{}, fmt.Errorf("record device opt-in: %w", err)
+		return Status{}, errors.Errorf("record device opt-in: %w", err)
 	}
 	if err := os.WriteFile(markerPath(s.cfg.DataDir), []byte(s.cfg.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
-		return Status{}, fmt.Errorf("record device opt-in: %w", err)
+		return Status{}, errors.Errorf("record device opt-in: %w", err)
 	}
 	s.mu.Lock()
 	if s.state == SetupOff || s.state == SetupError {

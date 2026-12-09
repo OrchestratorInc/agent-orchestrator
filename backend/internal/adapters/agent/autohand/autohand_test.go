@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitystate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -617,4 +618,10 @@ func contains(values []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	t.Setenv("AUTOHAND_CONFIG", t.TempDir())
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/autohand")
 }

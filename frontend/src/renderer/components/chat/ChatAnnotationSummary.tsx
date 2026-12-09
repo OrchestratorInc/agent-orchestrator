@@ -76,7 +76,7 @@ export function ChatAnnotationSummary({
 					ref={triggerRef}
 					disabled={disabled}
 					aria-label={label}
-					className="flex h-full w-full min-w-0 select-none items-center rounded-[inherit] px-3.5 text-left leading-tight focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+					className="flex h-full w-full min-w-0 select-none items-center rounded-[inherit] px-3.5 text-left leading-tight focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
 				>
 					<span className="flex min-w-0 flex-col gap-1">
 						<span className="truncate text-control text-foreground">{annotationQuote(annotations[0]!, t)}</span>
@@ -107,7 +107,7 @@ export function ChatAnnotationSummary({
 						disabled={disabled}
 						aria-label={label}
 						className={cn(
-							"inline-flex h-7 w-full min-w-0 select-none items-center gap-1.5 rounded-md px-1.5 text-xs leading-tight text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50",
+							"inline-flex h-7 w-full min-w-0 select-none items-center gap-1.5 rounded-md px-1.5 text-xs leading-tight text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50",
 							onRemoveAll && "pr-7",
 						)}
 					>
@@ -389,7 +389,8 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate, bare = fa
 	};
 	return <div
 		ref={card}
-		className={disabled ? undefined : "cursor-pointer text-popover-foreground hover:text-foreground"}
+		data-pointer-control={disabled ? undefined : ""}
+		className={disabled ? undefined : "text-popover-foreground hover:text-foreground"}
 		onPointerDownCapture={event => {
 			pointerStart.current = { x: event.clientX, y: event.clientY };
 			dragged.current = false;
