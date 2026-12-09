@@ -87,6 +87,7 @@ describe("CloudArtifactFrame", () => {
 		const framed: string[] = [];
 		const first = renderThumbnail((state) => framed.push(state));
 		const frame = await screen.findByTitle("index.html");
+		expect(frame.getAttribute("name")).toMatch(/^ao-cloud-frame-/);
 		// Framed but not loaded yet: the card keeps waiting.
 		expect(framed.at(-1)).toBe("loading");
 		fireEvent.load(frame);

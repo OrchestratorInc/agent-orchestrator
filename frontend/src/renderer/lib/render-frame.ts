@@ -273,6 +273,13 @@ export function readRenderClipboardWriteRequest(data: unknown): { id: string; te
 	return { id, text };
 }
 
+function canWriteHostClipboard(): boolean {
+	return Boolean(
+		(typeof window !== "undefined" && window.ao?.clipboard?.writeText)
+		|| (typeof navigator !== "undefined" && navigator.clipboard?.writeText),
+	);
+}
+
 export function handleRenderClipboardWrite(
 	data: unknown,
 	frame: HTMLIFrameElement,
@@ -283,6 +290,10 @@ export function handleRenderClipboardWrite(
 	if (!clipboard) return false;
 	if (!active) {
 		frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, error: { code: -32000, message: "Clipboard write denied" } }, "*");
+		return true;
+	}
+	if (!canWriteHostClipboard()) {
+		frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, error: { code: -32000, message: "Clipboard write failed" } }, "*");
 		return true;
 	}
 	void writeText(clipboard.text).then(

@@ -115,10 +115,11 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 	const { t } = useTranslation();
 	// The URL whose page has finished loading, so a new URL starts over.
 	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const isThumbnail = Boolean(thumbnail);
 	const uncachedFrameName = `ao-cloud-frame-${useId()}`;
 	const frameNameRef = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		const prefix = source === "cloud" ? artifactFilesPrefix(url) : undefined;
+		const prefix = source === "cloud" && !isThumbnail ? artifactFilesPrefix(url) : undefined;
 		if (!prefix) return;
 		const currentPath = artifactPathUnder(prefix, url);
 		return aoBridge.cloudArtifact.onFrameNavigated((navigation) => {
@@ -134,7 +135,7 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 			if (refusedNav) onAccessRefused?.();
 			if (path) onNavigate?.(path);
 		});
-	}, [url, source, cacheKey, onAccessRefused, onNavigate]);
+	}, [url, source, isThumbnail, cacheKey, onAccessRefused, onNavigate]);
 	const status = useQuery({
 		queryKey: [source === "host" ? "host-artifact-status" : "cloud-artifact-status", url],
 		queryFn: async ({ signal }) => {
@@ -187,7 +188,7 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 		<iframe
 			allow={thumbnail ? undefined : "clipboard-write *"}
 			className={thumbnail ? "absolute left-0 top-0 origin-top-left border-0 bg-white" : "block h-full w-full border-0 bg-white"}
-			name={thumbnail ? undefined : uncachedFrameName}
+			name={uncachedFrameName}
 			ref={thumbnail ? undefined : (node) => { frameNameRef.current = node?.name || undefined; }}
 			style={thumbnail
 				? { width: 1000, height: thumbnail.height ?? 625, transform: `scale(${thumbnail.width / 1000})` }
