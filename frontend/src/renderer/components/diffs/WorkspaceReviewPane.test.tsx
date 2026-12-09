@@ -22,6 +22,7 @@ const { getMock, postMock, scrollToMock } = vi.hoisted(() => ({ getMock: vi.fn()
 
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
+	apiErrorCode: (error: unknown) => (error as { code?: string } | undefined)?.code,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => error instanceof Error ? error.message : fallback,
 	getApiBaseUrl: () => "",
 }));
@@ -384,6 +385,33 @@ describe("WorkspaceReviewPane", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Expand all files" }));
 		expect(screen.getAllByRole("img")).toHaveLength(2);
 		if (mixed) expect(screen.getByTestId("code-view").querySelector("[data-collapsed]")).toHaveAttribute("data-collapsed", "false");
+	});
+
+	it("keeps the shown diff while an agent edit's new workspace version loads", async () => {
+		const data = workspace([{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 1, size: 20, binary: false, fileFingerprint: "file-1" }]);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const response = (version: string, change: string) => ({ data: { sessionId: "sess-1", workspaceVersion: version, groups: [{ repository: "", patch: `diff --git a/src/App.tsx b/src/App.tsx\n+${change}\n`, truncated: false, includedPaths: ["src/App.tsx"], deferred: [] }] } });
+		let finish: (value: unknown) => void = () => {};
+		postMock
+			.mockResolvedValueOnce(response("workspace-1", "first"))
+			.mockResolvedValueOnce({ error: { code: "WORKSPACE_SNAPSHOT_STALE", message: "Workspace changed while the diff was loading" }, response: { status: 409 } })
+			.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+		const pane = (target: ReviewTarget) => <QueryClientProvider client={client}><TooltipProvider><WorkspaceReviewPane annotation={annotation()} target={target} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>;
+		const view = render(pane(reviewTarget(data)));
+		expect(await screen.findByTestId("review-patch")).toHaveTextContent("first");
+
+		// The file watcher refetches the shown read after the edit; the daemon refuses its old version.
+		await act(() => client.invalidateQueries({ queryKey: ["session-workspace-diffs", "sess-1"] }));
+		expect(postMock).toHaveBeenCalledTimes(2);
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+		view.rerender(pane(reviewTarget({ ...data, workspaceVersion: "workspace-2" })));
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(3));
+		expect(screen.getByTestId("review-patch")).toHaveTextContent("first");
+		expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
+
+		await act(async () => finish(response("workspace-2", "second")));
+		await waitFor(() => expect(screen.getByTestId("review-patch")).toHaveTextContent("second"));
 	});
 
 	it("does not reuse parsed metadata when an equal-length patch changes", async () => {
