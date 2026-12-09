@@ -11,7 +11,7 @@ import { cn } from "../lib/utils";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { Button } from "./ui/button";
-import { CloseButton } from "./ui/close-button";
+
 import {
 	Dialog,
 	DialogClose,
@@ -121,11 +121,7 @@ export function CloudLocalSignInDialog() {
 	return (
 		<Dialog open={open} onOpenChange={setOpen}>
 			<DialogContent className={centeredOnboardingDialogClass} showCloseButton={false}>
-				<DialogClose asChild>
-					<CloseButton floating aria-label={t("common.close")} disabled={busy} />
-				</DialogClose>
-
-				<div className="flex items-center gap-2 px-4 pr-12 pt-3">
+				<div className="flex items-center gap-2 px-4 pt-3">
 					<DialogTitle className="text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{t("cloudLocalAuth.title")}</DialogTitle>
 					<span className="rounded bg-muted px-1.5 py-0.5 text-caption font-medium uppercase tracking-wide text-muted-foreground">
 						{t("cloudLocalAuth.devBadge")}
