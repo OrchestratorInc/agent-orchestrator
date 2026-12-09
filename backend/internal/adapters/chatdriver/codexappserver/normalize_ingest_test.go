@@ -193,6 +193,11 @@ func TestNormalizeFileChangeItemProducesNeutralFiles(t *testing.T) {
 	if files[1].Status != "added" || files[1].Additions != 2 || files[1].Deletions != 0 {
 		t.Errorf("file 1 = %+v", files[1])
 	}
+	// The added file's patch is marked as its contents, so a client never reads it as
+	// a diff; the update's real hunk is not.
+	if !files[1].WholeFile || files[0].WholeFile {
+		t.Errorf("wholeFile = %v, %v; want false, true", files[0].WholeFile, files[1].WholeFile)
+	}
 }
 
 // A single-file change says which file, because "Edited files" read the same

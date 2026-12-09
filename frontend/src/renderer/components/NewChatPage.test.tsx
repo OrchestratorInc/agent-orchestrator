@@ -47,6 +47,8 @@ vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => h.navigate,
 	useRouter: () => ({ preloadRoute: async () => undefined, history: { canGoBack: () => false, back: vi.fn() } }),
 }));
+// In-app link navigation is tested on its own (app-links, chat-app-links e2e).
+vi.mock("../lib/use-session-link-navigation", () => ({ useSessionLinkNavigation: () => () => true }));
 // What the settings bar's agent and model picker is given; the picker is tested on its own.
 const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, agentSwitch: undefined as AgentSwitchProps | undefined, autoCompact: undefined as { kind?: string; value?: string; title?: string; onChange: (value?: "200k" | "1m" | "off") => void } | undefined }));
 vi.mock("./chat/AgentSwitchPicker", async (original) => ({
@@ -105,6 +107,7 @@ vi.mock("./TaskComposer", () => ({
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
+	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
 	useRemoteWorkspaces: () => ({ data: [] }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
@@ -152,6 +155,17 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
+	it("uses a commands hint for Cloud tasks and leaves the local skills hint unchanged", () => {
+		h.isCloudProject = true;
+		const page = renderPage();
+		expect(h.workspace?.skills).toEqual([]);
+		expect(h.workspace?.emptyComposerPlaceholder).toBe("Ask anything, / for commands, @ for context");
+
+		h.isCloudProject = false;
+		page.refresh();
+		expect(h.workspace?.emptyComposerPlaceholder).toBeUndefined();
+	});
+
 	it("moves off a Cloud standalone agent's project once it knows it: a shared one to the Scratchpad, the person's own to a new agent", () => {
 		h.workspaces = [
 			{ id: "proj-1", name: "Project", kind: "project", sessions: [] },
@@ -167,15 +181,15 @@ describe("NewChatPage", () => {
 	});
 
 	it("offers Retry beside a model notice only when reading the list again can clear it", () => {
-		h.modelWarning = "Couldn't load Cloud's models for Codex.";
+		h.modelWarning = "Couldn't load Orchestrator Cloud's models for Codex.";
 		renderPage();
-		expect(screen.getByText("Couldn't load Cloud's models for Codex.")).toBeInTheDocument();
+		expect(screen.getByText("Couldn't load Orchestrator Cloud's models for Codex.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		cleanup();
-		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Cloud, so its tasks use the default. Change it in Project settings.";
+		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Orchestrator Cloud, so its tasks use the default. Change it in Project settings.";
 		h.modelWarningRetries = false;
 		renderPage();
-		expect(screen.getByText(/isn't available to your Codex account on Cloud/)).toBeInTheDocument();
+		expect(screen.getByText(/isn't available to your Codex account on Orchestrator Cloud/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
 	it("passes the prepared session id as assetSessionId instead of the synthetic draft id", () => {
@@ -494,6 +508,23 @@ describe("NewChatPage", () => {
 		expect(button).toBeEnabled();
 		fireEvent.click(button);
 		expect(chooseBranch).toHaveBeenCalledOnce();
+	});
+
+	it("keeps only the way out when the composer already shows the refused send's reason", async () => {
+		const reason = "Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on Orchestrator Cloud.";
+		h.launch.mockRejectedValue(Object.assign(new Error(reason), { name: "TaskCreateError", code: "CREDITS_REQUIRED", status: 402 }));
+		const page = renderPage();
+		await act(async () => {
+			await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined);
+		});
+		const runOnCloud = vi.fn();
+		h.error = reason;
+		h.errorAction = { label: "Run on Orchestrator Cloud", onClick: runOnCloud };
+		act(() => page.refresh());
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.queryByText(reason)).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Run on Orchestrator Cloud" }));
+		expect(runOnCloud).toHaveBeenCalledOnce();
 	});
 
 	it("shows the install action after a primary send reports a missing agent", async () => {

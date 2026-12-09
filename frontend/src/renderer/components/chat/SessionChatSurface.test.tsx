@@ -70,6 +70,7 @@ const {
 		dropEcho: vi.fn(),
 	},
 	conversationState: {
+		models: [] as ChatModel[],
 		snapshot: { capabilities: [] } as
 			| (Partial<ConversationSnapshot> & { capabilities: string[] })
 			| undefined,
@@ -132,11 +133,13 @@ vi.mock("../../lib/api-client", () => ({
 }));
 
 // Every agent's permission modes are known, as once the daemon has answered, unless a test says not.
-const permissionModesState = vi.hoisted(() => ({ known: true }));
+const permissionModesState = vi.hoisted(() => ({ known: true, failure: undefined as string | undefined }));
 const conversationCommandArgs = vi.hoisted(() => [] as unknown[][]);
 vi.mock("../../hooks/useChatPermissionModes", () => ({
 	useChatPermissionModes: (_hostId: string | undefined, harness: string | undefined) =>
-		harness && permissionModesState.known ? new Map([[harness, ["default", "accept-edits", "bypass-permissions"]]]) : undefined,
+		!harness ? undefined
+			: permissionModesState.failure ? { modes: new Map(), unavailable: new Map([[harness, permissionModesState.failure]]) }
+			: permissionModesState.known ? { modes: new Map([[harness, ["default", "accept-edits", "bypass-permissions"]]]), unavailable: new Map() } : undefined,
 }));
 
 vi.mock("../../hooks/useConversation", () => ({
@@ -164,7 +167,7 @@ vi.mock("../../hooks/useConversation", () => ({
 		catalogObserverState.enabled.push(enabled);
 		return configState;
 	}),
-	useConversationModels: vi.fn(() => ({ models: [], loaded: true })),
+	useConversationModels: vi.fn(() => ({ models: conversationState.models, loaded: true })),
 	useConversationSkills: vi.fn(() => ({ skills: [] })),
 	useStageAttachments: () => stageAttachmentsMock,
 	useAttachmentLeases: () => updateAttachmentLeasesMock,
@@ -190,6 +193,7 @@ vi.mock("./ChatWorkspace", async () => {
 			onRememberPermissions,
 			onChooseSettings,
 			onContinueTurn,
+			session,
 			configOptionError,
 			configOptions,
 			models,
@@ -228,6 +232,7 @@ vi.mock("./ChatWorkspace", async () => {
 			onRememberPermissions?: unknown;
 			onChooseSettings?: unknown;
 			onContinueTurn?: () => Promise<unknown> | void;
+			session?: WorkspaceSession;
 			configOptionError?: string;
 			configOptions?: ChatConfigOption[];
 			models: ChatModel[];
@@ -265,7 +270,17 @@ vi.mock("./ChatWorkspace", async () => {
 							{option.choices.map((choice) => choice.value).join(",")}
 						</div>
 					))}
-					{snapshot.harness === "claude-code" && <TurnSettingsBar models={models} settings={snapshot.settings} harness={snapshot.harness} configOptions={configOptions} onChangeConfigOption={() => {}} />}
+					{(snapshot.harness === "claude-code" || session?.kind === "orchestrator") && (
+						<TurnSettingsBar
+							agentSwitch={session?.kind === "orchestrator" ? agentSwitch : undefined}
+							models={models}
+							settings={snapshot.settings}
+							harness={snapshot.harness}
+							configOptions={configOptions}
+							onChange={session?.kind === "orchestrator" ? () => {} : undefined}
+							onChangeConfigOption={() => {}}
+						/>
+					)}
 					<div data-testid="prompt-suggestion">{promptSuggestion?.text}</div>
 					<div data-testid="welcome-heading">{welcomeHeading}</div>
 					<div data-testid="conversation-id">{snapshot.conversationId}</div>
@@ -322,6 +337,7 @@ beforeEach(() => {
 	configState.loaded = false;
 	configState.error = undefined;
 	permissionModesState.known = true;
+	permissionModesState.failure = undefined;
 	getMock.mockReset().mockImplementation(async () => ({
 		data: {},
 		error: undefined,
@@ -337,6 +353,7 @@ beforeEach(() => {
 	sideMocks.settingsReady = undefined;
 	clearCatalogsMock.mockReset();
 	invalidateCatalogsMock.mockReset();
+	conversationState.models = [];
 	conversationState.snapshot = { capabilities: [] };
 	conversationState.isLoading = false;
 	conversationState.unavailable = undefined;
@@ -526,6 +543,380 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "codex" });
 	});
 
+	it("keeps the sent Sol High selection visible until the orchestrator snapshot catches up", async () => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		conversationState.snapshot = {
+			...snapshotFor(orchestrator.id),
+			harness: "claude-code",
+			settings: { model: "claude-opus-5-5" },
+		};
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const sol: ChatModel = { id: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", default: true, efforts: ["low", "high"] };
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		expect(modelPicker()).toHaveTextContent("Opus 5.5");
+		const solPick = { harness: "codex", model: sol.id, modelLabel: sol.displayName, shownEffort: "low" };
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange(solPick); });
+		expect(modelPicker()).toHaveTextContent("Low");
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange({ ...solPick, effort: "high" }); });
+		expect(modelPicker()).toHaveTextContent("High");
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: sol.id, effort: "high" }),
+		}));
+		// The send has succeeded, but the conversation still reports the outgoing Claude Code agent.
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+		// The permission chip keeps the modes of the agent being started, not the chat's.
+		expect(sideMocks.agentSwitch?.pendingPermissionModes).toEqual(["default", "accept-edits", "bypass-permissions"]);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Follow up.", undefined, "follow-up-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ clientMessageId: "follow-up-message" }));
+		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+
+		configState.options = [];
+		conversationState.models = [sol];
+		conversationState.snapshot = {
+			...snapshotFor(orchestrator.id),
+			harness: "codex",
+			settings: { model: sol.id, reasoningEffort: "high" },
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: "codex" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+	});
+
+	it.each([false, true])("shows the current agent when another window reverses a switch before the snapshot catches up (marker paged out: %s)", async (markerPagedOut) => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const switchMarker = (sequence: number, sourceHarness: string, targetHarness: string): ConversationSnapshot["items"][number] => ({
+			kind: "activity", id: `switch-${sequence}`, sequence, revision: 0, activityKind: "system", status: "completed",
+			createdAt: "2026-11-27T00:00:00Z", summary: "Switched provider",
+			detail: { event: "provider_switch", sourceHarness, targetHarness },
+		});
+		const sourceSnapshot: ConversationSnapshot & { capabilities: string[] } = {
+			...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" },
+			latestSequence: 1, items: [switchMarker(1, "codex", "claude-code")],
+		};
+		conversationCommandState.send.mockResolvedValueOnce({
+			duplicate: false,
+			providerSwitchState: { harness: "codex", conversationId: sourceSnapshot.conversationId, activeBranchId: "codex-branch", latestSequence: 4 },
+		});
+		conversationState.snapshot = sourceSnapshot;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message");
+		});
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+
+		// A newer read that still predates the switch also keeps the Sol selection.
+		conversationState.snapshot = { ...sourceSnapshot, latestSequence: 2 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+
+		// The first window's next read includes both switches and again reports Claude Code.
+		conversationState.snapshot = {
+			...sourceSnapshot, activeBranchId: "branch-after-reversal", latestSequence: markerPagedOut ? 7 : 6,
+			oldestSequence: markerPagedOut ? 7 : 1, hasMoreBefore: markerPagedOut,
+			items: markerPagedOut ? [] : [...sourceSnapshot.items, switchMarker(3, "claude-code", "codex"), switchMarker(6, "codex", "claude-code")],
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("Opus 5.5");
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+	});
+
+	it("keeps the current agent unlocked when retrying a delivered switch message after a reversal", async () => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const claude = { ...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" } };
+		conversationState.snapshot = claude;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const duplicate = {
+			duplicate: true,
+			providerSwitchState: { harness: "claude-code", conversationId: claude.conversationId, activeBranchId: "branch-after-reversal", latestSequence: 6 },
+		};
+		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(duplicate);
+		const client = new QueryClient();
+		rememberLaunchSettings(client, orchestrator.id, undefined, { harness: "claude-code", projectId: "p", models: [], settings: {}, ultracode: true });
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
+		});
+		// Another window switched back after delivery. The delivered message has paged out.
+		const reversed: typeof claude = {
+			...claude, activeBranchId: "branch-after-reversal", oldestSequence: 6, latestSequence: 6, hasMoreBefore: true,
+			items: [{
+				kind: "activity", id: "switch-back", sequence: 6, revision: 0, activityKind: "system", status: "completed",
+				createdAt: "2026-11-29T00:00:00Z", summary: "Switched provider",
+				detail: { event: "provider_switch", sourceHarness: "codex", targetHarness: "claude-code" },
+			}],
+		};
+		conversationState.snapshot = reversed;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).resolves.toEqual(duplicate);
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledTimes(2);
+		for (const [request] of conversationCommandState.send.mock.calls) {
+			expect(request).toMatchObject({ clientMessageId: "switch-message", providerSwitch: { targetHarness: "codex" } });
+		}
+
+		conversationState.snapshot = { ...reversed };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("Opus 5.5");
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(true);
+	});
+
+	it.each([
+		{ earlier: "claude-code", later: "codex" as const },
+		{ earlier: "claude-code", later: "claude-code" as const },
+		{ earlier: "codex", later: "codex" as const },
+		{ earlier: "codex", later: "claude-code" as const },
+	])("keeps an accepted switch visible when its fresh read fails after an older $earlier snapshot, until a read reports $later", async ({ earlier, later }) => {
+		const switchMarker = (sequence: number, sourceHarness: string, targetHarness: string): ConversationSnapshot["items"][number] => ({
+			kind: "activity", id: `switch-${sequence}`, sequence, revision: 0, activityKind: "system", status: "completed",
+			createdAt: "2026-11-29T00:00:00Z", summary: "Switched provider",
+			detail: { event: "provider_switch", sourceHarness, targetHarness },
+		});
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const claude = { ...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" }, latestSequence: 1 };
+		conversationState.snapshot = claude;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		// The daemon accepts the switch at sequence 8; the read after the acknowledgement fails, then a retry fails too.
+		const retry = vi.fn()
+			.mockResolvedValueOnce(undefined)
+			.mockResolvedValueOnce(later === "codex"
+				? { harness: "codex", conversationId: claude.conversationId, latestSequence: 8 }
+				: { harness: "claude-code", conversationId: claude.conversationId, latestSequence: 10 });
+		const accepted = { duplicate: false, providerSwitchReadback: Promise.resolve(undefined), retryProviderSwitchReadback: retry };
+		const send = Promise.withResolvers<typeof accepted>();
+		conversationCommandState.send.mockReturnValueOnce(send.promise).mockResolvedValue({});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			let sending: Promise<unknown> | undefined;
+			await act(async () => { sending = sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message"); });
+			// An older read lands during the send: another window's earlier switch at sequence 6, either
+			// back to Claude Code or to Codex on another model and effort.
+			const older = earlier === "codex"
+				? { ...claude, harness: "codex", latestSequence: 6, settings: { model: "gpt-6.1", effort: "low" }, items: [switchMarker(6, "claude-code", "codex")] }
+				: { ...claude, latestSequence: 6, items: [switchMarker(3, "claude-code", "codex"), switchMarker(6, "codex", "claude-code")] };
+			conversationState.snapshot = older;
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+			await act(async () => { send.resolve(accepted); await sending; });
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+			expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+			expect(modelPicker()).toHaveTextContent("High");
+			expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+
+			await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+			expect(conversationCommandState.send).toHaveBeenCalledTimes(2);
+			expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+
+			// The first retry also fails; the picked agent stays, even over a snapshot naming it.
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: earlier as "codex" | "claude-code" }} /></Wrapper>);
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(retry).toHaveBeenCalledTimes(1);
+			expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+			expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+
+			// The next read reports where the switch landed, and later snapshots reconcile against it.
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+			expect(retry).toHaveBeenCalledTimes(2);
+			if (later === "codex") {
+				expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+				conversationState.snapshot = { ...claude, harness: "codex", latestSequence: 8, settings: { model: "gpt-6.2-sol" }, items: [switchMarker(8, "claude-code", "codex")] };
+			} else {
+				conversationState.snapshot = { ...claude, latestSequence: 10, items: [...older.items, switchMarker(8, "claude-code", "codex"), switchMarker(10, "codex", "claude-code")] };
+			}
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: later }} /></Wrapper>);
+			expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+			expect(sideMocks.agentSwitch?.disabled).toBe(false);
+			if (later === "claude-code") expect(modelPicker()).toHaveTextContent("Opus 5.5");
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(retry).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the picked agent visible when a duplicate retry confirms it still runs", async () => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const claude = { ...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" }, latestSequence: 1 };
+		conversationState.snapshot = claude;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const duplicate = {
+			duplicate: true,
+			providerSwitchState: { harness: "codex", conversationId: claude.conversationId, activeBranchId: "codex-branch", latestSequence: 4 },
+		};
+		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(duplicate).mockResolvedValue({});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).resolves.toEqual(duplicate);
+		});
+		// The chat still shows the cached Claude snapshot while Codex runs the delivered message.
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+
+		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+		expect(conversationCommandState.send).toHaveBeenCalledTimes(3);
+		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+
+		// Once the chat shows Codex, the retained pick is released.
+		conversationState.snapshot = { ...claude, harness: "codex", activeBranchId: "codex-branch", latestSequence: 4, settings: { model: "gpt-6.2-sol" } };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: "codex" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+	});
+
+	it.each([
+		{ earlierHarness: "claude-code", receipt: true },
+		{ earlierHarness: "codex", receipt: true },
+		{ earlierHarness: "claude-code", receipt: false },
+	])("keeps an acknowledged switch visible after an earlier $earlierHarness snapshot (receipt: $receipt)", async ({ earlierHarness, receipt }) => {
+		const claude = { ...snapshotFor(session.id), harness: "claude-code", latestSequence: 1 };
+		conversationState.snapshot = claude;
+		const state = { harness: "codex", conversationId: claude.conversationId, latestSequence: 8 };
+		const readback = Promise.withResolvers<typeof state>();
+		const accepted = {
+			duplicate: false,
+			...(receipt ? { providerSwitchState: state } : { providerSwitchReadback: readback.promise }),
+		};
+		const send = Promise.withResolvers<typeof accepted>();
+		conversationCommandState.send.mockReturnValueOnce(send.promise);
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		let sending: Promise<unknown> | undefined;
+		await act(async () => { sending = sideMocks.workspaceSend?.("Start.", undefined, "switch-message"); });
+		conversationState.snapshot = {
+			...claude, harness: earlierHarness, latestSequence: 6,
+			items: [{
+				kind: "activity", id: "earlier-switch-back", sequence: 6, revision: 0, activityKind: "system", status: "completed",
+				createdAt: "2026-11-29T00:00:00Z", summary: "Switched provider",
+				detail: { event: "provider_switch", sourceHarness: earlierHarness === "codex" ? "claude-code" : "codex", targetHarness: earlierHarness },
+			}],
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		await act(async () => { send.resolve(accepted); await sending; });
+		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+
+		if (!receipt) {
+			// The first fresh read after the acknowledgement can already include a later reversal.
+			await act(async () => { readback.resolve({ ...state, harness: "claude-code", latestSequence: 10 }); });
+			expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex" });
+			conversationState.snapshot = { ...claude, latestSequence: 10 };
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+			expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+			expect(sideMocks.agentSwitch?.disabled).toBe(false);
+		}
+	});
+
+	it.each([true, false])("keeps Ultracode for the Claude switch confirmed by a duplicate retry (receipt: %s)", async (receipt) => {
+		const codex = snapshotFor(session.id);
+		conversationState.snapshot = codex;
+		const state = { harness: "claude-code", conversationId: codex.conversationId, latestSequence: 4 };
+		const readback = Promise.withResolvers<typeof state>();
+		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({
+			duplicate: true,
+			...(receipt ? { providerSwitchState: state } : { providerSwitchReadback: readback.promise }),
+		});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange({ harness: "claude-code", ultracode: true }); });
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
+		});
+		await act(async () => { await sideMocks.workspaceSend?.("Start.", undefined, "switch-message"); });
+		// A receipt naming Claude Code keeps it on screen until the chat shows it.
+		if (receipt) expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "claude-code" });
+		else expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		conversationState.snapshot = { ...codex, harness: "claude-code", latestSequence: 4 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		if (!receipt) await act(async () => { readback.resolve(state); });
+		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ultracode:\nFollow up." }));
+		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+	});
+
+	it("carries the pick's Ultracode over once a switch that waited in the queue has run", async () => {
+		const codex = snapshotFor(session.id);
+		conversationState.snapshot = codex;
+		conversationCommandState.send.mockResolvedValueOnce({
+			turnId: "turn-for-claude", state: "queued", providerSwitchPending: true,
+			providerSwitchState: { harness: "codex", conversationId: codex.conversationId, latestSequence: 0 },
+		});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange({ harness: "claude-code", ultracode: true }); });
+		await act(async () => { await sideMocks.workspaceSend?.("Over to Claude.", undefined, "for-claude"); });
+		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "claude-code" });
+		// The daemon switches when the message's turn comes; no answer to a send says so.
+		conversationState.snapshot = { ...codex, harness: "claude-code", latestSequence: 4 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ultracode:\nFollow up." }));
+	});
+
 	it("sends nothing with a switch until the agent's permission modes are known", async () => {
 		permissionModesState.known = false;
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
@@ -542,6 +933,27 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(conversationCommandState.send).not.toHaveBeenCalled();
 		expect(failure).toMatchObject({ code: "AGENT_SWITCH_FAILED" });
 		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "pi" });
+	});
+
+	it("says why a switch cannot go when the agent's Chat check failed", async () => {
+		permissionModesState.failure = "codex app-server exited during initialize";
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		conversationCommandState.send = vi.fn().mockResolvedValue({});
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		let failure: unknown;
+		await act(async () => {
+			await sideMocks.workspaceSend?.("yo", undefined, "failed-check").catch((error) => { failure = error; });
+		});
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		// The notice shows this message; apiErrorMessage is stubbed in this file.
+		expect(failure).toMatchObject({
+			code: "AGENT_SWITCH_FAILED",
+			message: "Codex can't start in Chat: codex app-server exited during initialize",
+		});
+		expect(await screen.findByText("Couldn't switch agent")).toBeInTheDocument();
 	});
 
 	it("reports a refused switch as a switch failure, so the draft stays editable", async () => {
@@ -561,10 +973,12 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 	});
 
-	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", () => {
+	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
-		const client = new QueryClient();
+		// The chat stays open past the time the cache keeps what nothing observes.
+		const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 		expect(clearCatalogsMock).not.toHaveBeenCalled();
 		// Switched from another window: this one only sees the new agent.
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
@@ -704,10 +1118,46 @@ describe("SessionChatSurface usage-limited chat", () => {
 	it.each([
 		["a turn is running", [{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
 		["the queue follows a completed turn", [{ id: "turn-done", state: "completed", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
-	])("still blocks the picker when %s", (_name, turns) => {
+	])("queues a message for another agent picked while %s", async (_name, turns) => {
 		withTurns(turns);
+		const stillOnClaude = { harness: "claude-code", conversationId: conversationState.snapshot!.conversationId, latestSequence: 0 };
+		conversationCommandState.send
+			.mockResolvedValueOnce({ turnId: "turn-for-codex", state: "queued", providerSwitchPending: true, providerSwitchState: stillOnClaude })
+			.mockResolvedValueOnce({ duplicate: true, providerSwitchPending: true, providerSwitchState: stillOnClaude });
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
-		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Over to Codex", undefined, "for-codex");
+		});
+		// The switch comes later, so no "Switched" line is drawn with the message.
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			clientMessageId: "for-codex",
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", queueWhenBusy: true }),
+			switchDisplay: undefined,
+		}));
+		// The chat has not moved yet, so the pick stands for the next message.
+		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
+		// A retry of that message, as after a lost answer, is told the switch is still to come.
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Over to Codex", undefined, "for-codex");
+		});
+		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
+	});
+
+	it("sends a message back to the agent still running when a switch is queued ahead of it", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, { ...queued, switchTo: "codex" }]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		// No agent is picked: the composer shows Claude Code, which the queue would leave for Codex.
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Stay on Claude", undefined, "for-claude");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			clientMessageId: "for-claude",
+			providerSwitch: expect.objectContaining({ targetHarness: "claude-code", queueWhenBusy: true }),
+		}));
 	});
 
 	it("resumes on the picked agent, switching in the same request", async () => {
@@ -733,15 +1183,19 @@ describe("SessionChatSurface usage-limited chat", () => {
 
 	it("names the limited turn for each Resume, and no turn for an ordinary message with a pick", async () => {
 		withTurns([limited]);
-		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
 		});
 		await act(async () => {
 			await sideMocks.workspaceSend?.("Use the other agent", undefined, "plain-message");
 		});
+		// The chat now runs the agent the message switched it to; the next pick is another one.
+		conversationState.snapshot = { ...conversationState.snapshot, harness: "codex" } as typeof conversationState.snapshot;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
 		await act(async () => {
-			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+			sideMocks.agentSwitch?.onPendingChange({ harness: "opencode" });
 		});
 		await act(async () => {
 			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
@@ -793,7 +1247,8 @@ describe("SessionChatSurface usage-limited chat", () => {
 	it("reuses one message id for a Resume whose request got no answer, and a new one for the next", async () => {
 		withTurns([limited]);
 		conversationCommandState.send = vi.fn().mockRejectedValueOnce(new Error("no answer")).mockResolvedValue(undefined);
-		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
 		});
@@ -806,9 +1261,11 @@ describe("SessionChatSurface usage-limited chat", () => {
 		const [first, second] = conversationCommandState.send.mock.calls.map(([input]) => (input as { clientMessageId: string }).clientMessageId);
 		expect(first).toBeTruthy();
 		expect(second).toBe(first);
-		// Resolved: the next Resume, for another turn, is a new message.
+		// Resolved: the chat runs the picked agent, and the next Resume, for another turn, is a new message.
+		conversationState.snapshot = { ...conversationState.snapshot, harness: "codex" } as typeof conversationState.snapshot;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
 		await act(async () => {
-			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+			sideMocks.agentSwitch?.onPendingChange({ harness: "opencode" });
 		});
 		await act(async () => {
 			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");

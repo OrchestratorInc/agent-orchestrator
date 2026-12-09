@@ -120,6 +120,71 @@ func (c *commandContext) postJSON(ctx context.Context, path string, body, out an
 	return c.doJSON(ctx, http.MethodPost, path, body, out)
 }
 
+// postStream streams body to POST /api/v1/<path> on the running daemon without
+// buffering it in memory and decodes a 2xx JSON response into out.
+func (c *commandContext) postStream(ctx context.Context, path string, body io.Reader, contentType string, out any) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	info, err := runfile.Read(cfg.RunFilePath)
+	if err != nil {
+		return err
+	}
+	if info == nil {
+		return daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
+	}
+	if !c.daemonAlive(ctx, info) {
+		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
+	}
+	fullPath := "/api/v1/" + strings.TrimPrefix(path, "/")
+	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, fullPath)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if err := identifyCaller(req); err != nil {
+		return err
+	}
+	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
+		req.Header.Set("X-AO-Side-Conversation", sideID)
+	}
+	client := *c.deps.HTTPClient
+	client.Timeout = 0
+	if base, ok := client.Transport.(*http.Transport); ok && base != nil {
+		tr := base.Clone()
+		tr.ResponseHeaderTimeout = 2 * time.Minute
+		client.Transport = tr
+	} else if client.Transport == nil {
+		if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
+			tr := def.Clone()
+			tr.ResponseHeaderTimeout = 2 * time.Minute
+			client.Transport = tr
+		}
+	}
+	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
+	if err != nil {
+		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var e apiError
+		_ = json.NewDecoder(resp.Body).Decode(&e)
+		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
+	}
+	if out == nil || resp.StatusCode == http.StatusNoContent {
+		_, _ = io.CopyN(io.Discard, resp.Body, maxDrainedBodyBytes)
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	return nil
+}
+
 // postSetupJSON is postJSON for a call that runs the project's Setup (a spawn,
 // a restore) with no client timeout. The daemon bounds the call by the Setup
 // steps' own time limits, and any client limit would be a ceiling under them:
@@ -159,6 +224,83 @@ func (c *commandContext) doJSONPath(ctx context.Context, method, path string, bo
 	return c.doJSONPathWithHeaders(ctx, method, path, body, out, nil)
 }
 
+const accessCheckPath = "/api/v1/access/check"
+
+// accessCheckRequest and accessCheckResponse mirror the daemon's access check
+// DTOs. The CLI keeps its own copy so it need not import httpd.
+type accessCheckRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Body   any    `json:"body,omitempty"`
+}
+
+type accessCheckResponse struct {
+	Action string `json:"action"`
+	Level  string `json:"level"`
+	Grant  string `json:"grant"`
+	Target struct {
+		Session string `json:"session"`
+		Project string `json:"project"`
+	} `json:"target"`
+	Allowed bool   `json:"allowed"`
+	Message string `json:"message"`
+}
+
+// dryRunResult ends a --dry-run command at its first changing call.
+type dryRunResult struct {
+	allowed bool
+	message string
+}
+
+func (d dryRunResult) Error() string { return cmp.Or(d.message, "dry run") }
+
+func (c *commandContext) checkAccess(ctx context.Context, method, path string, body any, headers map[string]string) error {
+	if c.dry != nil {
+		return *c.dry
+	}
+	verdict, err := c.accessVerdict(ctx, method, path, body, headers)
+	if err != nil {
+		return err
+	}
+	return c.reportVerdict(method, path, verdict)
+}
+
+func (c *commandContext) accessVerdict(ctx context.Context, method, path string, body any, headers map[string]string) (accessCheckResponse, error) {
+	var verdict accessCheckResponse
+	err := c.doJSONPathWithHeaders(ctx, http.MethodPost, accessCheckPath, accessCheckRequest{Method: method, Path: path, Body: body}, &verdict, headers)
+	var responseErr apiResponseError
+	if errors.As(err, &responseErr) && responseErr.StatusCode == http.StatusNotFound && responseErr.ErrorBody.Code != "CHECK_ROUTE_NOT_FOUND" {
+		responseErr.ErrorBody.Message = "--dry-run needs a newer Orchestrator on the machine it checks; update it and run this again. Nothing was changed"
+		err = responseErr
+	}
+	return verdict, err
+}
+
+func (c *commandContext) reportVerdict(method, path string, verdict accessCheckResponse) error {
+	what := cmp.Or(verdict.Action, method+" "+path)
+	if verdict.Target.Session != "" {
+		what += " on " + verdict.Target.Session
+	}
+	_, _ = fmt.Fprintf(c.deps.Out, "Would run %s\n", what)
+	if verdict.Target.Project != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  project  %s\n", verdict.Target.Project)
+	}
+	if verdict.Level != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  needs    %s\n", verdict.Level)
+	}
+	_, _ = fmt.Fprintf(c.deps.Out, "  you have %s\n", cmp.Or(verdict.Grant, "no limit"))
+	outcome, nothing := "Refused.", "Nothing was changed."
+	if verdict.Allowed {
+		outcome = "Allowed."
+	}
+	if verdict.Action == "session.send" || verdict.Action == "session.steer" {
+		nothing = "Nothing was sent."
+	}
+	_, _ = fmt.Fprintln(c.deps.Out, outcome, nothing)
+	c.dry = &dryRunResult{allowed: verdict.Allowed, message: verdict.Message}
+	return *c.dry
+}
+
 func (c *commandContext) doJSONPathWithHeaders(
 	ctx context.Context,
 	method, path string,
@@ -175,6 +317,9 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	headers map[string]string,
 	timeout time.Duration,
 ) error {
+	if c.dryRun && method != http.MethodGet && path != accessCheckPath {
+		return c.checkAccess(ctx, method, path, body, headers)
+	}
 	var payload []byte
 	if body != nil {
 		var err error
@@ -183,7 +328,9 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		}
 	}
 	send := c.sendToDaemon
-	if c.host != "" {
+	if c.onCloud() {
+		send = c.sendToCloud
+	} else if c.host != "" {
 		send = c.sendToHost
 	}
 	resp, err := send(ctx, method, path, payload, headers, timeout)
@@ -375,6 +522,10 @@ var aoCommandHint = regexp.MustCompile("`ao [^`]+`")
 func (c *commandContext) onHost(hint string) string {
 	c.hostMu.Lock()
 	id := cmp.Or(c.hostID, c.host)
+	flags := " --host " + id
+	if c.onCloud() {
+		flags = c.hostFlags()
+	}
 	c.hostMu.Unlock()
 	if id == "" {
 		return hint
@@ -384,7 +535,7 @@ func (c *commandContext) onHost(hint string) string {
 		if name, _, _ := strings.Cut(strings.TrimPrefix(cmd, "`ao "), " "); !hostCommands[name] {
 			return cmd + "` on that machine"
 		}
-		return cmd + " --host " + id + "`"
+		return cmd + flags + "`"
 	})
 }
 

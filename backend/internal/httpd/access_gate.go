@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -28,10 +30,11 @@ var grantOpenRoutes = map[string]bool{
 	"GET /readyz":                              true,
 	"POST /internal/telemetry/cli-invoked":     true,
 	"POST /internal/telemetry/cli-usage-error": true,
+	"POST /internal/telemetry/mcp-tool-called": true,
 	"GET /api/v1/access/whoami":                true,
 	"GET /api/v1/access/actions":               true,
 	"GET /api/v1/access/actions/{actionId}":    true,
-	"GET /api/v1/connectors/availability":      true,
+	"POST /api/v1/access/check":                true,
 }
 
 func routePath(r *http.Request) string {
@@ -94,8 +97,7 @@ func (g *accessGate) middleware(next http.Handler) http.Handler {
 		}
 		action, found := access.ActionForRoute(r.Method, pattern)
 		if !found {
-			writeGrantRefused(w, r, &access.Refusal{Reason: access.ReasonCatalog,
-				Message: fmt.Sprintf("the action catalog has no entry for %s %s; a caller with a grant can run only catalog actions", r.Method, pattern)})
+			writeGrantRefused(w, r, catalogRefusal(r.Method, pattern))
 			return
 		}
 		project, known, err := g.targetProject(r, rctx, action, who.Grant)
@@ -109,6 +111,66 @@ func (g *accessGate) middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func catalogRefusal(method, pattern string) *access.Refusal {
+	return &access.Refusal{Reason: access.ReasonCatalog,
+		Message: fmt.Sprintf("the action catalog has no entry for %s %s; a caller with a grant can run only catalog actions", method, pattern)}
+}
+
+func (g *accessGate) check(w http.ResponseWriter, r *http.Request) {
+	var in controllers.AccessCheckRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxGatedBodyBytes)).Decode(&in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid access check request", nil)
+		return
+	}
+	method := strings.ToUpper(strings.TrimSpace(in.Method))
+	var body []byte
+	if in.Body != nil {
+		body, _ = json.Marshal(in.Body)
+	}
+	probe, err := http.NewRequestWithContext(r.Context(), method, in.Path, bytes.NewReader(body))
+	if err != nil || method == "" || !strings.HasPrefix(in.Path, "/") {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_CHECK", "An access check needs a method and a path that starts with /", nil)
+		return
+	}
+	rctx := chi.NewRouteContext()
+	remoteBlocked := requestscope.IsLAN(r.Context()) && (isLANControlBlockedPath(probe.URL.Path) || isLANControlBlockedRequest(method, probe.URL.Path))
+	if remoteBlocked || !g.routes.Match(rctx, method, routePath(probe)) {
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "CHECK_ROUTE_NOT_FOUND", method+" "+probe.URL.Path+" has no handler", nil)
+		return
+	}
+	pattern := rctx.RoutePattern()
+	grant := access.CallerFrom(r.Context()).Grant
+	out := controllers.AccessCheckResponse{Allowed: true}
+	var refusal *access.Refusal
+	if grant != nil {
+		out.Grant = grant.Level
+	}
+	if action, found := access.ActionForRoute(method, pattern); found {
+		out.Action, out.Level = action.ID, action.Level
+		session, project, known, err := g.target(probe, rctx, action)
+		limited := grant != nil && len(grant.Projects) > 0
+		if err != nil && limited {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "GRANT_TARGET_UNREADABLE", err.Error(), nil)
+			return
+		}
+		if grant != nil {
+			refusal = grant.Check(action, project, known)
+		}
+		if limited && !slices.Contains(grant.Projects, project) {
+			project = ""
+		}
+		if session != "" || project != "" {
+			out.Target = &controllers.AccessCheckTarget{Session: session, Project: project}
+		}
+	} else if grant != nil && !grantOpenRoutes[method+" "+pattern] {
+		refusal = catalogRefusal(method, pattern)
+	}
+	if refusal != nil {
+		out.Allowed, out.Reason, out.Message = false, refusal.Reason, refusal.Message
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
 }
 
 func writeGrantRefused(w http.ResponseWriter, r *http.Request, refusal *access.Refusal) {
@@ -158,6 +220,16 @@ func (g *accessGate) resolve(w http.ResponseWriter, r *http.Request) (access.Cal
 	return access.Caller{Kind: access.CallerUser}, true
 }
 
+func telemetryCaller(ctx context.Context, claimedActor string) (kind, actorType string) {
+	switch access.CallerFrom(ctx).Kind {
+	case access.CallerSession:
+		return "session", "agent"
+	case access.CallerToken:
+		return "token", "agent"
+	}
+	return "none", claimedActor
+}
+
 func agentBearer(r *http.Request) string {
 	scheme, value, _ := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
 	if !strings.EqualFold(scheme, "Bearer") {
@@ -175,6 +247,11 @@ func (g *accessGate) targetProject(r *http.Request, rctx *chi.Context, action ac
 	if len(grant.Projects) == 0 {
 		return "", false, nil
 	}
+	_, project, known, err = g.target(r, rctx, action)
+	return project, known, err
+}
+
+func (g *accessGate) target(r *http.Request, rctx *chi.Context, action access.Action) (session, project string, known bool, err error) {
 	param := func() string {
 		value := rctx.URLParam(action.Key)
 		if r.URL.RawPath == "" {
@@ -185,48 +262,48 @@ func (g *accessGate) targetProject(r *http.Request, rctx *chi.Context, action ac
 		}
 		return value
 	}
-	fromSession := func(sessionID string) (string, bool, error) {
+	fromSession := func(sessionID string) (string, string, bool, error) {
 		project, _ := g.sessionProject(r.Context(), sessionID)
-		return project, true, nil
+		return sessionID, project, true, nil
 	}
 	switch action.Project {
 	case access.ProjectParam:
-		return param(), true, nil
+		return "", param(), true, nil
 	case access.ProjectSession:
 		return fromSession(param())
 	case access.ProjectQuery:
 		value := r.URL.Query().Get(action.Key)
-		return value, value != "", nil
+		return "", value, value != "", nil
 	case access.ProjectBody, access.ProjectBodySession:
 		value, err := bodyField(r, action.Key)
 		if err != nil || value == "" {
-			return "", false, err
+			return "", "", false, err
 		}
 		if action.Project == access.ProjectBodySession {
 			return fromSession(value)
 		}
-		return value, true, nil
+		return "", value, true, nil
 	case access.ProjectNone, access.ProjectAll:
 	}
-	return "", false, nil
+	return "", "", false, nil
 }
 
 func bodyField(r *http.Request, key string) (string, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxGatedBodyBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("read the request body: %w", err)
+		return "", errors.Errorf("read the request body: %w", err)
 	}
 	if len(raw) > maxGatedBodyBytes {
-		return "", fmt.Errorf("the request body is over %d MiB, the limit for a caller with a grant", maxGatedBodyBytes>>20)
+		return "", errors.Errorf("the request body is over %d MiB, the limit for a caller with a grant", maxGatedBodyBytes>>20)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var fields map[string]json.RawMessage
 	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&fields); err != nil {
-		return "", fmt.Errorf("the request body is not a JSON object: %w", err)
+		return "", errors.Errorf("the request body is not a JSON object: %w", err)
 	}
 	for name := range fields {
 		if name != key && strings.EqualFold(name, key) {
-			return "", fmt.Errorf("the request body has %q; write it as %q", name, key)
+			return "", errors.Errorf("the request body has %q; write it as %q", name, key)
 		}
 	}
 	var value string

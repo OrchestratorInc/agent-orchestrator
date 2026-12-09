@@ -152,6 +152,37 @@ describe("mobile Chat timeline model", () => {
 		]);
 	});
 
+	// The daemon's anchorSequence for a message a provider switch released from a held
+	// queue: its prompt was recorded before the "Switched" row, but it ran on the new agent,
+	// so the whole turn, its answer included, reads below that row (#9719).
+	it("places a turn released by a provider switch below its Switched row", () => {
+		const value = snapshot();
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant"): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text: id, streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "done", state: "completed", providerTurnId: "p1", requestedAt: "2026-12-05T00:00:00Z" },
+			{ id: "limited", state: "failed", providerTurnId: "p2", requestedAt: "2026-12-05T00:00:01Z" },
+			{ id: "held", state: "completed", providerTurnId: "p3", requestedAt: "2026-12-05T00:00:02Z", anchorSequence: 5.5 },
+			{ id: "sent", state: "completed", providerTurnId: "p4", requestedAt: "2026-12-05T00:00:03Z" },
+		];
+		const switched: ConversationActivity = {
+			kind: "activity", id: "b:provider-switch", sequence: 5, revision: 0, activityKind: "system", status: "completed",
+			summary: "Switched provider from claude-code to codex", createdAt: "", detail: { event: "provider_switch", sourceHarness: "claude-code", targetHarness: "codex" },
+		};
+		value.items = [
+			message("u-done", "done", 1, "user"), message("u-limited", "limited", 2, "user"), message("u-held", "held", 3, "user"),
+			message("a-done", "done", 4, "assistant"), switched, message("u-sent", "sent", 6, "user"),
+			message("a-held", "held", 7, "assistant"), message("a-sent", "sent", 8, "assistant"),
+		];
+		expect(groupConversationByTurn(value).map((group) => [group.key, group.items.map((item) => item.id)])).toEqual([
+			["turn-done", ["u-done", "a-done"]],
+			["turn-limited", ["u-limited"]],
+			["loose-5", ["b:provider-switch"]],
+			["turn-held", ["u-held", "a-held"]],
+			["turn-sent", ["u-sent", "a-sent"]],
+		]);
+	});
+
 	it("keeps queued feedback for the same number in another repository apart", () => {
 		const nudge = (repo: string) => [
 			"The following 1 unresolved review comment(s) are on PR #12 as of just now.",

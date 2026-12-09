@@ -4,8 +4,6 @@ A connector is an MCP server that Orchestrator gives to every agent session: a s
 
 A session keeps the connectors it started with. A session that starts later gets the current list. A connector can belong to all projects or to one project.
 
-Connectors are a Developer mode preview. While Developer mode is off in Orchestrator's Settings > General, every `ao connector` command fails with `CONNECTORS_UNAVAILABLE` and new sessions get no connectors. Tell the user to turn it on; do not retry.
-
 ```text
 ao connector list [--json]
 ao connector add <key> --url <url> [--auth oauth|header|none] [--header Name=value]... [--name <name>] [--project <id>] [--json]

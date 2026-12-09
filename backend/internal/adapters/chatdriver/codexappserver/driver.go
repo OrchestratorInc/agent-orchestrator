@@ -3,7 +3,6 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,11 +16,13 @@ import (
 	"time"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -187,7 +188,7 @@ func capabilities() ports.ChatCapabilities {
 func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	bin, err := d.plugin.ResolveBinary(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 	}
 
 	// Authentication is owned by the daemon's active-account readiness check.
@@ -201,16 +202,16 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	versionOutput, versionErr := versionProbe(versionCtx, bin)
 	versionCancel()
 	if versionErr != nil {
-		return nil, fmt.Errorf("%w: read Codex version: %w", ports.ErrChatDriverIncompatible, versionErr)
+		return nil, errors.Errorf("%w: read Codex version: %w", ports.ErrChatDriverIncompatible, versionErr)
 	}
 	installed, ok := parseCodexVersion(versionOutput)
 	if !ok {
-		return nil, fmt.Errorf("%w: unrecognized Codex version %q (Orchestrator requires %s or newer)",
+		return nil, errors.Errorf("%w: unrecognized Codex version %q (Orchestrator requires %s or newer)",
 			ports.ErrChatDriverIncompatible, strings.TrimSpace(versionOutput), minimumCodexVersion)
 	}
 	minimum, _ := parseCodexVersion(minimumCodexVersion)
 	if installed.less(minimum) {
-		return nil, fmt.Errorf("%w: Codex %s is older than Orchestrator's tested minimum %s",
+		return nil, errors.Errorf("%w: Codex %s is older than Orchestrator's tested minimum %s",
 			ports.ErrChatDriverIncompatible, installed, minimumCodexVersion)
 	}
 
@@ -233,7 +234,7 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 		Data []json.RawMessage `json:"data"`
 	}
 	if err := conv.conn.request(probeCtx, "model/list", map[string]any{}, &models); err != nil {
-		return nil, fmt.Errorf("%w: model/list: %w", ports.ErrChatDriverIncompatible, err)
+		return nil, errors.Errorf("%w: model/list: %w", ports.ErrChatDriverIncompatible, err)
 	}
 
 	return capabilities(), nil
@@ -285,7 +286,7 @@ func (d *Driver) ProbeSandbox(ctx context.Context, cfg ports.ChatSandboxProbeCon
 		if !errors.As(err, &refused) {
 			// A timeout or a dropped connection says nothing about the
 			// sandbox, so it is reported as the probe failure it is.
-			return fmt.Errorf("sandbox probe: %w", err)
+			return errors.Errorf("sandbox probe: %w", err)
 		}
 		switch refused.Code {
 		case -32601, -32602:
@@ -295,15 +296,15 @@ func (d *Driver) ProbeSandbox(ctx context.Context, cfg ports.ChatSandboxProbeCon
 			// left as it was rather than blocked on an unsupported preflight.
 			return nil
 		}
-		return fmt.Errorf("%w: %w", ports.ErrChatSandboxUnavailable, err)
+		return errors.Errorf("%w: %w", ports.ErrChatSandboxUnavailable, err)
 	}
 	if resp.ExitCode == codexExecTimeoutExitCode {
 		// Codex hit its own timeoutMs before the no-op finished. Like a caller
 		// timeout, that says nothing about whether the sandbox can start.
-		return fmt.Errorf("sandbox probe: provider timed out after %dms: %w", sandboxProbeExecTimeoutMs, context.DeadlineExceeded)
+		return errors.Errorf("sandbox probe: provider timed out after %dms: %w", sandboxProbeExecTimeoutMs, context.DeadlineExceeded)
 	}
 	if resp.ExitCode != 0 {
-		return fmt.Errorf("%w: %s", ports.ErrChatSandboxUnavailable, sandboxProbeFailure(resp.ExitCode, resp.Stdout, resp.Stderr))
+		return errors.Errorf("%w: %s", ports.ErrChatSandboxUnavailable, sandboxProbeFailure(resp.ExitCode, resp.Stdout, resp.Stderr))
 	}
 	return nil
 }
@@ -401,7 +402,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	if !filepath.IsAbs(cfg.WorkspacePath) {
 		// app-server resolves a relative cwd against its own process directory,
 		// which would silently put the agent in the wrong tree.
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 
 	conv, reconnected, err := d.connectSession(
@@ -455,7 +456,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	defer cancel()
 	if err := conv.conn.request(openCtx, "thread/start", params, &resp); err != nil {
 		_ = conv.Terminate()
-		return nil, fmt.Errorf("thread/start: %w", err)
+		return nil, errors.Errorf("thread/start: %w", err)
 	}
 	if resp.Thread.ID == "" {
 		_ = conv.Terminate()
@@ -498,10 +499,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		cfg.ProviderScopeID = ""
 	}
 	if cfg.ProviderConversationID == "" {
-		return nil, fmt.Errorf("%w: no stored thread id", ports.ErrChatResumeFailed)
+		return nil, errors.Errorf("%w: no stored thread id", ports.ErrChatResumeFailed)
 	}
 	if !filepath.IsAbs(cfg.WorkspacePath) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 
 	conv, reconnected, err := d.connectSession(
@@ -574,7 +575,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		}
 		if err != nil {
 			_ = conv.Terminate()
-			return nil, fmt.Errorf("%w: start in place of a missing thread: %w", ports.ErrChatResumeFailed, err)
+			return nil, errors.Errorf("%w: start in place of a missing thread: %w", ports.ErrChatResumeFailed, err)
 		}
 		conv.start(started.Thread.ID, started.Model, started.ReasoningEffort)
 		return conv, nil
@@ -583,7 +584,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		_ = conv.Terminate()
 		// Otherwise not falling back to thread/start: silently opening a new
 		// conversation would present unrelated history as continuous.
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 
 	// A tier sticks to the thread. One AO left it on is undone by the first turn
@@ -661,12 +662,12 @@ func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string
 func (d *Driver) connect(ctx context.Context, workdir string, env map[string]string, providerScopeID string) (*conversation, error) {
 	bin, err := d.plugin.ResolveBinary(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 	}
 
 	proc, err := d.spawn(ctx, bin, workdir, codexProcessEnv(ctx, bin, env))
 	if err != nil {
-		return nil, fmt.Errorf("%w: launch app-server: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, errors.Errorf("%w: launch app-server: %w", ports.ErrChatDriverUnavailable, err)
 	}
 
 	conv := newConversation(proc, d.log, providerScopeID)
@@ -701,6 +702,11 @@ func (d *Driver) connectSession(
 			}
 		}
 		conv, err := d.connect(ctx, workdir, env, providerScopeID)
+		if conv != nil {
+			conv.backgroundObserved.SessionID = string(sessionID)
+			conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
+			conv.backgroundObserved.Log = d.log
+		}
 		return conv, false, err
 	}
 	var bin string
@@ -708,7 +714,7 @@ func (d *Driver) connectSession(
 		var err error
 		bin, err = d.plugin.ResolveBinary(ctx)
 		if err != nil {
-			return nil, false, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+			return nil, false, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 		}
 	}
 	hostConfig := persistenthost.Config{
@@ -739,9 +745,9 @@ func (d *Driver) connectSession(
 			errors.Is(err, persistenthost.ErrAttached) ||
 			errors.Is(err, persistenthost.ErrIncompatible) ||
 			errors.Is(err, persistenthost.ErrUnauthorized) {
-			return nil, false, fmt.Errorf("%w: persistent host: %w", ports.ErrChatRecoveryInconclusive, err)
+			return nil, false, errors.Errorf("%w: persistent host: %w", ports.ErrChatRecoveryInconclusive, err)
 		}
-		return nil, false, fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, false, errors.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	proc := &process{
 		stdin:         transport.Stdin,
@@ -759,6 +765,9 @@ func (d *Driver) connectSession(
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
 	conv.codexHome = env["CODEX_HOME"]
+	conv.backgroundObserved.SessionID = string(sessionID)
+	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
+	conv.backgroundObserved.Log = d.log
 	if transport.Reconnected {
 		// A daemon stopped mid-initialize leaves a host whose app-server never
 		// was, failing every call "Not initialized". An initialized one refuses
@@ -803,10 +812,10 @@ func initializeConnection(ctx context.Context, connection *conn) error {
 		"clientInfo":   map[string]any{"name": clientName, "title": clientTitle, "version": clientVersion},
 		"capabilities": map[string]any{"experimentalApi": true, "optOutNotificationMethods": nil},
 	}, nil); err != nil {
-		return fmt.Errorf("%w: initialize: %w", ports.ErrChatDriverIncompatible, err)
+		return errors.Errorf("%w: initialize: %w", ports.ErrChatDriverIncompatible, err)
 	}
 	if err := connection.notify("initialized", nil); err != nil {
-		return fmt.Errorf("notify initialized: %w", err)
+		return errors.Errorf("notify initialized: %w", err)
 	}
 	return nil
 }
@@ -866,9 +875,14 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly bool) (policy, s
 }
 
 // appServerArgs are the arguments that start `codex app-server` for env,
-// including the overrides for a custom endpoint the env carries.
+// including overrides for a custom endpoint or an AO reviewer. env is the
+// launch overlay, before it is merged with the daemon's environment.
 func appServerArgs(env map[string]string) []string {
-	return append(codexagent.EndpointArgs(env), "app-server")
+	args := codexagent.EndpointArgs(env)
+	if env["AO_REVIEW_SESSION_ID"] != "" && env["AO_REVIEW_HARNESS"] == string(domain.ReviewerCodex) {
+		args = append(args, codexagent.ReviewerShellArgs(env)...)
+	}
+	return append(args, "app-server")
 }
 
 // envFromSlice reads a KEY=VALUE environment list back into a map.
@@ -884,7 +898,9 @@ func envFromSlice(env []string) map[string]string {
 
 // spawnAppServer is the real launcher.
 func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*process, error) {
-	args := appServerArgs(envFromSlice(env))
+	// Non-persistent probes get a merged process environment and are not
+	// reviewer hosts. Do not treat inherited reviewer markers as an overlay.
+	args := append(codexagent.EndpointArgs(envFromSlice(env)), "app-server")
 	cmd := aoprocess.Command(bin, args...)
 	cmd.Dir = workdir
 	if len(env) > 0 {
@@ -893,18 +909,18 @@ func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*pr
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stdin pipe: %w", err)
+		return nil, errors.Errorf("stdin pipe: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stdout pipe: %w", err)
+		return nil, errors.Errorf("stdout pipe: %w", err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stderr pipe: %w", err)
+		return nil, errors.Errorf("stderr pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s app-server: %w", bin, err)
+		return nil, errors.Errorf("start %s app-server: %w", bin, err)
 	}
 
 	// Drain stderr so a chatty provider cannot fill the pipe buffer and wedge
@@ -975,7 +991,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		return nil, errors.New("source thread and exact turn anchor are required")
 	}
 	if !filepath.IsAbs(cfg.WorkspacePath) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false)
 	if err != nil {
@@ -1022,7 +1038,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	}
 	if err := conv.conn.request(openCtx, "thread/fork", params, &resp); err != nil {
 		_ = conv.Terminate()
-		return nil, fmt.Errorf("thread/fork in side host: %w", err)
+		return nil, errors.Errorf("thread/fork in side host: %w", err)
 	}
 	if resp.Thread.ID == "" || resp.Thread.ID == sourceProviderConversationID {
 		_ = conv.Terminate()
@@ -1031,7 +1047,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	if cfg.RecordFork != nil {
 		if err := cfg.RecordFork(context.WithoutCancel(ctx), resp.Thread.ID); err != nil {
 			_ = conv.Terminate()
-			return nil, fmt.Errorf("record Codex fork: %w", err)
+			return nil, errors.Errorf("record Codex fork: %w", err)
 		}
 	}
 	conv.start(resp.Thread.ID, resp.Model, resp.ReasoningEffort)

@@ -227,7 +227,10 @@ describe("TurnChangedFiles", () => {
 
 	it("adds no tab stop to a file label that is not outside the workspace", () => {
 		render(<TurnChangedFiles diff={diff()} />);
-		expect(screen.getByText("a.ts")).not.toHaveAttribute("tabindex");
+		// The tab stop would sit on the label's wrapper (the span around the path segments).
+		const label = screen.getByText("a.ts").closest("[title]");
+		expect(label).not.toBeNull();
+		expect(label).not.toHaveAttribute("tabindex");
 	});
 
 	it("shows the full path on card label hover", async () => {
@@ -592,7 +595,7 @@ describe("ActivityRun with a streaming command", () => {
 			/>,
 		);
 
-		expect(screen.getByText("2 exited")).toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("2 exited")).toHaveClass("text-passive");
 		expect(screen.getByText("2 exited")).not.toHaveClass("text-destructive");
 		expect(screen.queryByText("2 failed")).not.toBeInTheDocument();
 	});
@@ -610,7 +613,7 @@ describe("ActivityRun with a streaming command", () => {
 			/>,
 		);
 
-		expect(screen.getByText("1 exited")).toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("1 exited")).toHaveClass("text-passive");
 		expect(screen.getByText("1 failed")).toHaveClass("text-muted-foreground");
 		expect(screen.getByText("1 failed")).not.toHaveClass("text-destructive");
 	});
@@ -631,26 +634,27 @@ describe("ActivityRow command labels", () => {
 			/>,
 		);
 		expect(screen.getByText("Read 2 files")).toBeInTheDocument();
-		expect(screen.getByText("SKILL.md, SKILL.md")).toBeInTheDocument();
+		// Each file the step read is its own chip.
+		expect(screen.getAllByText("SKILL.md")).toHaveLength(2);
 		expect(screen.queryByText(/sed -n/)).not.toBeInTheDocument();
 	});
 
-	it("describes execution compactly, then reveals the exact command", async () => {
+	it("summarizes a command with its human label and reveals the full command on expand", async () => {
 		const user = userEvent.setup();
-		render(
+		const { container } = render(
 			<ActivityRow
-				activity={commandActivity({ command: "go test ./...", output: "ok" }, "completed")}
+				activity={commandActivity({ command: "/bin/zsh -lc 'go test ./...'", output: "ok" }, "completed")}
 			/>,
 		);
 		expect(screen.getByText("Ran tests")).toBeInTheDocument();
-		expect(screen.queryByText("go test ./...")).not.toBeInTheDocument();
+		expect(container.querySelector("[data-command-title]")).toBeNull();
 
-		await user.click(screen.getByRole("button", { name: /Ran tests/ }));
-		expect(screen.getByText("go test ./...")).toBeInTheDocument();
+		await user.click(container.querySelector(".activity-row-toggle")!);
+		expect(container.querySelector("[data-command-line]")).toHaveTextContent("$ go test ./...");
 		expect(screen.getByText("ok")).toBeInTheDocument();
 	});
 
-	it("keeps a command-only row expandable when the provider reports no output", async () => {
+	it("opens a command row onto its full command even when it printed no output", async () => {
 		const user = userEvent.setup();
 		render(
 			<ActivityRow
@@ -659,11 +663,10 @@ describe("ActivityRow command labels", () => {
 		);
 
 		const row = screen.getByRole("button", { name: /Ran printf/ });
-		expect(row).toBeEnabled();
-		expect(screen.queryByText(`printf "%s" "hello world"`)).not.toBeInTheDocument();
-
+		expect(row).not.toBeDisabled();
+		expect(row).toHaveAttribute("aria-expanded", "false");
 		await user.click(row);
-		expect(screen.getByText(`printf "%s" "hello world"`)).toBeInTheDocument();
+		expect(screen.getByText(/printf "%s" "hello world"/)).toBeInTheDocument();
 	});
 
 	it("uses the same compact treatment as a grouped command summary", () => {
@@ -677,41 +680,38 @@ describe("ActivityRow command labels", () => {
 		);
 		const row = screen.getByRole("button", { expanded: false });
 		expect(row).toHaveClass("py-0.5", "gap-2", "select-none");
-		expect(screen.getByText("Checked git status")).toHaveClass(
-			"text-control",
-			"font-normal",
-			"text-muted-foreground",
-		);
-		expect(screen.getByText("exit 1")).toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("Checked git status")).toHaveClass("text-control", "truncate", "text-muted-foreground");
+		expect(screen.getByText("exit 1")).toHaveClass("text-passive");
 		expect(screen.getByText("exit 1")).not.toHaveClass("text-destructive");
-		// One small mark for what the step did, not the bordered rows' icon column.
-		expect(container.querySelector(".icon-git-branch")).toHaveClass("size-3.5", "text-muted-foreground/70");
-		expect(container.querySelector(".icon-square-terminal")).toBeNull();
+		// Semantic git icon rather than a generic terminal mark.
+		expect(container.querySelector(".icon-git-branch")).toHaveClass("size-icon-sm", "text-passive");
 		expect(row.querySelector(".flex-1")).toBeNull();
 		expect(row.textContent).toMatch(/^Checked git statusexit 1/);
+		// A command row has no copy button of its own.
+		expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
 	});
 
 	it("does not claim the result of a step that failed", () => {
 		const { unmount } = render(
 			<ActivityRow activity={commandActivity({ command: "git push", output: "rejected", exitCode: 1 }, "failed")} />,
 		);
-		expect(screen.getByRole("button").textContent).toMatch(/^Pushing changesexit 1/);
+		// Present tense on failure so a rejected push never claims "Pushed changes".
+		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^Pushing changesexit 1/);
 		unmount();
 
-		// A test run that fails did run.
 		render(<ActivityRow activity={commandActivity({ command: "npm test", output: "1 failed", exitCode: 1 }, "failed")} />);
-		expect(screen.getByRole("button").textContent).toMatch(/^Ran testsexit 1/);
+		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^Ran testsexit 1/);
 	});
 
-	it("keeps command failures without exit metadata destructive", () => {
+	it("renders command failures without exit metadata in the row's muted tone", () => {
 		render(
 			<ActivityRow
 				activity={commandActivity({ command: "search the web", reason: "provider error" }, "failed")}
 			/>,
 		);
 
-		expect(screen.getByText("failed")).toHaveClass("text-destructive");
-		expect(screen.getByText("failed")).not.toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("failed")).toHaveClass("text-muted-foreground");
+		expect(screen.getByText("failed")).not.toHaveClass("text-destructive");
 	});
 
 	it("shows an interrupted command as stopped instead of leaving a live spinner", () => {

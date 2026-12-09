@@ -2,9 +2,10 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -56,6 +57,11 @@ var ErrAgentModelDiscoveryCredentialRejected = errors.New("agent: credential rej
 // a stored login whose access token expired while a refresh token remains.
 // The agent CLI renews such a login on its next run; it is not a sign-out.
 var ErrAgentModelDiscoveryCredentialExpired = errors.New("agent: stored login expired while listing models")
+
+// ErrAgentModelConfigurationMissing marks a discovery that found no model
+// configuration for an agent that reads its models from config files. It is
+// setup state, not a transient failure: nothing changes it but the user.
+var ErrAgentModelConfigurationMissing = errors.New("model configuration was not found")
 
 // AgentAuthStatus describes the result of a short local auth probe for an
 // installed agent. It is advisory only: credentials, quota, selected model

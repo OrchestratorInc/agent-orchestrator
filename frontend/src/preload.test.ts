@@ -41,11 +41,11 @@ const sessionDeepLinkBufferListener = electronMocks.listeners.get(OPEN_SESSION_D
 const openSettingsBufferListener = electronMocks.listeners.get(OPEN_SETTINGS_SHORTCUT_CHANNEL);
 const telemetryPolicyBroadcastListener = electronMocks.listeners.get("telemetry:policyChanged");
 const rendererQueuePurgeRequestListener = electronMocks.listeners.get("telemetry:clearRendererQueues");
+const initialExposedBridge = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao")?.[1] as AoBridge | undefined;
 
 function exposedBridge(): AoBridge {
-	const call = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao");
-	if (!call) throw new Error("preload bridge was not exposed");
-	return call[1] as AoBridge;
+	if (!initialExposedBridge) throw new Error("preload bridge was not exposed");
+	return initialExposedBridge;
 }
 
 beforeEach(() => {
@@ -437,6 +437,15 @@ describe("preload uiSettings bridge", () => {
 
 		expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, "uiSettings:get");
 		expect(electronMocks.invoke).toHaveBeenNthCalledWith(2, "uiSettings:set", { locale: "zh-CN" });
+	});
+});
+
+describe("preload system load bridge", () => {
+	it("reads this computer's load over IPC", async () => {
+		const reading = { memory: { usedPct: 86, source: "pressure" }, onBattery: true, readAt: 1 };
+		electronMocks.invoke.mockResolvedValueOnce(reading);
+		await expect(exposedBridge().systemLoad.read()).resolves.toEqual(reading);
+		expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, "systemLoad:read");
 	});
 });
 

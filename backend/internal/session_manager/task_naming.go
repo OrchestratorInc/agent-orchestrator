@@ -3,13 +3,13 @@ package sessionmanager
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -35,7 +35,8 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 	if !taskNamingApplies(cfg) {
 		return nil, func() {}
 	}
-	fallback := generatedTaskName{Slug: taskSlug(cfg.Prompt)}
+	prompt := domain.WithoutRelayHeader(cfg.Prompt)
+	fallback := generatedTaskName{Slug: taskSlug(prompt)}
 	if fallback.Slug == "" {
 		fallback.Slug = taskSlug(string(rec.ID))
 	}
@@ -62,7 +63,7 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 		m.runInBackground(func() {
 			defer func() { <-slots }()
 			started := time.Now()
-			raw, err := m.runRecordBackgroundTask(namingCtx, rec, taskNamingSystemPrompt, cfg.Prompt, runner.RunBackgroundTask)
+			raw, err := m.runRecordBackgroundTask(namingCtx, rec, taskNamingSystemPrompt, prompt, runner.RunBackgroundTask)
 			name := fallback
 			if err == nil {
 				name = parseTaskName(raw, fallback)

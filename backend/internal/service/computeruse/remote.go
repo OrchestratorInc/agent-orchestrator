@@ -10,7 +10,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -23,6 +22,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -219,11 +220,11 @@ func (r *remoteStore) load() (remoteState, error) {
 	case errors.Is(err, os.ErrNotExist):
 		r.state = remoteState{}
 	case err != nil:
-		return remoteState{}, fmt.Errorf("computeruse: read remote settings: %w", err)
+		return remoteState{}, errors.Errorf("computeruse: read remote settings: %w", err)
 	default:
 		var state remoteState
 		if err := json.Unmarshal(data, &state); err != nil {
-			return remoteState{}, fmt.Errorf("%w: %w", errRemoteSettingsCorrupt, err)
+			return remoteState{}, errors.Errorf("%w: %w", errRemoteSettingsCorrupt, err)
 		}
 		r.state = state
 	}
@@ -249,26 +250,26 @@ func (r *remoteStore) save(state remoteState) error {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(r.path), 0o700); err != nil {
-		return fmt.Errorf("computeruse: create data folder: %w", err)
+		return errors.Errorf("computeruse: create data folder: %w", err)
 	}
 	temp, err := os.CreateTemp(filepath.Dir(r.path), remoteFileName+".*")
 	if err != nil {
-		return fmt.Errorf("computeruse: save remote settings: %w", err)
+		return errors.Errorf("computeruse: save remote settings: %w", err)
 	}
 	defer func() { _ = os.Remove(temp.Name()) }()
 	if err := temp.Chmod(0o600); err != nil {
 		_ = temp.Close()
-		return fmt.Errorf("computeruse: save remote settings: %w", err)
+		return errors.Errorf("computeruse: save remote settings: %w", err)
 	}
 	if _, err := temp.Write(data); err != nil {
 		_ = temp.Close()
-		return fmt.Errorf("computeruse: save remote settings: %w", err)
+		return errors.Errorf("computeruse: save remote settings: %w", err)
 	}
 	if err := temp.Close(); err != nil {
-		return fmt.Errorf("computeruse: save remote settings: %w", err)
+		return errors.Errorf("computeruse: save remote settings: %w", err)
 	}
 	if err := os.Rename(temp.Name(), r.path); err != nil {
-		return fmt.Errorf("computeruse: save remote settings: %w", err)
+		return errors.Errorf("computeruse: save remote settings: %w", err)
 	}
 	r.state = state.clone()
 	r.loaded = true

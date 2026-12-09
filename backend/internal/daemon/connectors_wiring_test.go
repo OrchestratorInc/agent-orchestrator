@@ -42,7 +42,6 @@ func TestWireConnectorsGivesASessionTheConnectorsOfItsProject(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", t.TempDir())
 	svc := connectors.New(t.TempDir(), "http://127.0.0.1:3011")
-	svc.SetAvailable(true)
 	ctx := context.Background()
 	for _, in := range []connectors.Input{
 		{Key: "everywhere", Transport: connectors.TransportHTTP, URL: "https://mcp.example.com/mcp"},
@@ -72,7 +71,6 @@ func TestASessionReadThatFailsDoesNotCloseTheSessionForItsConnectors(t *testing.
 	ctx := context.Background()
 	ask := connectors.ProposalInput{SessionID: "mer-1", Name: "docs", Transport: connectors.TransportHTTP, URL: "https://docs.example.com/mcp"}
 	busy := connectors.New(t.TempDir(), "http://127.0.0.1:3011")
-	busy.SetAvailable(true)
 	sessions := &fakeConnectorSessions{}
 	wireConnectors(busy, fakeConnectorStore{fail: errors.New("database is locked")}, sessions)
 	if _, err := busy.Create(ctx, connectors.Input{Key: "scoped", Transport: connectors.TransportHTTP, URL: "http://127.0.0.1:1/mcp", ProjectID: "p1"}); err != nil {
@@ -90,7 +88,6 @@ func TestASessionReadThatFailsDoesNotCloseTheSessionForItsConnectors(t *testing.
 		t.Fatal("a proposal took the unknown project as its project")
 	}
 	gone := connectors.New(t.TempDir(), "http://127.0.0.1:3011")
-	gone.SetAvailable(true)
 	wireConnectors(gone, fakeConnectorStore{}, &fakeConnectorSessions{})
 	if _, err := gone.Propose(ctx, ask); err == nil {
 		t.Fatal("a session that does not exist was accepted")
