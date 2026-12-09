@@ -8,7 +8,7 @@ import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
-import { prBrowserUrl, prCanMerge, prCommitCount, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prNounKeys, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prChecksUrl, prCommitCount, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prNounKeys, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import { notePRTabSection, type PRTabSection } from "../lib/pr-tabs";
 import { sessionUiKey } from "../lib/hosts";
@@ -17,7 +17,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
 import { blockReasonLabel, PRActionButton, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
 import { AppLink } from "./AppLink";
-import { checkKeys, checkTone, listedChecks, sortedChecks } from "./PRCardDetails";
+import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
 import { Button } from "./ui/button";
 import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
@@ -198,8 +198,12 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	// The bar says how the run went; only the checks to act on are named. When the
 	// provider listed only the failures, there is no bar and those are named.
 	const showBar = listed.complete && decidingChecks.length > 0;
-	const namedChecks = listed.complete ? checks.filter((check) => checkTone[check.status].key === "failed") : checks;
+	const failingChecks = listed.complete ? checks.filter((check) => checkTone[check.status].key === "failed") : checks;
+	// A long run of failures stops after a few, so the column stays short enough to stay in view.
+	const namedChecks = failingChecks.slice(0, PR_CHECKS_SHOWN);
+	const unnamedChecks = failingChecks.length - namedChecks.length;
 	const namedKeys = checkKeys(namedChecks);
+	const checksUrl = prChecksUrl(pr);
 	// Failures alone can't say how many passed.
 	const checksNote = listed.complete && decidingChecks.length > 0 ? {
 		label: t("pr.tab.checksPassed", { passed: passedChecks, total: decidingChecks.length }),
@@ -262,6 +266,11 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 											</li>
 										);
 									})}
+									{unnamedChecks > 0 ? (
+										<li className={cn(sideRowClass, "pl-6 text-muted-foreground")}>
+											{checksUrl ? <ProductExternalLink className={sideLinkClass} href={checksUrl}>{t("pr.checks.more", { count: unnamedChecks })}</ProductExternalLink> : t("pr.checks.more", { count: unnamedChecks })}
+										</li>
+									) : null}
 								</ul>
 							) : null}
 							{listed.complete ? null : <span className="text-xs text-passive" data-testid="pr-tab-checks-failing-only">{t("pr.checks.failingOnly")}</span>}

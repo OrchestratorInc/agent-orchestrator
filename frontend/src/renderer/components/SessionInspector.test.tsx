@@ -1853,6 +1853,15 @@ describe("SessionInspector PR section", () => {
     expect(side.queryByRole("button", { name: /more/ })).not.toBeInTheDocument();
   });
 
+  it("names the first eight failures, then links the rest to the provider's checks page", async () => {
+    const checks = Array.from({ length: 10 }, (_, index) => ({ name: `job-${index}`, status: "failed" as const }));
+    servePRTab({ ...conversationPR(), url: "https://github.com/acme/repo/pull/7", ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks } });
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    const list = within(side.getByRole("list", { name: "Failing" }));
+    expect(list.getAllByRole("listitem")).toHaveLength(9);
+    expect(list.getByRole("link", { name: "+2 more" })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7/checks");
+  });
+
   it("draws a green run with no list under it", async () => {
     servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "lint", status: "passed" }, { name: "unit", status: "passed" }] } });
     const side = within(await screen.findByTestId("pr-tab-side"));
