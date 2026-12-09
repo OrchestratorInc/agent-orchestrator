@@ -440,6 +440,35 @@ describe("DevicePanel", () => {
 		expect(deleteMock).not.toHaveBeenCalled();
 	});
 
+	it("ends a pairing another window replaced and offers a new code", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const first = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		const second = { ...first, id: "p-2", qr: "WIFI:T:ADB;S:ao-m4n8r2t6vb;P:c3d7f9h2jk;;" };
+		let replaced = false;
+		getMock.mockImplementation(async (path: string, init?: { params?: { path?: { pairingId?: string } } }) => {
+			if (path === "/api/v1/devices") return { data: androidReady };
+			if (path === "/api/v1/devices/wireless-pairings/{pairingId}") {
+				const id = init?.params?.path?.pairingId;
+				if (id === "p-1" && replaced) return { error: { code: "DEVICE_PAIRING_NOT_FOUND", message: "No pairing with that id is under way." } };
+				return { data: { pairing: id === "p-2" ? second : first } };
+			}
+			return { data: { lease: null } };
+		});
+		postMock.mockResolvedValueOnce({ data: { pairing: first } }).mockResolvedValueOnce({ data: { pairing: second } });
+		deleteMock.mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+
+		replaced = true;
+		expect(await within(dialog).findByText("A newer code replaced this one.", {}, { timeout: 3000 })).toBeInTheDocument();
+		await userEvent.click(within(dialog).getByRole("button", { name: "New code" }));
+		await waitFor(() => expect(dialog.querySelector(`[data-qr-value="${second.qr}"]`)).not.toBeNull());
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+	});
+
 	it("says a leased device shut down outside AO is off and starts it again", async () => {
 		mockApi({ lease: { ...iosLease, device: { ...iosLease.device, booted: false } } });
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);

@@ -7227,6 +7227,7 @@
 	"device.pairConnected": "Подключено: {{name}}",
 	"device.pairExpired": "Срок действия кода истёк.",
 	"device.pairFailed": "Не удалось подключить.",
+	"device.pairReplaced": "Этот код заменён более новым.",
 	"device.pairNewCode": "Новый код",
 	"device.pairDone": "Готово",
 	"automations.whenCalled": "При вызове",

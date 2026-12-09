@@ -1450,6 +1450,7 @@
 	"device.pairConnected": "Paired with {{name}}",
 	"device.pairExpired": "The code expired.",
 	"device.pairFailed": "Pairing failed.",
+	"device.pairReplaced": "A newer code replaced this one.",
 	"device.pairNewCode": "New code",
 	"device.pairDone": "Done",
 	"inspector.computerUse": "Computer use",

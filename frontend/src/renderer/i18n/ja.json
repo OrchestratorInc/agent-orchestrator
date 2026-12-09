@@ -1454,6 +1454,7 @@
 	"device.pairConnected": "{{name}} とペア設定しました",
 	"device.pairExpired": "コードの有効期限が切れました。",
 	"device.pairFailed": "ペア設定に失敗しました。",
+	"device.pairReplaced": "新しいコードに置き換えられました。",
 	"device.pairNewCode": "新しいコード",
 	"device.pairDone": "完了",
 	"inspector.computerUse": "コンピューター操作",

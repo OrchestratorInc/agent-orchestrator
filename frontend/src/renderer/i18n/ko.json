@@ -1454,6 +1454,7 @@
 	"device.pairConnected": "{{name}}와(과) 페어링됨",
 	"device.pairExpired": "코드가 만료되었습니다.",
 	"device.pairFailed": "페어링하지 못했습니다.",
+	"device.pairReplaced": "새 코드로 대체되었습니다.",
 	"device.pairNewCode": "새 코드",
 	"device.pairDone": "완료",
 	"inspector.computerUse": "컴퓨터 사용",

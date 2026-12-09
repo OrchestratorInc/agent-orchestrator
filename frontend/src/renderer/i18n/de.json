@@ -1454,6 +1454,7 @@
 	"device.pairConnected": "Gekoppelt mit {{name}}",
 	"device.pairExpired": "Der Code ist abgelaufen.",
 	"device.pairFailed": "Koppeln fehlgeschlagen.",
+	"device.pairReplaced": "Ein neuerer Code hat diesen ersetzt.",
 	"device.pairNewCode": "Neuer Code",
 	"device.pairDone": "Fertig",
 	"inspector.computerUse": "Computersteuerung",

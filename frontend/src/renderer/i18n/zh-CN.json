@@ -1454,6 +1454,7 @@
 	"device.pairConnected": "已与 {{name}} 配对",
 	"device.pairExpired": "二维码已过期。",
 	"device.pairFailed": "配对失败。",
+	"device.pairReplaced": "此代码已被新的代码取代。",
 	"device.pairNewCode": "新二维码",
 	"device.pairDone": "完成",
 	"inspector.computerUse": "电脑操作",

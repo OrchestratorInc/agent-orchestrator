@@ -1480,6 +1480,7 @@
 	"device.pairConnected": "Vinculado con {{name}}",
 	"device.pairExpired": "El código caducó.",
 	"device.pairFailed": "No se pudo vincular.",
+	"device.pairReplaced": "Un código más reciente reemplazó a este.",
 	"device.pairNewCode": "Nuevo código",
 	"device.pairDone": "Listo",
 	"inspector.computerUse": "Uso del ordenador",
