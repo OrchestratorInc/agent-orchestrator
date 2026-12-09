@@ -11,7 +11,7 @@ import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./e
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
-import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
+import { cloudTurnOffersFast, cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
@@ -46,7 +46,7 @@ function knownCatalog(orgId: string | undefined, sessionId: string, session: Clo
 	return agent ? { catalog: agent, source: "agent", harness: session.harness } : undefined;
 }
 
-export type CloudTurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: CloudApprovalMode; plan?: boolean };
+export type CloudTurnSettings = { model?: string; reasoningEffort?: string; fastMode?: boolean; approvalMode?: CloudApprovalMode; plan?: boolean };
 
 /**
  * A shared session's owner-set settings, as the composer's turn settings (the
@@ -59,6 +59,7 @@ export function fromSessionChatSettings(shared: CloudSessionChatSettings | undef
 	return {
 		...(shared?.model ? { model: shared.model } : {}),
 		...(effort && effort.toLowerCase() !== "default" ? { reasoningEffort: effort } : {}),
+		...(shared?.fastMode ? { fastMode: true } : {}),
 		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
 		...(shared?.mode === "read-only" ? { plan: true } : {}),
 	};
@@ -69,6 +70,7 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudSession
 	return {
 		...(settings.model ? { model: settings.model } : {}),
 		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(settings.fastMode ? { fastMode: true } : {}),
 		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
 		...(settings.plan ? { mode: "read-only" as const } : {}),
 	};
@@ -197,6 +199,8 @@ export type CloudConversation = {
 	live: CloudSessionLive | undefined;
 	/** Plan mode is offered by this worker (Claude Code). */
 	planAvailable: boolean;
+	/** The model the next turn runs offers Fast mode (Claude Code). */
+	fastAvailable: boolean;
 	sending: boolean;
 	stopping: boolean;
 	/**
@@ -743,6 +747,8 @@ export function useCloudConversation(input: {
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
 		const merged = { ...ownSettings, ...next };
+		// Fast mode is kept only where the newly picked model offers it.
+		if (next.model !== undefined && next.model !== ownSettings.model && !models.find((model) => model.id === next.model)?.supportsFast) merged.fastMode = undefined;
 		choices.current++;
 		setSettings(merged);
 		const harness = settingsHarness.current ?? harnessNow;
@@ -750,7 +756,7 @@ export function useCloudConversation(input: {
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
 		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
-	}, [canConfigure, harnessNow, lockedSettings, orgId, ownSettings, sessionId]);
+	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, sessionId]);
 
 	// Shares the owner's choice until the server takes it: a refused write
 	// leaves everyone else on the old settings, so it is offered again, and the
@@ -815,6 +821,7 @@ export function useCloudConversation(input: {
 		...(canConfigure && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
 		live,
 		planAvailable: harness === "claude-code" && modes.includes("plan"),
+		fastAvailable: harness === "claude-code" && session !== null && cloudTurnOffersFast(models, session, settings),
 		sending,
 		stopping,
 		send,

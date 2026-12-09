@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
+import { cloudTurnOffersFast, cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudChatModel } from "./types";
 
 const LEVELS = ["low", "medium", "high", "xhigh", "max"];
@@ -73,5 +73,20 @@ describe("a cloud chat turn's model and effort", () => {
 
 	it("carries neither for a session on the agent's defaults before its models are listed", () => {
 		expect(cloudTurnSettings([], { model: "", currentModel: "" }, {})).toEqual({});
+	});
+});
+
+describe("a cloud chat turn's Fast mode", () => {
+	const fast: CloudChatModel[] = [
+		{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+		{ id: "haiku", displayName: "Haiku", default: false },
+	];
+	const session = { model: "opus", currentModel: "opus" };
+
+	it("is offered and carried only on a model that has it", () => {
+		expect(cloudTurnOffersFast(fast, session, {})).toBe(true);
+		expect(cloudTurnSettings(fast, session, { fastMode: true })).toEqual({ model: "opus", fastMode: true });
+		expect(cloudTurnOffersFast(fast, session, { model: "haiku" })).toBe(false);
+		expect(cloudTurnSettings(fast, session, { model: "haiku", fastMode: true })).toEqual({ model: "haiku" });
 	});
 });

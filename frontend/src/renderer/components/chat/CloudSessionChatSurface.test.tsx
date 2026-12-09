@@ -1732,6 +1732,50 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "claude-opus-5" }), { idempotencyKey: "model-1" });
 	});
 
+	it("offers Fast mode only on a Claude model that has it, as local Chat does, and sends and keeps the choice", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ model: "opus", models: [
+			{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+			{ id: "haiku", displayName: "Haiku", default: false },
+		] });
+		cloudMocks.sendSessionMessage.mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		const view = render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const fast = () => props().configOptions?.find((option: { id: string }) => option.id === "fast");
+		await waitFor(() => expect(fast()).toMatchObject({ type: "boolean", currentBoolean: false }));
+		expect(composerFor(props()).fast).toBe(false);
+
+		act(() => props().onChooseConfigOption("fast", { enabled: true }));
+		expect(fast().currentBoolean).toBe(true);
+		await props().onSend("fast turn", [], "fast-1");
+		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ fastMode: true }), { idempotencyKey: "fast-1" });
+		expect(JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:claude-code") ?? "{}")).toMatchObject({ fastMode: true });
+
+		// A model without Fast mode drops it and offers no toggle.
+		act(() => props().onChooseConfigOption("model", { value: "haiku" }));
+		expect(fast()).toBeUndefined();
+		await props().onSend("haiku turn", [], "haiku-1");
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("fastMode");
+		act(() => props().onChooseConfigOption("model", { value: "opus" }));
+		expect(fast().currentBoolean).toBe(false);
+
+		// The choice survives a reload of the session.
+		act(() => props().onChooseConfigOption("fast", { enabled: true }));
+		view.unmount();
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(fast()?.currentBoolean).toBe(true));
+	});
+
 	it("has the account's Cloud model lists read again once the session lists the account's own models", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, cliVersion: "2.1.287", models: [
