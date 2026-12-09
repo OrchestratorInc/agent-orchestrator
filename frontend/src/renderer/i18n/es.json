@@ -7011,6 +7011,7 @@
 	"artifactComments.publishedVersion": "Mostrando la versión publicada (v{{version}})",
 	"artifactComments.newPlaceholder": "Añadir un comentario…",
 	"artifactComments.cancel": "Cancelar",
+	"artifactComments.reply": "Responder",
 	"artifactComments.replyPlaceholder": "Responder…",
 	"artifactComments.sendReply": "Enviar respuesta",
 	"artifactComments.resolve": "Resolver",

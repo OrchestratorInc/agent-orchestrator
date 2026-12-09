@@ -6774,6 +6774,7 @@
 	"artifactComments.publishedVersion": "Yayımlanan sürüm gösteriliyor (v{{version}})",
 	"artifactComments.newPlaceholder": "Yorum ekle…",
 	"artifactComments.cancel": "İptal",
+	"artifactComments.reply": "Yanıtla",
 	"artifactComments.replyPlaceholder": "Yanıtla…",
 	"artifactComments.sendReply": "Yanıtı gönder",
 	"artifactComments.resolve": "Çözüldü",

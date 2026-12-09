@@ -6794,6 +6794,7 @@
 	"artifactComments.publishedVersion": "Die veröffentlichte Version wird angezeigt (v{{version}})",
 	"artifactComments.newPlaceholder": "Kommentar hinzufügen…",
 	"artifactComments.cancel": "Abbrechen",
+	"artifactComments.reply": "Antworten",
 	"artifactComments.replyPlaceholder": "Antworten…",
 	"artifactComments.sendReply": "Antwort senden",
 	"artifactComments.resolve": "Erledigen",

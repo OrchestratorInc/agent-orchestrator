@@ -425,37 +425,41 @@ describe("ArtifactCommentsWorkspace", () => {
 		port.close();
 	});
 
-	it("keeps a quiet reply box under the open thread: Enter posts and clears it, Esc while empty closes the popover", async () => {
+	it("opens a reply box from the Reply icon: Enter posts and closes it, Esc while empty closes only the box", async () => {
 		const client = fakeClient();
 		client.replyArtifactShareThread.mockResolvedValue({ id: "c9", threadId: "t1", clientId: "k9", author: aditi, body: "Done", createdAt: "2026-11-23T11:00:00Z", editedAt: null, deleted: false });
 		const { port } = await ready(client);
 		const popover = await openElement(port);
 		await within(popover).findByText("Yes, will add.");
-		const box = within(popover).getByRole("textbox", { name: "Reply…" });
-		// Not focused on its own, and no send arrow until there's text.
-		expect(box).not.toHaveFocus();
-		expect(within(popover).queryByRole("button", { name: "Send reply" })).not.toBeInTheDocument();
-		expect(within(popover).queryByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+		expect(within(popover).queryByRole("textbox", { name: "Reply…" })).not.toBeInTheDocument();
 
-		await userEvent.type(box, "Done");
-		expect(within(popover).getByRole("button", { name: "Send reply" })).toBeInTheDocument();
-		// Esc with text keeps the popover.
+		await userEvent.click(within(popover).getByRole("button", { name: "Reply" }));
+		const box = within(popover).getByRole("textbox", { name: "Reply…" });
+		expect(box).toHaveFocus();
+		expect(within(popover).queryByRole("button", { name: "Send reply" })).not.toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
+		expect(within(popover).queryByRole("textbox", { name: "Reply…" })).not.toBeInTheDocument();
 		expect(screen.getByRole("complementary", { name: "Comments" })).toBeInTheDocument();
+
+		await userEvent.click(within(popover).getByRole("button", { name: "Reply" }));
+		await userEvent.type(within(popover).getByRole("textbox", { name: "Reply…" }), "Done");
+		expect(within(popover).getByRole("button", { name: "Send reply" })).toBeInTheDocument();
+		// Esc with text keeps the box and the popover.
+		await userEvent.keyboard("{Escape}");
+		expect(within(popover).getByRole("textbox", { name: "Reply…" })).toBeInTheDocument();
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(client.replyArtifactShareThread).toHaveBeenCalledWith("cf-staging-x7", "t1", { body: "Done", clientId: expect.any(String) }));
-		await waitFor(() => expect(within(popover).getByRole("textbox", { name: "Reply…" })).toHaveValue(""));
-
-		await userEvent.keyboard("{Escape}");
-		await waitFor(() => expect(screen.queryByRole("complementary", { name: "Comments" })).not.toBeInTheDocument());
+		await waitFor(() => expect(within(popover).queryByRole("textbox", { name: "Reply…" })).not.toBeInTheDocument());
 		port.close();
 	});
+
 
 	it("shows a reply at once and keeps the text with Retry when it fails", async () => {
 		const client = fakeClient();
 		client.replyArtifactShareThread.mockRejectedValue(new Error("offline"));
 		const { port } = await ready(client);
 		const popover = await openElement(port);
+		await userEvent.click(await within(popover).findByRole("button", { name: "Reply" }));
 		const box = await within(popover).findByRole("textbox", { name: "Reply…" });
 		await userEvent.type(box, "On it{Enter}");
 		expect(await within(popover).findByText("Couldn't post.")).toBeInTheDocument();
@@ -471,6 +475,7 @@ describe("ArtifactCommentsPanel: a retry after an edit", () => {
 		client.replyArtifactShareThread.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ id: "c9", threadId: "t1", clientId: "k9", author: aditi, body: "On it, today", createdAt: "2026-11-23T11:00:00Z", editedAt: null, deleted: false });
 		const { port } = await ready(client);
 		const popover = await openElement(port);
+		await userEvent.click(await within(popover).findByRole("button", { name: "Reply" }));
 		const box = await within(popover).findByRole("textbox", { name: "Reply…" });
 		await userEvent.type(box, "On it{Enter}");
 		expect(await within(popover).findByText("Couldn't post.")).toBeInTheDocument();
@@ -564,7 +569,7 @@ describe("ArtifactCommentsPanel: one element's comments", () => {
 		const popover = await openElement(port);
 		const threadIds = () => [...popover.querySelectorAll("[data-thread-id]")].map((node) => [node.getAttribute("data-thread-id"), node.hasAttribute("data-thread-folded")]);
 		await waitFor(() => expect(threadIds()).toEqual([["t2", false], ["t1", true]]));
-		expect(within(popover).getAllByRole("textbox", { name: "Reply…" })).toHaveLength(1);
+		expect(within(popover).getAllByRole("button", { name: "Reply" })).toHaveLength(1);
 		const folded = within(popover).getByRole("button", { expanded: false, name: /staging only/ });
 		expect(within(folded).getByText("1 reply")).toBeInTheDocument();
 		await userEvent.click(folded);

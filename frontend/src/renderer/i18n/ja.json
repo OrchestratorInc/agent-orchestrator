@@ -6794,6 +6794,7 @@
 	"artifactComments.publishedVersion": "公開版を表示中 (v{{version}})",
 	"artifactComments.newPlaceholder": "コメントを追加…",
 	"artifactComments.cancel": "キャンセル",
+	"artifactComments.reply": "返信",
 	"artifactComments.replyPlaceholder": "返信…",
 	"artifactComments.sendReply": "返信を送信",
 	"artifactComments.resolve": "解決",

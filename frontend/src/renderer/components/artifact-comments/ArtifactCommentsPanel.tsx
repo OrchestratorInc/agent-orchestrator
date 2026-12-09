@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, LoaderCircle, MoreHorizontal, Plus, RotateCcw, Send, X } from "@/components/app-icons";
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, LoaderCircle, MoreHorizontal, Plus, Reply, RotateCcw, Send, X } from "@/components/app-icons";
 import { formatTimeTerse } from "../../lib/format-time";
 import { primaryModifierPrefix } from "../../lib/platform";
 import { cn } from "../../lib/utils";
@@ -154,11 +154,12 @@ function NewCommentBox({ draft, onCancel, onChange, onSend, onSubmit }: {
 }
 
 /**
- * The thread's reply box, always under it: a quiet outlined field. Enter sends,
- * Shift+Enter adds a line, and the send arrow shows once there is text. A
- * failed post keeps the text with Retry.
+ * The thread's reply box, opened from its Reply icon: a quiet outlined field.
+ * Enter sends and closes it, Shift+Enter adds a line, Esc while empty closes
+ * it, and the send arrow shows once there is text. A failed post keeps the
+ * text with Retry.
  */
-function ReplyBox({ onSubmit }: { onSubmit: (body: string, clientId: string) => Promise<unknown> }) {
+function ReplyBox({ onClose, onSubmit }: { onClose: () => void; onSubmit: (body: string, clientId: string) => Promise<unknown> }) {
 	const { t } = useTranslation();
 	const [text, setText] = useState("");
 	const [failed, setFailed] = useState(false);
@@ -173,6 +174,7 @@ function ReplyBox({ onSubmit }: { onSubmit: (body: string, clientId: string) => 
 		try {
 			await onSubmit(body, clientId.current);
 			clientId.current = crypto.randomUUID();
+			onClose();
 		} catch {
 			setText(body);
 			setFailed(true);
@@ -184,6 +186,10 @@ function ReplyBox({ onSubmit }: { onSubmit: (body: string, clientId: string) => 
 		if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
 			event.preventDefault();
 			void submit();
+		} else if (event.key === "Escape" && !text.trim()) {
+			// Handled here: the popover stays open while only the reply box closes.
+			event.preventDefault();
+			onClose();
 		}
 	};
 	return (
@@ -191,6 +197,7 @@ function ReplyBox({ onSubmit }: { onSubmit: (body: string, clientId: string) => 
 			<div className="flex min-h-7 items-end gap-1 rounded-md border border-border bg-background py-0.5 pr-0.5 pl-2.5 focus-within:border-border-strong" data-testid="artifact-comments-reply">
 				<textarea
 					aria-label={t("artifactComments.replyPlaceholder")}
+					autoFocus
 					className="board-scrollbar max-h-32 min-h-6 w-full resize-none border-0 bg-transparent py-0.5 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
 					maxLength={ARTIFACT_COMMENT_MAX_BODY_LENGTH}
 					onChange={(event) => {
@@ -429,6 +436,7 @@ function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, ve
 	const { t, i18n } = useTranslation();
 	const authorLabel = useArtifactCommentAuthorLabel();
 	const [sendError, setSendError] = useState<string | null>(null);
+	const [replying, setReplying] = useState(false);
 	const [statusError, setStatusError] = useState(false);
 	const pending = isPendingId(thread.id);
 	const resolved = thread.status === "resolved";
@@ -460,6 +468,9 @@ function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, ve
 				<ThreadAction label={t("artifactComments.reopen")} onClick={() => setStatus("open")}><RotateCcw aria-hidden="true" className="size-icon-sm" /></ThreadAction>
 			) : null}
 			{actions && !resolved ? (
+				<ThreadAction label={t("artifactComments.reply")} onClick={() => setReplying(true)}><Reply aria-hidden="true" className="size-icon-sm" /></ThreadAction>
+			) : null}
+			{actions && !resolved ? (
 				<ThreadAction label={t("artifactComments.resolve")} onClick={() => setStatus("resolved")}><Check aria-hidden="true" className="size-icon-sm" /></ThreadAction>
 			) : null}
 			{canSend && sendTarget ? (
@@ -472,7 +483,7 @@ function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, ve
 			{visibleComments(thread).map((comment, index) => (
 				<CommentItem aside={index === 0 ? aside : undefined} comment={comment} comments={comments} key={comment.id} readOnly={readOnly} reply={index > 0} viewer={viewer} />
 			))}
-			{actions && !resolved ? <ReplyBox onSubmit={(body, clientId) => comments.reply(thread.id, body, clientId)} /> : null}
+			{actions && !resolved && replying ? <ReplyBox onClose={() => setReplying(false)} onSubmit={(body, clientId) => comments.reply(thread.id, body, clientId)} /> : null}
 			{statusError ? <p className="text-caption text-destructive" role="alert">{t("artifactComments.actionFailed")}</p> : null}
 			{sendError ? <p className="text-caption text-destructive" role="alert">{sendError}</p> : null}
 		</div>
