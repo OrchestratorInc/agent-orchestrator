@@ -131,6 +131,9 @@ function parseGroupPatch(workspaceVersion: string | undefined, scope: WorkspaceD
 	return files;
 }
 
+/** The workspace revision a shown diff was read at. */
+type DiffRevision = { workspaceVersion?: string; fileFingerprint?: string };
+
 function isDeferredByDefault(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
 	const name = file.path.split("/").pop()?.toLowerCase() ?? "";
@@ -347,19 +350,24 @@ export function WorkspaceReviewPane({
 	}, [activeBatchCount, regularBatches.length, patchQueries]);
 
 	// An agent edit moves workspaceVersion, which keys every batch anew. Until a
-	// batch's new read lands, its files keep the same review's last diffs.
+	// batch's new read lands, its files keep the same review's last diffs, and
+	// feedback on those rows names the revision they show.
 	const patchReview = JSON.stringify([viewedSessionKey, scope, selectionKey, ignoreWhitespace]);
-	const lastParsed = useRef<{ review: string; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string> }>(undefined);
-	const { metadataByPath, endOfFilePaths } = useMemo(() => {
+	const lastParsed = useRef<{ review: string; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
+	const { metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
 		const result = new Map<string, FileDiffMetadata>();
 		const endOfFile = new Set<string>();
+		const revisions = new Map<string, DiffRevision>();
+		const fingerprints = new Map(files.map((file) => [file.path, file.fileFingerprint]));
 		const last = lastParsed.current?.review === patchReview ? lastParsed.current : undefined;
 		for (const [index, query] of patchQueries.entries()) {
 			if (!query.data && last) {
 				for (const path of batches[index] ?? []) {
 					const metadata = last.metadataByPath.get(path);
-					if (!metadata) continue;
+					const revision = last.revisionByPath.get(path);
+					if (!metadata || !revision) continue;
 					result.set(path, metadata);
+					revisions.set(path, revision);
 					if (last.endOfFilePaths.has(path)) endOfFile.add(path);
 				}
 			}
@@ -367,6 +375,7 @@ export function WorkspaceReviewPane({
 				try {
 					for (const metadata of parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch)) {
 						result.set(metadata.name, metadata);
+						revisions.set(metadata.name, { workspaceVersion, fileFingerprint: fingerprints.get(metadata.name) });
 						// A truncated group can cut its last patch short, which would look
 						// like that file ending early.
 						if (!group.truncated && endsAtLastHunk(metadata)) endOfFile.add(metadata.name);
@@ -377,11 +386,11 @@ export function WorkspaceReviewPane({
 				}
 			}
 		}
-		return { metadataByPath: result, endOfFilePaths: endOfFile };
-	}, [batches, patchQueries, patchReview, scope, selectionKey]);
+		return { metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
+	}, [batches, files, patchQueries, patchReview, scope, selectionKey, workspaceVersion]);
 	useEffect(() => {
-		lastParsed.current = { review: patchReview, metadataByPath, endOfFilePaths };
-	}, [endOfFilePaths, metadataByPath, patchReview]);
+		lastParsed.current = { review: patchReview, metadataByPath, endOfFilePaths, revisionByPath };
+	}, [endOfFilePaths, metadataByPath, patchReview, revisionByPath]);
 	const serverDeferredByPath = useMemo(() => {
 		const result = new Map<string, string>();
 		for (const query of patchQueries) {
@@ -414,7 +423,8 @@ export function WorkspaceReviewPane({
 		// Pierre portals the custom header into this host's light DOM; the selected
 		// code is in its shadow root. Search this host to keep the file lookup local.
 		const file = summaryById.get(selection.host.querySelector("[data-review-item-id]")?.getAttribute("data-review-item-id") ?? "");
-		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: file.fileFingerprint, workspaceVersion }) ?? false : false;
+		const revision = file ? revisionByPath.get(file.path) : undefined;
+		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: revision ? revision.fileFingerprint : file.fileFingerprint, workspaceVersion: revision ? revision.workspaceVersion : workspaceVersion }) ?? false : false;
 	}, askInChat !== undefined && captureSource !== undefined);
 
 	const loadDiffFiles = useCallback(
@@ -548,6 +558,7 @@ export function WorkspaceReviewPane({
 	const beginLineAnnotation = useCallback((itemId: string, lineNumber: number, side: "deletions" | "additions") => {
 		const file = summaryById.get(itemId);
 		if (!file) return;
+		const revision = revisionByPath.get(file.path);
 		annotation.begin({
 			path: file.path,
 			previousPath: file.previousPath,
@@ -556,11 +567,11 @@ export function WorkspaceReviewPane({
 			oldLine: side === "deletions" ? lineNumber : undefined,
 			newLine: side === "additions" ? lineNumber : undefined,
 			scope,
-			workspaceVersion,
-			fileFingerprint: file.fileFingerprint,
+			workspaceVersion: revision ? revision.workspaceVersion : workspaceVersion,
+			fileFingerprint: revision ? revision.fileFingerprint : file.fileFingerprint,
 			surface: "review",
 		});
-	}, [annotation, workspaceVersion, scope, summaryById]);
+	}, [annotation, revisionByPath, workspaceVersion, scope, summaryById]);
 	const toggleCollapsed = useCallback((file: WorkspaceFileSummary) => {
 		const path = file.path;
 		// An explicit expansion opts deferred files into loading, just like
