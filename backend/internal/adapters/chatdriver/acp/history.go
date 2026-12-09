@@ -11,6 +11,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -28,11 +29,11 @@ func (d *Driver) replayNativeHistory(ctx context.Context, c *conversation, cfg L
 		return nil
 	}
 	if len(updates) == 0 {
-		return fmt.Errorf("%w: empty native replay", ports.ErrChatHistoryUnavailable)
+		return errors.Errorf("%w: empty native replay", ports.ErrChatHistoryUnavailable)
 	}
 	for _, update := range updates {
 		if string(update.SessionId) != id {
-			return fmt.Errorf("%w: native replay identity mismatch", ports.ErrChatHistoryUnavailable)
+			return errors.Errorf("%w: native replay identity mismatch", ports.ErrChatHistoryUnavailable)
 		}
 	}
 	c.beginHistoryReplay(id)
@@ -82,7 +83,7 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 
 	if c.loaded && c.closeBeforeReload {
 		if _, err := c.conn.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: c.loadRequest.SessionId}); err != nil {
-			return acpsdk.LoadSessionResponse{}, fmt.Errorf("close ACP session before reload: %w", err)
+			return acpsdk.LoadSessionResponse{}, errors.Errorf("close ACP session before reload: %w", err)
 		}
 	}
 	c.beginHistoryReplay(string(c.loadRequest.SessionId))
@@ -160,7 +161,7 @@ func (c *refreshableConversation) RefreshHistory(ctx context.Context) ([]ports.C
 		// A provider answer that arrives as the deadline passes keeps its own.
 		end := c.endOf(ctx)
 		if endedByContext(end, err) {
-			return nil, fmt.Errorf("refresh ACP session history: %w: %w", end.context, err)
+			return nil, errors.Errorf("refresh ACP session history: %w: %w", end.context, err)
 		}
 		return nil, normalizeACPLoadError("refresh ACP session history", markAnswered(end, err))
 	}
@@ -273,7 +274,7 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()
 	if !c.historyLoaded {
-		return nil, fmt.Errorf("%w: ACP session/resume does not replay prior updates; session/load is required",
+		return nil, errors.Errorf("%w: ACP session/resume does not replay prior updates; session/load is required",
 			ports.ErrChatHistoryUnavailable)
 	}
 	if c.historyErr != nil {

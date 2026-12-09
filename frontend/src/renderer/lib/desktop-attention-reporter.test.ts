@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { ATTENTION_HEARTBEAT_MS, ATTENTION_REQUEST_TIMEOUT_MS, ATTENTION_TTL_SECONDS, startAttentionReporter, withAttentionDeadline, type AttentionNotifications, type AttentionReport, type AttentionTarget } from "./desktop-attention-reporter";
 

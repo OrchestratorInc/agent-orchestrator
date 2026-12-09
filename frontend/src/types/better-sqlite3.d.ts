@@ -13,7 +13,7 @@ declare module "better-sqlite3" {
 
 	class Database {
 		constructor(filename: string, options?: DatabaseOptions);
-		pragma(source: string): unknown;
+		pragma(source: string, options?: { simple?: boolean }): unknown;
 		backup(filename: string): Promise<unknown>;
 		exec(source: string): this;
 		prepare(source: string): Statement;

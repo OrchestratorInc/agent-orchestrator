@@ -37,6 +37,7 @@ import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
+import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
 import type {
 	ActivityKind,
@@ -93,6 +94,8 @@ export interface ConversationSendInput {
 
 type ConversationSendResponse = components["schemas"]["SendConversationMessageResponse"] & {
 	providerSwitchState?: components["schemas"]["ProviderSwitchState"];
+	/** The message queued behind the agent still working; the switch runs when its turn comes. */
+	providerSwitchPending?: boolean;
 	providerSwitchReadback?: Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
 	/** Reads the chat again after `providerSwitchReadback` found nothing. */
 	retryProviderSwitchReadback?: () => Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
@@ -490,7 +493,7 @@ export interface ConversationQueryResult {
 	loadOlder: () => void;
 }
 
-type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number };
+type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number; settledThrough?: number; settledDigest?: string };
 
 async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery, signal?: AbortSignal): Promise<WireSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
@@ -537,6 +540,76 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 		if (unsettled || (item.turnId && live.has(item.turnId))) floor = Math.min(floor, item.sequence - 1);
 	}
 	return floor;
+}
+
+/** Just below the lowest running or pending activity or streaming message, else the newest sequence. */
+export function settledConversationFloor(page: ConversationSnapshot): number {
+	let floor = page.latestSequence;
+	for (const item of page.items) {
+		const unsettled = item.kind === "activity" ? item.status === "running" || item.status === "pending" : Boolean(item.streaming);
+		if (unsettled) floor = Math.min(floor, item.sequence - 1);
+	}
+	return floor;
+}
+
+/** Rows after a tail's floor that the page holds settled, named to the daemon by digest. */
+export interface SettledConversationRows {
+	through: number;
+	digest: string;
+}
+
+// FNV-1a 64 in two unsigned 32-bit halves: BigInt arithmetic costs about 2 ms per
+// 300 rows on the renderer thread, and this runs twice per streaming refresh.
+const FNV64_OFFSET_HI = 0xcbf29ce4;
+const FNV64_OFFSET_LO = 0x84222325;
+// The prime is 2^40 + 0x1b3.
+const FNV64_PRIME_LO = 0x1b3;
+const TWO_32 = 0x1_0000_0000;
+const utf8 = new TextEncoder();
+
+/**
+ * Must match the daemon's settledRowsDigest: the row count, then the 64-bit FNV-1a hash
+ * of each row's UTF-8 "id:sequence:revision;" in sequence order, as 16 hex digits.
+ */
+export function settledRowsDigest(page: ConversationSnapshot, after: number, through: number): string {
+	let count = 0;
+	let hi = FNV64_OFFSET_HI;
+	let lo = FNV64_OFFSET_LO;
+	for (const item of page.items) {
+		if (item.sequence <= after || item.sequence > through) continue;
+		count++;
+		for (const byte of utf8.encode(`${item.id}:${item.sequence}:${item.revision};`)) {
+			lo = (lo ^ byte) >>> 0;
+			// (hi·2^32 + lo) · (2^40 + 0x1b3) mod 2^64. Every partial stays below 2^53.
+			const low = lo * FNV64_PRIME_LO;
+			const high = hi * FNV64_PRIME_LO + Math.floor(low / TWO_32) + ((lo << 8) >>> 0);
+			hi = high >>> 0;
+			lo = low >>> 0;
+		}
+	}
+	return `${count}-${hi.toString(16).padStart(8, "0")}${lo.toString(16).padStart(8, "0")}`;
+}
+
+/**
+ * The settled rows between the tail floor and the first row that can still change. The floor
+ * itself stays below the newest and open turns so the daemon keeps reporting those turns.
+ */
+export function settledConversationRows(page: ConversationSnapshot, floor: number): SettledConversationRows | undefined {
+	const through = settledConversationFloor(page);
+	if (through <= floor || !page.items.some((item) => item.sequence > floor && item.sequence <= through)) return undefined;
+	return { through, digest: settledRowsDigest(page, floor, through) };
+}
+
+/** Older daemons ignore these two fields and send every row. */
+function withSettledRows(query: ConversationPageQuery, settled: SettledConversationRows | undefined): ConversationPageQuery {
+	return settled ? { ...query, settledThrough: settled.through, settledDigest: settled.digest } : query;
+}
+
+/** A tail that left out rows other than the ones named cannot be merged. */
+function mergeConversationTailRead(prior: ConversationSnapshot, wire: WireSnapshot, floor: number, settled: SettledConversationRows | undefined): ConversationSnapshot | undefined {
+	if (wire.afterSequence !== floor) return undefined;
+	if (wire.settledThrough && wire.settledThrough !== settled?.through) return undefined;
+	return mergeRemoteConversationTail(prior, toSnapshot(wire), floor, wire.settledThrough ? settled : undefined);
 }
 
 function deepEqualValue(a: unknown, b: unknown): boolean {
@@ -654,27 +727,34 @@ function sameConversationTurn(
  * kept turn below the floor changing state, a branch switch, compaction, a new
  * copy of a list kept across turns (which supersedes the older copy), or a tail
  * that did not reach its floor can change rows below it, so those cases read the
- * whole live page instead.
+ * whole live page instead. So does a tail missing a turn the page holds as open or newest,
+ * and, with `settled`, a page whose rows up to `settled.through` don't match the digest.
  */
-export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number): ConversationSnapshot | undefined {
+export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number, settled?: SettledConversationRows): ConversationSnapshot | undefined {
 	if (tail.conversationId !== prior.conversationId || tail.activeBranchId !== prior.activeBranchId || tail.hasMoreBefore) return undefined;
 	if (tail.compactedAt !== prior.compactedAt || tail.nativeForkAvailableAfterSequence !== prior.nativeForkAvailableAfterSequence) return undefined;
 	if (tail.latestSequence < prior.latestSequence) return undefined;
+	if (settled && (settled.through <= floor || settledRowsDigest(prior, floor, settled.through) !== settled.digest)) return undefined;
+	const keptThrough = settled?.through ?? floor;
 	const kept: ConversationItem[] = [];
-	const priorAboveFloor = new Map<string, ConversationItem>();
+	const priorAboveKept = new Map<string, ConversationItem>();
 	const priorIds = new Set<string>();
 	const keptTurnIds = new Set<string | undefined>();
+	// Settled rows left out above the floor were matched by digest, so only turns with rows
+	// at or below the floor may not change state.
+	const floorTurnIds = new Set<string | undefined>();
 	let keptSorted = true;
 	let lastKeptSeq = -Infinity;
 	for (const item of prior.items) {
 		priorIds.add(item.id);
-		if (item.sequence <= floor) {
+		if (item.sequence <= floor) floorTurnIds.add(item.turnId);
+		if (item.sequence <= keptThrough) {
 			kept.push(item);
 			keptTurnIds.add(item.turnId);
 			if (item.sequence < lastKeptSeq) keptSorted = false;
 			lastKeptSeq = item.sequence;
 		} else {
-			priorAboveFloor.set(`${item.kind}:${item.id}`, item);
+			priorAboveKept.set(`${item.kind}:${item.id}`, item);
 		}
 	}
 	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
@@ -685,22 +765,25 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 	const turnsCompatible = reusedTailTurns.every((turn) => {
 		const before = priorTurns.get(turn.id);
 		if (Boolean(before?.rolledBack) !== Boolean(turn.rolledBack)) return false;
-		if (keptTurnIds.has(turn.id) && before?.state !== turn.state) return false;
+		if (floorTurnIds.has(turn.id) && before?.state !== turn.state) return false;
 		return true;
 	});
 	if (!turnsCompatible) return undefined;
+	const reported = new Set(tail.turns.map((turn) => turn.id));
+	const newest = prior.items.findLast((item) => item.turnId)?.turnId;
+	if (prior.turns.some((turn) => (turn.state === "queued" || turn.state === "running" || turn.id === newest) && !reported.has(turn.id))) return undefined;
 	let tailSortedAfterFloor = keptSorted;
 	let lastTailSeq = lastKeptSeq;
 	const reusedTailItems: ConversationItem[] = [];
 	for (const item of tail.items) {
 		if (item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id)) return undefined;
-		const prev = priorAboveFloor.get(`${item.kind}:${item.id}`);
+		const prev = priorAboveKept.get(`${item.kind}:${item.id}`);
 		const resolved = prev && sameConversationItem(prev, item) ? prev : item;
 		if (resolved.sequence <= lastTailSeq) tailSortedAfterFloor = false;
 		lastTailSeq = resolved.sequence;
 		reusedTailItems.push(resolved);
 	}
-	// Fast path: kept items (<= floor) and tail items (> floor) are disjoint and already
+	// Fast path: kept items (<= keptThrough) and tail items (above it) are disjoint and already
 	// sorted by sequence, avoiding a full Map rebuild and O(N log N) re-sort on every tick.
 	if (tailSortedAfterFloor && !prior.batchedDeliveries?.length && !tail.batchedDeliveries?.length) {
 		const tailTurnIds = new Set(reusedTailTurns.map((t) => t.id));
@@ -742,11 +825,12 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 	try {
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
-			const wire = await fetchConversationWire(sessionId, hostId, { afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT });
-			const tail = toSnapshot(wire);
+			const settled = settledConversationRows(prior, floor);
+			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT }, settled));
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
-			const merged = wire.afterSequence === floor && current?.pages.length ? mergeRemoteConversationTail(current.pages[0], tail, floor) : undefined;
+			// The digest is rechecked against the current page: another write may land during the read.
+			const merged = current?.pages.length ? mergeConversationTailRead(current.pages[0], wire, floor, settled) : undefined;
 			if (merged && current) {
 				queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
 				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
@@ -756,7 +840,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 				await rereadUncoveredUnsettledActivities(queryClient, key, sessionId, hostId, floor + 1);
 				return;
 			}
-			latest = wire.afterSequence ? await fetchConversationPage(sessionId, hostId) : tail;
+			latest = wire.afterSequence || wire.settledThrough ? await fetchConversationPage(sessionId, hostId) : toSnapshot(wire);
 		} else {
 			latest = await fetchConversationPage(sessionId, hostId);
 		}
@@ -919,11 +1003,12 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// span pages, or an unsettled row on an older loaded page, can still change
 	// below it, so such a chat reads every page as before.
 	if (loaded.length > 1 && remoteConversationFloor(mergeConversationPages(loaded) ?? prior) < prior.oldestSequence - 1) return false;
+	const settled = settledConversationRows(prior, floor);
 	let wire: WireSnapshot;
 	try {
 		// The live page's size: the rows above its floor fit in it, and a tail that
 		// does not reach the floor is refused below.
-		wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE });
+		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE }, settled));
 	} catch {
 		return false;
 	}
@@ -936,7 +1021,7 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// this tail's view of the page, so the tail must not overwrite it. A full reload
 	// still running owns the page; anything else is read again.
 	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
-	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
+	const merged = mergeConversationTailRead(prior, wire, floor, settled);
 	if (!merged) return false;
 	// A settings pick whose write is still pending is newer than the daemon's answer.
 	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
@@ -1109,13 +1194,17 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 	})();
 }
 
+/** The cached chat's controller state, if the chat is cached (see sessionUpdateRefreshesChat). */
+export function conversationControllerState(queryClient: QueryClient, sessionId: string, hostId?: string): string | undefined {
+	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0]?.controller.state;
+}
+
 /**
  * A cached local chat whose controller is ready or working. Such a chat learns
  * every change through events; one still starting up or waking does not.
  */
 export function conversationSettled(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
-	const state = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0]?.controller.state;
-	return state === "ready" || state === "busy";
+	return chatControllerSettled(conversationControllerState(queryClient, sessionId, hostId));
 }
 
 export function conversationQueryOptions(sessionId: string, hostId?: string) {
@@ -1435,7 +1524,7 @@ export function useConversationCommands(
 					if (!refused) refresh();
 					throw refused ? new ProviderSwitchFailed(error) : error;
 				}
-				const accepted = data.message ?? { duplicate: true };
+				const accepted = { ...(data.message ?? { duplicate: true }), ...(data.switchPending ? { providerSwitchPending: true } : {}) };
 				if (data.state) {
 					refresh();
 					return { ...accepted, providerSwitchState: data.state };

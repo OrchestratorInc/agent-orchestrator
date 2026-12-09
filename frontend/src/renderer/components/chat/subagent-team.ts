@@ -14,6 +14,9 @@
  */
 
 import { fileChangeFiles, type ConversationActivity, type ConversationItem } from "../../types/conversation";
+import { activityCommandStep, activityToolStep, pastTenseHoldsOnFailure, type CommandStep } from "./activity-step";
+import { formatMcpToolDisplay } from "../../lib/mcp-tool";
+import { agentLabel } from "../../lib/agent-options";
 
 /**
  * Tool names a provider uses for "start a subagent". `Task` is Claude's older name;
@@ -67,6 +70,7 @@ export type Subagent = {
 	title: string;
 	/** The provider's agent type, such as `Explore`. */
 	agentType?: string;
+	harness?: string;
 	prompt?: string;
 	/** Everything the child did, in order, without its hand-back. */
 	steps: ConversationActivity[];
@@ -158,8 +162,9 @@ export function readSubagent(
 	launch: ConversationActivity,
 	allSteps: readonly ConversationActivity[],
 	live: boolean,
-	stopped = false,
+	parentStopped = false,
 ): Subagent {
+	const stopped = parentStopped && !launchedSession(launch);
 	const input = launchInput(launch);
 	// The steps carry the whole chain under this launch, so an inner child's hand-back
 	// is among them. Only one addressed to this launch is its report, and a child that
@@ -192,6 +197,7 @@ export function readSubagent(
 		launch,
 		title: stringOf(input.description) ?? launch.summary,
 		agentType: stringOf(input.subagent_type) ?? stringOf(launch.detail?.subagentType),
+		harness: stringOf(launch.detail?.harness),
 		prompt: stringOf(input.prompt),
 		steps,
 		startedAt,
@@ -238,6 +244,83 @@ export function readSubagent(
 	return { ...base, state: "unknown", endedAt: lastStepAt };
 }
 
+export type SessionReport = { state?: string; body: string; createdAt: string };
+
+export function withSpawnedSessions(
+	items: ConversationItem[],
+	working: ReadonlySet<string>,
+	reports: ReadonlyMap<string, SessionReport>,
+): ConversationItem[] {
+	if (!items.some(spawnedChild)) return items;
+	return items.flatMap((item): ConversationItem[] => {
+		const child = spawnedChild(item);
+		if (!child || item.kind !== "activity") return [item];
+		const parent = item.providerItemId ?? item.id;
+		const harness = item.detail?.harness;
+		const launch: ConversationActivity = {
+			...item,
+			providerItemId: parent,
+			detail: {
+				...item.detail,
+				background: true,
+				input: { description: item.detail?.displayName || child, subagent_type: harness ? agentLabel(harness) : "" },
+			},
+		};
+		const step = (suffix: string, status: ConversationActivity["status"], detail: ConversationActivity["detail"], createdAt: string): ConversationActivity => ({
+			kind: "activity",
+			id: `${item.id}:${suffix}`,
+			turnId: item.turnId,
+			providerItemId: `${parent}:${suffix}`,
+			sequence: item.sequence,
+			revision: 0,
+			activityKind: "mcp_tool",
+			status,
+			summary: "",
+			detail: { parentProviderItemId: parent, ...detail },
+			createdAt,
+		});
+		const out: ConversationItem[] = [launch, step("run", working.has(child) ? "running" : "completed", { providerToolName: RUN_TOOL }, item.createdAt)];
+		const report = reports.get(child);
+		if (report?.state === "done" || report?.state === "stuck") {
+			out.push(step("report", report.state === "done" ? "completed" : "failed", { providerToolName: HANDBACK_TOOL, input: { message: report.body } }, report.createdAt));
+		}
+		return out;
+	});
+}
+
+export function launchedSession(launch: ConversationActivity): string | undefined {
+	return launch.activityKind === "ao_action" ? stringOf(launch.detail?.targetSessionId) : undefined;
+}
+
+const CHILD_STEP_KINDS = new Set(["command", "file_change", "mcp_tool", "ao_action"]);
+
+export function sessionChildTranscript(agent: Subagent, items: readonly ConversationItem[], fromStart: boolean): Subagent {
+	const prompt = fromStart ? items.find((item) => item.kind === "message" && item.role === "user") : undefined;
+	const steps = items.flatMap((item): ConversationActivity[] => {
+		if (item.kind === "activity") return CHILD_STEP_KINDS.has(item.activityKind) ? [item] : [];
+		if (item === prompt || !item.text.trim() || (item.role !== "assistant" && item.role !== "user")) return [];
+		return [{
+			kind: "activity",
+			id: item.id,
+			turnId: item.turnId,
+			sequence: item.sequence,
+			revision: item.revision,
+			activityKind: "mcp_tool",
+			status: "completed",
+			summary: "",
+			detail: item.role === "user" ? { sentToChild: true, text: item.text } : { nestedAgent: true, text: item.text },
+			createdAt: item.createdAt,
+		}];
+	});
+	return { ...agent, prompt: prompt?.kind === "message" ? prompt.text : agent.prompt, steps };
+}
+
+function spawnedChild(item: ConversationItem): string | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "completed") return undefined;
+	if (item.detail?.action !== "session.spawned") return undefined;
+	return stringOf(item.detail.targetSessionId);
+}
+
 /** What the child said or did last, for the one line under its name. */
 export type SubagentLine =
 	| { kind: "starting" }
@@ -245,6 +328,15 @@ export type SubagentLine =
 	| { kind: "command"; running: boolean; command: string }
 	| { kind: "edit"; running: boolean; path: string }
 	| { kind: "tool"; running: boolean; name: string };
+
+function formatSubagentStep(step: ConversationActivity, parsed: CommandStep): string {
+	const running = step.status === "running" || step.status === "pending";
+	const unfinished = step.status === "failed" || step.status === "cancelled" || step.status === "recovered";
+	const verb = running || (unfinished && !pastTenseHoldsOnFailure(parsed)) ? parsed.live : parsed.done;
+	return [verb, parsed.site, parsed.target, parsed.extraCount ? `+${parsed.extraCount}` : undefined]
+		.filter(Boolean)
+		.join(" ");
+}
 
 export function latestSubagentLine(steps: readonly ConversationActivity[]): SubagentLine {
 	const step = steps.at(-1);
@@ -255,11 +347,24 @@ export function latestSubagentLine(steps: readonly ConversationActivity[]): Suba
 		if (text) return { kind: "said", text };
 	}
 	if (step.activityKind === "command") {
-		return { kind: "command", running, command: displayCommand(step.detail?.command ?? step.summary) };
+		const cmd = displayCommand(step.detail?.command ?? step.summary);
+		if (cmd.length > 48 || /(?:&&|\|\||\||\n)/.test(cmd)) {
+			const parsed = activityCommandStep(step);
+			return { kind: "tool", running, name: formatSubagentStep(step, parsed) };
+		}
+		return { kind: "command", running, command: cmd };
 	}
 	if (step.activityKind === "file_change") {
 		const path = fileChangeFiles(step)[0]?.path;
 		if (path) return { kind: "edit", running, path: basename(path) };
+	}
+	if (step.activityKind === "mcp_tool") {
+		const parsed = activityToolStep(step);
+		if (parsed) {
+			return { kind: "tool", running, name: formatSubagentStep(step, parsed) };
+		}
+		const display = formatMcpToolDisplay(step);
+		return { kind: "tool", running, name: [display.label, display.target].filter(Boolean).join(" ") };
 	}
 	return { kind: "tool", running, name: step.detail?.providerToolName ?? step.summary };
 }
@@ -279,12 +384,17 @@ export function childMessageText(step: ConversationActivity): string {
 
 export type StepSection =
 	| { kind: "said"; key: string; text: string }
+	| { kind: "sent"; key: string; text: string }
 	| { kind: "run"; key: string; steps: ConversationActivity[] };
 
 /** What the child wrote breaks its tool calls into runs, as the parent's prose does. */
 export function stepSections(steps: readonly ConversationActivity[]): StepSection[] {
 	const sections: StepSection[] = [];
 	for (const step of steps) {
+		if (step.detail?.sentToChild === true) {
+			sections.push({ kind: "sent", key: step.id, text: childMessageText(step) });
+			continue;
+		}
 		if (isChildMessage(step)) {
 			const text = childMessageText(step);
 			if (text) sections.push({ kind: "said", key: step.id, text });

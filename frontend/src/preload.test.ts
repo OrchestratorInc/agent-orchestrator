@@ -41,11 +41,11 @@ const sessionDeepLinkBufferListener = electronMocks.listeners.get(OPEN_SESSION_D
 const openSettingsBufferListener = electronMocks.listeners.get(OPEN_SETTINGS_SHORTCUT_CHANNEL);
 const telemetryPolicyBroadcastListener = electronMocks.listeners.get("telemetry:policyChanged");
 const rendererQueuePurgeRequestListener = electronMocks.listeners.get("telemetry:clearRendererQueues");
+const initialExposedBridge = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao")?.[1] as AoBridge | undefined;
 
 function exposedBridge(): AoBridge {
-	const call = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao");
-	if (!call) throw new Error("preload bridge was not exposed");
-	return call[1] as AoBridge;
+	if (!initialExposedBridge) throw new Error("preload bridge was not exposed");
+	return initialExposedBridge;
 }
 
 beforeEach(() => {

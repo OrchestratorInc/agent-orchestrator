@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -26,6 +27,14 @@ type UsageSummaryService interface {
 type UsageReportService interface {
 	Report(ctx context.Context, days, offset int, timeZone string, projectID domain.ProjectID) (domain.UsageReport, error)
 }
+
+// UsageCloudReportService prices and buckets Cloud usage like local usage.
+type UsageCloudReportService interface {
+	CloudReport(days, offset int, timeZone string, hours []domain.CloudUsageHour) (domain.UsageReport, error)
+}
+
+// maxUsageCloudReportBody bounds a Cloud report's hourly rows.
+const maxUsageCloudReportBody = 16 << 20
 
 // UsageLimitHistoryService reads the windows AO's own limit readings show.
 type UsageLimitHistoryService interface {
@@ -83,6 +92,7 @@ type UsageController struct {
 // Register mounts usage routes on the supplied router.
 func (c *UsageController) Register(r chi.Router) {
 	r.Get("/usage/report", c.getReport)
+	r.Post("/usage/report/cloud", c.cloudReport)
 	r.Get("/usage/limit-windows", c.getLimitWindows)
 	r.Put("/usage/limit-history", c.setLimitHistory)
 	r.Get("/usage/prices", c.getPrices)
@@ -211,6 +221,48 @@ func (c *UsageController) getReport(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	writeUsageReport(w, report)
+}
+
+func (c *UsageController) cloudReport(w http.ResponseWriter, r *http.Request) {
+	cloud, ok := c.Report.(UsageCloudReportService)
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/usage/report/cloud")
+		return
+	}
+	var req UsageCloudReportRequest
+	if !decodeConversationBodyLimit(w, r, &req, maxUsageCloudReportBody) {
+		return
+	}
+	if req.Days == 0 {
+		req.Days = 7
+	}
+	hours := make([]domain.CloudUsageHour, 0, len(req.Hours))
+	for i, hour := range req.Hours {
+		// A row without its hour or session would be dropped as outside the
+		// window, so the report would leave its usage out without saying so.
+		if hour.Hour.IsZero() || hour.SessionID == "" {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "USAGE_CLOUD_HOUR_INVALID",
+				fmt.Sprintf("hours[%d] needs hour and sessionId", i), nil)
+			return
+		}
+		hours = append(hours, domain.CloudUsageHour{
+			Hour: hour.Hour, SessionID: domain.SessionID(hour.SessionID), SessionTitle: hour.SessionTitle,
+			Harness: domain.AgentHarness(hour.Harness), ProjectID: domain.ProjectID(hour.ProjectID),
+			Upstream: hour.Upstream, Model: hour.Model, Requests: hour.Requests,
+			InputTokens: hour.InputTokens, CacheCreationInputTokens: hour.CacheCreationInputTokens,
+			CacheReadInputTokens: hour.CacheReadInputTokens, OutputTokens: hour.OutputTokens,
+		})
+	}
+	report, err := cloud.CloudReport(req.Days, req.Offset, req.TimeZone, hours)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	writeUsageReport(w, report)
+}
+
+func writeUsageReport(w http.ResponseWriter, report domain.UsageReport) {
 	out := UsageReportResponse{
 		Days: report.Days, TimeZone: report.TimeZone, Resolution: report.Resolution,
 		Since: report.Since, Until: report.Until, Periods: report.Periods,

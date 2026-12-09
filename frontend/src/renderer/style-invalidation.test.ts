@@ -95,6 +95,16 @@ describe("style invalidation", () => {
 		expect(isWithHas).toEqual([]);
 	});
 
+	it("uses no ancestor :has(:focus-visible) in styles.css", () => {
+		// `X:has(:focus-visible) target` re-checks every X on each DOM change in the
+		// app. Write `X[data-focus-visible-within] target` (lib/focus-visible-within.ts).
+		// `X:has(:focus-visible)` styling X itself, or its own ::before, stays cheap.
+		const cssPath = path.resolve(process.cwd(), "src/renderer/styles.css");
+		const css = readFileSync(cssPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+		const offenders = [...css.matchAll(/:has\(:focus-visible\)(?:\s*[>+~]?\s*[^\s,{:)])[^,{]*/g)].map((match) => match[0].trim());
+		expect(offenders).toEqual([]);
+	});
+
 	it("catches the forms it is meant to catch", () => {
 		const hits = (value: string) => FORBIDDEN.some((pattern) => value.match(new RegExp(pattern.source)) !== null);
 		expect(hits("group-has-\u005b:focus-visible]/session-row:opacity-100")).toBe(true);
