@@ -583,6 +583,9 @@ func TestDevicesAPI_WirelessPairing(t *testing.T) {
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: pairingProvider{hubOnlyProvider{hub: "http://127.0.0.1:1"}}})
 	svc.SetAvailable(true)
 	t.Cleanup(func() { _ = svc.Shutdown() })
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
 		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
