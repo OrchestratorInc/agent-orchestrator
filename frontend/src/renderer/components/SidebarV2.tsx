@@ -1412,7 +1412,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				<SidebarGroup className="min-h-0 flex-1 p-0">
 					{/* Tree (project-sidebar__tree) */}
 					<SidebarGroupContent
-						className="sidebar-sections-container grid min-h-0 flex-1 auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
+						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
 						{/* The create-project flow stays mounted out of sight so it keeps
 						    owning ⌘N on every route; the strip's ⋯ menu opens it on request. */}
@@ -1453,7 +1453,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								projects={projectWorkspaces}
 							/>
 						) : null}
-						{!isIconRail ? <SessionsSectionHeader avatars={projectAvatars} onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
+						{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
 						{workspaceError ? (
 							<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 								<p className="text-sm text-foreground">{t("shell.couldNotLoadProjects")}</p>
@@ -2790,6 +2790,7 @@ function OrchestratorsSection({
 		name: t("shell.sortName"),
 	};
 	// A shared project's orchestrator belongs to someone else.
+	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const addable = projects.filter((project) => !projectIds.includes(project.id) && !project.shared);
 	// With no orchestrators listed, offer one for the project in front of the
 	// person: the open session's, else the last one they were in, else the first.
@@ -2803,40 +2804,46 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{addable.length > 0 ? (
-					<DropdownMenu>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<DropdownMenuTrigger asChild>
-									<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
-										<Plus aria-hidden="true" />
-									</Button>
-								</DropdownMenuTrigger>
-							</TooltipTrigger>
-							<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
-						</Tooltip>
-						<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-add-orchestrator-menu="">
-							{addable.map((project) => (
-								<DropdownMenuItem
-									key={project.id}
-									onSelect={() => {
-										addOrchestrator(project.id);
-										setOpenOnMount(project.id);
-									}}
-								>
-									<ProjectIcon
-										avatarUrl={avatars.get(projectAvatarKey(project))}
-										className="size-icon-md"
-										expanded={false}
-										name={project.name}
-										seed={project.path || project.id}
-									/>
-									<span className="min-w-0 flex-1 truncate">{project.name}</span>
-								</DropdownMenuItem>
-							))}
-						</DropdownMenuContent>
-					</DropdownMenu>
-				) : null}
+				{/* New project leads; projects without a listed orchestrator follow. */}
+				<DropdownMenu>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<DropdownMenuTrigger asChild>
+								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
+									<Plus aria-hidden="true" />
+								</Button>
+							</DropdownMenuTrigger>
+						</TooltipTrigger>
+						<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
+					</Tooltip>
+					{/* Keeps its icons: the avatars name each project, and New project's
+					    folder lines up with them. */}
+					<DropdownMenuContent align="end" className="menu-keeps-icons max-h-96 min-w-56 overflow-y-auto" data-add-orchestrator-menu="">
+						<DropdownMenuItem data-testid="add-orchestrator-new-project" onSelect={() => requestCreateProject()}>
+							<FolderPlus aria-hidden="true" className="size-icon-md" />
+							<span className="min-w-0 flex-1 truncate">{t("shell.newProject")}</span>
+						</DropdownMenuItem>
+						{addable.length > 0 ? <DropdownMenuSeparator /> : null}
+						{addable.map((project) => (
+							<DropdownMenuItem
+								key={project.id}
+								onSelect={() => {
+									addOrchestrator(project.id);
+									setOpenOnMount(project.id);
+								}}
+							>
+								<ProjectIcon
+									avatarUrl={avatars.get(projectAvatarKey(project))}
+									className="size-icon-md"
+									expanded={false}
+									name={project.name}
+									seed={project.path || project.id}
+								/>
+								<span className="min-w-0 flex-1 truncate">{project.name}</span>
+							</DropdownMenuItem>
+						))}
+					</DropdownMenuContent>
+				</DropdownMenu>
 				{/* How the orchestrator rows look and the order they sit in. */}
 				<DropdownMenu>
 					<Tooltip>
@@ -3005,12 +3012,10 @@ function SidebarSectionHeader({ label, children, ...props }: { label: string; ch
 function SessionsSectionHeader({
 	projects,
 	remoteProjects,
-	avatars,
 	onMarkAllRead,
 }: {
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
-	avatars: ReadonlyMap<string, string>;
 	onMarkAllRead: () => void;
 }) {
 	const { t } = useTranslation();
@@ -3026,62 +3031,32 @@ function SessionsSectionHeader({
 		}
 		return [...hosts].map(([hostId, label]) => ({ hostId, label }));
 	}, [remoteProjects]);
+	// A project shared with this person belongs to its organization, and a Cloud
+	// standalone agent is one session, so neither takes a new one.
 	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const createFolder = useSidebarViewStore((state) => state.createFolder);
 	return (
 		<SidebarSectionHeader data-sessions-header="" label={t("shell.sessions")}>
-			{/* Where the new session goes: no project, or one of the projects. */}
-			<DropdownMenu>
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button
-								aria-label={t("shell.newSession")}
-								className={SECTION_HEADER_BUTTON_CLASS}
-								data-ao-target="new-session"
-								data-telemetry-id="sidebar.new_session"
-								size="none"
-								type="button"
-								variant="quiet"
-							>
-								<Plus aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent>{t("shell.newSession")}</TooltipContent>
-				</Tooltip>
-				<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-new-session-menu="">
-					<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.newSessionIn")}</DropdownMenuLabel>
-					<DropdownMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
-						<ProjectlessMark className="size-4" />
-						<span className="min-w-0 flex-1 truncate">{t("shell.noProject")}</span>
-					</DropdownMenuItem>
-					{/* A project shared with this person belongs to its organization, and
-					    a Cloud standalone agent is one session, so neither takes a new one. */}
-					{projects.filter(takesNewSession).map((project) => (
-						<DropdownMenuItem key={project.id} onSelect={() => requestNewTask(project.id, project.hostId)}>
-							<ProjectIcon
-								avatarUrl={avatars.get(projectAvatarKey(project))}
-								className="size-icon-md"
-								expanded={false}
-								name={project.name}
-								seed={project.path || project.id}
-							/>
-							<span className="min-w-0 flex-1 truncate">{project.name}</span>
-						</DropdownMenuItem>
-					))}
-					{/* A connected computer's projects, named with the computer they are on.
-					    One that is offline cannot start a session. */}
-					{remoteProjects.filter(({ workspace, connected }) => connected && takesNewSession(workspace)).map(({ workspace, hostLabel }) => (
-						<DropdownMenuItem key={sessionUiKey(workspace.id, workspace.hostId)} onSelect={() => requestNewTask(workspace.id, workspace.hostId)}>
-							<ProjectIcon className="size-icon-md" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
-							<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-							<DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut>
-						</DropdownMenuItem>
-					))}
-				</DropdownMenuContent>
-			</DropdownMenu>
+			{/* A new chat in the project last worked in (Projectless when there is
+			    none); the chat page's picker changes it before the first message. */}
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						aria-label={t("shell.newSession")}
+						className={SECTION_HEADER_BUTTON_CLASS}
+						data-ao-target="new-session"
+						data-telemetry-id="sidebar.new_session"
+						onClick={() => requestNewTask(lastProjectId(projects.filter(takesNewSession)) ?? STANDALONE_WORKSPACE_ID)}
+						size="none"
+						type="button"
+						variant="quiet"
+					>
+						<Plus aria-hidden="true" />
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{t("shell.newSession")}</TooltipContent>
+			</Tooltip>
 			<SessionsViewMenu
 				archiveHosts={archiveHosts}
 				onMarkAllRead={onMarkAllRead}
