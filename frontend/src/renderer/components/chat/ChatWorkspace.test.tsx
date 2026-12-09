@@ -673,6 +673,17 @@ describe("Last request header", () => {
 		expect(header()).not.toHaveTextContent("CI failed");
 	});
 
+	it("keeps the typed request over a newer one that is only attachments", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("start", 1, "turn-1", "user", "human", "Start on the login work"),
+			message("ask", 3, "turn-2", "user", "human", "Fix the flaky login test"),
+			...automated,
+		], {
+			lastRequest: { id: "files", kind: "message", sequence: 9, text: "Attached files (read these files in the workspace):\n- .ao/attachments/attachment-a1.png", createdAt: "2026-09-01T10:09:00Z" },
+		})} />);
+		expect(header()).toHaveTextContent(/^Your last request · .+: Fix the flaky login test$/);
+	});
+
 	it("falls back to the brief the session started with, loaded or not", () => {
 		const view = render(<ChatWorkspace snapshot={snapshotOf([message("brief", 1, "turn-brief", "user", "human", "Build the pinned header"), ...automated])} />);
 		expect(header()).toHaveTextContent(/^Started with · .+: Build the pinned header$/);

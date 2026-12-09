@@ -1791,7 +1791,7 @@ JOIN page_budget AS budget ON conversation_messages.id = budget.id
 WHERE budget.total_bytes <= CAST(sqlc.arg(page_bytes) AS INTEGER) OR budget.row_position = 1
 ORDER BY budget.sequence DESC;
 
--- name: SelectConversationLastUserRequest :one
+-- name: SelectConversationLastUserRequests :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
     FROM conversations
@@ -1812,6 +1812,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
     WHERE conversation_messages.conversation_id = sqlc.arg(conversation_id)
       AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
+      AND conversation_messages.sequence > sqlc.arg(visible_after_sequence)
       AND conversation_messages.role = 'user'
       AND conversation_messages.origin = 'human'
       AND conversation_messages.sender_session_id = ''
@@ -1833,6 +1834,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
     WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
       AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+      AND conversation_activities.sequence > sqlc.arg(visible_after_sequence)
       AND conversation_activities.kind = 'system'
       AND CASE WHEN json_valid(conversation_activities.detail_json) THEN
             json_extract(conversation_activities.detail_json, '$.event') = 'steer'
@@ -1845,13 +1847,11 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             AND (hidden.rolled_back_at IS NOT NULL OR hidden.state = 'cancelled')
       ))
 )
-SELECT id, kind, sequence, CAST(substr(text, 1, sqlc.arg(text_limit)) AS TEXT) AS text,
-       CAST(length(text) > sqlc.arg(text_limit) AS INTEGER) AS truncated,
-       created_at,
-       CAST((SELECT COUNT(*) FROM user_requests) = 1 AS INTEGER) AS opening
+SELECT id, kind, sequence, CAST(text AS TEXT) AS text, created_at,
+       CAST((SELECT COUNT(*) FROM user_requests) AS INTEGER) AS total
 FROM user_requests
 ORDER BY sequence DESC
-LIMIT 1;
+LIMIT sqlc.arg(candidate_limit);
 
 -- name: InsertConversationActivity :exec
 INSERT INTO conversation_activities (

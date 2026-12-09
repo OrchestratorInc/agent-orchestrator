@@ -2312,9 +2312,13 @@ function ChatWorkspaceContent({
 	const sentMessageList = useMemo(() => sentMessageHistory(sentItems, unsentEchos), [sentItems, unsentEchos]);
 	// Stable across streaming deltas, so the memoized composer only renders for a new prompt.
 	const sentMessages = useStableValue(sentMessageList);
+	const requestItems = useMemo(
+		() => timelineSnapshot === snapshot ? sentItems : sentHumanItems(timelineSnapshot, openingTurnId),
+		[openingTurnId, sentItems, snapshot, timelineSnapshot],
+	);
 	const lastRequest = useStableValue(useMemo(
-		() => pickLastRequest({ sent: sentItems, pendingEcho: unsentEchos.at(-1), server: snapshot.lastRequest, wholeHistoryLoaded: !snapshot.hasMoreBefore }),
-		[sentItems, unsentEchos, snapshot.lastRequest, snapshot.hasMoreBefore],
+		() => pickLastRequest({ sent: requestItems, pendingEcho: unsentEchos.at(-1), server: snapshot.lastRequest, wholeHistoryLoaded: !snapshot.hasMoreBefore }),
+		[requestItems, unsentEchos, snapshot.lastRequest, snapshot.hasMoreBefore],
 	));
 	const showLastRequest = useCallback((request: LastRequest) => {
 		const target = request.target;
@@ -4336,7 +4340,7 @@ export function Timeline({
 		annotationRetryCount.current = 0;
 		annotationOlderRequestCursor.current = undefined;
 		annotationWindow.current = undefined;
-		if (!annotation.messageId) {
+		if (!annotation.messageId && annotation.activitySequence === undefined) {
 			const source = Array.from(scrollContent.current?.querySelectorAll<HTMLElement>("[data-chat-message-id]") ?? [])
 				.find((element) => annotationTextMatches(annotationBody(element), annotation.text));
 			if (source) {

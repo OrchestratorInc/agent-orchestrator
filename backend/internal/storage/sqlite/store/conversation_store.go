@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -4420,27 +4421,38 @@ type ConversationSnapshot struct {
 	LastRequest       *domain.ConversationLastRequest
 }
 
-const conversationLastRequestTextLimit = 4000
+const (
+	conversationLastRequestTextLimit  = 4000
+	conversationLastRequestCandidates = 20
+)
 
-func (s *Store) conversationLastUserRequest(ctx context.Context, conversationID string) (*domain.ConversationLastRequest, error) {
-	row, err := s.qr.SelectConversationLastUserRequest(ctx, gen.SelectConversationLastUserRequestParams{
-		ConversationID: conversationID, TextLimit: conversationLastRequestTextLimit,
+func (s *Store) conversationLastUserRequest(ctx context.Context, conversationID string, visibleAfterSequence int64) (*domain.ConversationLastRequest, error) {
+	rows, err := s.qr.SelectConversationLastUserRequests(ctx, gen.SelectConversationLastUserRequestsParams{
+		ConversationID: conversationID, VisibleAfterSequence: visibleAfterSequence, CandidateLimit: conversationLastRequestCandidates,
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
 	if err != nil {
-		return nil, errors.Errorf("select last user request: %w", err)
+		return nil, errors.Errorf("select last user requests: %w", err)
 	}
-	return &domain.ConversationLastRequest{
-		ID:        row.ID,
-		Kind:      row.Kind,
-		Sequence:  row.Sequence,
-		Text:      row.Text,
-		Truncated: row.Truncated != 0,
-		CreatedAt: row.CreatedAt,
-		Opening:   row.Opening != 0,
-	}, nil
+	var newest *domain.ConversationLastRequest
+	typed := 0
+	for _, row := range rows {
+		text := domain.UserVisibleText(row.Text)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		typed++
+		if newest != nil {
+			continue
+		}
+		newest = &domain.ConversationLastRequest{ID: row.ID, Kind: row.Kind, Sequence: row.Sequence, Text: text, CreatedAt: row.CreatedAt}
+		if runes := []rune(text); len(runes) > conversationLastRequestTextLimit {
+			newest.Text, newest.Truncated = string(runes[:conversationLastRequestTextLimit]), true
+		}
+	}
+	if newest != nil {
+		newest.Opening = typed == 1 && rows[0].Total <= int64(len(rows))
+	}
+	return newest, nil
 }
 
 // DefaultConversationPageSize is the standard number of messages in a conversation page.
@@ -4785,7 +4797,7 @@ func (s *Store) loadConversationSnapshotRange(
 		floor = afterSequence
 	}
 	presentation := s.conversationHistoryPresentation(ctx, conversationID)
-	lastRequest, err := s.conversationLastUserRequest(ctx, conversationID)
+	lastRequest, err := s.conversationLastUserRequest(ctx, conversationID, visibleAfterSequence)
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}
@@ -5005,7 +5017,7 @@ func (s *Store) LoadConversationSnapshot(
 	batchedDeliveries := s.conversationBatchedDeliveries(ctx, conversationID)
 
 	presentation := s.conversationHistoryPresentation(ctx, conversationID)
-	lastRequest, err := s.conversationLastUserRequest(ctx, conversationID)
+	lastRequest, err := s.conversationLastUserRequest(ctx, conversationID, 0)
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}

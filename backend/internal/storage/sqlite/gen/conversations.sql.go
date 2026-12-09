@@ -3704,7 +3704,7 @@ func (q *Queries) SelectConversationEditDelivery(ctx context.Context, arg Select
 	return i, err
 }
 
-const selectConversationLastUserRequest = `-- name: SelectConversationLastUserRequest :one
+const selectConversationLastUserRequests = `-- name: SelectConversationLastUserRequests :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
     FROM conversations
@@ -3725,6 +3725,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
     WHERE conversation_messages.conversation_id = ?2
       AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
+      AND conversation_messages.sequence > ?3
       AND conversation_messages.role = 'user'
       AND conversation_messages.origin = 'human'
       AND conversation_messages.sender_session_id = ''
@@ -3746,6 +3747,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
     WHERE conversation_activities.conversation_id = ?2
       AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+      AND conversation_activities.sequence > ?3
       AND conversation_activities.kind = 'system'
       AND CASE WHEN json_valid(conversation_activities.detail_json) THEN
             json_extract(conversation_activities.detail_json, '$.event') = 'steer'
@@ -3758,43 +3760,56 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             AND (hidden.rolled_back_at IS NOT NULL OR hidden.state = 'cancelled')
       ))
 )
-SELECT id, kind, sequence, CAST(substr(text, 1, ?1) AS TEXT) AS text,
-       CAST(length(text) > ?1 AS INTEGER) AS truncated,
-       created_at,
-       CAST((SELECT COUNT(*) FROM user_requests) = 1 AS INTEGER) AS opening
+SELECT id, kind, sequence, CAST(text AS TEXT) AS text, created_at,
+       CAST((SELECT COUNT(*) FROM user_requests) AS INTEGER) AS total
 FROM user_requests
 ORDER BY sequence DESC
-LIMIT 1
+LIMIT ?1
 `
 
-type SelectConversationLastUserRequestParams struct {
-	TextLimit      int64
-	ConversationID string
+type SelectConversationLastUserRequestsParams struct {
+	CandidateLimit       int64
+	ConversationID       string
+	VisibleAfterSequence int64
 }
 
-type SelectConversationLastUserRequestRow struct {
+type SelectConversationLastUserRequestsRow struct {
 	ID        string
 	Kind      string
 	Sequence  int64
 	Text      string
-	Truncated int64
 	CreatedAt time.Time
-	Opening   int64
+	Total     int64
 }
 
-func (q *Queries) SelectConversationLastUserRequest(ctx context.Context, arg SelectConversationLastUserRequestParams) (SelectConversationLastUserRequestRow, error) {
-	row := q.db.QueryRowContext(ctx, selectConversationLastUserRequest, arg.TextLimit, arg.ConversationID)
-	var i SelectConversationLastUserRequestRow
-	err := row.Scan(
-		&i.ID,
-		&i.Kind,
-		&i.Sequence,
-		&i.Text,
-		&i.Truncated,
-		&i.CreatedAt,
-		&i.Opening,
-	)
-	return i, err
+func (q *Queries) SelectConversationLastUserRequests(ctx context.Context, arg SelectConversationLastUserRequestsParams) ([]SelectConversationLastUserRequestsRow, error) {
+	rows, err := q.db.QueryContext(ctx, selectConversationLastUserRequests, arg.CandidateLimit, arg.ConversationID, arg.VisibleAfterSequence)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectConversationLastUserRequestsRow{}
+	for rows.Next() {
+		var i SelectConversationLastUserRequestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Sequence,
+			&i.Text,
+			&i.CreatedAt,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const selectConversationMessageByClientID = `-- name: SelectConversationMessageByClientID :one
