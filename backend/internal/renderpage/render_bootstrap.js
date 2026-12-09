@@ -225,8 +225,26 @@
     window.clearTimeout(restoreTimer);
     scheduleScrollReport();
   }
+  var isParked = false;
   var audioContexts = [];
   var suspendedAudio = typeof WeakSet === "function" ? new WeakSet() : null;
+  var resumingAudio = typeof WeakMap === "function" ? new WeakMap() : null;
+  var resumeSeq = 0;
+  function suspendAudioContext(ctx) {
+    if (typeof ctx.suspend !== "function") return;
+    if (suspendedAudio) suspendedAudio.add(ctx);
+    var p = ctx.suspend();
+    if (p && typeof p.catch === "function") p.catch(function () {});
+  }
+  if (framed) {
+    document.addEventListener("play", function (e) {
+      if (!isParked) return;
+      var target = e.target;
+      if (target && typeof target.pause === "function") {
+        try { target.pause(); } catch (err) {}
+      }
+    }, true);
+  }
   if (framed && typeof window.WeakRef === "function") {
     ["AudioContext", "webkitAudioContext"].forEach(function (ctorName) {
       var Orig = window[ctorName];
@@ -235,6 +253,17 @@
         var Wrapped = function () {
           var ctx = Reflect.construct(Orig, arguments, new.target || Orig);
           audioContexts.push(new window.WeakRef(ctx));
+          var origResume = ctx.resume;
+          if (typeof origResume === "function") {
+            ctx.resume = function () {
+              if (isParked) {
+                suspendAudioContext(ctx);
+                return Promise.resolve();
+              }
+              return origResume.apply(this, arguments);
+            };
+          }
+          if (isParked) suspendAudioContext(ctx);
           return ctx;
         };
         Wrapped.prototype = Orig.prototype;
@@ -244,6 +273,7 @@
     });
   }
   function setParked(parked) {
+    isParked = parked;
     if (parked) {
       try {
         var media = document.querySelectorAll("audio, video");
@@ -259,12 +289,25 @@
       if (!ctx) continue;
       alive.push(audioContexts[j]);
       try {
-        if (parked && ctx.state === "running" && typeof ctx.suspend === "function") {
-          if (suspendedAudio) suspendedAudio.add(ctx);
-          void ctx.suspend().catch(function () {});
+        if (parked && (ctx.state === "running" || (resumingAudio && resumingAudio.has(ctx)))) {
+          suspendAudioContext(ctx);
         } else if (!parked && suspendedAudio && suspendedAudio.has(ctx) && typeof ctx.resume === "function") {
           suspendedAudio.delete(ctx);
-          void ctx.resume().catch(function () {});
+          var token = ++resumeSeq;
+          if (resumingAudio) resumingAudio.set(ctx, token);
+          var res = ctx.resume();
+          if (res && typeof res.then === "function") {
+            (function (targetCtx, targetToken) {
+              res.then(function () {
+                if (resumingAudio && resumingAudio.get(targetCtx) === targetToken) resumingAudio.delete(targetCtx);
+                if (isParked) suspendAudioContext(targetCtx);
+              }, function () {
+                if (resumingAudio && resumingAudio.get(targetCtx) === targetToken) resumingAudio.delete(targetCtx);
+              });
+            })(ctx, token);
+          } else if (resumingAudio && resumingAudio.get(ctx) === token) {
+            resumingAudio.delete(ctx);
+          }
         }
       } catch (e) {}
     }

@@ -440,6 +440,7 @@ function ShellLayout() {
 		if (prevCloudScopeKey.current === cloudScopeKey) return;
 		prevCloudScopeKey.current = cloudScopeKey;
 		evictArtifactFramesForCloud();
+		keepArtifactFrameHosts([]);
 	}, [cloudScopeKey]);
 	const { loading: cloudGateLoading } = useCloudGate();
 	// The shell is on screen (even if only its startup loader), so a pending

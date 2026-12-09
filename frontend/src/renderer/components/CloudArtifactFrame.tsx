@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup, invalidateArtifactFrame, type ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { handleRenderClipboardWrite } from "../lib/render-frame";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
+
+let nextUncachedCloudFrameId = 0;
 
 function useFrameClipboardFallback(frame: HTMLIFrameElement | null, enabled: boolean): void {
 	useEffect(() => {
@@ -138,7 +140,6 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 	const [loadedUrl, setLoadedUrl] = useState<string>();
 	const [uncachedFrame, setUncachedFrame] = useState<HTMLIFrameElement | null>(null);
 	const isThumbnail = Boolean(thumbnail);
-	const uncachedFrameName = `ao-cloud-frame-${useId()}`;
 	const frameNameRef = useRef<string | undefined>(undefined);
 	const setUncachedFrameNode = useCallback((node: HTMLIFrameElement | null) => {
 		frameNameRef.current = node?.name || undefined;
@@ -184,6 +185,11 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 		if (thumbnailState) onThumbnailState?.(thumbnailState);
 	}, [thumbnailState, onThumbnailState]);
 	const unavailable = status.isError || (status.data !== undefined && status.data >= 400);
+	const renderUncachedFrame = !status.isPending && !refused && !unavailable && (isThumbnail || !cacheKey);
+	const uncachedFrameName = useMemo(
+		() => (renderUncachedFrame ? `ao-cloud-frame-${++nextUncachedCloudFrameId}` : undefined),
+		[renderUncachedFrame],
+	);
 	useEffect(() => {
 		if (!thumbnail && unavailable && !refused && (cacheGroup ?? cacheKey)) {
 			evictArtifactFrameGroup(cacheGroup ?? cacheKey!);

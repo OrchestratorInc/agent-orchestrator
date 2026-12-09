@@ -595,7 +595,7 @@ describe("render page bootstrap", () => {
 		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, method: "ao/clipboard-write", params: { text: "settings=ok" } } });
 		let settled = false;
 		void copyPromise.then(() => { settled = true; });
-		await Promise.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(settled).toBe(false);
 
 		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, result: {} } });
@@ -603,7 +603,7 @@ describe("render page bootstrap", () => {
 		frame.remove();
 	});
 
-	it("pauses playing media elements when notified that the frame was parked", () => {
+	it("pauses playing and late-starting media elements while the frame is parked", () => {
 		const page = bootPage();
 		const audio = page.page.createElement("audio");
 		Object.defineProperty(audio, "paused", { configurable: true, value: false });
@@ -612,5 +612,87 @@ describe("render page bootstrap", () => {
 
 		page.context({ parked: true });
 		expect(pause).toHaveBeenCalledTimes(1);
+
+		audio.dispatchEvent(new Event("play"));
+		expect(pause).toHaveBeenCalledTimes(2);
+
+		page.context({ parked: false });
+		audio.dispatchEvent(new Event("play"));
+		expect(pause).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps AudioContext suspended across a quick unpark-park race without touching page-suspended contexts", async () => {
+		const location = new URL("https://reports.example/studio.html");
+		const frame = document.createElement("iframe");
+		document.body.append(frame);
+		const page = frame.contentDocument!;
+		page.head.innerHTML = `<style id="ao-theme">:root{}</style>`;
+		const windowEvents = new Map<string, (event: unknown) => void>();
+		const host = { postMessage: vi.fn() };
+		let resolveResume: (() => void) | undefined;
+		class FakeAudioContext {
+			state: "running" | "suspended";
+			suspendCalls = 0;
+			resumeCalls = 0;
+			constructor(initial: "running" | "suspended" = "running") {
+				this.state = initial;
+			}
+			suspend() {
+				this.suspendCalls += 1;
+				this.state = "suspended";
+				return Promise.resolve();
+			}
+			resume() {
+				this.resumeCalls += 1;
+				return new Promise<void>((resolve) => {
+					resolveResume = () => {
+						this.state = "running";
+						resolve();
+					};
+				});
+			}
+		}
+		const view: Record<string, unknown> = {
+			parent: host,
+			WeakRef,
+			AudioContext: FakeAudioContext,
+			innerWidth: 720,
+			innerHeight: 480,
+			scrollX: 0,
+			scrollY: 0,
+			scrollTo: vi.fn(),
+			addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+			requestAnimationFrame: vi.fn(),
+			setTimeout: vi.fn(() => 1),
+			clearTimeout: vi.fn(),
+		};
+		runInNewContext(bootstrapSource, { window: view, document: page, location, history: { state: null, replaceState: vi.fn() }, URL, URLSearchParams });
+
+		const WrappedAudioContext = view.AudioContext as typeof FakeAudioContext;
+		const running = new WrappedAudioContext("running");
+		const pageSuspended = new WrappedAudioContext("suspended");
+		const sendParked = (parked: boolean) => {
+			windowEvents.get("message")?.({
+				source: host,
+				data: { jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { parked } },
+			});
+		};
+
+		sendParked(true);
+		expect(running.suspendCalls).toBe(1);
+		expect(pageSuspended.suspendCalls).toBe(0);
+
+		sendParked(false);
+		expect(running.resumeCalls).toBe(1);
+		expect(pageSuspended.resumeCalls).toBe(0);
+
+		// Park arrives before resume() settles.
+		sendParked(true);
+		expect(running.suspendCalls).toBe(2);
+		resolveResume?.();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(running.state).toBe("suspended");
+		expect(pageSuspended.resumeCalls).toBe(0);
+		frame.remove();
 	});
 });

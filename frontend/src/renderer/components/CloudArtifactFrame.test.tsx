@@ -121,6 +121,31 @@ describe("CloudArtifactFrame", () => {
 		expect(onNavigate).not.toHaveBeenCalled();
 	});
 
+	it("mints a fresh tracked frame name when a renewed thumbnail iframe remounts", async () => {
+		const queryClient = new QueryClient();
+		const url1 = "https://cp.test/api/cloud/v1/artifact-files/token-1/index.html";
+		const url2 = "https://cp.test/api/cloud/v1/artifact-files/token-2/index.html";
+		const { rerender } = render(
+			<QueryClientProvider client={queryClient}>
+				<CloudArtifactFrame thumbnail={{ width: 200, fallback: <span>fallback</span> }} title="index.html" url={url1} />
+			</QueryClientProvider>,
+		);
+		const first = (await screen.findByTitle("index.html")) as HTMLIFrameElement;
+		const firstName = first.name;
+		expect(firstName).toMatch(/^ao-cloud-frame-/);
+
+		rerender(
+			<QueryClientProvider client={queryClient}>
+				<CloudArtifactFrame thumbnail={{ width: 200, fallback: <span>fallback</span> }} title="index.html" url={url2} />
+			</QueryClientProvider>,
+		);
+		await vi.waitFor(() => {
+			const second = screen.getByTitle("index.html") as HTMLIFrameElement;
+			expect(second.name).toMatch(/^ao-cloud-frame-/);
+			expect(second.name).not.toBe(firstName);
+		});
+	});
+
 	it("answers guarded ao/clipboard-write fallback requests for remote-host frames", async () => {
 		const proxied = "http://ao-preview-abc123.localhost:4100/studio.html?raw=true";
 		vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
