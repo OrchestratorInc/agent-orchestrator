@@ -10,17 +10,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -59,6 +65,8 @@ type LaunchConfig struct {
 	// SkillSessionID is the session whose shared skills the agent gets; a side
 	// conversation's host uses its session's.
 	SkillSessionID domain.SessionID
+	// secrets records credentials prepared at launch for start-stage logs.
+	secrets *launchSecrets
 }
 
 // UpdateRewriter rewrites one session update into the updates to process in
@@ -628,13 +636,14 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		ProviderScopeID:   cfg.ProviderScopeID,
 		SkillSessionID:    ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 		PromptSuggestions: cfg.PromptSuggestions,
+		secrets:           &launchSecrets{},
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, err
 	}
 	connectStarted := time.Now()
 	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
-	d.logStartStage(cfg.SessionID, "connect", connectStarted, err)
+	d.logStartStage(launchCfg, "connect", connectStarted, err)
 	if err != nil {
 		return nil, err
 	}
@@ -664,7 +673,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		conv.discard()
 		return nil, markAgentAnswered(err)
 	}
-	d.logStartStage(cfg.SessionID, "total", totalStarted, nil)
+	d.logStartStage(launchCfg, "total", totalStarted, nil)
 	return conv, nil
 }
 
@@ -692,7 +701,7 @@ func (d *Driver) openNewSession(
 		AdditionalDirectories: additional,
 		McpServers:            mcpServers,
 	})
-	d.logStartStage(launchCfg.SessionID, "session_new", sessionStarted, err)
+	d.logStartStage(launchCfg, "session_new", sessionStarted, err)
 	if err != nil {
 		return normalizeACPError("ACP session/new", err)
 	}
@@ -715,7 +724,7 @@ func (d *Driver) openNewSession(
 	}
 	settingsStarted := time.Now()
 	err = conv.applyTurnSettings(ctx, settings)
-	d.logStartStage(launchCfg.SessionID, "initial_settings", settingsStarted, err)
+	d.logStartStage(launchCfg, "initial_settings", settingsStarted, err)
 	if err != nil {
 		// Initial model and permission mode may have been applied via launch-time
 		// flags (e.g. kimchiacp passes --model, --auto, --yolo). An agent that
@@ -744,18 +753,115 @@ func (d *Driver) sessionPreamble(cfg LaunchConfig) []acpsdk.ContentBlock {
 	return d.cfg.SessionPreamble(cfg)
 }
 
-func (d *Driver) logStartStage(sessionID domain.SessionID, stage string, started time.Time, err error) {
-	outcome := "ok"
-	if err != nil {
-		outcome = "error"
-	}
-	d.log.Info("chat: ACP start stage",
-		"sessionID", sessionID,
+// maxStartStageErrorBytes bounds the error text one start-stage line carries.
+const maxStartStageErrorBytes = 512
+
+// minRedactedValueBytes is the shortest env value the start-stage error
+// redacts by value. Shorter values are flags and IDs such as AO_DESKTOP_APP=1
+// or issue "1": swapping them out corrupts status codes, versions, and the
+// long tokens the opaque rule would otherwise mask whole.
+const minRedactedValueBytes = 8
+
+// startStageIdentityEnv names session env that identifies the session rather
+// than holding a secret. Its values can be long paths or IDs, and the line
+// prints the session ID anyway. Other AO_* keys, such as browser tokens, are
+// still redacted.
+var startStageIdentityEnv = map[string]bool{
+	"AO_SESSION_ID": true,
+	"AO_PROJECT_ID": true,
+	"AO_ISSUE_ID":   true,
+	"AO_DATA_DIR":   true,
+	"AO_RUN_FILE":   true,
+}
+
+// logStartStage records one start stage. A reconnect-only check that finds no
+// host is an expected outcome, so it stays at INFO; other failures log a
+// redacted cause at WARN.
+func (d *Driver) logStartStage(cfg LaunchConfig, stage string, started time.Time, err error) {
+	attrs := []any{
+		"sessionID", cfg.SessionID,
 		"harness", d.cfg.Harness,
 		"stage", stage,
 		"duration", time.Since(started),
-		"outcome", outcome,
-	)
+	}
+	switch {
+	case err == nil:
+		d.log.Info("chat: ACP start stage", append(attrs, "outcome", "ok")...)
+	case errors.Is(err, ports.ErrChatHostNotRunning):
+		d.log.Info("chat: ACP start stage", append(attrs, "outcome", "host_not_running")...)
+	default:
+		d.log.Warn("chat: ACP start stage", append(attrs, "outcome", "error", "error", startStageError(err, cfg.Env, cfg.secrets.snapshot()))...)
+	}
+}
+
+// secretEnvName matches env names that hold credentials.
+var secretEnvName = regexp.MustCompile(`(?i)token|secret|passw|api_?key|access_?key|private_?key|credential|capabilit|auth`)
+
+// launchSecrets records credential values a start prepared at launch, such as
+// rotated tokens, that are absent from LaunchConfig.Env. Copies of a
+// LaunchConfig share one record, so every later stage of the start redacts
+// them. Only credential-named keys are kept: the prepared env also carries
+// short flags such as "1" that would corrupt unrelated text.
+type launchSecrets struct {
+	mu     sync.Mutex
+	values map[string]string
+}
+
+func (s *launchSecrets) add(env map[string]string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, value := range env {
+		if value == "" || !secretEnvName.MatchString(key) {
+			continue
+		}
+		if s.values == nil {
+			s.values = make(map[string]string)
+		}
+		s.values[value] = value
+	}
+}
+
+func (s *launchSecrets) snapshot() map[string]string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.values)
+}
+
+// startStageError renders a start failure for the daemon log. Launch errors
+// can echo provider output, so configured env values and credential-shaped
+// text are removed first. A long error is cut at a rune boundary so the
+// result, ellipsis included, stays within maxStartStageErrorBytes.
+func startStageError(err error, env, prepared map[string]string) string {
+	secrets := make(map[string]string, len(env)+len(prepared))
+	for key, value := range env {
+		if len(value) >= minRedactedValueBytes && !startStageIdentityEnv[strings.ToUpper(key)] {
+			secrets[key] = value
+		}
+	}
+	for value := range prepared {
+		if len(value) >= minRedactedValueBytes {
+			secrets["\x00prepared:"+value] = value
+		}
+	}
+	// Values are swapped before the pattern rules run: scrubbing first could
+	// rewrite part of a secret (an opaque run or a URL inside it) so the
+	// literal swap would miss the pieces left over.
+	text := lifecyclelog.ScrubCredentials(agentlaunch.RedactValues(err.Error(), secrets))
+	if len(text) <= maxStartStageErrorBytes {
+		return text
+	}
+	const ellipsis = "…"
+	cut := maxStartStageErrorBytes - len(ellipsis)
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + ellipsis
 }
 
 // Reconnect attaches to a surviving provider without launching a replacement.
@@ -802,6 +908,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		ProviderConversationID: cfg.ProviderConversationID,
 		SkillSessionID:         ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 		PromptSuggestions:      cfg.PromptSuggestions,
+		secrets:                &launchSecrets{},
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
@@ -917,7 +1024,7 @@ func (d *Driver) resumeSession(
 			init.AgentCapabilities.SessionCapabilities.Close != nil
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
-		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
+		d.logStartStage(launchCfg, "session_load", loadStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
@@ -936,7 +1043,7 @@ func (d *Driver) resumeSession(
 			AdditionalDirectories: additional,
 			McpServers:            mcpServers,
 		})
-		d.logStartStage(launchCfg.SessionID, "session_resume", resumeStarted, err)
+		d.logStartStage(launchCfg, "session_resume", resumeStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
@@ -1014,15 +1121,18 @@ func (d *Driver) connect(
 	if cfg.ReconnectOnly && (cfg.DataDir == "" || cfg.SessionID == "") {
 		return nil, acpsdk.InitializeResponse{}, nil, ports.ErrChatHostNotRunning
 	}
+	if cfg.secrets == nil {
+		cfg.secrets = &launchSecrets{}
+	}
 	processStarted := time.Now()
 	proc, err := d.openProcess(ctx, cfg, prepareEnv)
-	d.logStartStage(cfg.SessionID, "process_open", processStarted, err)
+	d.logStartStage(cfg, "process_open", processStarted, err)
 	if err != nil {
 		return nil, acpsdk.InitializeResponse{}, nil, err
 	}
 	initializeStarted := time.Now()
 	conv, init, state, err := d.initialize(ctx, cfg, proc)
-	d.logStartStage(cfg.SessionID, "initialize", initializeStarted, err)
+	d.logStartStage(cfg, "initialize", initializeStarted, err)
 	reopen := func(stage string) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, error) {
 		proc, err := d.openProcess(ctx, cfg, prepareEnv)
 		if err != nil {
@@ -1030,7 +1140,7 @@ func (d *Driver) connect(
 		}
 		started := time.Now()
 		conv, init, state, err := d.initialize(ctx, cfg, proc)
-		d.logStartStage(cfg.SessionID, stage, started, err)
+		d.logStartStage(cfg, stage, started, err)
 		return conv, init, state, err
 	}
 	if errors.Is(err, errHostNeverStarted) {
@@ -1263,10 +1373,12 @@ func (d *Driver) connectProcess(
 					return persistenthost.PreparedProvider{}, err
 				}
 				cfg.Env = env
+				cfg.secrets.add(env)
 			}
 			// Binary resolution, generated provider files, and credential rotation
 			// are launch-only effects. None run when reconnecting to a live host.
 			launch, err := d.cfg.Launch(prepareCtx, cfg)
+			cfg.secrets.add(launch.Env)
 			if err != nil {
 				return persistenthost.PreparedProvider{}, err
 			}

@@ -47,9 +47,9 @@ var (
 	eventName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	fieldName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 
-	urlPattern        = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"'` + "`" + `)]+`)
-	authSchemePattern = regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+[^\s"']+`)
-	secretPattern     = regexp.MustCompile(`(?i)\b([A-Za-z_]*(?:token|secret|password|passwd|apikey|api_key|api-key|authorization|cookie|credential)[A-Za-z_]*)(["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;]+)`)
+	urlPattern        = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://(?:[^\s<>"'\\` + "`" + `)]|\\[^\s"'])+`)
+	authSchemePattern = regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+(?:[^\s"'\\]|\\[^\s"'])+`)
+	secretPattern     = regexp.MustCompile(`(?i)\b([A-Za-z_]*(?:token|secret|password|passwd|apikey|api_key|api-key|authorization|cookie|credential)[A-Za-z_]*)(["']?\s*[:=]\s*)(?:"(?:\\[^\n]|[^"\\\n])*"?|'(?:\\[^\n]|[^'\\\n])*'?|[^\s"',;]+)`)
 	doubleQuoted      = regexp.MustCompile(`"[^"\n]{40,}"`)
 	singleQuoted      = regexp.MustCompile(`'[^'\n]{40,}'`)
 	opaquePattern     = regexp.MustCompile(`[A-Za-z0-9+_=-]{32,}`)
@@ -62,9 +62,7 @@ func Scrub(value, homeDir string, limit int) string {
 	if len(homeDir) > 1 {
 		out = strings.ReplaceAll(out, homeDir, "~")
 	}
-	out = urlPattern.ReplaceAllString(out, "[url]")
-	out = authSchemePattern.ReplaceAllString(out, "[credential]")
-	out = secretPattern.ReplaceAllString(out, "$1$2[redacted]")
+	out = scrubSecrets(out)
 	out = doubleQuoted.ReplaceAllString(out, `"[text]"`)
 	out = singleQuoted.ReplaceAllString(out, `'[text]'`)
 	out = opaquePattern.ReplaceAllString(out, "[opaque]")
@@ -72,6 +70,24 @@ func Scrub(value, homeDir string, limit int) string {
 		out = out[:limit] + "…"
 	}
 	return out
+}
+
+// ScrubCredentials removes URLs, auth headers, secret assignments, and opaque
+// tokens but keeps quoted text, for error logs where a quoted provider message
+// is the useful part.
+func ScrubCredentials(value string) string {
+	return opaquePattern.ReplaceAllString(scrubSecrets(value), "[opaque]")
+}
+
+// scrubSecrets applies the credential rules. A quoted secret value reads
+// backslash escapes, so an escaped quote does not end it early, and runs to
+// the end of the line when unterminated. URL and auth-scheme matches stop
+// before a backslash that escapes a quote, so the secret rule still sees the
+// escape and redacts the whole quoted value.
+func scrubSecrets(out string) string {
+	out = urlPattern.ReplaceAllString(out, "[url]")
+	out = authSchemePattern.ReplaceAllString(out, "[credential]")
+	return secretPattern.ReplaceAllString(out, "$1$2[redacted]")
 }
 
 // Log appends lifecycle records. A nil *Log is a valid no-op.
