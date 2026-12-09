@@ -513,14 +513,14 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 // qualifiedReleaseLines are the major.minor release lines whose composer,
 // busy, modal and transcript chrome AO's terminal detection was checked
 // against (v0.21.6 on Linux, v0.22.2 on macOS, v0.23.1 on macOS and Linux,
-// and v0.23.2 live through AO's pty-host).
-// The modern layout, the default on 0.22 and 0.23, echoes submitted messages
+// v0.23.2 live through AO's pty-host, and v1.0.0 on Linux).
+// The modern layout, the default since 0.22, echoes submitted messages
 // with its prompt glyph, which committedMessageEchoes accepts alongside ●.
 // A newer line stays installed but unverified until its markers are
 // revalidated. Only major.minor is
 // compared: Hermes derives its banner from git tags, so the same build can
 // report v0.21.6 or v0.21.5+N.g<sha> depending on a checkout under HERMES_HOME.
-var qualifiedReleaseLines = [][2]int{{0, 21}, {0, 22}, {0, 23}}
+var qualifiedReleaseLines = [][2]int{{0, 21}, {0, 22}, {0, 23}, {1, 0}}
 
 // qualifiedSourceCheckout accepts the banner Hermes prints when its own git
 // lookup finds no release tag (`vgit.<sha>`, e.g. after a shallow or cold
@@ -1872,7 +1872,7 @@ func (p *Plugin) TerminalMessageObserved(message, baseline, screen string) bool 
 
 // userEchoPrefix reports which native echo prefix a rendered line starts with:
 // ● for cli_layout=classic, or the skin's prompt glyph for the modern layout
-// (the default on 0.22 and 0.23). Empty when the line is not a user echo.
+// (the default since 0.22). Empty when the line is not a user echo.
 func userEchoPrefix(line string) string {
 	for _, echo := range []string{nativeUserEcho, nativeModernUserEcho} {
 		if strings.HasPrefix(line, echo) {
