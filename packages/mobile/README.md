@@ -463,7 +463,8 @@ app/                 expo-router routes
                      (workers)/index, (projects)/projects, (prs)/prs
   session/[id].tsx   persisted-mode router (native Chat or Terminal UI)
   shell/[handleId]   session-scoped worktree shell over the existing mux
-  preview/[id]       unified live browser and generated app preview
+  preview/[id]       unified live browser and generated app preview; Mobile view
+                     has a comment mode that sends picked elements to the agent
   spawn.tsx          spawn flow
   pair.tsx           pairing-QR scanner
 lib/

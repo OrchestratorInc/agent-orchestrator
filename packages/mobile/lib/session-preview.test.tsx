@@ -9,7 +9,9 @@ const fixtures = vi.hoisted(() => ({
 	platform: { OS: "ios" },
 	router: { navigate: vi.fn(), dismissTo: vi.fn() },
 	backHandlers: [] as Array<() => boolean>,
-	web: { reload: vi.fn(), goBack: vi.fn() },
+	web: { reload: vi.fn(), goBack: vi.fn(), injectJavaScript: vi.fn() },
+	sendMessage: vi.fn(),
+	alert: vi.fn(),
 	// The app in the background or reconnecting: no verified connection.
 	away: false,
 	unreachable: false,
@@ -26,6 +28,9 @@ vi.mock("react-native", async () => {
 	return {
 		Pressable: host("Pressable"), Text: host("Text"), View: host("View"),
 		Platform: fixtures.platform,
+		Alert: { alert: fixtures.alert },
+		Keyboard: { dismiss: () => {} },
+		AccessibilityInfo: { announceForAccessibility: () => {} },
 		StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
 		BackHandler: {
 			addEventListener: (_event: string, handler: () => boolean) => {
@@ -57,9 +62,9 @@ vi.mock("react-native-webview", async () => {
 	const React = await import("react");
 	return { WebView: (props: object) => React.createElement("WebView", props) };
 });
-vi.mock("./api", () => ({ getPreview: fixtures.getPreview }));
+vi.mock("./api", () => ({ getPreview: fixtures.getPreview, sendMessage: fixtures.sendMessage }));
 vi.mock("./config", () => ({ authHeaders: () => ({ Authorization: "Bearer test" }) }));
-vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn() } }));
+vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock("./connectionError", async (importOriginal) => ({ ...(await importOriginal<typeof import("./connectionError")>()), userFacingError: String }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 vi.mock("./store", () => ({
@@ -98,12 +103,22 @@ vi.mock("./preview/BrowserLivePane", async () => {
 	}
 	return { BrowserLivePane };
 });
+vi.mock("./files/components", async () => {
+	const React = await import("react");
+	return { SelectionComposer: (props: object) => React.createElement("SelectionComposer", props) };
+});
+vi.mock("./files/ReviewButton", async () => {
+	const React = await import("react");
+	return { ReviewButton: (props: { count: number }) => props.count ? React.createElement("ReviewButton", props) : null };
+});
 vi.mock("./preview/LoadingBar", async () => {
 	const React = await import("react");
 	return { LoadingBar: (props: object) => React.createElement("LoadingBar", props) };
 });
 
 import SessionPreviewScreen from "../app/preview/[id]";
+import { ANNOTATE_MESSAGE_TYPE } from "./preview/annotatePicker";
+import { previewComments, removePreviewComments } from "./preview/previewComments";
 
 const appPreview = { entry: "index.html", url: "http://desktop.local:3011/preview/artifacts/index.html", authenticated: true };
 let screen: ReactTestRenderer;
@@ -173,6 +188,10 @@ beforeEach(() => {
 	fixtures.paneLife = { mounts: 0, unmounts: 0 };
 	fixtures.web.reload.mockClear();
 	fixtures.web.goBack.mockClear();
+	fixtures.web.injectJavaScript.mockClear();
+	fixtures.sendMessage.mockReset().mockResolvedValue(undefined);
+	fixtures.alert.mockReset();
+	removePreviewComments("host-1|session-1", previewComments("host-1|session-1").map((comment) => comment.id));
 	fixtures.away = false;
 	fixtures.unreachable = false;
 	fixtures.refusedWith = null;
@@ -507,5 +526,108 @@ describe("app preview controls", () => {
 			expect(titles()).toEqual(["Your machine rejected this phone"]);
 			expect([nodes("EmptyState")[0]!.props.action].flat().map((button) => button.props.title)).toEqual(["Scan new code"]);
 		});
+	});
+});
+
+describe("commenting on the app preview", () => {
+	const pick = (selector = "button#save", url = appPreview.url) => ({
+		nativeEvent: {
+			data: JSON.stringify({
+				type: ANNOTATE_MESSAGE_TYPE,
+				context: { url, title: "Todo app", tag: "button", selector, classes: [], size: { width: 80, height: 32 }, rect: { x: 0, y: 0, width: 80, height: 32 }, visibleText: "Save", computedStyle: {} },
+			}),
+		},
+	});
+	const composer = () => nodes("SelectionComposer")[0];
+	const lastInjected = () => String(fixtures.web.injectJavaScript.mock.lastCall?.[0]);
+
+	async function startCommenting() {
+		await openPreview();
+		await setMobile(true);
+		await act(async () => headerButton("Comment on the app preview")?.props.onPress());
+	}
+
+	it("installs the picker on every page and offers comment mode only in Mobile view", async () => {
+		await openPreview();
+		expect(headerButton("Comment on the app preview")).toBeUndefined();
+		await setMobile(true);
+		expect(webView().props.injectedJavaScript).toContain("__aoAnnotate");
+		expect(headerButton("Comment on the app preview")).toBeDefined();
+	});
+
+	it("turns the picker on, and off again with Done", async () => {
+		await startCommenting();
+		expect(lastInjected()).toContain("set(true,");
+		expect(headerButton("Reload app preview")).toBeUndefined();
+		await act(async () => headerButton("Stop commenting")?.props.onPress());
+		expect(lastInjected()).toContain("set(false,");
+		expect(headerButton("Comment on the app preview")).toBeDefined();
+	});
+
+	it("turns the picker back on after the page navigates", async () => {
+		await startCommenting();
+		fixtures.web.injectJavaScript.mockClear();
+		await act(async () => webView().props.onLoadEnd());
+		expect(lastInjected()).toContain("set(true,");
+	});
+
+	it("ignores page messages while comment mode is off", async () => {
+		await openPreview();
+		await setMobile(true);
+		await act(async () => webView().props.onMessage(pick()));
+		expect(composer()).toBeUndefined();
+	});
+
+	it("sends a comment on the picked element now, in the desktop's browser feedback format", async () => {
+		await startCommenting();
+		await act(async () => webView().props.onMessage(pick()));
+		expect(composer().props.label).toBe("Button · “Save”");
+		await act(async () => composer().props.onAction("send", " Make it green "));
+		expect(fixtures.sendMessage).toHaveBeenCalledTimes(1);
+		const [config, sessionId, message, options] = fixtures.sendMessage.mock.lastCall!;
+		expect([config, sessionId, options]).toEqual([fixtures.config, "session-1", { userAuthored: true }]);
+		expect(message).toMatch(/^<browser_annotations>/);
+		expect(message).toContain("Selector: button#save");
+		expect(message).toContain("Comment: Make it green");
+		expect(composer()).toBeUndefined();
+		expect(nodes("ReviewButton")).toHaveLength(0);
+	});
+
+	it("keeps the comment and says why when sending fails", async () => {
+		fixtures.sendMessage.mockRejectedValue(new Error("offline"));
+		await startCommenting();
+		await act(async () => webView().props.onMessage(pick()));
+		await act(async () => composer().props.onAction("send", "Make it green"));
+		expect(composer().props.error).toContain("offline");
+		expect(previewComments("host-1|session-1")).toHaveLength(0);
+	});
+
+	it("queues comments and sends them together, one message per page", async () => {
+		await startCommenting();
+		await act(async () => webView().props.onMessage(pick("button#save")));
+		await act(async () => composer().props.onAction("comment", "Green"));
+		await act(async () => webView().props.onMessage(pick("h1", "http://desktop.local:3011/preview/artifacts/about.html")));
+		await act(async () => composer().props.onAction("comment", "Bigger"));
+		expect(fixtures.sendMessage).not.toHaveBeenCalled();
+		expect(nodes("ReviewButton")[0].props.count).toBe(2);
+
+		await act(async () => nodes("ReviewButton")[0].props.onPress());
+		const buttons = fixtures.alert.mock.lastCall![2] as Array<{ text: string; onPress?: () => void }>;
+		await act(async () => buttons.find((button) => button.text === "Send")!.onPress!());
+		expect(fixtures.sendMessage).toHaveBeenCalledTimes(2);
+		expect(fixtures.sendMessage.mock.calls[0][2]).toContain(`URL: ${appPreview.url}`);
+		expect(fixtures.sendMessage.mock.calls[1][2]).toContain("about.html");
+		expect(nodes("ReviewButton")).toHaveLength(0);
+	});
+
+	it("discards the queued comments on request", async () => {
+		await startCommenting();
+		await act(async () => webView().props.onMessage(pick()));
+		await act(async () => composer().props.onAction("comment", "Green"));
+		await act(async () => nodes("ReviewButton")[0].props.onPress());
+		const buttons = fixtures.alert.mock.lastCall![2] as Array<{ text: string; onPress?: () => void }>;
+		await act(async () => buttons.find((button) => button.text === "Discard")!.onPress!());
+		expect(fixtures.sendMessage).not.toHaveBeenCalled();
+		expect(nodes("ReviewButton")).toHaveLength(0);
 	});
 });
