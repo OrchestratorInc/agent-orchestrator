@@ -181,3 +181,24 @@ func TestDependencyBlockerSaysWhatHoldsIt(t *testing.T) {
 		}
 	}
 }
+
+// A fork PR's head branch lives in the fork: a PR targeting the base
+// repository's branch of the same name is not stacked on it, so an explicit
+// dependency on the fork PR still holds its follow-ups.
+func TestSweepPRFollowUpsKeepsADependencyOnAForkPRWithTheSameBranchName(t *testing.T) {
+	f, store := depFixture(t)
+	dep := f.st.prs["immybot-459"][0]
+	dep.SourceBranch, dep.HeadFromFork = "topic", true
+	f.st.prs["immybot-459"] = []domain.PullRequest{dep}
+	draft := f.st.prs["immybot-467"][0]
+	draft.TargetBranch = "topic"
+	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	store.bodies[draftURL] = "Depends on #11855"
+	f.sweep(t)
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("msgs = %v, want no follow-ups while #11855 is open", f.msg.msgs)
+	}
+	if plan, _ := f.m.FollowUpPlan(draftURL); len(plan.WaitingOn) != 1 {
+		t.Fatalf("plan = %+v, want it waiting on the fork PR", plan)
+	}
+}

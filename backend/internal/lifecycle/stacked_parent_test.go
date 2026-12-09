@@ -116,3 +116,28 @@ func TestConflictReactionWaitsForAStackedPRsParentToSettle(t *testing.T) {
 		t.Fatalf("msgs = %v, want no conflict nudge while the parent's CI runs", f.msg.msgs)
 	}
 }
+
+// A fork PR's head and a default-branch head are not private branches of the
+// base repository: a PR targeting a branch of that name is not stacked on
+// them, so their CI does not hold its conflict.
+func TestSweepPRFollowUpsDoesNotWaitOnAForkOrDefaultBranchHead(t *testing.T) {
+	for name, mutate := range map[string]func(*domain.PullRequest){
+		"fork head":           func(p *domain.PullRequest) { p.HeadFromFork = true },
+		"default-branch head": func(p *domain.PullRequest) { p.HeadIsDefaultBranch = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := stackedFixture(t)
+			f.st.signatures[childURL] = ""
+			parent := f.st.prs["immybot-347"][0]
+			mutate(&parent)
+			f.st.prs["immybot-347"] = []domain.PullRequest{parent}
+			f.sweep(t)
+			if len(f.msg.msgs) != 1 {
+				t.Fatalf("msgs = %v, want the conflict raised: the PR is not stacked on %s", f.msg.msgs, name)
+			}
+			if plan, _ := f.m.FollowUpPlan(childURL); plan.ParentSettling.Number != 0 {
+				t.Fatalf("plan = %+v, want nothing to wait on", plan)
+			}
+		})
+	}
+}

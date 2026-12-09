@@ -42,7 +42,7 @@ func (m *Manager) prDependencies(ctx context.Context, all []domain.PullRequest, 
 	out := map[string]prDeps{}
 	branches := map[string]domain.PullRequest{}
 	for _, pr := range all {
-		if !pr.Merged && !pr.Closed {
+		if !pr.Merged && !pr.Closed && pr.StackableHead() {
 			branches[pr.Host+"/"+pr.Repo+":"+pr.SourceBranch] = pr
 		}
 	}
