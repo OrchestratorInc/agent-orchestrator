@@ -160,7 +160,8 @@ describe("chat selection actions", () => {
 		await user.type(box, "keep me");
 		mockPosition.current = { left: 8, top: 8, visible: false };
 		view.rerender(<ChatSelectionActions {...props} />);
-		act(() => box.blur());
+		// Hidden off screen, the box lets go of focus: typing cannot go into it.
+		expect(box).not.toHaveFocus();
 		mockPosition.current = { left: 8, top: 8, visible: true };
 		view.rerender(<ChatSelectionActions {...props} />);
 		expect(box).toHaveFocus();
@@ -174,6 +175,31 @@ describe("chat selection actions", () => {
 		mockPosition.current = { left: 8, top: 8, visible: true };
 		view.rerender(<ChatSelectionActions {...props} />);
 		expect(composer).toHaveFocus();
+	});
+	it("focuses a marker editor when it opens, but on return never takes focus from another field", () => {
+		const props = setup();
+		props.selection.excerpt = { ...props.selection.excerpt, comment: "old" } as typeof props.selection.excerpt;
+		const onRemove = vi.fn();
+		const edit = () => <ChatSelectionActions {...props} onRemove={onRemove} />;
+		const view = render(edit());
+		const box = screen.getByRole("textbox", { name: "Comment on the selected text" });
+		expect(box).toHaveFocus();
+		const composer = document.createElement("textarea");
+		composer.dataset.testChatSelection = "";
+		document.body.append(composer);
+		mockPosition.current = { left: 8, top: 8, visible: false };
+		view.rerender(edit());
+		act(() => composer.focus());
+		mockPosition.current = { left: 8, top: 8, visible: true };
+		view.rerender(edit());
+		expect(composer).toHaveFocus();
+		// With nothing else focused, it takes focus back.
+		mockPosition.current = { left: 8, top: 8, visible: false };
+		view.rerender(edit());
+		act(() => composer.blur());
+		mockPosition.current = { left: 8, top: 8, visible: true };
+		view.rerender(edit());
+		expect(box).toHaveFocus();
 	});
 	it("does not take focus on return for a selection without a note", () => {
 		const props = setup();

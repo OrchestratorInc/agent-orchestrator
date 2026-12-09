@@ -130,17 +130,30 @@ export function ChatSelectionActions({
 	useEffect(() => () => reportHeld(false), [reportHeld]);
 	const heldRef = useRef(held);
 	heldRef.current = held;
+	const shown = useRef(false);
+	const chose = useRef(false);
 	useEffect(() => {
-		if (!position?.visible) return;
-		const textarea = textareaRef.current;
-		if (editing || askingAgent) {
-			textarea?.focus({ preventScroll: true });
+		if (position && !position.visible) {
+			// Hidden while its source is off screen: let go of focus, so typing
+			// never goes into a box the person cannot see.
+			if (textareaRef.current && document.activeElement === textareaRef.current) textareaRef.current.blur();
 			return;
 		}
-		// A held note lost focus while its source was off screen (a hidden box
-		// cannot keep it). Take it back on return, never from another field.
+		if (!position?.visible) return;
+		const first = !shown.current;
+		shown.current = true;
+		// Choosing "Ask the agent" is a request for the box: it takes focus once.
+		const justChose = askingAgent && !chose.current;
+		chose.current = askingAgent;
+		const textarea = textareaRef.current;
+		if (!textarea) return;
+		// An editor opened from a marker takes focus when it first shows. After
+		// that (its source left the screen and came back, the box lost focus on
+		// the way) it takes focus back only when no other field has it, so the
+		// person's typing never jumps into the note.
 		const active = document.activeElement;
-		if (heldRef.current && textarea && (!active || active === document.body || buttonRef.current?.contains(active)))
+		const free = !active || active === document.body || Boolean(buttonRef.current?.contains(active));
+		if ((editing && first) || justChose || ((editing || askingAgent || heldRef.current) && free))
 			textarea.focus({ preventScroll: true });
 	}, [askingAgent, editing, position?.visible]);
 	const [pending, setPending] = useState(false);
