@@ -2,9 +2,10 @@ package cdc
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // DefaultPollInterval is how often the poller checks change_log for new rows.
@@ -83,7 +84,7 @@ func NewPoller(src Source, bcast *Broadcaster, cfg PollerConfig) *Poller {
 func (p *Poller) SeekToHead(ctx context.Context) error {
 	seq, err := p.src.LatestSeq(ctx)
 	if err != nil {
-		return fmt.Errorf("cdc poller seek: %w", err)
+		return errors.Errorf("cdc poller seek: %w", err)
 	}
 	p.lastSeq = seq
 	return nil
@@ -149,7 +150,7 @@ func (p *Poller) poll(ctx context.Context) (int, error) {
 	// per poll. Start still stops on ctx; one in-flight read simply finishes.
 	evs, err := p.src.EventsAfter(context.WithoutCancel(ctx), p.lastSeq, p.batch)
 	if err != nil {
-		return 0, fmt.Errorf("cdc poller: read after %d: %w", p.lastSeq, err)
+		return 0, errors.Errorf("cdc poller: read after %d: %w", p.lastSeq, err)
 	}
 	for _, e := range evs {
 		if e.Seq <= p.lastSeq {
