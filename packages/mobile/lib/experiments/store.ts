@@ -25,8 +25,11 @@ const DEV = typeof __DEV__ !== "undefined" && __DEV__;
 let available: readonly ExperimentDefinition[] | null = null;
 let state: ExperimentsState = INITIAL_EXPERIMENTS;
 let loading: Promise<void> | null = null;
-// A switch flipped before the saved state arrives wins over it.
-let changedBeforeLoad = false;
+let loaded = false;
+type Edit = (state: ExperimentsState) => ExperimentsState;
+// Switches flipped before the saved state arrives, replayed on top of it so
+// the saved choices they didn't touch survive.
+let editsBeforeLoad: Edit[] = [];
 const listeners = new Set<() => void>();
 
 /** What this phone can run; worked out once, as a build's native modules never change. */
@@ -44,10 +47,19 @@ function publish(next: ExperimentsState) {
 	for (const listener of listeners) listener();
 }
 
-function save(next: ExperimentsState) {
-	changedBeforeLoad = true;
-	publish(next);
-	void AsyncStorage.setItem(STORAGE_KEY, serializeExperimentsState(next)).catch(() => {});
+function persist() {
+	void AsyncStorage.setItem(STORAGE_KEY, serializeExperimentsState(state)).catch(() => {});
+}
+
+function change(edit: Edit) {
+	publish(edit(state));
+	if (loaded) {
+		persist();
+		return;
+	}
+	// Saved once the stored switches are in, so this doesn't overwrite them.
+	editsBeforeLoad.push(edit);
+	void loadExperiments();
 }
 
 export function subscribeExperiments(listener: () => void): () => void {
@@ -58,18 +70,25 @@ export function subscribeExperiments(listener: () => void): () => void {
 /** Reads the saved switches once; later calls share the first read. */
 export function loadExperiments(): Promise<void> {
 	loading ??= AsyncStorage.getItem(STORAGE_KEY)
-		.then((raw) => { if (!changedBeforeLoad) publish(parseExperimentsState(raw, EXPERIMENT_IDS)); })
+		.then((raw) => parseExperimentsState(raw, EXPERIMENT_IDS), () => INITIAL_EXPERIMENTS)
+		.then((saved) => {
+			loaded = true;
+			const edits = editsBeforeLoad;
+			editsBeforeLoad = [];
+			publish(edits.reduce((next, edit) => edit(next), saved));
+			if (edits.length > 0) persist();
+		})
 		.catch(() => {});
 	return loading;
 }
 
 /** The master switch. Turning it off keeps every experiment's own switch. */
 export function setExperimentsEnabled(enabled: boolean): void {
-	save(withMasterSwitch(state, enabled));
+	change((current) => withMasterSwitch(current, enabled));
 }
 
 export function setExperiment(id: string, on: boolean): void {
-	save(withExperiment(state, id, on));
+	change((current) => withExperiment(current, id, on));
 }
 
 /**

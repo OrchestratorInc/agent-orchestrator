@@ -21,7 +21,7 @@ const DEV: ExperimentDefinition = { id: "dev", title: "Dev", description: "Dev."
 
 type Phone = {
 	getItem?: () => Promise<string | null>;
-	setItem?: () => Promise<void>;
+	setItem?: (key: string, value: string) => Promise<void>;
 	os?: "ios" | "android";
 	dev?: boolean;
 	nativeModules?: readonly string[];
@@ -126,15 +126,18 @@ describe("experiments", () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	});
 
-	it("keep a switch flipped before the saved switches arrive", async () => {
+	it("keep a switch flipped before the saved switches arrive, and the saved ones it didn't touch", async () => {
 		const saved = deferred();
-		const store = await storeOn({ getItem: () => saved.promise });
-		const loaded = store.loadExperiments();
+		const setItem = vi.fn(async (_key: string, _value: string) => {});
+		const store = await storeOn({ getItem: () => saved.promise, setItem });
 		store.setExperimentsEnabled(true);
-		store.setExperiment(B.id, true);
-		saved.resolve(ALL_ON);
-		await loaded;
-		expect(store.activeExperiments()).toEqual([B.id]);
+		store.setExperiment(B.id, false);
+		expect(setItem).not.toHaveBeenCalled();
+		saved.resolve(JSON.stringify({ enabled: false, chosen: { alpha: true, "beta-two": true } }));
+		await store.loadExperiments();
+		expect(store.activeExperiments()).toEqual([A.id]);
+		expect(setItem).toHaveBeenCalledTimes(1);
+		expect(JSON.parse(setItem.mock.calls[0][1])).toEqual({ enabled: true, chosen: { alpha: true, "beta-two": false } });
 	});
 
 	it("never run one this phone cannot, even when it was saved on", async () => {
