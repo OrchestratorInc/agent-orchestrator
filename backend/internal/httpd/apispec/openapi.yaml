@@ -33309,6 +33309,28 @@ components:
       - mimeType
       - data
       type: object
+    ConversationLastRequestResponse:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        messageId:
+          type: string
+        opening:
+          type: boolean
+        sequence:
+          format: int64
+          type: integer
+        text:
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - messageId
+      - sequence
+      - text
+      - createdAt
+      type: object
     ConversationMCPServerPayload:
       properties:
         error:
@@ -33696,6 +33718,8 @@ components:
           type: boolean
         keepsSlackChannelsApart:
           type: boolean
+        lastRequest:
+          $ref: '#/components/schemas/ConversationLastRequestResponse'
         latestSequence:
           format: int64
           type: integer
