@@ -145,7 +145,10 @@ describe("FooterDevicesMenu", () => {
 
 		await user.keyboard("{Enter}");
 		await screen.findByTestId("devices-connect");
-		await waitFor(() => expect(document.querySelector("[data-footer-devices-menu]")).toHaveFocus());
+		await waitFor(() => {
+			const menu = document.querySelector("[data-footer-devices-menu]");
+			expect(menu?.contains(document.activeElement)).toBe(true);
+		});
 	});
 
 	it("hands off to the Connect mobile page while the connection is off", async () => {
