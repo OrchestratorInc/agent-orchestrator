@@ -280,6 +280,9 @@ type Service struct {
 	branchMissingBases map[domain.SessionID]string
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
+	// createdPRClaims holds the session and URL of each created PR being
+	// claimed in the background, so one PR reported twice is claimed once.
+	createdPRClaims sync.Map
 	// signalCapable reports whether a harness has a hook pipeline that can
 	// deliver activity signals at all. Only capable harnesses are eligible for
 	// the no_signal downgrade: a hook-less harness staying silent forever is
@@ -734,6 +737,8 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		s.firstSession.begin(firstSession)
 	}
 	createdBy := s.spawnCreatedBy(ctx, cfg)
+	// The first controller start reads it before recordCreatedBy below stores it.
+	cfg.CreatedBy = createdBy
 	// An asynchronous Chat start answers before it is usable; the provision
 	// observer then owns the outcome (spawn_outcome.go) and reads these facts.
 	acc := &spawnAcceptance{start: start, createdBy: createdBy, firstEligible: firstSession, firstExempt: exempt, project: project, autoSpawn: autoSpawnAttemptFrom(ctx)}

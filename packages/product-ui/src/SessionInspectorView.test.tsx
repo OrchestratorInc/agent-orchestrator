@@ -220,9 +220,8 @@ describe("SessionInspectorShellView", () => {
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
 
-  it("supports modular tabs with a pinned Summary tab, centered + launcher, and closable added tabs", () => {
+  it("supports modular tabs with a pinned Summary tab, a host-wrapped + button, and closable added tabs", () => {
     const onViewChange = vi.fn();
-    const onOpenLauncherTab = vi.fn();
     const onCloseTab = vi.fn();
     const modularTabs = [
       { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
@@ -239,12 +238,11 @@ describe("SessionInspectorShellView", () => {
         ariaLabel="Session inspector"
         browserPoppedOut={false}
         closeTabLabel={(label) => `Close ${label}`}
-        launcherAriaLabel="Open a panel"
         launcherTabs={launcherTabs}
-        newTabLabel="New tab"
+        addTabLabel="Open a panel"
         onCloseTab={onCloseTab}
-        onOpenLauncherTab={onOpenLauncherTab}
         onViewChange={onViewChange}
+        renderAddTab={(button) => <span data-testid="host-add-tab">{button}</span>}
         summaryView={<div role="tabpanel">summary slot</div>}
         tabs={modularTabs}
       />,
@@ -255,103 +253,54 @@ describe("SessionInspectorShellView", () => {
     expect(screen.getByTestId("inspector-close-tab-files")).toBeInTheDocument();
     expect(screen.getByText("summary slot")).toBeInTheDocument();
 
-    // Clicking + opens a "New tab" tab in the tab strip showing the centered launcher.
-    fireEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-tab-new")).toHaveAttribute("data-terminal-tab-frame");
-    expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
-    expect(screen.queryByText("summary slot")).not.toBeInTheDocument();
-    expect(screen.getByTestId("inspector-launcher-item-browser")).toHaveTextContent("Browser");
-    expect(screen.getByTestId("inspector-launcher-item-files")).toHaveTextContent("⌥⇧D");
-
-    // Switching back to Summary (the already-active tab) closes the launcher without calling onViewChange.
-    fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    // The host wraps +, and clicking it changes nothing in the shell itself.
+    const addTab = screen.getByTestId("inspector-add-tab");
+    expect(screen.getByTestId("host-add-tab")).toContainElement(addTab);
+    expect(addTab).toHaveAccessibleName("Open a panel");
+    fireEvent.click(addTab);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByText("summary slot")).toBeInTheDocument();
     expect(onViewChange).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "false");
-    fireEvent.click(screen.getByRole("tab", { name: "New tab" }));
-    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
 
-    // Switching to another tab (Files) closes the launcher and calls onViewChange.
     fireEvent.click(screen.getByRole("tab", { name: "Files" }));
     expect(onViewChange).toHaveBeenCalledWith("files");
-    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "New tab" }));
-    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
-
-    // Picking a panel from the launcher replaces "New tab" with that panel.
-    fireEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
-    expect(onOpenLauncherTab).toHaveBeenCalledWith("browser");
-    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
-
-    // Closing "New tab" via its close button or Escape removes it and restores Summary.
-    fireEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-tab-new")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("inspector-close-tab-new"));
-    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
 
     // Closing a modular tab calls onCloseTab without selecting it.
+    onViewChange.mockClear();
     fireEvent.click(screen.getByTestId("inspector-close-tab-files"));
     expect(onCloseTab).toHaveBeenCalledWith("files");
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
-  it("moves focus to the selected tab when the focused New tab control closes", async () => {
-    const modularTabs = [
-      { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
-      { id: "files" as const, icon: <svg />, label: "Files", closable: true },
-    ];
-    const launcherTabs = [{ id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false }];
+  it("shows no + without a host menu to open", () => {
     render(
       <SessionInspectorShellView
         activeView="summary"
         ariaLabel="Session inspector"
         browserPoppedOut={false}
-        closeTabLabel={(label) => `Close ${label}`}
-        launcherAriaLabel="Open a panel"
-        launcherTabs={launcherTabs}
-        newTabLabel="New tab"
+        launcherTabs={[{ id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false }]}
         onViewChange={vi.fn()}
         summaryView={<div role="tabpanel">summary slot</div>}
-        tabs={modularTabs}
+        tabs={[{ id: "summary" as const, icon: <svg />, label: "Summary", closable: false }]}
       />,
     );
-
-    fireEvent.click(screen.getByTestId("inspector-add-tab"));
-    const closeButton = screen.getByTestId("inspector-close-tab-new");
-    closeButton.focus();
-    fireEvent.click(closeButton);
-    await vi.waitFor(() => expect(screen.getByRole("tab", { name: "Summary" })).toHaveFocus());
+    expect(screen.queryByTestId("inspector-add-tab")).not.toBeInTheDocument();
   });
 
-  it("marks reorderable modular tabs no-drag and scopes Escape closing to visible non-modal states", () => {
-    const onLauncherOpenChange = vi.fn();
-    const onReorderTabs = vi.fn();
+  it("marks reorderable modular tabs no-drag", () => {
     const modularTabs = [
       { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
       { id: "files" as const, icon: <svg />, label: "Files", closable: true },
     ];
-    const launcherTabs = [
-      { id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false },
-    ];
 
-    const { container, rerender } = render(
+    const { container } = render(
       <SessionInspectorShellView
         activeView="summary"
         ariaLabel="Session inspector"
         browserPoppedOut={false}
         isVisible
-        launcherTabs={launcherTabs}
-        onLauncherOpenChange={onLauncherOpenChange}
-        onOpenLauncherTab={vi.fn()}
-        onReorderTabs={onReorderTabs}
+        launcherTabs={[{ id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false }]}
+        onReorderTabs={vi.fn()}
         onViewChange={vi.fn()}
         summaryView={<div role="tabpanel">summary slot</div>}
         tabs={modularTabs}
@@ -361,54 +310,6 @@ describe("SessionInspectorShellView", () => {
     const summaryItem = container.querySelector('[data-terminal-tab-key="summary"]');
     expect(summaryItem).toBeInTheDocument();
     expect(summaryItem?.parentElement).toHaveClass("[-webkit-app-region:no-drag]");
-
-    fireEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
-    expect(container.querySelector('[data-terminal-tab-key="__new-tab__"]')).toHaveClass("[-webkit-app-region:no-drag]");
-
-    // Escape does not close the launcher while a dialog is open.
-    const dialog = document.createElement("div");
-    dialog.setAttribute("role", "dialog");
-    document.body.appendChild(dialog);
-    try {
-      fireEvent.keyDown(window, { key: "Escape" });
-      expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
-    } finally {
-      dialog.remove();
-    }
-
-    // Escape does not close the launcher while an external input has focus.
-    const externalInput = document.createElement("input");
-    document.body.appendChild(externalInput);
-    try {
-      externalInput.focus();
-      fireEvent.keyDown(window, { key: "Escape" });
-      expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
-    } finally {
-      externalInput.remove();
-    }
-
-    // Escape is ignored when the inspector is hidden.
-    onLauncherOpenChange.mockClear();
-    rerender(
-      <SessionInspectorShellView
-        activeView="summary"
-        ariaLabel="Session inspector"
-        browserPoppedOut={false}
-        isVisible={false}
-        launcherOpen
-        launcherTabs={launcherTabs}
-        newTabOpen
-        onLauncherOpenChange={onLauncherOpenChange}
-        onOpenLauncherTab={vi.fn()}
-        onReorderTabs={onReorderTabs}
-        onViewChange={vi.fn()}
-        summaryView={<div role="tabpanel">summary slot</div>}
-        tabs={modularTabs}
-      />,
-    );
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(onLauncherOpenChange).not.toHaveBeenCalled();
   });
 });
 

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement, ReactNode } from "react";
+import { useContext, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as appLinks from "../AppLink";
 import { captureExcerptSnapshot } from "../../lib/chat-excerpt-snapshot";
@@ -20,7 +20,8 @@ function render(ui: ReactElement, options?: RenderOptions) {
 		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
 	});
 }
-import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatLinkSessionScope, ChatMarkdown } from "./ChatMarkdown";
+import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
@@ -1629,5 +1630,22 @@ describe("ChatMarkdown math", () => {
 		await waitFor(() => expect(container.querySelector('[data-math="inline"] .katex')).not.toBeNull());
 		expect(container.querySelectorAll('[data-math="inline"] .katex')).toHaveLength(1);
 		expect(container).toHaveTextContent("$\\notacommand{x}$");
+	});
+});
+
+describe("ChatLinkSessionScope", () => {
+	it("points the path menu at the child session and keeps the parent's remote flag", () => {
+		function Probe() {
+			const scope = useContext(ChatPathMenuContext);
+			return <span>{`${scope?.sessionId}:${scope?.remote}`}</span>;
+		}
+		rtlRender(
+			<ChatLinkProvider sessionId="parent-1" sessionLinkHostId="h_b">
+				<ChatLinkSessionScope sessionId="kid">
+					<Probe />
+				</ChatLinkSessionScope>
+			</ChatLinkProvider>,
+		);
+		expect(screen.getByText("kid:true")).toBeInTheDocument();
 	});
 });

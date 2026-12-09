@@ -50,6 +50,12 @@ import type {
 	OpenSessionTargetInput,
 	OpenSessionTargetResult,
 } from "./shared/editor-handoff";
+import type {
+	LocalFileInspectInput,
+	LocalFileInspectResult,
+	OpenDefaultAppInput,
+	OpenDefaultAppResult,
+} from "./shared/local-file";
 import type { TelemetryBootstrap } from "./shared/telemetry";
 import type { CloudPlan } from "./shared/cloud-plan";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
@@ -82,6 +88,7 @@ import {
 } from "./shared/cloud-share";
 import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
 import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./main/cloud-folder-push";
+import type { CloudSigninsPrepared, CloudSigninsSaved } from "./main/cloud-browser-signins";
 export type { PushFolderInput, PushFolderPreview, PushFolderResult };
 import type {
 	CloudCpProxyRequestInit,
@@ -537,6 +544,14 @@ const api = {
 				ipcRenderer.off("window:fullscreen", wrapped);
 			};
 		},
+		isFocused: () => ipcRenderer.invoke("window:isFocused") as Promise<boolean>,
+		onFocused: (listener: (focused: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, focused: boolean) => listener(focused);
+			ipcRenderer.on("window:focused", wrapped);
+			return () => {
+				ipcRenderer.off("window:focused", wrapped);
+			};
+		},
 	},
 	theme: {
 		// Propagate the app's theme preference to Electron's nativeTheme so embedded
@@ -549,11 +564,11 @@ const api = {
 			ipcRenderer.invoke("theme:persist-terminal", scheme) as Promise<void>,
 		// The shell goes transparent over a live native browser page, so whatever
 		// shows through its unpainted gutters is the native window background.
-		setWindowBackground: (color: string) => ipcRenderer.invoke("theme:set-window-background", color) as Promise<void>,
+		setWindowBackground: (color: string, captionSymbolColor?: string) => ipcRenderer.invoke("theme:set-window-background", color, captionSymbolColor) as Promise<void>,
 		// macOS only: swap the painted window background for native vibrancy so
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
-			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<void>,
+			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<{ applied: boolean; requiresRestart: boolean } | void>,
 		// macOS only: Interface v2 moves the native window buttons with its wider
 		// edge spacing.
 		setInterfaceV2: (enabled: boolean) => ipcRenderer.invoke("theme:set-interface-v2", enabled) as Promise<void>,
@@ -677,6 +692,12 @@ const api = {
 			ipcRenderer.invoke("editorHandoff:openArtifactInBrowser", input) as Promise<void>,
 		copyWorkspacePath: (sessionId: string) =>
 			ipcRenderer.invoke("editorHandoff:copyWorkspacePath", sessionId) as Promise<void>,
+	},
+	localFile: {
+		inspect: (input: LocalFileInspectInput) =>
+			ipcRenderer.invoke("localFile:inspect", input) as Promise<LocalFileInspectResult>,
+		openInDefaultApp: (input: OpenDefaultAppInput) =>
+			ipcRenderer.invoke("localFile:openInDefaultApp", input) as Promise<OpenDefaultAppResult>,
 	},
 	telemetry: {
 		getBootstrap: async () => {
@@ -1213,6 +1234,13 @@ const api = {
 		// the secret-looking files it leaves out, or why it cannot go.
 		previewFolderUpload: (input: { folder: string }) =>
 			ipcRenderer.invoke("cloud:previewFolderUpload", input) as Promise<PushFolderPreview>,
+		prepareBrowserSignins: (input: { sourceId: string; profileIds: string[] }) =>
+			ipcRenderer.invoke("cloudSignins:prepare", input) as Promise<CloudSigninsPrepared>,
+		sendBrowserSignins: (input: { token: string; sites: string[]; orgId: string; projectId: string }) =>
+			ipcRenderer.invoke("cloudSignins:send", input) as Promise<CloudSigninsSaved>,
+		discardBrowserSignins: () => ipcRenderer.invoke("cloudSignins:discard") as Promise<void>,
+		clearBrowserSignins: (input: { orgId: string; projectId: string }) =>
+			ipcRenderer.invoke("cloudSignins:clear", input) as Promise<CloudSigninsSaved>,
 		// The context a sign-in that just completed added (CloudSignInContext),
 		// with its account, taken once; null when there is none.
 		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,

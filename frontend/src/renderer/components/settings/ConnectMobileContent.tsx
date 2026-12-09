@@ -831,7 +831,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 					aria-label={t("mobile.checkingStatus")}
 				>
 					<span className="flex h-(--size-settings-action-height) items-center rounded-(--radius-settings-action) bg-(--color-bg-secondary) px-3 text-settings-muted shadow-lg">
-						<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+						<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 					</span>
 				</div>
 			) : null}
@@ -851,7 +851,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 						data-testid="mobile-through-tailscale"
 						role="status"
 					>
-						<Network className="size-3.5 shrink-0" aria-hidden="true" />
+						<Network className="size-icon-sm shrink-0" aria-hidden="true" />
 						{t("mobile.throughTailscale", "Through Tailscale")}
 					</p>
 				) : remoteAccessOn ? (
@@ -861,7 +861,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 						role="status"
 					>
 						<p className="flex items-center gap-1.5">
-							<Globe className="size-3.5 shrink-0" aria-hidden="true" />
+							<Globe className="size-icon-sm shrink-0" aria-hidden="true" />
 							{t("mobile.remoteAccessOn", "Remote access on")}
 						</p>
 					</div>
@@ -895,7 +895,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 									aria-label={copied === "address" ? t("mobile.addressCopied", "Address copied") : t("mobile.copyAddress", "Copy address")}
 									onClick={() => void copy("address")}
 								>
-									{copied === "address" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+									{copied === "address" ? <Check className="size-icon-sm" aria-hidden="true" /> : <Copy className="size-icon-sm" aria-hidden="true" />}
 								</Button>
 							)}
 						</dd>
@@ -910,7 +910,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 									aria-label={copied === "code" ? t("mobile.pairingCodeCopied") : t("mobile.copyPairingCode")}
 									onClick={() => void copy("code")}
 								>
-									{copied === "code" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+									{copied === "code" ? <Check className="size-icon-sm" aria-hidden="true" /> : <Copy className="size-icon-sm" aria-hidden="true" />}
 								</Button>
 								<Tooltip>
 									<TooltipTrigger asChild>
@@ -929,9 +929,9 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 												}}
 											>
 												{regenerate.isPending ? (
-													<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+													<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 												) : (
-													<RotateCcw className="size-3.5" aria-hidden="true" />
+													<RotateCcw className="size-icon-sm" aria-hidden="true" />
 												)}
 											</Button>
 										</span>
@@ -958,7 +958,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 											aria-pressed={passwordShown}
 											onClick={() => setPasswordShown((shown) => !shown)}
 										>
-											{passwordShown ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+											{passwordShown ? <EyeOff className="size-icon-sm" aria-hidden="true" /> : <Eye className="size-icon-sm" aria-hidden="true" />}
 										</Button>
 										<Button
 											type="button"
@@ -967,7 +967,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 											aria-label={copied === "password" ? t("mobile.passwordCopied") : t("mobile.copyPassword")}
 											onClick={() => void copy("password")}
 										>
-											{copied === "password" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+											{copied === "password" ? <Check className="size-icon-sm" aria-hidden="true" /> : <Copy className="size-icon-sm" aria-hidden="true" />}
 										</Button>
 									</span>
 								</dd>
@@ -978,7 +978,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 				{unreachable && (
 					<p className="mt-5 flex items-start gap-1.5 text-control leading-5 text-warning">
-						<TriangleAlert className="mt-0.75 size-3.5 shrink-0" aria-hidden="true" />
+						<TriangleAlert className="mt-0.75 size-icon-sm shrink-0" aria-hidden="true" />
 						{mode === "tailscale" ? t("mobile.noTailscaleHost") : t("mobile.noPairingHost")}
 					</p>
 				)}
@@ -1125,7 +1125,7 @@ function KeepAwakeRow({
 								aria-label={t("mobile.keepAwake.details")}
 								className="ml-1 inline-flex align-[calc(0.35em-7px)] text-settings-muted hover:text-foreground"
 							>
-								<Info className="size-3.5" aria-hidden="true" />
+								<Info className="size-icon-sm" aria-hidden="true" />
 							</Pressable>
 						</TooltipTrigger>
 						<TooltipContent className="max-w-72">
@@ -1195,7 +1195,7 @@ function ScanIntro() {
 				<div className="inline-flex h-7 items-stretch divide-x divide-(--color-border-settings-input) overflow-hidden rounded-md bg-(--color-bg-settings-input)">
 					{/* One QR glyph for the whole control: each store reveals its QR on hover. */}
 					<span className="flex items-center px-2 text-settings-muted" aria-hidden="true">
-						<QrCode className="size-3.5" />
+						<QrCode className="size-icon-sm" />
 					</span>
 					{STORE_LINKS.map(({ key, Icon, url, labelKey, ariaKey, testId }) => (
 						<Tooltip key={key}>
@@ -1205,7 +1205,7 @@ function ScanIntro() {
 									aria-label={t(ariaKey)}
 									onClick={() => void aoBridge.app.openExternal(url)}
 								>
-									<Icon className="size-3.5 shrink-0" />
+									<Icon className="size-icon-sm shrink-0" />
 									{t(labelKey)}
 								</Pressable>
 							</TooltipTrigger>

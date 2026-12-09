@@ -108,7 +108,7 @@ type PreviewSource = "page" | ArtifactRecentSource | "recently_opened";
  */
 function ArtifactProjectIcon({ workspace, avatarUrl }: { workspace: Pick<WorkspaceSummary, "id" | "name" | "path">; avatarUrl?: string }) {
 	return (
-		<span aria-hidden="true" className="inline-flex size-icon-md shrink-0 items-center justify-center">
+		<span aria-hidden="true" className="inline-flex size-icon-sm shrink-0 items-center justify-center">
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
 		</span>
 	);
@@ -143,6 +143,13 @@ export function ArtifactsView() {
 	}, [previewKey]);
 	// Someone else's link opened from the list came through Shared with me.
 	const openPreview = useCallback((row: ArtifactRow, projectName: string) => setPreview({ row, projectName, source: row.shared ? "shared_with_me" : "page" }), []);
+	// An artifact picked in the command palette opens here once.
+	const openArtifact = useArtifactsViewStore((state) => state.openArtifact);
+	useEffect(() => {
+		if (!openArtifact) return;
+		setPreview({ ...openArtifact, source: openArtifact.row.shared ? "shared_with_me" : "page" });
+		useArtifactsViewStore.getState().requestOpenArtifact(null);
+	}, [openArtifact]);
 	// A shared link opened from outside the app (ao-app://shared-artifact) opens here once.
 	const openSharedArtifact = useArtifactsViewStore((state) => state.openSharedArtifact);
 	useEffect(() => {
@@ -510,7 +517,7 @@ export function ArtifactsView() {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-md" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-sm" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
 			<div className="shrink-0 pt-3 pr-4 pl-(--space-4_5)">
 				<div className="flex min-h-control-md items-center gap-2">
 					{hasArtifacts ? (
@@ -966,10 +973,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						/>
 					) : null}
 					<Pressable
-						className={cn(
-							"flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60",
-							selection?.disabledReason && "cursor-not-allowed",
-						)}
+						aria-disabled={Boolean(selection?.disabledReason) || undefined}
+						className="flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60"
 						data-telemetry-id={selection ? undefined : "artifacts.open"}
 						onClick={selection ? toggle : open}
 						title={selection?.disabledReason ?? `${projectName} · ${row.sessionTitle} · ${row.path}`}
@@ -980,7 +985,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 							<span className="flex min-w-0 items-center gap-1.5 @3xl:max-w-[60%] @3xl:shrink-0">
 								{pinned ? (
 									<span role="img" aria-label={t("artifacts.pinned")} className="inline-flex shrink-0 text-passive">
-										<Pin aria-hidden="true" className="size-3" />
+										<Pin aria-hidden="true" className="size-icon-xs" />
 									</span>
 								) : null}
 								<span className="min-w-0 truncate text-control font-medium text-foreground">{row.name}</span>

@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -102,7 +103,7 @@ func openSearchWriter(dataDir string, appWriter *sql.DB) (db *sql.DB, reset func
 func openSearchFile(dataDir, owner string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", searchDatabaseURI(dataDir)+searchPragmas)
 	if err != nil {
-		return nil, fmt.Errorf("open session search database: %w", err)
+		return nil, errors.Errorf("open session search database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
@@ -136,7 +137,7 @@ func removeSearchFiles(dataDir string) error {
 	path := searchDatabasePath(dataDir)
 	for _, name := range []string{path, path + "-wal", path + "-shm"} {
 		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove damaged session search database: %w", err)
+			return errors.Errorf("remove damaged session search database: %w", err)
 		}
 	}
 	return nil
@@ -148,11 +149,11 @@ func searchIndexOwner(appWriter *sql.DB) (string, error) {
 	if _, err := appWriter.ExecContext(ctx,
 		`INSERT OR IGNORE INTO session_search_owner (id, token) VALUES (1, lower(hex(randomblob(16))))`,
 	); err != nil {
-		return "", fmt.Errorf("create session search owner: %w", err)
+		return "", errors.Errorf("create session search owner: %w", err)
 	}
 	var token string
 	if err := appWriter.QueryRowContext(ctx, `SELECT token FROM session_search_owner WHERE id = 1`).Scan(&token); err != nil {
-		return "", fmt.Errorf("read session search owner: %w", err)
+		return "", errors.Errorf("read session search owner: %w", err)
 	}
 	return token, nil
 }
@@ -163,7 +164,7 @@ func ensureSearchSchema(db *sql.DB, owner string) error {
 	ctx := context.Background()
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return fmt.Errorf("read session search schema version: %w", err)
+		return errors.Errorf("read session search schema version: %w", err)
 	}
 	if version == searchSchemaVersion {
 		var recorded string
@@ -177,13 +178,13 @@ func ensureSearchSchema(db *sql.DB, owner string) error {
 						// another writer holds search.db past busy_timeout.
 						return nil
 					}
-					return fmt.Errorf("ensure session search index: %w", idxErr)
+					return errors.Errorf("ensure session search index: %w", idxErr)
 				}
 			}
 			return nil
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("read session search owner: %w", err)
+			return errors.Errorf("read session search owner: %w", err)
 		}
 	}
 	return resetSearchSchema(ctx, db, owner)
@@ -196,22 +197,22 @@ func ensureSearchSchema(db *sql.DB, owner string) error {
 func resetSearchSchema(ctx context.Context, db *sql.DB, owner string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin session search schema: %w", err)
+		return errors.Errorf("begin session search schema: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, statement := range append(dropSearchSchema, createSearchSchema...) {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("create session search schema: %w", err)
+			return errors.Errorf("create session search schema: %w", err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO session_search_meta (key, value) VALUES ('owner', ?)`, owner); err != nil {
-		return fmt.Errorf("record session search owner: %w", err)
+		return errors.Errorf("record session search owner: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, searchSchemaVersion)); err != nil {
-		return fmt.Errorf("set session search schema version: %w", err)
+		return errors.Errorf("set session search schema version: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit session search schema: %w", err)
+		return errors.Errorf("commit session search schema: %w", err)
 	}
 	return nil
 }
@@ -337,7 +338,7 @@ func newSearchAttachingConnector(dataDir, dsn string) (*searchAttachingConnector
 	// functions registered on it.
 	probe, err := sql.Open("sqlite", "")
 	if err != nil {
-		return nil, fmt.Errorf("resolve sqlite driver: %w", err)
+		return nil, errors.Errorf("resolve sqlite driver: %w", err)
 	}
 	sqliteDriver := probe.Driver()
 	_ = probe.Close()
@@ -352,12 +353,12 @@ func (c *searchAttachingConnector) Connect(ctx context.Context) (driver.Conn, er
 	execer, ok := conn.(driver.ExecerContext)
 	if !ok {
 		_ = conn.Close()
-		return nil, fmt.Errorf("sqlite connection cannot attach the session search database")
+		return nil, errors.Errorf("sqlite connection cannot attach the session search database")
 	}
 	if _, err := execer.ExecContext(ctx, `ATTACH DATABASE ? AS `+searchSchemaName,
 		[]driver.NamedValue{{Ordinal: 1, Value: c.searchPath}}); err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("attach session search database: %w", err)
+		return nil, errors.Errorf("attach session search database: %w", err)
 	}
 	return conn, nil
 }

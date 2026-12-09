@@ -221,8 +221,9 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 				ref={videoRef}
 				aria-label={label}
 				autoPlay={visible && autoplay}
-				className={cn("min-h-0 w-full flex-1 cursor-pointer rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", videoClassName)}
+				className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", videoClassName)}
 				crossOrigin={crossOrigin}
+				data-pointer-control=""
 				key={src}
 				loop={loop}
 				onClick={(event) => {
@@ -316,7 +317,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 								{PLAYBACK_SPEEDS.map((choice) => (
 									<OptionMenuItem active={choice === speed} key={choice} onSelect={() => setSpeed(choice)} radio>
 										<span className="flex-1 tabular-nums">{t("files.video.speedValue", { speed: choice })}</span>
-										<Check aria-hidden="true" className={cn("size-3 shrink-0", choice !== speed && "invisible")} />
+										<Check aria-hidden="true" className={cn("size-icon-xs shrink-0", choice !== speed && "invisible")} />
 									</OptionMenuItem>
 								))}
 							</OptionMenuContent>
@@ -406,7 +407,7 @@ export function MediaSlider({ className, disabled, label, max, onChange, seconda
 			<input
 				aria-label={label}
 				aria-valuetext={valueText}
-				className="absolute inset-0 m-0 w-full cursor-pointer appearance-none bg-transparent opacity-0 disabled:cursor-default [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none"
+				className="absolute inset-0 m-0 w-full appearance-none bg-transparent opacity-0 [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none"
 				data-video-volume={volume ? "" : undefined}
 				disabled={disabled}
 				max={max}

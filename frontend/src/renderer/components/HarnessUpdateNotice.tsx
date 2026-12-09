@@ -318,7 +318,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const updateAllButton = <Button type="button" size="sm" className={cn("min-w-20 shrink-0", startingAll && "disabled:opacity-100")}
 		aria-busy={startingAll || undefined}
 		disabled={startingAll || (updateAllTargets.length === 0 && cloudUpdateAllTargets.length === 0)} onClick={() => void startAllUpdates()}>
-		{startingAll ? <LoaderCircle className="size-icon-2xs animate-spin" aria-hidden="true" /> : null}
+		{startingAll ? <LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" /> : null}
 		<span>{startingAll ? t("settings.harness.startingAllUpdates")
 			: t("settings.harness.updateAll")}</span>
 	</Button>;
@@ -358,14 +358,14 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		const versions = advisory ? <VersionChange from={advisory.currentVersion!} to={advisory.latestVersion!} /> : <VersionChange from={cloudDetails!.currentVersion} to={cloudDetails!.latestVersion!} />;
 		return <SwipeCard key={key} variant={variant} label={agentLabel(agentId)} onDismiss={() => dismiss(...keys)}
 			dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId) })}
-			icon={<AgentAvatar className="size-icon-xl shrink-0" decorative provider={agentId} />}
+			icon={<AgentAvatar className="size-icon-lg shrink-0" decorative provider={agentId} />}
 			title={variant === "row" ? agentLabel(agentId) : t("settings.harness.updateCardTitle", { agent: agentLabel(agentId) })}
 			help={variant === "card" ? help : undefined}>
 			{targets}
 			<div className="mt-2 flex items-center gap-2">
 				{versions}
 				{/* One width for every label, so Updating… never pushes the versions around. */}
-				{busy ? <Button size="sm" variant="secondary" className="min-w-20 disabled:opacity-100" aria-busy="true" disabled><LoaderCircle className="size-icon-2xs animate-spin" aria-hidden="true" />{t("settings.harness.updating")}</Button>
+				{busy ? <Button size="sm" variant="secondary" className="min-w-20 disabled:opacity-100" aria-busy="true" disabled><LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" />{t("settings.harness.updating")}</Button>
 				: (ready || !advisory) && ((needsLogin && authPlan?.available) || (!needsLogin && canUpdate)) ? <Button size="sm" className="min-w-20" disabled={startingAll} onClick={requestAction}>{needsLogin ? t(authPlan?.action === "setup" ? "settings.harness.setup" : "settings.harness.login")
 					: t(error ? "settings.harness.retryUpdate" : "settings.harness.update")}</Button>
 				: ready && advisory && !needsLogin && plan?.documentationUrl ? <Tooltip>
@@ -390,8 +390,8 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		})}
 		dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId) })}
 		icon={<span className="relative shrink-0">
-			<AgentAvatar className="size-icon-xl" decorative provider={agentId} />
-			<CircleCheck className="absolute -bottom-1 -right-1 size-icon-2xs rounded-full bg-settings-menu text-success" aria-hidden="true" />
+			<AgentAvatar className="size-icon-lg" decorative provider={agentId} />
+			<CircleCheck className="absolute -bottom-1 -right-1 size-icon-xs rounded-full bg-settings-menu text-success" aria-hidden="true" />
 		</span>}
 		title={t("settings.harness.updatedCardTitle", { agent: agentLabel(agentId) })}>
 		<p className="mt-2 text-caption text-muted-foreground">{t("settings.harness.updatedTo", { version: friendlyVersion(version, i18n.resolvedLanguage ?? i18n.language) })}</p>
@@ -406,7 +406,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			dismissLabel={t("settings.harness.dismissAllUpdates")}
 			// Overlapping marks, each cut out of the one beneath by a halo in the card's colour.
 			icon={<span className="flex shrink-0 items-center -space-x-1.5">
-				{updates.slice(0, 3).map(({ agentId }) => <AgentAvatar key={agentId} className="relative size-icon-xl [filter:drop-shadow(0_0_1px_var(--color-bg-settings-menu))_drop-shadow(0_0_1px_var(--color-bg-settings-menu))_drop-shadow(0_0_2px_var(--color-bg-settings-menu))_drop-shadow(0_0_3px_var(--color-bg-settings-menu))]" decorative provider={agentId} />)}
+				{updates.slice(0, 3).map(({ agentId }) => <AgentAvatar key={agentId} className="relative size-icon-lg [filter:drop-shadow(0_0_1px_var(--color-bg-settings-menu))_drop-shadow(0_0_1px_var(--color-bg-settings-menu))_drop-shadow(0_0_2px_var(--color-bg-settings-menu))_drop-shadow(0_0_3px_var(--color-bg-settings-menu))]" decorative provider={agentId} />)}
 			</span>}
 			title={stackTitle}
 			// The Update all summary takes the help line's place while it is shown.
@@ -416,7 +416,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 				<Button type="button" size="sm" variant="secondary" className="shrink-0" aria-expanded={isExpanded} aria-controls={stackId}
 					onClick={() => setExpanded(!isExpanded)}>
 					{isExpanded ? t("settings.harness.hideUpdateStack") : t("settings.harness.showUpdateStack", { count: updates.length })}
-					<ChevronDown className={cn("size-icon-2xs transition-transform duration-moderate motion-reduce:transition-none", isExpanded && "rotate-180")} aria-hidden="true" />
+					<ChevronDown className={cn("size-icon-xs transition-transform duration-moderate motion-reduce:transition-none", isExpanded && "rotate-180")} aria-hidden="true" />
 				</Button>
 				<span className="flex-1" />
 				{updateAllButton}
@@ -503,7 +503,7 @@ function VersionChange({ from, to }: { from: string; to: string }) {
 	}
 	return <p className="flex min-w-0 flex-1 items-center gap-1 text-caption text-muted-foreground">
 		<span className="min-w-0 truncate" title={from}>{fromLabel}</span>
-		<ArrowRight className="size-icon-2xs shrink-0" role="img" aria-label={t("settings.harness.availableVersion")} />
+		<ArrowRight className="size-icon-xs shrink-0" role="img" aria-label={t("settings.harness.availableVersion")} />
 		<span className="min-w-0 truncate font-medium text-foreground" title={to}>{toLabel}</span>
 	</p>;
 }
@@ -534,8 +534,15 @@ function UpdateProgress({ agentId, job }: { agentId: AgentId; job?: InstallJob }
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!running || !Number.isFinite(startedAt)) return;
-		const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-		return () => window.clearInterval(timer);
+		const update = () => {
+			if (!document.hidden) setNow(Date.now());
+		};
+		const timer = window.setInterval(update, 1_000);
+		document.addEventListener("visibilitychange", update);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", update);
+		};
 	}, [running, startedAt]);
 	if (!job || !running) return null;
 	const stage = installStage(job);
@@ -574,11 +581,16 @@ function NoticeFrame({ label, children }: { label: string; children: ReactNode }
 		// measuring then would re-render every reader of the rect each frame, so
 		// it measures once the motion has settled.
 		let settle: number | undefined;
+		let frame = 0;
 		const measure = () => {
+			frame = 0;
 			if (settle !== undefined) return;
 			const rect = element.getBoundingClientRect();
 			const next = rect.width > 0 ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null;
 			setBox((current) => (current && next && current.left === next.left && current.top === next.top && current.right === next.right && current.bottom === next.bottom ? current : next));
+		};
+		const scheduleMeasure = () => {
+			if (!frame) frame = window.requestAnimationFrame(measure);
 		};
 		const onTransition = (event: TransitionEvent) => {
 			if (event.propertyName !== "height" && event.propertyName !== "translate") return;
@@ -588,15 +600,16 @@ function NoticeFrame({ label, children }: { label: string; children: ReactNode }
 				measure();
 			}, MOTION_SETTLE_MS);
 		};
-		const observer = new ResizeObserver(measure);
+		const observer = new ResizeObserver(scheduleMeasure);
 		observer.observe(element);
-		window.addEventListener("resize", measure);
+		window.addEventListener("resize", scheduleMeasure);
 		element.addEventListener("transitionrun", onTransition);
 		measure();
 		return () => {
+			if (frame) window.cancelAnimationFrame(frame);
 			window.clearTimeout(settle);
 			observer.disconnect();
-			window.removeEventListener("resize", measure);
+			window.removeEventListener("resize", scheduleMeasure);
 			element.removeEventListener("transitionrun", onTransition);
 		};
 	}, [panel]);

@@ -23,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -3910,6 +3911,7 @@ func TestRawCommandFromInput(t *testing.T) {
 		},
 		{name: "empty command", raw: map[string]any{"command": "  "}, want: ""},
 		{name: "cmd key", raw: map[string]any{"cmd": "ls"}, want: "ls"},
+		{name: "antigravity run_command", raw: map[string]any{"CommandLine": "gh pr create --fill", "Cwd": "/ws"}, want: "gh pr create --fill"},
 		{
 			name: "edit tool input has no command",
 			raw:  map[string]any{"file_path": "/tmp/x", "old": "a", "new": "b"},
@@ -3974,6 +3976,37 @@ func TestToolEventPreservesCommandExitCode(t *testing.T) {
 			}
 			if detail["output"] != "command output\n" {
 				t.Fatalf("output changed: %#v", detail["output"])
+			}
+		})
+	}
+
+	// Antigravity names the exit code only in the header of its result text and
+	// marks the tool call completed whatever the command exited with.
+	for _, tt := range []struct {
+		name       string
+		harness    domain.AgentHarness
+		output     string
+		wantExit   *int
+		wantStatus domain.ActivityStatus
+	}{
+		{"antigravity failure", domain.HarnessAgy, "Duration: 16s\nCommand exited with code 1.\nCommand output:\nboom\n", intPtr(1), domain.ActivityStatusFailed},
+		{"antigravity success", domain.HarnessAgy, "Command exited with code 0.\nCommand output:\nok\n", intPtr(0), domain.ActivityStatusCompleted},
+		{"antigravity command printing the header", domain.HarnessAgy, "Command output:\nCommand exited with code 1.\n", nil, domain.ActivityStatusCompleted},
+		{"another harness printing the header", domain.HarnessOpenCode, "Command exited with code 1.\nCommand output:\nboom\n", nil, domain.ActivityStatusCompleted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := &toolState{id: "command-1", kind: acpsdk.ToolKindExecute, status: acpsdk.ToolCallStatusCompleted, rawOutput: tt.output, rawInput: map[string]any{"CommandLine": "gh pr create --fill"}}
+			event := (&conversation{harness: tt.harness}).toolEvent("turn-1", tool, true)
+			var detail map[string]any
+			if err := json.Unmarshal(event.Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			exit, hasExit := detail["exitCode"]
+			if event.ActivityStatus != tt.wantStatus || hasExit != (tt.wantExit != nil) || (hasExit && exit != float64(*tt.wantExit)) {
+				t.Fatalf("status/exitCode = %s/%#v, want %s/%v", event.ActivityStatus, exit, tt.wantStatus, tt.wantExit)
+			}
+			if detail["command"] != "gh pr create --fill" {
+				t.Fatalf("command = %#v, want the run_command line", detail["command"])
 			}
 		})
 	}
@@ -7778,4 +7811,20 @@ func TestOMPACPThinkingRejectionSurfacesAsError(t *testing.T) {
 	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Effort: "high"}); err == nil {
 		t.Fatal("applyTurnSettings: want error when OMP rejects thinking level, got nil")
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&Driver{}).ForkIntoHost(t.Context(), "", "", ports.ChatStartConfig{})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/acp")
+	errorstest.RequireStackless(t, errSteerUnconfirmed)
+	errorstest.RequireStackless(t, errSteerDeclined)
+	errorstest.RequireStackless(t, errSteerNotAcknowledged)
+	errorstest.RequireStackless(t, errConversationClosed)
+	errorstest.RequireStackless(t, errClientCapability)
+	errorstest.RequireStackless(t, ErrACPSetterUnsupported)
+	errorstest.RequireStackless(t, errACPFrameTooLarge)
+	errorstest.RequireStackless(t, errHostNeverStarted)
 }

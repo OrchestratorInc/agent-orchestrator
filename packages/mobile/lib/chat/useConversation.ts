@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
 import { sessionUpdateRefreshesChat } from "../../../shared/chat/conversation-refresh";
 import {
@@ -87,6 +88,20 @@ const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);
 const NO_SKILLS: ChatSkill[] = [];
+// The read of a page saved on the phone that a chat's first render started,
+// for that chat's effect to take. One chat opens at a time.
+let startedSavedRead: { key: string; page: Promise<ConversationPage | null> } | undefined;
+
+function startSavedRead(key: string): void {
+	startedSavedRead = { key, page: loadSavedConversation(key) };
+}
+
+/** The read started for `key`, once; a later open reads the file again. */
+function savedRead(key: string): Promise<ConversationPage | null> {
+	const started = startedSavedRead;
+	startedSavedRead = undefined;
+	return started?.key === key ? started.page : loadSavedConversation(key);
+}
 
 export type PendingSend = {
 	id: string;
@@ -262,9 +277,16 @@ export function useMobileConversation(
 		async <T,>(action: (cfg: ServerConfig) => Promise<T>): Promise<T> => action(await connection()),
 		[connection],
 	);
-	const [initialState] = useState(() => cacheKey
-		? cachedConversationState(conversationPageCache, cacheKey)
-		: { pages: [] as ConversationPage[], loading: true });
+	const [initialState] = useState(() => {
+		const cached = cacheKey
+			? cachedConversationState(conversationPageCache, cacheKey)
+			: { pages: [] as ConversationPage[], loading: true };
+		// Nothing in memory: the page saved on the phone is read from this first
+		// render on, not from the effect after the page's first commit, which on
+		// a launch that reopens a chat is the whole app's first render away.
+		if (cacheKey && !cached.pages.length) startSavedRead(cacheKey);
+		return cached;
+	});
 	const [pages, setPages] = useState<ConversationPage[]>(initialState.pages);
 	// The newest pages: `pages`, or ahead of it by streaming text published to
 	// `liveReplies` alone. Each read builds on these.
@@ -551,7 +573,7 @@ export function useMobileConversation(
 		// shows, read-only, until the first read answers, which replaces it.
 		if (!cacheKey || cached.pages.length) return;
 		let active = true;
-		void loadSavedConversation(cacheKey).then((saved) => {
+		void savedRead(cacheKey).then((saved) => {
 			if (!active || !saved) return;
 			savedPage.current = saved;
 			setPages((current) => current.length ? current : [saved]);
@@ -689,7 +711,7 @@ export function useMobileConversation(
 	useEffect(() => {
 		const every = conversationPollIntervalFor(cfg);
 		if (every === null || unavailable) return;
-		const timer = setInterval(() => scheduleRefresh(), every);
+		const timer = setInterval(() => { if (isAppActive()) scheduleRefresh(); }, every);
 		return () => clearInterval(timer);
 	}, [cfg, unavailable, scheduleRefresh]);
 

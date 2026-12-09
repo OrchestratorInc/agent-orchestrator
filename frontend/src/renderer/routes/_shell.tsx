@@ -48,6 +48,8 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
+import { SidebarV2 } from "../components/SidebarV2";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -85,7 +87,8 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
-import { applyWindowTranslucency } from "../lib/window-translucency";
+import { applyPointerCursor } from "../lib/pointer-cursor";
+import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
 import { handleModifierLinkClick } from "../lib/external-link-policy";
 import { recordProjectOpened } from "../lib/project-history";
@@ -99,6 +102,7 @@ import {
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
+import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
@@ -156,19 +160,6 @@ function SessionView(props: ComponentProps<typeof LoadedSessionView>) {
 }
 function preloadSessionView(): void {
 	void loadSessionView().catch(() => undefined);
-}
-
-const LAST_PROJECT_KEY = "ao.newTask.lastProject";
-
-/** The last project the user was in, while it still exists. */
-function lastProjectId(workspaces: WorkspaceSummary[]): string | undefined {
-	let id: string | null = null;
-	try {
-		id = localStorage.getItem(LAST_PROJECT_KEY);
-	} catch {
-		return undefined;
-	}
-	return workspaces.some((workspace) => workspace.id === id && !isScratchpadWorkspace(workspace)) ? id ?? undefined : undefined;
 }
 
 export const Route = createFileRoute("/_shell")({
@@ -413,11 +404,14 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
+	// Developer Mode's "Left sidebar v2" swaps the whole left sidebar; both take the same props.
+	const LeftSidebar = useLeftSidebarV2Enabled() ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
 	const newDesktopUi = useUiStore(newDesktopUiEnabled);
+	const pointerCursor = useUiStore((state) => state.pointerCursor);
 	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
 	// show, so the shell's frame changes in the same commit as the page inside it.
 	// The resolved location lands a commit later, which painted a session's tabs
@@ -796,7 +790,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the row below the current one on screen.
-	const sidebarSessionOrder = useCallback(() => {
+	const sidebarSessionOrder = useCallback((includeHidden = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
 			workspaces: workspacesRef.current,
@@ -804,6 +798,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			projectOrder,
 			pinnedProjectIds,
 			sessionOrders,
+			includeHidden,
 		});
 	}, []);
 	const openNavSession = useCallback(
@@ -818,7 +813,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
 			const target = stepSessionNav(
-				sidebarSessionOrder(),
+				// An attention jump also reaches sessions inside a collapsed folder.
+				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
@@ -1389,20 +1385,32 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// translucent plate over the native vibrancy blur (styles.css, "macOS window
 	// transparency").
 	const windowTranslucent = isMac && windowTranslucency;
+	const windowTranslucencyRestartRequired = useWindowTranslucencyRestartRequired();
+	const activeWindowTranslucent = windowTranslucent && !windowTranslucencyRestartRequired;
 
-	// Match the native window background to the sidebar fill, following both the
+	const nativeBackgroundToken = isWindows && onboardingCoversShell ? "--background" : "--sidebar";
+	// Match the native window background to the visible surface, following both the
 	// mode and the color theme. Deferred a frame so data-theme and
 	// data-style-theme have been applied before the token is read. A translucent
 	// window paints no background, and the read forces a whole-document style
 	// recalc mid-switch, so it is skipped there.
 	useEffect(() => {
-		if (windowTranslucent) return;
-		const frame = requestAnimationFrame(() => {
-			const color = resolveCssColorToHex("--sidebar");
-			if (color) void aoBridge.theme?.setWindowBackground(color);
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
+		if (activeWindowTranslucent) return;
+		const syncColors = () => {
+			const color = resolveCssColorToHex(nativeBackgroundToken);
+			if (color) {
+				const symbolColor = isWindows ? resolveCssColorToHex("--fg-muted") : null;
+				void aoBridge.theme?.setWindowBackground(color, symbolColor ?? undefined);
+			}
+		};
+		const frame = requestAnimationFrame(syncColors);
+		const observer = isWindows ? new MutationObserver(syncColors) : null;
+		observer?.observe(document.documentElement, { attributeFilter: ["data-style-theme"] });
+		return () => {
+			cancelAnimationFrame(frame);
+			observer?.disconnect();
+		};
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
@@ -1410,6 +1418,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(() => {
 		applyNewDesktopUi(newDesktopUi);
 	}, [newDesktopUi]);
+	useEffect(() => {
+		applyPointerCursor(pointerCursor);
+	}, [pointerCursor]);
 
 	useFollowSystemTheme();
 
@@ -1754,7 +1765,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					>
 						<div className="relative isolate flex w-[min(420px,calc(100vw-48px))] flex-col items-center gap-3 rounded-welcome-panel border border-dashed border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] p-8 text-center shadow-[var(--shadow-import-modal)]">
 							<span className="grid size-11 place-items-center rounded-xl bg-[var(--color-bg-import-chip)] text-[var(--color-text-import-muted)]">
-								<FolderPlus className="size-5" aria-hidden="true" />
+								<FolderPlus className="size-icon-lg" aria-hidden="true" />
 							</span>
 							<p className="text-subtitle font-semibold text-[var(--color-text-import-title)]">
 								{t("createProject.dropToAdd")}
@@ -1818,7 +1829,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					sidebarDragStripRef={sidebarDragStripRef}
 					onOpenChange={handleSidebarOpenChange}
 					sidebar={
-						<Sidebar
+						<LeftSidebar
 							underTopbar={isMac || isWindows || isLinux}
 							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 							onCloneProject={cloneProject}

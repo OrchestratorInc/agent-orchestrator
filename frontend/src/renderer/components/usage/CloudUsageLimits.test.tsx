@@ -67,6 +67,26 @@ describe("CloudUsageLimits", () => {
 		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
 	});
 
+	it("leaves an agy Google login out of the list for now", () => {
+		const agyId = "55555555-5555-4555-8555-555555555555";
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[
+				account({ email: "claude@example.com" }),
+				account({ id: agyId, agent: "agy", credentialType: "google_oauth", email: "agy@example.com", isDefault: false }),
+			]}
+			limits={[
+				reading({ accountId: agyId, agent: "agy", source: "usage_endpoint", windows: [
+					{ id: "agy:gemini-4-hydrogen", label: "Gemini 4 Hydrogen", usedPercent: 25, resetsAt: "2026-11-30T18:00:00Z" },
+				] }),
+			]}
+		/>);
+
+		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code"]);
+		expect(screen.queryByText("agy@example.com")).not.toBeInTheDocument();
+		expect(screen.queryByRole("progressbar", { name: /Gemini 4 Hydrogen/ })).not.toBeInTheDocument();
+	});
+
 	it("says when an account has no reading yet, and when its reading is old", () => {
 		const second = "33333333-3333-4333-8333-333333333333";
 		render(<CloudUsageLimits

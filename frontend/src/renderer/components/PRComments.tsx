@@ -17,6 +17,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRCommentComposer } from "./PRCommentComposer";
 import { PRMarkdown } from "./PRMarkdown";
+import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
 type Thread = NonNullable<SessionPRSummary["threads"]>[number];
@@ -44,9 +45,6 @@ const time = (value?: string | null) => {
 // family as its open and resolved review comments. A button takes its parent's
 // font (styles.css), so the containers carry the text size.
 const foldHeaderClass = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground";
-const iconActionClass = "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
-// A card's action is a quiet word under its text.
-const footActionClass = "inline-flex h-6 items-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60";
 const showMoreClass = "inline-flex items-center rounded-sm font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
 /** Quotes a comment as markdown for the chat: who, where, and what they wrote. */
@@ -101,7 +99,7 @@ export function PRAvatar({ name, bot, size = "md" }: { name: string; bot?: boole
 	const login = name.replace(/\[bot\]$/, "");
 	// GitHub Actions has no profile picture under its login.
 	const src = login === "github-actions" ? "https://avatars.githubusercontent.com/in/15368?s=40&v=4" : `https://github.com/${login}.png?size=40`;
-	const box = size === "sm" ? "size-4 text-nano" : size === "md" ? "size-5 text-micro" : "size-6 text-xs";
+	const box = size === "sm" ? "size-4 text-nano" : size === "md" ? "size-5 text-caption" : "size-6 text-xs";
 	if (failed || !/^[A-Za-z0-9-]+$/.test(login)) {
 		return <span aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold uppercase text-muted-foreground", box)}>{login.slice(0, 1)}</span>;
 	}
@@ -133,7 +131,7 @@ export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }
 				<PRMarkdown body={body} className={roomy ? roomyTextClass : undefined} />
 			</div>
 			{long ? (
-				<span className="mt-0.5 text-micro">
+				<span className="mt-0.5 text-caption">
 					<button aria-controls={id} aria-expanded={open} className={showMoreClass} onClick={() => setOpen(!open)} type="button">
 						{open ? t("inspector.showLess") : t("inspector.showMore")}
 					</button>
@@ -150,7 +148,7 @@ function Fold({ children, count, defaultOpen, label, testId }: { children: React
 	return (
 		<section className="min-w-0 text-xs" data-testid={testId}>
 			<button aria-controls={open ? id : undefined} aria-expanded={open} className={foldHeaderClass} onClick={() => setOpen(!open)} type="button">
-				<ChevronRight aria-hidden="true" className={cn("size-icon-2xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+				<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 				<span>{label} · {count}</span>
 			</button>
 			{open ? <div className="flex min-w-0 flex-col gap-2 pt-1" id={id}>{children}</div> : null}
@@ -197,11 +195,11 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	const long = isLong(body);
 	const menuItems = menu[0] === "separator" ? menu.slice(1) : menu;
 	return (
-		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-xl border", roomy ? "gap-2.5 px-4 py-3.5 text-sm" : "gap-2 px-3 py-2.5 text-xs", muted ? "border-(--color-border-settings-input) bg-(--color-bg-settings-input)" : "border-border bg-background")}>
+		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control)", roomy ? "gap-2.5 px-4 py-3.5 text-sm" : "gap-2 px-3 py-2.5 text-xs", muted ? "bg-(--color-bg-settings-input)" : "bg-card")}>
 			<div className="flex min-w-0 items-center gap-2">
 				<PRAvatar bot={bot} name={author} size={roomy ? "lg" : "md"} />
 				<span className="min-w-0 truncate font-medium text-foreground">{author}</span>
-				{bot ? <span className="shrink-0 rounded-sm border border-border px-1 text-micro font-medium text-muted-foreground">{t("pr.comments.bot")}</span> : null}
+				{bot ? <span className="shrink-0 rounded-sm border border-border px-1 text-caption font-medium text-muted-foreground">{t("pr.comments.bot")}</span> : null}
 				{status}
 				<span className="ml-auto" />
 				{sent ? (
@@ -212,9 +210,9 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 				{menuItems.length > 0 ? (
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
-							<button aria-label={t("pr.comments.actionsFor", { name: label })} className={iconActionClass} type="button">
-								<MoreHorizontal aria-hidden="true" className="size-icon-xs" />
-							</button>
+							<Button aria-label={t("pr.comments.actionsFor", { name: label })} size="icon-xs" variant="quiet">
+								<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
+							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-40">
 							{menuItems.map((action, index) => action === "separator"
@@ -223,11 +221,11 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
-				{at ? <span className={cn("shrink-0 text-muted-foreground", roomy ? "text-control" : "text-micro")} title={at}>{formatTimeCompact(at)}</span> : null}
+				{at ? <span className={cn("shrink-0 text-muted-foreground", roomy ? "text-control" : "text-caption")} title={at}>{formatTimeCompact(at)}</span> : null}
 			</div>
 			{location ? (
-				<span className="inline-flex min-w-0 max-w-full items-center gap-1 self-start rounded-sm bg-muted/70 px-1.5 py-0.5 font-mono text-2xs text-foreground/80" title={location}>
-					<FileCode2 aria-hidden="true" className="size-icon-2xs shrink-0" />
+				<span className="inline-flex min-w-0 max-w-full items-center gap-1 self-start rounded-sm bg-muted/70 px-1.5 py-0.5 font-mono text-caption text-foreground" title={location}>
+					<FileCode2 aria-hidden="true" className="size-icon-xs shrink-0" />
 					<span className="truncate">{location}</span>
 				</span>
 			) : null}
@@ -236,18 +234,19 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 			</div>
 			{children}
 			{foot.length > 0 || long ? (
-				<div className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1", roomy ? "text-control" : "text-micro")}>
+				// The buttons' own inset is pulled back, so their words line up with the text above.
+				<div className="-mx-2 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1">
 					{foot.map((action) => (
-						<button className={footActionClass} disabled={action.disabled || action.busy} key={action.label} onClick={action.onClick} type="button">
-							{action.busy ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : action.icon}
+						<Button disabled={action.disabled || action.busy} key={action.label} onClick={action.onClick} size="xs" variant="quiet">
+							{action.busy ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : action.icon}
 							{action.label}
-						</button>
+						</Button>
 					))}
 					{long ? (
-						<button aria-controls={id} aria-expanded={open} className={cn(footActionClass, "ml-auto")} onClick={() => setOpen(!open)} type="button">
+						<Button aria-controls={id} aria-expanded={open} className="ml-auto" onClick={() => setOpen(!open)} size="xs" variant="quiet">
 							{open ? t("pr.comments.collapse") : t("pr.comments.expand")}
-							<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform motion-reduce:transition-none", open && "rotate-180")} />
-						</button>
+							<ChevronDown aria-hidden="true" className={cn("size-icon-xs transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+						</Button>
 					) : null}
 				</div>
 			) : null}
@@ -351,7 +350,13 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	// comment can be added again (after the draft was sent or cleared, say).
 	const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set());
 	const addedTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-	useEffect(() => () => { for (const timer of addedTimers.current.values()) clearTimeout(timer); }, []);
+	useEffect(() => () => {
+		for (const timer of addedTimers.current.values()) clearTimeout(timer);
+		addedTimers.current.clear();
+		// A hidden <Activity> runs effect cleanups while keeping state; clear pending
+		// confirmations too so returning to the PR tab never leaves "Added to chat" stuck.
+		setAdded((current) => (current.size > 0 ? new Set() : current));
+	}, []);
 	const markAdded = (key: string) => {
 		setAdded((current) => new Set(current).add(key));
 		clearTimeout(addedTimers.current.get(key));
@@ -507,10 +512,10 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	) : undefined;
 	// Reply is offered on someone else's words, and hides while its box is open.
 	const replyAction = (item: Item, offered: boolean): FootAction[] => offered && canWrite && replying !== item.key ? [{ label: t("pr.comments.reply"), icon: replyIcon, onClick: () => openReply(item.key) }] : [];
-	const errorFor = (key: string) => actionError?.key === key ? <p className="m-0 text-2xs font-medium text-error" role="status">{actionError.message}</p> : null;
+	const errorFor = (key: string) => actionError?.key === key ? <p className="m-0 text-caption font-medium text-error" role="status">{actionError.message}</p> : null;
 	const addLabel = (key: string) => added.has(key) ? t("pr.comments.addedToChat") : addToChat ? t("pr.comments.addToChat") : sent.has(key) ? t("pr.comments.sentToAgent") : t("pr.comments.sendToAgent");
 	const prWhere = t("pr.comments.quoteOnPR", { number: pr.number });
-	const replyIcon = <Reply aria-hidden="true" className="size-icon-sm" />;
+	const replyIcon = <Reply aria-hidden="true" className="size-icon-xs" />;
 
 	const quoteOf = (item: Item): string => {
 		if (item.kind === "thread") {
@@ -562,7 +567,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 						reply={replyFor(item, thread.id)}
 						roomy
 						sent={sent.has(item.key)}
-						status={thread.resolved ? <span className="shrink-0 text-micro text-success">{t("pr.comments.resolvedTag")}</span> : null}
+						status={thread.resolved ? <span className="shrink-0 text-caption text-success">{t("pr.comments.resolvedTag")}</span> : null}
 					>
 						{replyList(thread.comments.slice(1))}
 					</PRCommentCard>
@@ -591,8 +596,8 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 						roomy
 						sent={sent.has(item.key)}
 						status={verdict === "commented" ? null : (
-							<span className={cn("inline-flex shrink-0 items-center gap-0.5 text-micro font-medium", verdict === "approved" ? "text-success" : "text-status-in-review")}>
-								{verdict === "approved" ? <CircleCheck aria-hidden="true" className="size-icon-2xs" /> : <CircleAlert aria-hidden="true" className="size-icon-2xs" />}
+							<span className={cn("inline-flex shrink-0 items-center gap-0.5 text-caption font-medium", verdict === "approved" ? "text-success" : "text-status-in-review")}>
+								{verdict === "approved" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <CircleAlert aria-hidden="true" className="size-icon-xs" />}
 								{t(`pr.comments.verdict.${verdict}`)}
 							</span>
 						)}
