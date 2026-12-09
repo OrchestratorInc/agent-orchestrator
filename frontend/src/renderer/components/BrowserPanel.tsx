@@ -1765,11 +1765,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								{signinsTarget ? (
 									<>
 										<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
-											<Cookie aria-hidden="true" className="size-icon-md shrink-0" />
+											<Cookie aria-hidden="true" />
 											<span className="flex-1">{t("browser.signins.menuSend")}</span>
 										</DropdownMenuItem>
 										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
-											<CircleMinus aria-hidden="true" className="size-icon-md shrink-0" />
+											<CircleMinus aria-hidden="true" />
 											<span className="flex-1">{t("browser.signins.menuClear")}</span>
 										</DropdownMenuItem>
 									</>
