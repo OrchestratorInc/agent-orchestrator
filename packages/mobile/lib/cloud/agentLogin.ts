@@ -10,13 +10,18 @@
 // - Claude Code: Claude's manual redirect, which shows a code to paste back
 //   (what `claude setup-token` does in a terminal without a browser).
 // - Codex: ChatGPT's device-code sign-in (`codex login --device-auth`).
+// - agy: none. Google offers agy's client no code sign-in.
 //
 // Claude yields the long-lived `sk-ant-oat01-…` setup token; Codex yields the
-// auth.json the CLI would write. Both are what Orchestrator Cloud stores.
+// auth.json the CLI would write; agy's code goes to the control plane, which
+// exchanges it (with agy's client secret, which only it holds) for the Google
+// sign-in agy keeps in its token file. Each is what Orchestrator Cloud stores.
 //
 // Either result is uploaded with PUT /me/providers/{agent}; the control plane
 // validates it against the provider before storing it. Nothing is kept on the
 // phone.
+
+import { AGY_LOOPBACK_PATH, agyLoopbackRedirect, buildAgyAuthorizeUrl } from "../../../shared/cloud/agy-sign-in";
 
 export type LoginDeps = {
 	fetch: typeof fetch;
@@ -282,4 +287,20 @@ export async function finishCodexLogin(approval: CodexAuthorization, deps: Pick<
 /** Finish Codex's browser sign-in: the loopback code, exchanged as the CLI does, written as auth.json. */
 export function finishCodexBrowserLogin(login: CodexBrowserLogin, code: string, deps: Pick<LoginDeps, "fetch">, now: () => Date = () => new Date()): Promise<string> {
 	return finishCodexLogin({ authorizationCode: code, codeVerifier: login.verifier }, deps, now, login.redirectUri);
+}
+
+// ---- agy (Google Antigravity) ----------------------------------------------
+
+// The protocol is the desktop's (packages/shared/cloud/agy-sign-in.ts): agy's
+// own Google client, loopback on 127.0.0.1 at any port.
+export { AGY_LOOPBACK_PATH, agyLoopbackRedirect };
+
+export type AgyLogin = { authorizeUrl: string; verifier: string; state: string; redirectUri: string };
+
+/** The Google authorization agy's own sign-in opens, with its PKCE pair. */
+export async function startAgyLogin(deps: Pick<LoginDeps, "randomBytes" | "sha256Base64">, redirectUri: string): Promise<AgyLogin> {
+	const verifier = base64Url(deps.randomBytes(32));
+	const challenge = base64ToUrl(await deps.sha256Base64(verifier));
+	const state = base64Url(deps.randomBytes(32));
+	return { authorizeUrl: buildAgyAuthorizeUrl(redirectUri, challenge, state), verifier, state, redirectUri };
 }

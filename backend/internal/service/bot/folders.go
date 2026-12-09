@@ -228,7 +228,7 @@ func (g folderGit) inspectFolder(ctx context.Context, raw string) (FolderFacts, 
 		facts.Kind = FolderUnsupported
 		return facts, nil
 	}
-	top, topErr := gitOutput(ctx, path, "rev-parse", "--show-toplevel")
+	top, topErr := gitPathOutput(ctx, path, "rev-parse", "--show-toplevel")
 	switch {
 	case topErr == nil && !samePath(top, path):
 		facts.Kind = FolderInsideRepo
@@ -538,7 +538,12 @@ func githubNamePart(s string) bool {
 }
 
 func cleanFolderPath(raw string) (string, error) {
-	path := strings.TrimSpace(raw)
+	// Keep a path naming an existing entry as given: a folder name may start
+	// or end with whitespace. Trim only one that does not exist.
+	path := raw
+	if _, err := os.Lstat(raw); err != nil {
+		path = strings.TrimSpace(raw)
+	}
 	if path == "" || !filepath.IsAbs(path) {
 		return "", ErrFolderPath
 	}

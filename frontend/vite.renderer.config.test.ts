@@ -2,12 +2,13 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
+import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
 import { contentSecurityPolicy, inlineScriptHashes } from "./vite.renderer.config";
 
 describe("packaged renderer CSP", () => {
 	it.each(["build", "serve"] as const)("allows media from the app, loopback preview and control-plane origins in %s", (mode) => {
 		expect(contentSecurityPolicy(mode).split("; ").filter((directive) => directive.startsWith("media-src")))
-			.toEqual(["media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* https://staging-api.aoagents.dev https://api.aoagents.dev https://*.orchestratorusercontent-staging.com https://*.orchestratorusercontent.com"]);
+			.toEqual([`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}: https://staging-api.aoagents.dev https://api.aoagents.dev https://*.orchestratorusercontent-staging.com https://*.orchestratorusercontent.com`]);
 	});
 
 	// A just-sent attachment's tile draws from the composer's object URL. Without
@@ -19,9 +20,16 @@ describe("packaged renderer CSP", () => {
 		expect(directive?.split(" ")).toContain("blob:");
 	});
 
-	it("keeps images to the app, data:, blob:, loopback, https and the cached-preview scheme", () => {
+	it("keeps images to the app, data:, blob:, loopback, https and the cached-preview and local-file schemes", () => {
 		expect(contentSecurityPolicy("build").split("; ").filter((directive) => directive.startsWith("img-src")))
-			.toEqual(["img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ao-artifact-preview:"]);
+			.toEqual([`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ao-artifact-preview: ${LOCAL_FILE_SCHEME}:`]);
+	});
+
+	it.each(["img-src", "media-src", "connect-src"])("allows token-gated local outside-workspace media in %s", (name) => {
+		for (const mode of ["build", "serve"] as const) {
+			const directive = contentSecurityPolicy(mode).split("; ").find((candidate) => candidate.startsWith(`${name} `));
+			expect(directive?.split(" ")).toContain(`${LOCAL_FILE_SCHEME}:`);
+		}
 	});
 
 	it("lets gallery cards load cached artifact previews, in the build and in serve mode", () => {

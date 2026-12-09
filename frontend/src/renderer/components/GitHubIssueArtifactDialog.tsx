@@ -117,9 +117,9 @@ export function GitHubIssueArtifactDialog({ name, readContent, onClose, returnFo
 								<Pressable id="issue-artifact-number" role="combobox" aria-haspopup="listbox" aria-expanded={pickerOpen}
 									disabled={add.isPending} onPaste={pasteLink}
 									className="flex h-control-form w-full cursor-pointer items-center gap-2 rounded-md border border-border bg-[var(--color-bg-import-card)] px-3 text-sm hover:border-foreground/40 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:border-foreground/40 disabled:cursor-default">
-									<CircleDot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+									<CircleDot className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
 									<span className="min-w-0 flex-1 truncate">{picked ? `#${picked.number} · ${picked.title}` : query || t("issueArtifact.search")}</span>
-									<ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+									<ChevronsUpDown className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
 								</Pressable>
 							</PopoverTrigger>
 							<PopoverContent align="start" className="z-overlay w-(--radix-popover-trigger-width) overflow-hidden p-0">
@@ -138,20 +138,20 @@ export function GitHubIssueArtifactDialog({ name, readContent, onClose, returnFo
 											}}>
 												<span className="shrink-0 text-muted-foreground">#{issue.number}</span>
 												<span className="min-w-0 flex-1 truncate">{issue.title}</span>
-												{issue.number === selected?.number && <Check className="size-4" aria-hidden="true" />}
+												{issue.number === selected?.number && <Check className="size-icon-md" aria-hidden="true" />}
 											</CommandItem>)}
 									</CommandList>
 								</Command>
 							</PopoverContent>
 						</Popover>
 						{!pickerOpen && link && !selected && status && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{status}</p>}
-						{selected && <a className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded px-1 py-1 text-sm underline underline-offset-2 hover:text-foreground/70 focus-visible:ring-2 focus-visible:ring-ring"
+						{selected && <a className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded px-1 py-1 text-sm underline underline-offset-2 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
 							href={`https://github.com/${repo}/issues/${selected.number}`} onClick={event => {
 								event.preventDefault();
 								void aoBridge.app.openExternal(event.currentTarget.href);
 							}}>
 							<span className="shrink-0">#{selected.number}</span><span className="truncate">{selected.title}</span>
-							<ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
+							<ExternalLink className="size-icon-sm shrink-0" aria-hidden="true" />
 						</a>}
 					</div>
 					{add.error && <p role="alert" className="text-destructive">{add.error.message}</p>}

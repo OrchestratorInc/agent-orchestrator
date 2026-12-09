@@ -2,13 +2,13 @@ package pricing
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"math/rand/v2"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -99,7 +99,7 @@ func (r *Refresher) Start(ctx context.Context) error {
 		}
 		cacheAvailable = true
 	} else if !errors.Is(err, ErrNoCachedCatalog) {
-		r.config.OnError(fmt.Errorf("load pricing LKG: %w", err))
+		r.config.OnError(errors.Errorf("load pricing LKG: %w", err))
 	}
 	go r.run(ctx, cacheAvailable, pending)
 	return nil
@@ -164,7 +164,7 @@ func (r *Refresher) refresh(ctx context.Context, cacheAvailable bool) (success, 
 	r.mu.Unlock()
 	result, err := r.config.Fetcher.Fetch(ctx, etag, cacheAvailable)
 	if err != nil {
-		return false, false, nil, fmt.Errorf("refresh pricing catalog: %w", err)
+		return false, false, nil, errors.Errorf("refresh pricing catalog: %w", err)
 	}
 	if result.NotModified {
 		return true, false, nil, nil
@@ -173,11 +173,11 @@ func (r *Refresher) refresh(ctx context.Context, cacheAvailable bool) (success, 
 		return false, false, nil, errors.New("refresh pricing catalog returned no catalog")
 	}
 	if err := r.config.Cache.Install(ctx, result.Catalog); err != nil {
-		return false, false, nil, fmt.Errorf("install pricing catalog: %w", err)
+		return false, false, nil, errors.Errorf("install pricing catalog: %w", err)
 	}
 	activations, err = r.config.Manager.Activate(ctx, result.Catalog.Snapshot())
 	if err != nil {
-		return false, true, nil, fmt.Errorf("activate pricing catalog: %w", err)
+		return false, true, nil, errors.Errorf("activate pricing catalog: %w", err)
 	}
 	r.mu.Lock()
 	r.etag = result.ETag

@@ -25,12 +25,12 @@ import type {
 } from "../lib/cloud-cp";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AccessMenu, CapMenu, ShareViewerOnlyContext } from "./share/AccessMenu";
+import { entryRowKey, orderEntries, widensToWrite, withCreatedEntries } from "../../../../packages/shared/share/share-access";
 import { defaultCap, effectiveAccessText, listNames, roleLabel, type ShareModeCap, type ShareScope } from "./share/accessLabels";
 import { canCopy, CopyLinkButton } from "./share/CopyLinkButton";
 import { GeneralAccessCard } from "./share/GeneralAccessCard";
 import { LinkSettings } from "./share/LinkSettings";
 import {
-	actualLinkCap,
 	anyoneSentence,
 	DEFAULT_EXPIRY,
 	isPersonalWorkspace,
@@ -65,6 +65,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
 
 export type { ShareScope, ShareModeCap } from "./share/accessLabels";
+export { entryRowKey, orderEntries, withCreatedEntries } from "../../../../packages/shared/share/share-access";
 export type { ShareExpiry } from "./share/linkAccess";
 export { shareLinkRequest, shareLinksQueryKey } from "./share/linkAccess";
 
@@ -136,16 +137,6 @@ function subjectInput(entry: CloudCpShareEntry): Subject | undefined {
 	return undefined;
 }
 
-/**
- * One row per team or person at a scope, so a row shared a moment ago and
- * the grant that replaces it are the same row (and keep focus).
- */
-export function entryRowKey(entry: Pick<CloudCpShareEntry, "subject" | "scope" | "sessionId">): string {
-	const subject = entry.subject;
-	const who = subject.kind === "team" ? `team:${subject.teamId ?? ""}` : subject.email ? `email:${subject.email.toLowerCase()}` : `user:${subject.userId ?? ""}`;
-	return `${entry.scope}:${entry.sessionId ?? ""}:${who}`;
-}
-
 function pendingEntry(recipient: Recipient, request: ShareRequest, projectId: string): CloudCpShareEntry {
 	return {
 		grantId: `${PENDING}${recipientKey(recipient)}`,
@@ -166,25 +157,6 @@ function pendingEntry(recipient: Recipient, request: ShareRequest, projectId: st
 
 function pendingIds(request: ShareRequest): Set<string> {
 	return new Set(request.recipients.map((recipient) => `${PENDING}${recipientKey(recipient)}`));
-}
-
-/**
- * The list with the grants the control plane made: each replaces its row in
- * place (a pending row, or the same subject's older grant), the rest go at
- * the end, and rows in `drop` that nothing replaced go away.
- */
-export function withCreatedEntries(data: CloudCpShareAccess, created: CloudCpShareEntry[], drop: ReadonlySet<string>): CloudCpShareAccess {
-	const byRow = new Map(created.map((entry) => [entryRowKey(entry), entry]));
-	const placed = new Set<string>();
-	const entries = data.entries.flatMap((entry) => {
-		const next = byRow.get(entryRowKey(entry));
-		if (next && !placed.has(next.grantId)) {
-			placed.add(next.grantId);
-			return [next];
-		}
-		return drop.has(entry.grantId) ? [] : [entry];
-	});
-	return { ...data, entries: [...entries, ...created.filter((entry) => !placed.has(entry.grantId))] };
 }
 
 function withoutGrants(data: AccessData | undefined, grantIds: ReadonlySet<string>): AccessData | undefined {
@@ -217,17 +189,6 @@ function confirmJoined(confirm: LinkConfirm, links: LinkAccess): number {
 /** Whether a confirmation offers to remove the people who joined: a link stops, the control plane can, and someone did. */
 function offersRemoveJoined(confirm: LinkConfirm, links: LinkAccess): boolean {
 	return confirm.kind !== "copy-new" && links.canRemoveJoined && confirmJoined(confirm, links) > 0;
-}
-
-/**
- * Whether a change lets anyone with the link write where they couldn't: to a
- * Can write link from a watch-only one, or from Read only agent permissions
- * to Standard. It asks first, naming the sandbox and its secrets.
- */
-function widensToWrite(link: Pick<CloudCpShareLink, "role" | "modeCap"> | undefined, next: { role: CloudCpShareRole; modeCap: ShareModeCap }): boolean {
-	if (next.role !== "editor") return false;
-	if (link?.role !== "editor") return true;
-	return actualLinkCap(link.role, link.modeCap) === "read-only" && actualLinkCap(next.role, next.modeCap) !== "read-only";
 }
 
 /**
@@ -786,7 +747,7 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 					<div className="flex items-center gap-1">
 						{view === "settings" ? (
 							<Button ref={share.backButtonRef} type="button" variant="quiet" size="icon-sm" className="-ml-1.5" aria-label={t("share.back")} onClick={share.closeSettings} data-share-back="">
-								<ArrowLeft className="size-3.5" aria-hidden="true" />
+								<ArrowLeft className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						) : null}
 						<DialogTitle className="settings-dialog-title min-w-0 flex-1 truncate text-subtitle" title={view === "settings" ? undefined : title}>
@@ -860,7 +821,7 @@ function LinkSettingsButton({ onClick }: { onClick: () => void }) {
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button type="button" variant="quiet" size="icon-sm" aria-label={t("share.general.linkSettings")} onClick={onClick} data-share-settings="">
-					<Settings2 className="size-3.5" aria-hidden="true" />
+					<Settings2 className="size-icon-sm" aria-hidden="true" />
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent>{t("share.general.linkSettings")}</TooltipContent>
@@ -1077,7 +1038,7 @@ function SharePanel({ share: controller, layout }: { share: ShareController; lay
 					<section className="flex flex-col gap-(--size-settings-section-inner-gap)" aria-label={t("share.general.linkSettings")}>
 						<div className="flex items-start gap-1 px-(--settings-row-inset)">
 							<Button ref={backButtonRef} type="button" variant="quiet" size="icon-sm" className="-mt-1 -ml-2" aria-label={t("share.back")} onClick={closeSettings} data-share-back="">
-								<ArrowLeft className="size-3.5" aria-hidden="true" />
+								<ArrowLeft className="size-icon-sm" aria-hidden="true" />
 							</Button>
 							<div className="min-w-0 flex-1">
 								<h2 className="text-sm font-medium leading-5 text-foreground">{t("share.general.linkSettings")}</h2>
@@ -1253,21 +1214,6 @@ function LinkConfirmDialog({ confirm, scope, links, removeJoined, onRemoveJoined
 			) : null}
 		</ConfirmDialog>
 	);
-}
-
-/**
- * Broadest to most specific, as Figma lists access: what comes from the whole
- * project, then teams, then people, then emails still waiting for sign-in.
- */
-export function orderEntries(entries: readonly CloudCpShareEntry[], scope: ShareScope): CloudCpShareEntry[] {
-	const rank = (entry: CloudCpShareEntry) =>
-		scope === "session" && entry.scope === "project" ? 0
-			: entry.subject.kind === "team" ? 1
-				: entry.subject.name ? 2
-					: 3;
-	return entries.map((entry, index) => ({ entry, index }))
-		.sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
-		.map(({ entry }) => entry);
 }
 
 function AccessList({ orgId, projectId, sessionId, scope, access, entries, loading, me, myName, workspaceName, memberCount, solo, label = true, onChange, onStop, onShowProject }: {
@@ -1458,7 +1404,7 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 						onClick={() => setExpanded((value) => !value)}
 						data-share-expand=""
 					>
-						<ChevronRight className={cn("size-3.5 transition-transform duration-(--duration-normal)", expanded && "rotate-90")} aria-hidden="true" />
+						<ChevronRight className={cn("size-icon-sm transition-transform duration-(--duration-normal)", expanded && "rotate-90")} aria-hidden="true" />
 					</Pressable>
 				) : (
 					<span className="w-6 shrink-0" />
@@ -1496,7 +1442,7 @@ function TeamMembersAccess({ orgId, projectId, sessionId, scope, teamId }: {
 				<TeamMemberLine key={member.member.id} member={member} teamId={teamId} scope={scope} />
 			))}
 			<p className="flex items-start gap-1.5 pt-1.5 pb-0.5 text-xs leading-5 text-muted-foreground">
-				<Info className="mt-1 size-3 shrink-0 text-passive" aria-hidden="true" />
+				<Info className="mt-1 size-icon-xs shrink-0 text-passive" aria-hidden="true" />
 				{t("share.highestWins")}
 			</p>
 		</div>
@@ -1512,7 +1458,7 @@ function TeamMemberLine({ member, teamId, scope }: { member: CloudCpTeamMemberAc
 	return (
 		<div className="flex min-h-8.5 items-center gap-2.5 py-1" data-share-member="">
 			<PersonAvatar name={member.member.name} email={member.member.email} invited={member.member.invited} size="sm" />
-			<span className="min-w-0 flex-1 truncate text-md-sm text-foreground">{name}</span>
+			<span className="min-w-0 flex-1 truncate text-control text-foreground">{name}</span>
 			<span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
 				{text.source ? <><span className="text-foreground">{text.level}</span> · {text.source}</> : text.level}
 			</span>
@@ -1603,7 +1549,7 @@ function StagedSummary({ orgId, projectId, sessionId, scope, staged, role, modeC
 				</div>
 			) : null}
 			<p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground" aria-live="polite">
-				<Info className="mt-1 size-3 shrink-0 text-passive" aria-hidden="true" />
+				<Info className="mt-1 size-icon-xs shrink-0 text-passive" aria-hidden="true" />
 				<span>{loading ? t("share.summary.checking") : summary}</span>
 			</p>
 		</div>

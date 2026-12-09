@@ -28,6 +28,8 @@ on:
       - "frontend/scripts/tmux-version.mjs"
       - "scripts/bootstrap-self-hosted.sh"
       - "scripts/setup-self-hosted.sh"
+      - "scripts/install.sh"
+      - "scripts/install.test.sh"
 
 permissions:
   contents: read
@@ -127,6 +129,10 @@ jobs:
           "$resources/daemon/ao" hosts --help >/dev/null
           "$resources/acp-runtime/node/bin/node" --version
           "$resources/tmux/bin/tmux" -V
+      # The one-line installer (scripts/install.sh) against this package, in a throwaway HOME.
+      - name: Test install.sh with this package
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/install.test.sh frontend/dist-host/ao-host-linux-arm64.tar.gz
       # glibc 2.34, the package's floor. PR runs only: a slow mirror must not hold up a release.
       - name: Install on Amazon Linux 2023
         if: github.event_name == 'pull_request'

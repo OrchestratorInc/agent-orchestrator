@@ -595,7 +595,7 @@ export function SteeredPullRequestEvent({ activity }: { activity: ConversationAc
 		<div className="flex flex-col gap-1" data-testid="steered-pull-request-event">
 			<PullRequestEvent automation={automation} createdAt={activity.createdAt} />
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
-				<CornerDownRight aria-hidden="true" className="size-3" />
+				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{t("chat.automation.steered")}
 			</span>
 		</div>
@@ -619,7 +619,7 @@ export function SteeredBrowserFeedback({ annotations }: { annotations: ParsedBro
 				<BrowserFeedbackBody annotations={annotations} />
 			</div>
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
-				<CornerDownRight aria-hidden="true" className="size-3" />
+				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{t("chat.automation.steered")}
 			</span>
 		</div>
@@ -735,18 +735,18 @@ function GitActionBody({
 	return (
 		<>
 			<span className="inline-flex min-w-0 items-center gap-2">
-				<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span>{t(label, { base: base ?? "main" })}</span>
 				{prNumber ? <span className="shrink-0 font-mono text-xs text-muted-foreground">#{prNumber}</span> : null}
 				{base && action !== "updateBase" ? (
 					<>
-						<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 						<span className="truncate font-mono text-xs text-muted-foreground">{base}</span>
 					</>
 				) : null}
 				{destination ? (
 					<>
-						<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 						<span className="truncate font-mono text-xs text-muted-foreground">{destination}</span>
 					</>
 				) : null}
@@ -768,7 +768,7 @@ function BrowserFeedbackBody({ annotations }: { annotations: ParsedBrowserAnnota
 	return (
 		<>
 			<span className={PAGE_CHIP} title={annotations.pageUrl || annotations.pageTitle}>
-				<MousePointer2 aria-hidden="true" className="size-3 shrink-0" />
+				<MousePointer2 aria-hidden="true" className="size-icon-xs shrink-0" />
 				<span className="truncate">{annotations.pageTitle}</span>
 			</span>
 			<ol className="mt-1.5 flex flex-col gap-1">
@@ -801,7 +801,7 @@ function NoticeLine({ notice }: { notice: AutomationNotice }) {
 	const { icon: Icon, label } = NOTICES[notice];
 	return (
 		<p className="flex min-h-7 min-w-0 items-center gap-2 text-xs text-muted-foreground" data-testid="automation-notice">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0" />
 			<span className="min-w-0">{t(label)}</span>
 		</p>
 	);
@@ -816,9 +816,9 @@ export function ReplacedNotice({ open, onOpenChange, children }: { open: boolean
 				onClick={() => onOpenChange(!open)}
 				className="-mx-1.5 flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 			>
-				<RefreshCw aria-hidden="true" className="size-3.5 shrink-0" />
+				<RefreshCw aria-hidden="true" className="size-icon-sm shrink-0" />
 				<span className="min-w-0">{t("chat.automation.orchestratorReplaced")}</span>
-				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+				<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 			</Pressable>
 			{open ? <div className="ml-[22px] mt-1 flex min-w-0 flex-col gap-2.5">{children}</div> : null}
 		</div>
@@ -900,7 +900,7 @@ function Reviewers({ authors }: { authors: readonly string[] }) {
 			<span className="mr-1 inline-flex items-center gap-0.5 align-[-3px]">
 				{authors.slice(0, SHOWN_AVATARS).map((author) => <PRAvatar key={author} name={author} bot={isBot(author)} size="sm" />)}
 				{more > 0 ? (
-					<span aria-hidden="true" className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-micro font-medium tabular-nums text-muted-foreground">
+					<span aria-hidden="true" className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-caption font-medium tabular-nums text-muted-foreground">
 						+{more}
 					</span>
 				) : null}
@@ -939,7 +939,7 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 				<span className="shrink-0 font-medium text-foreground">{loginName(comment.author)}</span>
 				{where ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						{open ? (
 							<Pressable onClick={open} title={comment.path} className="min-w-0 truncate rounded hover:text-foreground">{where}</Pressable>
 						) : (
@@ -1060,11 +1060,11 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 							strong: <span className="font-medium text-foreground" />,
 							pr: <ForgeLink url={pr.url} className="relative z-[1] font-medium text-foreground" />,
 							who: <Reviewers authors={authors} />,
-							fail: <CircleX aria-hidden="true" className="mr-1 inline size-3.5 align-[calc(0.35em-7px)] text-status-exited" />,
+							fail: <CircleX aria-hidden="true" className="mr-1 inline size-icon-sm align-[calc(0.35em-7px)] text-status-exited" />,
 						}}
 					/>
 				</span>
-				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 				{queued ? (
 					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
 				) : (
@@ -1072,7 +1072,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("pointer-events-none size-3 shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("pointer-events-none size-icon-xs shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			{/* Grid rows 0fr to 1fr: the line never moves and nothing is measured. */}
@@ -1198,7 +1198,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 	const hoverText = collapsible ? "transition-colors duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none" : undefined;
 	return (
 		<div className="relative min-w-0 pl-6" data-testid="pull-request-event">
-			<GitPullRequest aria-hidden="true" className={cn("absolute left-0 top-[6px] size-4", tone)} />
+			<GitPullRequest aria-hidden="true" className={cn("absolute left-0 top-[6px] size-icon-md", tone)} />
 			<div className={cn("relative flex min-h-7 min-w-0 items-center gap-2 text-xs text-muted-foreground", collapsible && "group/pr-event")}>
 				{collapsible ? (
 					// The whole line toggles. The PR link sits above this, so it still opens the PR.
@@ -1218,7 +1218,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 				{collapsible ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("pointer-events-none size-3 shrink-0 transition-[color,transform] duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("pointer-events-none size-icon-xs shrink-0 transition-[color,transform] duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 				<time className="ml-auto shrink-0 tabular-nums" dateTime={at}>{formatMessageTimestamp(at)}</time>
@@ -1250,7 +1250,7 @@ function FailedCheckLine({ check }: { check: FailedCheck }) {
 	return (
 		<li className="min-w-0 text-xs">
 			<div className="flex min-w-0 items-center gap-2">
-				<CircleX aria-hidden="true" className="size-3 shrink-0 text-status-exited" />
+				<CircleX aria-hidden="true" className="size-icon-xs shrink-0 text-status-exited" />
 				<ForgeLink url={check.url} className="min-w-0 truncate font-medium text-foreground">
 					{check.name}
 				</ForgeLink>
@@ -1310,7 +1310,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 					onClick={toggle}
 					className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
 				/>
-				<MessageSquare aria-hidden="true" className="size-3.5 shrink-0 text-logo-accent" />
+				<MessageSquare aria-hidden="true" className="size-icon-sm shrink-0 text-logo-accent" />
 				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
 					<Trans
 						t={t}
@@ -1321,11 +1321,11 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 				</span>
 				{singlePlace ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("min-w-0 max-w-40 shrink truncate", hoverText)}>{singlePlace}</span>
 					</>
 				) : null}
-				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 				{queued ? (
 					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
 				) : (
@@ -1333,7 +1333,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("pointer-events-none size-3 shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("pointer-events-none size-icon-xs shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			<div
@@ -1349,7 +1349,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 						<ol className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
 							{batch.comments.map((comment, index) => (
 								<li key={index} className="flex min-w-0 gap-2.5 px-3 py-2 text-xs">
-									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
+									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
 									<div className="min-w-0 flex-1">
 										{placeLabel(comment.place) ? <p className="truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</p> : null}
 										<p className="whitespace-pre-wrap break-words text-foreground">{comment.feedback}</p>
@@ -1370,7 +1370,7 @@ function ArtifactFileName({ children, path }: { children?: ReactNode; path: stri
 	const Icon = kind === "image" ? Image : kind === "video" ? Video : FileText;
 	return (
 		<span className="inline-flex max-w-full min-w-0 items-baseline gap-1 align-bottom font-medium text-foreground">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0 self-center text-muted-foreground" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center text-muted-foreground" />
 			<span className="min-w-0 truncate">{children}</span>
 		</span>
 	);
@@ -1460,7 +1460,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 						className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
 					/>
 				) : null}
-				<Icon aria-hidden="true" className={cn("size-3.5 shrink-0", style.tone)} />
+				<Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", style.tone)} />
 				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
 					{automation.pr ? (
 						<Trans
@@ -1478,30 +1478,30 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 				</span>
 				{automation.reviewer ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("inline-flex min-w-0 shrink items-center gap-1", hoverText)}>
-							<AgentAvatar provider={automation.reviewer} className="size-3.5 shrink-0" decorative />
+							<AgentAvatar provider={automation.reviewer} className="size-icon-sm shrink-0" decorative />
 							<span className="truncate font-medium text-foreground">{agentLabel(automation.reviewer)}</span>
 						</span>
 					</>
 				) : null}
 				{automation.inlineComments !== undefined && automation.inlineComments > 0 ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("shrink-0 tabular-nums", hoverText)}>
 							{t("chat.automation.commentCount", { count: automation.inlineComments })}
 						</span>
 					</>
 				) : automation.inlineCommentsUnknown ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("shrink-0", hoverText)}>{t("chat.automation.reviewInlineCommentsUnknown")}</span>
 					</>
 				) : null}
 				{/* Opens the session's current Reviewer tab (which holds the reviewer conversation across runs). */}
 				{onOpenReviewer ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<Pressable
 							onClick={onOpenReviewer}
 							className="relative z-[1] inline-flex shrink-0 items-center rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
@@ -1510,7 +1510,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 						</Pressable>
 					</>
 				) : null}
-				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 				{queued ? (
 					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
 				) : (
@@ -1519,7 +1519,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 				{hasDetails ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("pointer-events-none size-3 shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("pointer-events-none size-icon-xs shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 			</div>
@@ -1549,7 +1549,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 											<span className="min-w-0 truncate font-mono">{automation.model}</span>
 										) : null}
 										{automation.model && automation.commit ? (
-											<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+											<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 										) : null}
 										{automation.commit ? (
 											<span className="shrink-0 font-mono" title={automation.commit}>{automation.commit.slice(0, 7)}</span>
@@ -1557,7 +1557,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 										{reviewHref ? (
 											<ForgeLink url={reviewHref} className="ml-auto inline-flex shrink-0 items-center gap-1 font-medium text-foreground">
 												<span>{t("chat.automation.viewReview")}</span>
-												<ExternalLink aria-hidden="true" className="size-3 text-muted-foreground" />
+												<ExternalLink aria-hidden="true" className="size-icon-xs text-muted-foreground" />
 											</ForgeLink>
 										) : null}
 									</div>

@@ -236,7 +236,8 @@ it("hides the stale stopped-agent banner while the host is away and brings it ba
 	expect(screen.getByRole("button", { name: "Open shell" })).toBeInTheDocument();
 	await act(async () => { await disconnectHost("box-a"); });
 	expect(await screen.findByText(HOST_AWAY)).toBeInTheDocument();
-	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	// The band slides down behind the chat box before it goes.
+	await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
 	expect(screen.queryByRole("button", { name: "Open shell" })).not.toBeInTheDocument();
 	await act(async () => { await connectHost("http://box-a:3001"); });
 	expect(await screen.findByRole("button", { name: "Open shell" })).toBeInTheDocument();
