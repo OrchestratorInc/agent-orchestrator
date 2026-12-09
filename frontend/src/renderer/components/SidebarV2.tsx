@@ -255,9 +255,11 @@ const TREE_ROW_HIT_CLASS = "before:absolute before:inset-y-0 before:right-full b
 const DETAILED_ROW_REACH_CLASS = "[--nav-row-reach:3px]";
 // That rule reaches out from the session row's own box, but the row opens from
 // its button: the button reaches as far, so a click in the gap opens the row
-// it lights.
+// it lights. The cover sits behind the button's content, so the title still
+// gets its own taps (a double tap renames it). A project tree's first and last
+// rows reach further, matched in styles.css through data-session-open.
 const SESSION_BUTTON_REACH_CLASS =
-	"pointer-fine:after:absolute pointer-fine:after:inset-x-0 pointer-fine:after:inset-y-[calc(-1*var(--nav-row-reach,1px))] pointer-fine:after:content-['']";
+	"pointer-fine:after:absolute pointer-fine:after:inset-x-0 pointer-fine:after:inset-y-[calc(-1*var(--nav-row-reach,1px))] pointer-fine:after:-z-10 pointer-fine:after:content-['']";
 
 // Sessions/Projects section chrome: quieter 12px muted header so primary nav
 // and session rows carry the visual contrast.
@@ -4591,6 +4593,7 @@ const SessionRow = memo(function SessionRow({
 							aria-current={active ? "page" : undefined}
 							data-testid={session.hostId ? "remote-session-row" : undefined}
 							aria-keyshortcuts="F2"
+							data-session-open=""
 							data-telemetry-id="sidebar.session_row"
 							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 							className={cn(
