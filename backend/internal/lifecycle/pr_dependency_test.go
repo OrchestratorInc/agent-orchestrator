@@ -226,3 +226,28 @@ func TestSweepPRFollowUpsDoesNotMoveAPRToTheBranchItsDependencyMergedInto(t *tes
 		t.Fatalf("notice = %q, want where it merged and no rebase onto release", got)
 	}
 }
+
+// A stopped agent started to hear that its dependency merged, which exits
+// again before it is told, is not started on every pass: the start stays
+// counted while the notice waits, and the budget ends the starts.
+func TestSweepPRFollowUpsStopsRestartingAnAgentThatNeverHearsItsDependencyMerged(t *testing.T) {
+	f, store := depFixture(t)
+	draft := f.st.prs["immybot-467"][0]
+	draft.Mergeability = domain.MergeMergeable
+	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	store.bodies[draftURL] = "Depends on #11855"
+	f.sweep(t)
+	f.mergeDependency()
+	f.st.sessions["immybot-467"] = withActivity(working("immybot-467"), domain.ActivityExited)
+	starts := 0
+	resume := func(context.Context, domain.SessionID) error { starts++; return nil } // it exits again at once
+	for range domain.PRFollowUpLimit + 3 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(followUpAfter)
+	}
+	if starts != domain.PRFollowUpLimit {
+		t.Fatalf("starts = %d, want the budget of %d", starts, domain.PRFollowUpLimit)
+	}
+}
