@@ -40,8 +40,12 @@ export function nearsOlderHistory(offset: number, viewport: number): boolean {
 	return viewport > 0 && offset < viewport * OLDER_PRELOAD_SCREENS;
 }
 
-/** The content height scroll events reported when an older page landed, and when. */
-export type OlderLanding = { height: number; at: number };
+/**
+ * Where the list was when an older page landed, and when: the content heights
+ * the last scroll event and the content itself reported (the content can
+ * resize after the last scroll event), and the last offset.
+ */
+export type OlderLanding = { heights: readonly number[]; offset: number; at: number };
 
 /**
  * How long after an older page lands a scroll event that still reports the
@@ -50,16 +54,19 @@ export type OlderLanding = { height: number; at: number };
 export const OLDER_LANDING_STALE_MS = 500;
 
 /**
- * Whether a scroll event was sent before an older page's rows mounted. It
- * reports the content height from before they landed, and an offset from
- * before the list held its place below them: still near the top, it would ask
- * for the next page while the reader is a whole page away from it. Heights
- * are compared within a point: Android lays out in whole pixels and reports in
- * points, so two reports of the same content can differ by a fraction, while a
- * landed page adds far more.
+ * Whether a scroll event was sent before an older page's rows mounted. Its
+ * offset is from before the list held its place below them: still near the
+ * top, it would ask for the next page while the reader is a whole page away.
+ * Once the rows mount, the list moves the offset down by their height, so an
+ * event that has not moved a screen below the last offset is from before. So
+ * is one reporting a height from before the landing, should a fast fling have
+ * carried the old offset far up first: compared within a point, since Android
+ * lays out in whole pixels and reports in points. Rows still measuring can
+ * resize the content either side of the landing, so the offset decides first.
  */
-export function beforeOlderRowsMounted(landing: OlderLanding | undefined, height: number, now: number): boolean {
-	return landing !== undefined && Math.abs(height - landing.height) <= 1 && now - landing.at < OLDER_LANDING_STALE_MS;
+export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event: { height: number; offset: number }, viewport: number, now: number): boolean {
+	if (landing === undefined || now - landing.at >= OLDER_LANDING_STALE_MS) return false;
+	return event.offset < landing.offset + viewport || landing.heights.some((before) => Math.abs(event.height - before) <= 1);
 }
 
 /** Where a person's drag let go, and whether that was at the newest message. */

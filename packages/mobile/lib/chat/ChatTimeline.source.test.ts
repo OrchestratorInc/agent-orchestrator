@@ -721,8 +721,8 @@ describe("earlier history", () => {
 	// Right after a page lands, events sent before its rows mounted still read
 	// the old offset near the top: asking on them chained page after page.
 	it("does not ask on a scroll event from before the landed page mounted", () => {
-		expect(source).toContain("olderLanding.current = { height: scrollHeight.current, at: Date.now() };\n\t}, [snapshot.oldestSequence]);");
-		expect(source).toContain("if (beforeOlderRowsMounted(olderLanding.current, contentSize.height, Date.now())) return false;");
+		expect(source).toContain("olderLanding.current = { heights: [scrollHeight.current, contentHeight.current], offset: scrollOffset.current, at: Date.now() };\n\t}, [snapshot.oldestSequence]);");
+		expect(source).toContain("if (beforeOlderRowsMounted(olderLanding.current, { height: contentSize.height, offset: contentOffset.y }, viewportHeight.current, Date.now())) return false;");
 	});
 
 	// The opening starts at the top before it scrolls to the end, and a failed

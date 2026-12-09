@@ -347,8 +347,8 @@ function Timeline({
 	// Where the list was last scrolled to, for `revealField` when it cannot read
 	// the field's place in the content, and for loading earlier history.
 	const scrollOffset = useRef(0);
-	// The content height the last scroll event reported, and what it was when
-	// the oldest page last landed (see `beforeOlderRowsMounted`).
+	// The content height the last scroll event reported, and the heights from
+	// before the oldest page last landed (see `beforeOlderRowsMounted`).
 	const scrollHeight = useRef(0);
 	const olderLanding = useRef<OlderLanding | undefined>(undefined);
 	// The room the list has made below its content for the keyboard (see `keyboardOffset`).
@@ -487,13 +487,13 @@ function Timeline({
 	latestLoadOlderNear.current = loadOlderNear;
 	// Set as the page's rows commit, before any event sent after them is read.
 	useLayoutEffect(() => {
-		olderLanding.current = { height: scrollHeight.current, at: Date.now() };
+		olderLanding.current = { heights: [scrollHeight.current, contentHeight.current], offset: scrollOffset.current, at: Date.now() };
 	}, [snapshot.oldestSequence]);
 	// Whether a scroll event may ask for earlier history: not one sent before
 	// the page that just landed mounted.
-	const readsLandedRows = ({ contentSize }: NativeScrollEvent) => {
+	const readsLandedRows = ({ contentOffset, contentSize }: NativeScrollEvent) => {
 		scrollHeight.current = contentSize.height;
-		if (beforeOlderRowsMounted(olderLanding.current, contentSize.height, Date.now())) return false;
+		if (beforeOlderRowsMounted(olderLanding.current, { height: contentSize.height, offset: contentOffset.y }, viewportHeight.current, Date.now())) return false;
 		olderLanding.current = undefined;
 		return true;
 	};

@@ -48,32 +48,53 @@ describe("nearsOlderHistory", () => {
 });
 
 describe("beforeOlderRowsMounted", () => {
-	const landing = { height: 12_566, at: 1_000 };
+	const landing = { heights: [12_566, 12_549], offset: 900, at: 1_000 };
+	const viewport = 800;
+	// An event after the rows mounted: the list held its place below them.
+	const mounted = { height: 57_330, offset: 900 + 44_000 };
 
 	// Right after a page lands, an event sent before its rows mounted still
 	// reads the old offset near the top; asking on it chained page after page.
 	it("holds an event that still reports the height from before the page landed", () => {
-		expect(beforeOlderRowsMounted(landing, 12_566, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_566, offset: 600 }, viewport, 1_040)).toBe(true);
 	});
 
 	// Android sizes in whole pixels and reports in points: two reports of the
 	// same content can differ by a fraction of a point.
 	it("holds an event whose height differs from before only by rounding", () => {
-		expect(beforeOlderRowsMounted(landing, 12_566.4, 1_040)).toBe(true);
-		expect(beforeOlderRowsMounted(landing, 12_565.2, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_566.4, offset: 600 }, viewport, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_565.2, offset: 600 }, viewport, 1_040)).toBe(true);
+	});
+
+	// The content can resize between the last scroll event and the landing, and
+	// rows still measuring resize it after: a stale event may report any of
+	// those sizes, but its offset is from before the list held its place.
+	it("holds an event whose offset has not moved below the page that landed", () => {
+		expect(beforeOlderRowsMounted(landing, { height: 12_549, offset: 0 }, viewport, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_611, offset: 0 }, viewport, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_611, offset: 900 + viewport - 1 }, viewport, 1_040)).toBe(true);
+	});
+
+	// A fast fling moves the old offset far up before the rows mount; the height
+	// still tells.
+	it("holds an event far above the old offset that reports the old height", () => {
+		expect(beforeOlderRowsMounted({ ...landing, offset: 3_000 }, { height: 12_566, offset: 0 }, viewport, 1_040)).toBe(true);
 	});
 
 	it("passes the first event that reports the page's rows", () => {
-		expect(beforeOlderRowsMounted(landing, 57_330, 1_040)).toBe(false);
+		expect(beforeOlderRowsMounted(landing, mounted, viewport, 1_040)).toBe(false);
+		// Estimated rows can leave the height where it was: the offset tells.
+		expect(beforeOlderRowsMounted(landing, { height: 12_566, offset: 900 + 44_000 }, viewport, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_500, offset: 900 + 44_000 }, viewport, 1_040)).toBe(false);
 	});
 
-	// Should the rows not change the height, the person's own scrolling decides again.
+	// Should the rows not move the list, the person's own scrolling decides again.
 	it("stops holding after a moment", () => {
-		expect(beforeOlderRowsMounted(landing, 12_566, 1_000 + OLDER_LANDING_STALE_MS)).toBe(false);
+		expect(beforeOlderRowsMounted(landing, { height: 12_566, offset: 600 }, viewport, 1_000 + OLDER_LANDING_STALE_MS)).toBe(false);
 	});
 
 	it("passes every event while no page has landed", () => {
-		expect(beforeOlderRowsMounted(undefined, 12_566, 1_040)).toBe(false);
+		expect(beforeOlderRowsMounted(undefined, { height: 12_566, offset: 600 }, viewport, 1_040)).toBe(false);
 	});
 });
 
