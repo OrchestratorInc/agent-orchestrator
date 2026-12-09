@@ -77,6 +77,9 @@ var legacyActorlessSystemCLICommands = map[string]struct{}{
 }
 
 var legacyActorlessUserCLICommands = map[string]struct{}{
+	"ao app":           {},
+	"ao app highlight": {},
+
 	"ao account":                                {},
 	"ao account default":                        {},
 	"ao account ls":                             {},
@@ -165,6 +168,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao bot create":                             {},
 	"ao bot delete":                             {},
 	"ao bot ls":                                 {},
+	"ao bot objective":                          {},
 	"ao bot show":                               {},
 	"ao cloud":                                  {},
 	"ao dev":                                    {},
@@ -216,6 +220,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao remote-host devices":                    {},
 	"ao remote-host devices revoke":             {},
 	"ao remote-host require-device-credentials": {},
+	"ao media":                                  {},
 	"ao render":                                 {},
 	"ao review":                                 {},
 	"ao review cancel":                          {},

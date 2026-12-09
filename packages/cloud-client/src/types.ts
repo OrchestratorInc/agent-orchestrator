@@ -56,6 +56,14 @@ export type AutomationSubscription = Schemas["AutomationSubscription"];
 export type CreateAutomationInput = Schemas["CreateAutomationInput"];
 export type UpdateAutomationInput = Schemas["UpdateAutomationInput"];
 
+export type ServiceKey = Schemas["ServiceKey"];
+export type ServiceKeyLevel = Schemas["ServiceKeyLevel"];
+export type ServiceKeyList = Schemas["ServiceKeyList"];
+export type ServiceKeyComputer = Schemas["ServiceKeyComputer"];
+export type SetServiceKeyComputersInput = Schemas["SetServiceKeyComputersInput"];
+export type CreateServiceKeyInput = Schemas["CreateServiceKeyInput"];
+export type CreatedServiceKey = Schemas["CreatedServiceKey"];
+
 export type ArtifactShareCommentAnchor = Schemas["ArtifactShareCommentAnchor"];
 export type ArtifactShareCommentLineRange = Schemas["ArtifactShareCommentLineRange"];
 export type ArtifactShareCommentRegion = Schemas["ArtifactShareCommentRegion"];

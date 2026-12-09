@@ -71,7 +71,7 @@ export function NewTaskDialog({ open, projectId, hostId, onProjectChange, onCrea
 										<span aria-hidden="true" className="flex w-5 shrink-0 items-center justify-center">
 											{project ? (
 												<ProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(project))} expanded={false} name={project.name} seed={project.path || project.id} />
-											) : <StickyNote aria-hidden="true" className="size-4! text-muted-foreground" />}
+											) : <StickyNote aria-hidden="true" className="size-icon-md! text-muted-foreground" />}
 										</span>
 										<span className="min-w-0 truncate text-settings-label">{option.label}</span>
 									</>

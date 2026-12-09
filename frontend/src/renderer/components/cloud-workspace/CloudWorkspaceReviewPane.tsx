@@ -226,7 +226,7 @@ export function CloudWorkspaceReviewPane({
 			</div> : null}
 		</div>
 		{/* The branch shows in its picker; this row only explains a fall back to the checked-out branch. */}
-		{review?.notice ? <p className="shrink-0 border-b border-border px-3 py-1 text-2xs text-muted-foreground" role="status">{review.notice}</p> : null}
+		{review?.notice ? <p className="shrink-0 border-b border-border px-3 py-1 text-caption text-muted-foreground" role="status">{review.notice}</p> : null}
 		{showCommitBrowser ? <CommitBrowser commits={data.commits} filter={filter} onSelect={selectCommit} selectedSha={selectedCommit?.sha} /> : viewing && target.state === "pending" ? (
 			<PanelMessage compact>{(target.commitShas?.length ?? 0) > 1 ? t("files.changes.combining") : t("files.loading")}</PanelMessage>
 		) : viewing && target.state === "error" ? (
