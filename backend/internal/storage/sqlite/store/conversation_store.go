@@ -3012,7 +3012,7 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 			TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 			Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
 			DeliveryContentJSON: row.DeliveryContentJson,
-			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
+			SenderSessionID:     row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 			SenderDisplayName: row.SenderDisplayName, ProviderSwitchJSON: row.ProviderSwitchJson,
 		})
 	}
@@ -3049,7 +3049,7 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 				TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 				Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
 				DeliveryContentJSON: row.DeliveryContentJson,
-				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
+				SenderSessionID:     row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 				SenderDisplayName: row.SenderDisplayName,
 			})
 		}
