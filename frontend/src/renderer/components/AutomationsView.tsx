@@ -1288,7 +1288,8 @@ function AutomationFormDialog({
 	}
 	const cloudHarnessOptions = CLOUD_AUTOMATION_HARNESSES
 		// Older control planes omit these lists; Agy needs explicit capability and login support.
-		.filter((id) => cloudHarnesses?.includes(id) || (id !== "agy" && !cloudHarnesses?.length))
+		// The saved harness stays, so an edit before /me loads cannot rebind the automation to another agent.
+		.filter((id) => cloudHarnesses?.includes(id) || id === cloudAutomation?.harness || (id !== "agy" && !cloudHarnesses?.length))
 		// A run uses the login of the person it runs as, so offer only harnesses logged in to AO Cloud.
 		.filter((id) => connectedCloudHarnesses?.includes(id) || id === cloudAutomation?.harness || (id !== "agy" && !connectedCloudHarnesses))
 		.map((id) => ({ value: id, label: harnesses.find((agent) => agent.id === id)?.label ?? agentLabel(id) }));

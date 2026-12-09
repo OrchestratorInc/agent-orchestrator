@@ -1776,6 +1776,28 @@ describe("AO Cloud automations", () => {
 		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { displayName: "Nightly debt v2" } });
 	});
 
+	it.each([
+		{ when: "before Cloud reports Chat capabilities", chatHarnesses: [] as string[] },
+		{ when: "when Cloud's Chat capabilities omit it", chatHarnesses: ["codex"] },
+	])("keeps a saved Antigravity automation on Agy when a rename is saved $when", async ({ chatHarnesses }) => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudChatHarnesses = chatHarnesses;
+		mocks.providerConnections = [{ provider: "codex", validationState: "valid" }, { provider: "agy", validationState: "valid" }];
+		mocks.cloudAutomations = [{ ...cloudAutomation, harness: "agy", canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), " v2");
+		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		// No harness in the body: the save does not rebind it to the first other agent offered.
+		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { displayName: "Nightly debt v2" } });
+	});
+
 	it("keeps a saved effort the default model does not list when an edit changes only the name", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
