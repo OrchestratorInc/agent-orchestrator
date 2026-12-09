@@ -50,11 +50,18 @@ export function OrchestratorModeRow() {
 		<OrchestratorV2Intro
 			open={introOpen}
 			onOpenChange={setIntroOpen}
-			// Continue leaves Settings for the orchestrators once V2 is saved; if it did not save, Settings stays to show why.
+			// Got it leaves Settings for the orchestrators once V2 is saved; if it did not save, Settings stays to show why.
 			onContinue={() => {
 				setIntroOpen(false);
 				void turnedOn.current.then((saved) => {
 					if (saved) leaveSettings();
+				});
+			}}
+			// Not now turns it back off once the V2 save settles, so V1 is the one that lands.
+			onNotNow={() => {
+				setIntroOpen(false);
+				void turnedOn.current.then((saved) => {
+					if (saved) update("v1");
 				});
 			}}
 		/>
