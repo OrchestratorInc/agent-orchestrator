@@ -11,6 +11,7 @@ import { CloudShareError, MAX_SCANNED_PAGE } from "./cloud-share";
 import {
 	collectPageFiles,
 	findPageFiles,
+	importMapFiles,
 	isSharePage,
 	MAX_PAGE_FILES,
 	MAX_PAGE_LOOKUPS,
@@ -63,6 +64,16 @@ describe("pageFileReferences", () => {
 		]);
 	});
 
+	it("finds the files an import map names, in its imports and scopes", () => {
+		const html = `<script type="importmap">{
+	"imports": { "helper": "./lib/helper.js", "app/": "./src/app/", "chart": "https://cdn.jsdelivr.net/npm/chart.js", "root": "/abs.js", "proto": "//x.test/a.js" },
+	"scopes": { "./vendor/": { "helper": "../lib/helper-v2.js", "same": "./lib/helper.js" } }
+}</script><script type="module">import { hi } from "helper";</script>`;
+		// The map names paths only: a folder for a prefix and another site's URL are not files of the page.
+		// The module's bare import is kept, marked, to resolve through the map.
+		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual(["./lib/helper.js", "/abs.js", "../lib/helper-v2.js", "helper"]);
+		expect(pageFileReferences(html).filter((reference) => reference.bare).map((reference) => reference.url)).toEqual(["helper"]);
+	});
 	it("finds every file a link opens or saves, with its download attribute", () => {
 		const html = `<a href="data.csv" download="Q3 data.csv">CSV</a><a href="report.pdf#page=3">PDF</a><a download href="bundle.zip">Zip</a>
 <area href="map.png" download="">
@@ -76,6 +87,15 @@ describe("pageFileReferences", () => {
 		]);
 	});
 });
+
+describe("importMapFiles", () => {
+	it("is nothing for a map that is not JSON or names no paths", () => {
+		expect(importMapFiles("{ not json")).toEqual([]);
+		expect(importMapFiles(`{"imports": {"a": 1, "b": "https://x.test/b.js"}}`)).toEqual([]);
+		expect(importMapFiles("[]")).toEqual([]);
+	});
+});
+
 
 describe("downloadName", () => {
 	it("is the name the page gives, made one file name", () => {
@@ -387,6 +407,48 @@ describe("findPageFiles following what the page's files use", () => {
 		]);
 		expect(found.importMaps.get("site/embed/chart.html")).toEqual([{ key: "charts", value: "https://esm.sh/charts@2" }]);
 		expect(found.external.filter((used) => used.url === "https://unpkg.com/a.js").map((used) => used.integrity)).toEqual(["sha384-A", "sha384-B"]);
+	});
+
+	it("includes the files an import map names, and what they import", async () => {
+		const files: Record<string, string> = {
+			"site/lib/helper.js": `import "./dep.js"; export const hi = 1;`,
+			"site/lib/dep.js": "export {}",
+		};
+		const page = `<script type="importmap">{"imports": {"helper": "./lib/helper.js", "gone": "./lib/gone.js"}}</script>
+<script type="module">import { hi } from "helper";</script>`;
+		const found = await findPageFiles(
+			"site/index.html",
+			page,
+			async (relative) => {
+				if (!(relative in files)) throw new CloudShareError("file_missing", "gone");
+				return { relativePath: relative, size: files[relative].length };
+			},
+			async (file) => (file.relativePath in files ? { text: files[file.relativePath] } : null),
+		);
+		expect(found.files.map((file) => file.path)).toEqual(["lib/helper.js", "lib/dep.js"]);
+		// A mapped file that is not there is listed, as any other is.
+		expect(found.skipped).toEqual([{ reference: "./lib/gone.js", reason: "missing", relativePath: "site/lib/gone.js" }]);
+	});
+
+	it("includes what a bare import loads through a prefix the import map gives a folder of the page's", async () => {
+		const files: Record<string, string> = {
+			"site/lib/utils/math.js": "export const add = (a, b) => a + b;",
+			"site/framed/inner.html": `<script type="importmap">{"imports": {"u/": "../lib/utils/"}}</script><script type="module">import "u/math.js"; import "u/none.js";</script>`,
+		};
+		const page = `<script type="importmap">{"imports": {"utils/": "./lib/utils/", "cdn/": "https://esm.sh/x/"}}</script>
+<script type="module">import { add } from "utils/math.js"; import "unmapped";</script><iframe src="framed/inner.html"></iframe>`;
+		const found = await findPageFiles(
+			"site/index.html",
+			page,
+			async (relative) => {
+				if (!(relative in files)) throw new CloudShareError("file_missing", "gone");
+				return { relativePath: relative, size: files[relative].length };
+			},
+			async (file) => (file.relativePath in files ? { text: files[file.relativePath] } : null),
+		);
+		// The framed page's map resolves from the framed page; a bare import no map gives a path is left alone.
+		expect(found.files.map((file) => file.path)).toEqual(["lib/utils/math.js", "framed/inner.html"]);
+		expect(found.skipped).toEqual([{ reference: "framed/inner.html → u/none.js", reason: "missing", relativePath: "site/lib/utils/none.js" }]);
 	});
 
 	it("reads only the page without a way to read its files", async () => {
