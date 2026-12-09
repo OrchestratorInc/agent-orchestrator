@@ -40,14 +40,27 @@ export function isPlanPausedReason(reason: string | undefined): boolean {
 	return reason === PLAN_PAUSED_WINDOW || reason === PLAN_PAUSED_WEEK;
 }
 
+/** A reset time that has passed (an unparsable one reads as not passed). */
+export function planResetPassed(resetsAt: string | undefined, now = Date.now()): boolean {
+	const at = resetsAt ? Date.parse(resetsAt) : Number.NaN;
+	return Number.isFinite(at) && at <= now;
+}
+
 /**
  * Opening the session must not wake it: the plan holds it paused for its
- * usage window or week (a wake would only be refused), or the person stopped
- * its auto-resume (a control plane that clears the reason at the reset would
- * otherwise have an open view undo that; the band's Resume now is the way).
+ * usage window or week until that resets (a wake would only be refused), or
+ * the person stopped its auto-resume, which holds after the reset too (a
+ * control plane that clears the reason at the reset would otherwise have an
+ * open view undo it). Past the reset, an idle plan-paused session wakes on
+ * open as any idle session does; the band's Resume now is there either way.
  */
-export function planHoldsOpenWake(cloud: { desiredState?: string; pausedReason?: string; pausedAutoResume?: boolean } | undefined): boolean {
-	return cloud?.desiredState === "paused" && (isPlanPausedReason(cloud.pausedReason) || cloud.pausedAutoResume === false);
+export function planHoldsOpenWake(
+	cloud: { desiredState?: string; pausedReason?: string; pausedResetsAt?: string; pausedAutoResume?: boolean } | undefined,
+	now = Date.now(),
+): boolean {
+	if (cloud?.desiredState !== "paused") return false;
+	if (cloud.pausedAutoResume === false) return true;
+	return isPlanPausedReason(cloud.pausedReason) && !planResetPassed(cloud.pausedResetsAt, now);
 }
 
 /** The session's sandbox is meant to stay paused (not waking). */
@@ -94,11 +107,22 @@ export function latestPlanPauseNotice(events: readonly CloudCpClientEvent[]): { 
 
 /**
  * The plan pause an older control plane leaves only in the chat: its newest
- * plan_limit_paused notice, while the session is still held paused.
+ * plan_limit_paused notice, while the session is still held paused, and only
+ * while that notice can still be this pause's. Neither the session nor the
+ * chat dates a resume, so the notice is dropped once anything says the
+ * session moved on: a message or a turn after it (the session was woken, or
+ * worked), its reset passing (the limit no longer holds), or the session
+ * giving another reason for its pause. A later idle pause of a session that
+ * once reached the limit then never reads as the plan's.
  */
-export function planPauseFromNotice(session: Pick<WorkspaceSession, "cloud" | "isTerminated">, events: readonly CloudCpClientEvent[]): CloudPlanPause | undefined {
+export function planPauseFromNotice(session: Pick<WorkspaceSession, "cloud" | "isTerminated">, events: readonly CloudCpClientEvent[], now = Date.now()): CloudPlanPause | undefined {
 	if (!heldPaused(session)) return undefined;
-	return latestPlanPauseNotice(events)?.pause;
+	if (session.cloud?.pausedReason && !isPlanPausedReason(session.cloud.pausedReason)) return undefined;
+	const notice = latestPlanPauseNotice(events);
+	if (!notice || planResetPassed(notice.pause.resetsAt, now)) return undefined;
+	const movedOn = events.some((event) => event.sequence > notice.sequence
+		&& ((event.type as string) === "chat.turn_started" || (event.type as string) === "chat.user_message"));
+	return movedOn ? undefined : notice.pause;
 }
 
 /** A wake the plan refused for its usage window or week, with when it resets (Retry-After). */

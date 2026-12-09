@@ -7088,6 +7088,7 @@
 	"nudges.nearLimit.full.week": "Bu haftanın sınırına ulaştınız",
 	"nudges.nearLimit.fullBody": "Bulut ajanları {{when}} zamanına kadar duraklatıldı. Yerel ajanlar çalışmaya devam ediyor.",
 	"nudges.nearLimit.fullBodyNoReset": "Bulut ajanları sınır sıfırlanana kadar duraklatıldı. Yerel ajanlar çalışmaya devam ediyor.",
+	"nudges.planPaused.windowTitle": "Bu kullanım penceresinin sınırına ulaştınız",
 	"nudges.planPaused.autoResume": "Bulut ajanları {{when}} zamanına kadar duraklatıldı. Bu oturum o zaman çalışmasına devam eder.",
 	"nudges.planPaused.autoResumeNoReset": "Bulut ajanları sınır sıfırlanana kadar duraklatıldı. Bu oturum o zaman çalışmasına devam eder.",
 	"nudges.planPaused.manual": "Bulut ajanları {{when}} zamanına kadar duraklatıldı. Otomatik devam kapalı: bu oturumu kendiniz sürdürün.",

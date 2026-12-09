@@ -7088,6 +7088,7 @@
 	"nudges.nearLimit.full.week": "You've reached this week's limit",
 	"nudges.nearLimit.fullBody": "Cloud agents are paused until {{when}}. Local agents keep working.",
 	"nudges.nearLimit.fullBodyNoReset": "Cloud agents are paused until the limit resets. Local agents keep working.",
+	"nudges.planPaused.windowTitle": "You've reached this usage window's limit",
 	"nudges.planPaused.autoResume": "Cloud agents are paused until {{when}}. This session picks its work back up then.",
 	"nudges.planPaused.autoResumeNoReset": "Cloud agents are paused until the limit resets. This session picks its work back up then.",
 	"nudges.planPaused.manual": "Cloud agents are paused until {{when}}. Auto-resume is off: resume this session yourself.",

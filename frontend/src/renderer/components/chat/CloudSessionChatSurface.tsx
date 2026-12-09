@@ -97,7 +97,7 @@ import { sameSentence, usageLimitSentence } from "../../../../../packages/shared
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
 import { CloudChatNudge } from "../nudges/Nudges";
-import { isPlanPausedReason, latestPlanPauseNotice, planHoldsOpenWake, planPauseFromNotice, planPauseFromRefusal, planPauseFromSession, type CloudPlanPause } from "../../lib/cloud-plan-pause";
+import { isPlanPausedReason, latestPlanPauseNotice, planHoldsOpenWake, planResetPassed, planPauseFromNotice, planPauseFromRefusal, planPauseFromSession, type CloudPlanPause } from "../../lib/cloud-plan-pause";
 
 type EventPayload = {
 	attempt?: unknown;
@@ -2151,11 +2151,18 @@ export function CloudSessionChatSurface({
 		});
 		return () => { active = false; };
 	}, [client, cloud?.orgId, ready, session.id, planHeld]);
+	// The refusal was this pause's: once the session is seen running again, a
+	// later pause (idle, say) is not the plan's.
+	const seenNotPaused = Boolean(cloud) && cloud?.desiredState !== "paused";
+	useEffect(() => {
+		if (seenNotPaused) setWakePlanPause(undefined);
+	}, [seenNotPaused]);
 	const planPause = useMemo(() => {
 		if (session.cloud?.desiredState !== "paused") return undefined;
+		const refused = wakePlanPause?.sessionId === session.id && !planResetPassed(wakePlanPause.pause.resetsAt) ? wakePlanPause.pause : undefined;
 		return planPauseFromSession(session)
 			?? planPauseFromNotice(session, eventsQuery.data ?? [])
-			?? (wakePlanPause?.sessionId === session.id ? wakePlanPause.pause : undefined);
+			?? refused;
 	}, [session, eventsQuery.data, wakePlanPause]);
 	useEffect(() => {
 		const native = modelsQuery.data;

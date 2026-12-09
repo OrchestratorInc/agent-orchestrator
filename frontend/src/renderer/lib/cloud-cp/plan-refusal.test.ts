@@ -71,8 +71,24 @@ describe("a session paused for the plan's usage limit", () => {
 		const events = [
 			{ sessionId: "session-1", sequence: 3, type: "session.notice", payload: { code: "plan_limit_paused", limit: "WINDOW_LIMIT_REACHED", resetsAt: "2026-09-22T06:00:00Z" }, createdAt: "2026-09-22T01:00:00Z" },
 		] as unknown as CloudCpClientEvent[];
-		expect(planPauseFromNotice(paused as never, events)).toEqual({ scope: "window", resetsAt: "2026-09-22T06:00:00Z" });
-		expect(planPauseFromNotice({ cloud: { orgId: "org-1", desiredState: "running" } } as never, events)).toBeUndefined();
+		const beforeReset = Date.parse("2026-09-22T02:00:00Z");
+		expect(planPauseFromNotice(paused as never, events, beforeReset)).toEqual({ scope: "window", resetsAt: "2026-09-22T06:00:00Z" });
+		expect(planPauseFromNotice({ cloud: { orgId: "org-1", desiredState: "running" } } as never, events, beforeReset)).toBeUndefined();
+	});
+
+	it("drops an old notice once the session moved on, so a later idle pause never reads as the plan's", () => {
+		const beforeReset = Date.parse("2026-09-22T02:00:00Z");
+		const notice = { sessionId: "session-1", sequence: 3, type: "session.notice", payload: { code: "plan_limit_paused", limit: "WINDOW_LIMIT_REACHED", resetsAt: "2026-09-22T06:00:00Z" }, createdAt: "2026-09-22T01:00:00Z" };
+		const after = (type: string) => [notice, { sessionId: "session-1", sequence: 4, type, payload: { turnId: "t-2" }, createdAt: "2026-09-22T01:30:00Z" }] as unknown as CloudCpClientEvent[];
+		// Woken and worked (or a message woke it) after the notice: the pause now is another one.
+		expect(planPauseFromNotice(paused as never, after("chat.turn_started"), beforeReset)).toBeUndefined();
+		expect(planPauseFromNotice(paused as never, after("chat.user_message"), beforeReset)).toBeUndefined();
+		// Unrelated chatter after it does not end it.
+		expect(planPauseFromNotice(paused as never, after("session.name"), beforeReset)).toEqual({ scope: "window", resetsAt: "2026-09-22T06:00:00Z" });
+		// Its reset passed: the limit no longer holds.
+		expect(planPauseFromNotice(paused as never, [notice] as unknown as CloudCpClientEvent[], Date.parse("2026-09-22T07:00:00Z"))).toBeUndefined();
+		// The session gives another reason for this pause.
+		expect(planPauseFromNotice({ cloud: { ...paused.cloud, pausedReason: "free_cloud_used" } } as never, [notice] as unknown as CloudCpClientEvent[], beforeReset)).toBeUndefined();
 	});
 
 	it("never wakes on open a session the plan holds, or whose auto-resume the person stopped", () => {
@@ -81,6 +97,12 @@ describe("a session paused for the plan's usage limit", () => {
 		expect(planHoldsOpenWake({ desiredState: "paused", pausedAutoResume: false })).toBe(true);
 		expect(planHoldsOpenWake({ desiredState: "paused", pausedReason: "idle" })).toBe(false);
 		expect(planHoldsOpenWake({ desiredState: "running", pausedReason: "window_limit", pausedAutoResume: false })).toBe(false);
+		// Past the reset an idle plan pause wakes on open like any idle session; a stopped one still waits.
+		const reset = "2026-09-22T06:00:00Z";
+		const later = Date.parse("2026-09-22T07:00:00Z");
+		expect(planHoldsOpenWake({ desiredState: "paused", pausedReason: "window_limit", pausedResetsAt: reset }, Date.parse("2026-09-22T05:00:00Z"))).toBe(true);
+		expect(planHoldsOpenWake({ desiredState: "paused", pausedReason: "window_limit", pausedResetsAt: reset }, later)).toBe(false);
+		expect(planHoldsOpenWake({ desiredState: "paused", pausedReason: "window_limit", pausedResetsAt: reset, pausedAutoResume: false }, later)).toBe(true);
 	});
 
 	it("turns a session's auto-resume off with a PUT of enabled", async () => {

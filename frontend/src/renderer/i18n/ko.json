@@ -7108,6 +7108,7 @@
 	"nudges.nearLimit.full.week": "이번 주 한도에 도달했습니다",
 	"nudges.nearLimit.fullBody": "클라우드 에이전트가 {{when}}까지 일시 중지됩니다. 로컬 에이전트는 계속 작동합니다.",
 	"nudges.nearLimit.fullBodyNoReset": "한도가 초기화될 때까지 클라우드 에이전트가 일시 중지됩니다. 로컬 에이전트는 계속 작동합니다.",
+	"nudges.planPaused.windowTitle": "이 사용 기간의 한도에 도달했습니다",
 	"nudges.planPaused.autoResume": "클라우드 에이전트가 {{when}}까지 일시 중지됩니다. 그때 이 세션이 작업을 다시 시작합니다.",
 	"nudges.planPaused.autoResumeNoReset": "한도가 초기화될 때까지 클라우드 에이전트가 일시 중지됩니다. 그때 이 세션이 작업을 다시 시작합니다.",
 	"nudges.planPaused.manual": "클라우드 에이전트가 {{when}}까지 일시 중지됩니다. 자동 재개가 꺼져 있으니 이 세션을 직접 재개하세요.",

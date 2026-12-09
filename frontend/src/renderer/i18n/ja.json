@@ -7108,6 +7108,7 @@
 	"nudges.nearLimit.full.week": "今週の上限に達しました",
 	"nudges.nearLimit.fullBody": "クラウドのエージェントは{{when}}まで一時停止しています。ローカルのエージェントは引き続き動作します。",
 	"nudges.nearLimit.fullBodyNoReset": "クラウドのエージェントは上限がリセットされるまで一時停止しています。ローカルのエージェントは引き続き動作します。",
+	"nudges.planPaused.windowTitle": "この利用ウィンドウの上限に達しました",
 	"nudges.planPaused.autoResume": "クラウドのエージェントは{{when}}まで一時停止しています。その時点でこのセッションは作業を再開します。",
 	"nudges.planPaused.autoResumeNoReset": "クラウドのエージェントは上限がリセットされるまで一時停止しています。その時点でこのセッションは作業を再開します。",
 	"nudges.planPaused.manual": "クラウドのエージェントは{{when}}まで一時停止しています。自動再開はオフです。このセッションは手動で再開してください。",

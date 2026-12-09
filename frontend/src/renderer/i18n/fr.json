@@ -7336,6 +7336,7 @@
 	"nudges.nearLimit.full.week": "Vous avez atteint la limite de cette semaine",
 	"nudges.nearLimit.fullBody": "Les agents cloud sont en pause jusqu'à {{when}}. Les agents locaux continuent de travailler.",
 	"nudges.nearLimit.fullBodyNoReset": "Les agents cloud sont en pause jusqu'à la réinitialisation de la limite. Les agents locaux continuent de travailler.",
+	"nudges.planPaused.windowTitle": "Vous avez atteint la limite de cette fenêtre d'utilisation",
 	"nudges.planPaused.autoResume": "Les agents cloud sont en pause jusqu'à {{when}}. Cette session reprendra alors son travail.",
 	"nudges.planPaused.autoResumeNoReset": "Les agents cloud sont en pause jusqu'à la réinitialisation de la limite. Cette session reprendra alors son travail.",
 	"nudges.planPaused.manual": "Les agents cloud sont en pause jusqu'à {{when}}. La reprise automatique est désactivée : reprenez cette session vous-même.",

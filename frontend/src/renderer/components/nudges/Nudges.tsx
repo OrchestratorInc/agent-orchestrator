@@ -279,10 +279,12 @@ function useAutoResumeToggle(shown: ShownNudge<NearLimitNudge>, pause: CloudPlan
 }
 
 /**
- * Resume now, on a session whose auto-resume is off: the control plane keeps
- * it paused for the plan's limit after the window or week resets (its record
- * goes only with a wake), and the chat never wakes it on its own, so this is
- * how the person resumes it. A wake the plan still refuses says so.
+ * Resume now, on a plan-paused session whose work does not resume on its own:
+ * auto-resume stopped, or a session paused while idle (nothing to resume, so
+ * the control plane's pass leaves it). The control plane keeps either paused
+ * for the plan after the window or week resets (its record goes only with a
+ * wake), so this is how the person resumes it. A wake the plan still refuses
+ * says so.
  */
 function useResumeNow(orgId: string | undefined, sessionId: string | undefined, autoResume: boolean | undefined) {
 	const { t } = useTranslation();
@@ -290,7 +292,7 @@ function useResumeNow(orgId: string | undefined, sessionId: string | undefined, 
 	const queryClient = useQueryClient();
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	if (autoResume !== false || !orgId || !sessionId) return null;
+	if (autoResume === true || !orgId || !sessionId) return null;
 	return {
 		pending,
 		error,
@@ -336,14 +338,18 @@ function PlanPausedBand({ shown, offers, pause, orgId, sessionId }: {
 	const toggle = useAutoResumeToggle(shown, pause, orgId, sessionId);
 	const resume = useResumeNow(orgId, sessionId, toggle?.on);
 	const when = formatNudgeReset(pause.resetsAt, i18n.language);
-	const hours = shown.nudge.windowHours || 6;
+	const hours = shown.nudge.windowHours;
 	return (
 		<NudgeComposerBand
 			tone="full"
 			icon={<Clock />}
-			title={pause.scope === "window" ? t("nudges.nearLimit.full.window", { hours }) : t("nudges.nearLimit.full.week")}
+			title={pause.scope === "week"
+				? t("nudges.nearLimit.full.week")
+				// The window's length comes from the billing read: absent (another
+				// org's chat, or not read yet), the title does not guess one.
+				: hours ? t("nudges.nearLimit.full.window", { hours }) : t("nudges.planPaused.windowTitle")}
 			message={planPausedMessage(toggle?.on, when, t)}
-			actions={offers || toggle ? (
+			actions={offers || toggle || resume ? (
 				<>
 					{offers ? <NearLimitActions shown={shown} /> : null}
 					{toggle ? (

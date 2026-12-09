@@ -7090,6 +7090,7 @@
 	"nudges.nearLimit.full.week": "你已达到本周的上限",
 	"nudges.nearLimit.fullBody": "云端智能体已暂停，直到 {{when}}。本地智能体会继续工作。",
 	"nudges.nearLimit.fullBodyNoReset": "云端智能体已暂停，直到上限重置。本地智能体会继续工作。",
+	"nudges.planPaused.windowTitle": "你已达到本使用时段的上限",
 	"nudges.planPaused.autoResume": "云端智能体已暂停，直到 {{when}}。届时此会话会继续之前的工作。",
 	"nudges.planPaused.autoResumeNoReset": "云端智能体已暂停，直到上限重置。届时此会话会继续之前的工作。",
 	"nudges.planPaused.manual": "云端智能体已暂停，直到 {{when}}。自动恢复已关闭：请手动恢复此会话。",
