@@ -249,11 +249,10 @@ const SIDEBAR_ROW_CLASS = "h-8 gap-2 [&_svg]:size-icon-sm";
 /** A project tree row's pill starts after the rail's arm; this keeps the
  *  indent left of the pill pressable, so the row's hit target never shrinks. */
 const TREE_ROW_HIT_CLASS = "before:absolute before:inset-y-0 before:right-full before:w-(--tree-indent) before:content-['']";
-// Rows are spaced apart (1-2px compact, 5-6px detailed) but the pointer never
-// lands on nothing: the button's hit area reaches halfway into the gap above
-// and below, so the space between two rows belongs to one of them.
-const rowGapHitClass = (detailed: boolean) =>
-	cn("after:absolute after:inset-x-0 after:content-['']", detailed ? "after:-inset-y-0.75" : "after:-inset-y-px");
+// Detailed rows sit 5-6px apart. The sidebar's fine-pointer hover area
+// (`--nav-row-reach` in styles.css) reaches 3px above and below them, so the
+// gap still belongs to one row or the next.
+const DETAILED_ROW_REACH_CLASS = "[--nav-row-reach:3px]";
 
 // Sessions/Projects section chrome: quieter 12px muted header so primary nav
 // and session rows carry the visual contrast.
@@ -3067,7 +3066,7 @@ function OrchestratorListRow({
 				className={cn(
 					NAV_ROW_HIGHLIGHT_HOST_CLASS,
 					"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-					rowGapHitClass(detailed),
+					detailed && DETAILED_ROW_REACH_CLASS,
 					active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
 				)}
 				data-telemetry-id="sidebar.orchestrator_row"
@@ -4557,7 +4556,7 @@ const SessionRow = memo(function SessionRow({
 				<div
 					className={cn(
 						"group/session-row group/nav-row relative flex w-full items-center rounded-lg",
-						detailed ? "h-12" : "h-8",
+						detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
@@ -4594,7 +4593,6 @@ const SessionRow = memo(function SessionRow({
 								// Detailed rows stack the title over a second line, centred: the
 								// second line's box fits its smaller type, so both lines get even room.
 								detailed ? "h-12 items-center py-0" : "h-8 items-center py-0",
-								rowGapHitClass(detailed),
 								// In the tree the pill starts after the arm, so the dot keeps the
 								// reference's 8px inset from the pill's edge.
 								// The compact mark's own box pads it 6px; 4px more keeps it off the

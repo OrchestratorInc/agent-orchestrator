@@ -3412,7 +3412,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		opacity: 1;
 	}
 
-	/* Rows sit 1 to 4px apart. Each row's hover area reaches half that gap
+	/* Rows sit 1 to 6px apart. Each row's hover area reaches half that gap
 	   above and below itself, so the pointer is always on one row or the next
 	   and never on a dead strip between them. A session or project row reaches
 	   out from behind its own content (a ::before, which its positioned
