@@ -50,8 +50,6 @@ export interface Settings {
 	archiveOnMerge?: boolean;
 	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
 	canvas?: boolean;
-	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
-	botsExperience?: boolean;
 	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
 	notificationsRevamp?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
@@ -116,8 +114,6 @@ export function settingsQueryOptions(hostId?: string) {
 				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
 				canvas: data?.canvas,
-				// A daemon that predates bots has none to show.
-				botsExperience: data?.botsExperience ?? false,
 				// Absent on a daemon that predates it, which has nothing to sync.
 				notificationsRevamp: data?.notificationsRevamp,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
