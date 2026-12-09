@@ -614,6 +614,9 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const row = screen.getByRole("button", { name: "Open fix login" });
 		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
+		// The title has the first line to itself; the time or activity ends the second.
+		expect(row.querySelector("[data-session-detail] [data-session-activity]")).not.toBeNull();
+		expect(row.querySelectorAll("[data-session-activity]")).toHaveLength(1);
 	});
 
 	it("marks a projectless session's second line with the dashed tile and its label", () => {
