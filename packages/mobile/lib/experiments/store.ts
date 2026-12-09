@@ -67,17 +67,23 @@ export function subscribeExperiments(listener: () => void): () => void {
 	return () => { listeners.delete(listener); };
 }
 
-/** Reads the saved switches once; later calls share the first read. */
+/** Reads the saved switches once; later calls share the first read, unless it failed. */
 export function loadExperiments(): Promise<void> {
 	loading ??= AsyncStorage.getItem(STORAGE_KEY)
-		.then((raw) => parseExperimentsState(raw, EXPERIMENT_IDS), () => INITIAL_EXPERIMENTS)
-		.then((saved) => {
-			loaded = true;
-			const edits = editsBeforeLoad;
-			editsBeforeLoad = [];
-			publish(edits.reduce((next, edit) => edit(next), saved));
-			if (edits.length > 0) persist();
-		})
+		.then(
+			(raw) => {
+				loaded = true;
+				const edits = editsBeforeLoad;
+				editsBeforeLoad = [];
+				publish(edits.reduce((next, edit) => edit(next), parseExperimentsState(raw, EXPERIMENT_IDS)));
+				if (edits.length > 0) persist();
+			},
+			() => {
+				// Unreadable isn't the same as nothing saved: save nothing over
+				// switches we couldn't see, keep the edits, and read again next time.
+				loading = null;
+			},
+		)
 		.catch(() => {});
 	return loading;
 }

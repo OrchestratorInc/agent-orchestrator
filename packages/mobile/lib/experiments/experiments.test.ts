@@ -140,6 +140,22 @@ describe("experiments", () => {
 		expect(JSON.parse(setItem.mock.calls[0][1])).toEqual({ enabled: true, chosen: { alpha: true, "beta-two": false } });
 	});
 
+	it("never save over switches they could not read, and read them again", async () => {
+		const getItem = vi.fn()
+			.mockRejectedValueOnce(new Error("busy"))
+			.mockResolvedValueOnce(JSON.stringify({ enabled: false, chosen: { alpha: true } }));
+		const setItem = vi.fn(async (_key: string, _value: string) => {});
+		const store = await storeOn({ getItem, setItem });
+		await store.loadExperiments();
+		store.setExperimentsEnabled(true);
+		expect(setItem).not.toHaveBeenCalled();
+		await store.loadExperiments();
+		expect(getItem).toHaveBeenCalledTimes(2);
+		expect(store.activeExperiments()).toEqual([A.id]);
+		expect(setItem).toHaveBeenCalledTimes(1);
+		expect(JSON.parse(setItem.mock.calls[0][1])).toEqual({ enabled: true, chosen: { alpha: true } });
+	});
+
 	it("never run one this phone cannot, even when it was saved on", async () => {
 		const store = await storeOn({ getItem: async () => ALL_ON });
 		await store.loadExperiments();
