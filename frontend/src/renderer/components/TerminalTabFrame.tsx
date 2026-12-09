@@ -62,7 +62,7 @@ export const tabWideActionTitleClassName =
  * selected tab's fill. The wash is the enlarged hit area, kept behind the glyph.
  */
 export const terminalTabActionClassName =
-	"relative isolate grid size-icon-md cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12";
+	"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12";
 
 // Laid over the label's own box, growing outward by its padding so the text
 // stays exactly where the label drew it. The ring takes no layout space.
@@ -154,7 +154,7 @@ export function TerminalTabFrame({
 					data-telemetry-id="tab.select"
 					data-terminal-tab-select=""
 					className={cn(
-						"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 in-data-dragging:cursor-grabbing!",
+						"inline-flex h-full min-w-0 flex-1 items-center gap-2 text-control leading-4 in-data-dragging:cursor-grabbing!",
 						slotted ? "pl-2 pr-1.5" : "px-2",
 						overlaid &&
 							(actionWide

@@ -462,6 +462,7 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
 				<NewDesktopUiRow />
+				<PointerCursorRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -723,6 +724,17 @@ function NewDesktopUiRow() {
 	return (
 		<SettingsRow label={t("settings.newDesktopUi")} description={t("settings.newDesktopUiHint")}>
 			<Switch aria-label={t("settings.newDesktopUi")} checked={newDesktopUi} onCheckedChange={setNewDesktopUi} />
+		</SettingsRow>
+	);
+}
+
+function PointerCursorRow() {
+	const { t } = useTranslation();
+	const pointerCursor = useUiStore((state) => state.pointerCursor);
+	const setPointerCursor = useUiStore((state) => state.setPointerCursor);
+	return (
+		<SettingsRow label={t("settings.pointerCursor")} description={t("settings.pointerCursorHint")}>
+			<Switch aria-label={t("settings.pointerCursor")} checked={pointerCursor} onCheckedChange={setPointerCursor} />
 		</SettingsRow>
 	);
 }
