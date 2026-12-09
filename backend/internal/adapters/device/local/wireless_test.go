@@ -80,6 +80,14 @@ func TestBrowsedFindsTheNamedPairingService(t *testing.T) {
 	if !browsed(out+"21:00:49.000  Add        2  14 local.               _adb-tls-pairing._tcp. ao-k3m9x2p7qa\n", "ao-k3m9x2p7qa") {
 		t.Fatal("the added service was not found")
 	}
+	added := "21:00:49.000  Add        2  14 local.               _adb-tls-pairing._tcp. ao-k3m9x2p7qa\n"
+	removed := "21:00:49.500  Rmv        0  14 local.               _adb-tls-pairing._tcp. ao-k3m9x2p7qa\n"
+	if browsed(added+removed, "ao-k3m9x2p7qa") {
+		t.Fatal("a service added and removed again counted")
+	}
+	if !browsed(added+strings.Replace(added, " 14 ", "  4 ", 1)+removed, "ao-k3m9x2p7qa") {
+		t.Fatal("a service still offered on another interface was not found")
+	}
 }
 
 // It asks dns-sd on macOS, and nothing elsewhere.

@@ -70,8 +70,9 @@ type pairingRun struct {
 // StartWirelessPairing makes a new QR code for a phone to scan, and pairs
 // with the phone that does. One at a time: a new one ends the last.
 func (s *Service) StartWirelessPairing(ctx context.Context) (WirelessPairing, error) {
-	if !s.Available() {
-		return WirelessPairing{}, errUnavailable
+	// Pairing ends in listing the phone, which needs device support running.
+	if err := s.awaitReady(ctx); err != nil {
+		return WirelessPairing{}, err
 	}
 	pairer, ok := s.cfg.Provider.(ports.DeviceWirelessPairer)
 	if !ok {
