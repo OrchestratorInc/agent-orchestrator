@@ -47,7 +47,7 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 						) : null}
 					</div>
 				) : (
-					<p className="min-w-0 flex-[1_1_16rem] text-sm leading-snug text-foreground/90">{copy.reason}</p>
+					<p className="min-w-0 flex-[1_1_16rem] text-sm leading-snug text-foreground">{copy.reason}</p>
 				)}
 				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
 					{plan && signingIn ? (

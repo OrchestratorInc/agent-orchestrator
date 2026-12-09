@@ -95,6 +95,18 @@ export const aoBridge: AoBridge =
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => (typeof document !== "undefined" ? document.hasFocus() : true),
+			onFocused: (listener: (focused: boolean) => void) => {
+				if (typeof window === "undefined") return () => undefined;
+				const onFocus = () => listener(true);
+				const onBlur = () => listener(false);
+				window.addEventListener("focus", onFocus);
+				window.addEventListener("blur", onBlur);
+				return () => {
+					window.removeEventListener("focus", onFocus);
+					window.removeEventListener("blur", onBlur);
+				};
+			},
 		},
 		theme: {
 			set: async () => undefined,
@@ -243,6 +255,14 @@ export const aoBridge: AoBridge =
 			},
 			copyWorkspacePath: async () => {
 				throw new Error("Desktop app is required to copy a workspace path.");
+			},
+		},
+		localFile: {
+			inspect: async () => {
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
+			},
+			openInDefaultApp: async () => {
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
 			},
 		},
 		telemetry: {

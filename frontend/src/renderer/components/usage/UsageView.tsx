@@ -170,7 +170,7 @@ export function UsageView() {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Gauge className="size-icon-md" aria-hidden="true" />}>{t("usage.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Gauge className="size-icon-sm" aria-hidden="true" />}>{t("usage.title")}</PageTopbarTitle>} />
 			<div className="shrink-0">
 				<div className="mx-auto w-full max-w-6xl px-6 pt-3">
 					<div className="flex min-h-control-md items-center gap-2">

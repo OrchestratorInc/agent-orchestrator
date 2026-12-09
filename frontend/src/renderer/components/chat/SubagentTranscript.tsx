@@ -59,13 +59,13 @@ export function SubagentTranscript({
 			{working ? (
 				<LiveResponseStatus startedAt={agent.launch.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} />
 			) : null}
-			{empty ? <p className="text-caption text-muted-foreground/70">{t("chat.subagent.empty")}</p> : null}
+			{empty ? <p className="text-caption text-passive">{t("chat.subagent.empty")}</p> : null}
 			{agent.error ? (
 				<p className="whitespace-pre-wrap text-sm leading-relaxed text-destructive">{agent.error}</p>
 			) : null}
 			{agent.report ? (
 				<div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
-					<span className="text-caption text-muted-foreground/70">{t("chat.subagent.report")}</span>
+					<span className="text-caption text-passive">{t("chat.subagent.report")}</span>
 					<ChatMarkdown text={agent.report} />
 				</div>
 			) : null}
@@ -81,9 +81,9 @@ function SubagentPrompt({ prompt }: { prompt: string }) {
 	const folded = foldable && !expanded;
 	return (
 		<div className="flex min-w-0 flex-col items-end gap-1">
-			<span className="text-caption text-muted-foreground/70">{t("chat.subagent.sentBy")}</span>
+			<span className="text-caption text-passive">{t("chat.subagent.sentBy")}</span>
 			{/* `wrap-anywhere`, not `break-words`: a long path must shrink the fit-content width too, or it spills out. */}
-			<div className="cursor-chat-human-message flex w-fit min-w-0 max-w-[min(92%,560px)] flex-col gap-1 rounded-[10px] border px-3 py-2.5 wrap-anywhere">
+			<div className="cursor-chat-human-message flex w-fit min-w-0 max-w-[min(92%,560px)] flex-col gap-1 rounded-lg border px-3 py-2.5 wrap-anywhere">
 				<div
 					data-testid="subagent-prompt"
 					className={cn(folded && "max-h-36 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]")}

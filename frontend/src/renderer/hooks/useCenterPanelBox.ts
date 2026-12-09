@@ -24,13 +24,24 @@ export function useCenterPanelBox(): CenterPanelBox | null {
 	const [box, setBox] = useState<CenterPanelBox | null>(null);
 	useLayoutEffect(() => {
 		let observed: Element[] = [];
-		let frame = 0;
+		let syncFrame = 0;
+		let measureFrame = 0;
+		let cachedRadiusPanel: Element | null = null;
+		let cachedRadiusKey = "";
+		let cachedRadius = "";
 		const measure = () => {
+			measureFrame = 0;
 			let next: CenterPanelBox | null = null;
 			for (const panel of document.querySelectorAll(PANEL_SELECTOR)) {
 				const rect = panel.getBoundingClientRect();
 				if (rect.width === 0 || rect.height === 0) continue;
-				next = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, radius: getComputedStyle(panel).borderRadius, topInset: 0 };
+				const radiusKey = `${panel.className}|${panel.parentElement?.className ?? ""}|${document.documentElement.dataset.newDesktopUi ?? ""}`;
+				if (panel !== cachedRadiusPanel || radiusKey !== cachedRadiusKey) {
+					cachedRadiusPanel = panel;
+					cachedRadiusKey = radiusKey;
+					cachedRadius = getComputedStyle(panel).borderRadius;
+				}
+				next = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, radius: cachedRadius, topInset: 0 };
 			}
 			if (next) {
 				for (const bar of document.querySelectorAll(TOPBAR_SELECTOR)) {
@@ -42,33 +53,42 @@ export function useCenterPanelBox(): CenterPanelBox | null {
 			}
 			setBox((current) => (sameBox(current, next) ? current : next));
 		};
-		const resizeObserver = new ResizeObserver(measure);
+		const scheduleMeasure = () => {
+			if (!measureFrame) measureFrame = requestAnimationFrame(measure);
+		};
+		const resizeObserver = new ResizeObserver(scheduleMeasure);
 		// Panels and bars mount and unmount with routes; only a changed set is observed.
 		const sync = () => {
-			frame = 0;
+			syncFrame = 0;
 			const found = [...document.querySelectorAll(`${PANEL_SELECTOR}, ${TOPBAR_SELECTOR}`)];
 			if (found.length === observed.length && found.every((element, index) => element === observed[index])) return;
 			resizeObserver.disconnect();
 			observed = found;
+			cachedRadiusPanel = null;
 			for (const element of observed) resizeObserver.observe(element);
 			measure();
 		};
 		const scheduleSync = () => {
-			if (!frame) frame = requestAnimationFrame(sync);
+			if (!syncFrame) syncFrame = requestAnimationFrame(sync);
 		};
 		sync();
 		const mutationObserver = new MutationObserver(scheduleSync);
 		mutationObserver.observe(document.body, { childList: true, subtree: true });
-		window.addEventListener("resize", measure);
+		window.addEventListener("resize", scheduleMeasure);
 		// The shell animates its inset (sidebar, fullscreen), which moves a panel
 		// without resizing it.
-		document.addEventListener("transitionend", measure);
+		const onTransitionEnd = () => {
+			cachedRadiusPanel = null;
+			scheduleMeasure();
+		};
+		document.addEventListener("transitionend", onTransitionEnd);
 		return () => {
-			if (frame) cancelAnimationFrame(frame);
+			if (syncFrame) cancelAnimationFrame(syncFrame);
+			if (measureFrame) cancelAnimationFrame(measureFrame);
 			mutationObserver.disconnect();
 			resizeObserver.disconnect();
-			window.removeEventListener("resize", measure);
-			document.removeEventListener("transitionend", measure);
+			window.removeEventListener("resize", scheduleMeasure);
+			document.removeEventListener("transitionend", onTransitionEnd);
 		};
 	}, []);
 	return box;
