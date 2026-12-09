@@ -250,16 +250,20 @@ export function ComposerEditor({
 		drawn.value = withDelay(time(CONTENT_DELAY_MS), withTiming(1, { duration: time(CONTENT_IN_MS) }));
 	};
 
-	const close = (send: boolean) => {
+	const close = (send: boolean, back = false) => {
 		if (closing.current || (send && !canSend)) return;
 		closing.current = true;
 		haptics.tap();
 		// Typing carries on in the composer: hand it the keyboard now, so the
 		// keyboard stays up while the card shrinks into the pill. Android's back
 		// key hides the keyboard but leaves the field focused: that is not typing.
+		// Nor is the back key that collapses the card: it reaches the card once
+		// the keyboard is down, though the keyboard can still read as up when the
+		// press that hid it arrives too (seen once in five on an emulator), and
+		// taking it for typing put the keyboard straight back up.
 		// A send ends the typing, as the composer's own Send does: the keyboard
 		// goes down, and the composer's field, clearing for the send, keeps no caret.
-		const typing = !send && (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
+		const typing = !send && !back && (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
 		if (send) onSend();
 		if (typing) focusComposer(cursor.current);
 		drawn.value = withTiming(0, { duration: reduceMotion ? 0 : CONTENT_OUT_MS });
@@ -277,7 +281,7 @@ export function ComposerEditor({
 
 	// Android's back collapses it, the same way.
 	useEffect(() => {
-		const sub = BackHandler.addEventListener("hardwareBackPress", () => { close(false); return true; });
+		const sub = BackHandler.addEventListener("hardwareBackPress", () => { close(false, true); return true; });
 		return () => sub.remove();
 	});
 
