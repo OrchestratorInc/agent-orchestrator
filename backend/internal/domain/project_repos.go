@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ProjectReposFileName is the file Orchestrator writes in a project's root and
@@ -42,10 +44,10 @@ func IsReservedWorkspaceRepoName(name string) bool {
 // checkout takes in a session folder.
 func ValidateWorkspaceRepoName(name string) error {
 	if name == "" || name == "." || name == ".." || len(name) > MaxWorkspaceRepoNameLength || !workspaceRepoNamePattern.MatchString(name) {
-		return fmt.Errorf("name %q must be 1-%d letters, digits, '.', '_' or '-'", name, MaxWorkspaceRepoNameLength)
+		return errors.Errorf("name %q must be 1-%d letters, digits, '.', '_' or '-'", name, MaxWorkspaceRepoNameLength)
 	}
 	if IsReservedWorkspaceRepoName(name) {
-		return fmt.Errorf("name %q is reserved", name)
+		return errors.Errorf("name %q is reserved", name)
 	}
 	return nil
 }

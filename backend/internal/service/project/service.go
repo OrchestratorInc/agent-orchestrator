@@ -106,7 +106,7 @@ type Service struct {
 	logger         *slog.Logger
 	githubRepos    ports.GitHubRepositoryResolver
 	dataDir        string
-	projectFiles   ProjectFilesWriter
+	projectFiles   FilesWriter
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -148,7 +148,7 @@ type Deps struct {
 	DataDir string
 	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
 	// orchestrator folders. Left nil, only the owned root's copy is written.
-	ProjectFiles ProjectFilesWriter
+	ProjectFiles FilesWriter
 }
 
 // New returns a project service backed by the given durable store.
