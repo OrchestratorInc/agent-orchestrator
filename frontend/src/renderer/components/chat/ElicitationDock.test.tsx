@@ -836,4 +836,76 @@ describe("ElicitationDock", () => {
 		render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={vi.fn()} />);
 		expect(screen.getByLabelText("Other")).toHaveValue("");
 	});
+
+	it("keeps concurrent request drafts isolated (A -> B -> resolve B -> return to A) and preserves schema defaults", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const scope = { sessionId: "session-concurrent", incarnation: "inc-concurrent" };
+		const schemaWithDefault = {
+			...claudeQuestions,
+			properties: {
+				...claudeQuestions.properties,
+				question_0: {
+					...claudeQuestions.properties.question_0,
+					default: "Native",
+				},
+			},
+		};
+		const reqA = { ...activity({ inputMode: "form", schema: schemaWithDefault }), id: "act-a", requestId: "req-a" };
+		const reqB = { ...activity({ inputMode: "form", schema: claudeQuestions }), id: "act-b", requestId: "req-b" };
+
+		const mountA = render(
+			<ElicitationDock key="a" activity={reqA} harness="claude-code" draftScope={scope} onResolve={vi.fn()} />,
+		);
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await user.type(screen.getByLabelText("Other language"), "Zig");
+		mountA.unmount();
+
+		const resolveB = vi.fn().mockResolvedValue(undefined);
+		const mountB = render(
+			<ElicitationDock key="b" activity={reqB} harness="claude-code" draftScope={scope} onResolve={resolveB} />,
+		);
+		await user.click(screen.getByRole("radio", { name: "Bridge" }));
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await user.click(screen.getByRole("radio", { name: /Go/ }));
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(resolveB).toHaveBeenCalledWith("req-b", "accept", { question_0: "Bridge", question_1: "Go" });
+		mountB.unmount();
+
+		// Returning to A restores its step and Other text, and keeps question_0's schema default ("Native").
+		const resolveA = vi.fn().mockResolvedValue(undefined);
+		render(<ElicitationDock key="a-back" activity={reqA} harness="claude-code" draftScope={scope} onResolve={resolveA} />);
+		expect(screen.getByLabelText("Other language")).toHaveValue("Zig");
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(resolveA).toHaveBeenCalledWith("req-a", "accept", {
+			question_0: "Native",
+			question_1_custom: "Zig",
+		});
+	});
+
+	it("shows a local-save warning when draft persistence fails", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const scope = { sessionId: "session-storage-err", incarnation: "inc-storage-err" };
+		const req = {
+			...activity({
+				inputMode: "form",
+				schema: { type: "object", properties: { note: { type: "string", title: "Other" } } },
+			}),
+			id: "act-err",
+			requestId: "req-err",
+		};
+		const setItemSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+			throw new Error("quota exceeded");
+		});
+		try {
+			render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={vi.fn()} />);
+			await user.type(screen.getByLabelText("Other"), "unsaved");
+			expect(await screen.findByRole("alert")).toHaveTextContent(
+				"Could not save draft locally. Your answers stay here until storage recovers.",
+			);
+		} finally {
+			setItemSpy.mockRestore();
+		}
+	});
 });
