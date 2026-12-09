@@ -254,6 +254,22 @@ describe("session fork controls", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
+	it("sends a lost menu request's id again when the same session is forked again", async () => {
+		cloud.client.forkSession.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ session: { id: "c-9" }, textHandoff: false });
+		useUiStore.setState({ showGlobalToast: vi.fn() } as never);
+		const client = new QueryClient();
+		const { result } = renderHook(() => useForkSessionFromMenu(), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		result.current(cloudSession);
+		await waitFor(() => expect(cloud.client.forkSession).toHaveBeenCalledTimes(1));
+		await act(async () => {});
+		result.current(cloudSession);
+		await waitFor(() => expect(navigateMock).toHaveBeenCalled());
+		const keys = cloud.client.forkSession.mock.calls.map((call) => call[3].idempotencyKey);
+		expect(keys[1]).toBe(keys[0]);
+	});
+
 	it("forks from the session menu and opens the fork", async () => {
 		const client = new QueryClient();
 		const { result } = renderHook(() => useForkSessionFromMenu(), {

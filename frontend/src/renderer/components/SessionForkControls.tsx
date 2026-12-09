@@ -10,7 +10,8 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
-import type { CloudCpClient } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpClient } from "../lib/cloud-cp";
+import { isApiError } from "../lib/reported-errors";
 import { SESSION_FORK_FEATURE } from "../lib/cloud-offering";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -200,15 +201,24 @@ export function useForkSessionFromMenu() {
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const { client: cloudClient } = useCloudCp();
+	// A request whose answer was lost may have made the fork: the next pick
+	// of the same session sends its id again, so it returns that fork.
+	const requestIds = useRef(new Map<string, string>());
 	return useCallback(
 		(session: WorkspaceSession) => {
 			const cloud = { client: cloudClient, orgId: session.cloud && !session.cloud.shared ? session.cloud.orgId : "" };
+			const source = `${session.hostId ?? ""}:${session.id}`;
+			const requestId = requestIds.current.get(source) ?? crypto.randomUUID();
+			requestIds.current.set(source, requestId);
 			void (async () => {
 				let forkId: string;
 				try {
-					forkId = await requestFork(session, cloud, crypto.randomUUID(), undefined, t("sessionFork.failed"));
+					forkId = await requestFork(session, cloud, requestId, undefined, t("sessionFork.failed"));
+					requestIds.current.delete(source);
 					if (session.cloud) await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 				} catch (error) {
+					// A refusal is final; a failure with no answer may not be.
+					if (error instanceof CloudCpError ? error.status < 500 : isApiError(error)) requestIds.current.delete(source);
 					showGlobalToast(t("sessionFork.failed"), error instanceof Error ? error.message : undefined, "error");
 					return;
 				}
