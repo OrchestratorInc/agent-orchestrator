@@ -1526,22 +1526,38 @@ it("persists elicitation drafts per session incarnation and requestId, and clear
 		values: { choice: "custom", choice_custom: "my custom answer" },
 		activeQuestion: 1,
 	}, storage).ok).toBe(true);
+	// Writing a concurrent request in the same session preserves req-1.
+	expect(writeChatElicitationDraft(sessionA, {
+		requestId: "req-2",
+		values: { choice: "other" },
+		activeQuestion: 0,
+	}, storage).ok).toBe(true);
 
 	expect(readChatElicitationDraft(sessionA, "req-1", storage)).toEqual({
 		requestId: "req-1",
 		values: { choice: "custom", choice_custom: "my custom answer" },
 		activeQuestion: 1,
 	});
+	expect(readChatElicitationDraft(sessionA, "req-2", storage)).toEqual({
+		requestId: "req-2",
+		values: { choice: "other" },
+		activeQuestion: 0,
+	});
 	// Isolated per requestId, session, and incarnation.
-	expect(readChatElicitationDraft(sessionA, "req-2", storage)).toBeUndefined();
+	expect(readChatElicitationDraft(sessionA, "req-3", storage)).toBeUndefined();
 	expect(readChatElicitationDraft(sessionB, "req-1", storage)).toBeUndefined();
 	expect(readChatElicitationDraft(replacedA, "req-1", storage)).toBeUndefined();
 
+	// Clearing req-2 leaves req-1 intact.
+	expect(clearChatElicitationDraft(sessionA, "req-2", storage)).toMatchObject({ ok: true, cleared: true });
+	expect(readChatElicitationDraft(sessionA, "req-1", storage)).toBeDefined();
+	expect(readChatElicitationDraft(sessionA, "req-2", storage)).toBeUndefined();
+
 	// Clearing a non-matching requestId leaves the current draft intact.
-	expect(clearChatElicitationDraft(sessionA, "req-2", storage)).toMatchObject({ ok: true, cleared: false });
+	expect(clearChatElicitationDraft(sessionA, "req-3", storage)).toMatchObject({ ok: true, cleared: false });
 	expect(readChatElicitationDraft(sessionA, "req-1", storage)).toBeDefined();
 
-	// Clearing the matching requestId removes the draft and prunes empty storage.
+	// Clearing the last matching requestId removes the draft and prunes empty storage.
 	expect(clearChatElicitationDraft(sessionA, "req-1", storage)).toMatchObject({ ok: true, cleared: true });
 	expect(readChatElicitationDraft(sessionA, "req-1", storage)).toBeUndefined();
 });

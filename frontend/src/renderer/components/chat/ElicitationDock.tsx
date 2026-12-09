@@ -45,6 +45,7 @@ export function ElicitationDock({
 	const unavailable = !requestId || !onResolve;
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState<string>();
+	const resolvedRef = useRef(false);
 
 	async function resolve(action: InputAction, content?: Record<string, unknown>) {
 		if (!requestId || !onResolve || submitting) return;
@@ -52,6 +53,7 @@ export function ElicitationDock({
 		setError(undefined);
 		try {
 			await onResolve(requestId, action, content);
+			resolvedRef.current = true;
 			if (draftScope) clearChatElicitationDraft(draftScope, requestId);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "The answer could not be sent.");
@@ -74,6 +76,7 @@ export function ElicitationDock({
 					activity={activity}
 					harness={harness}
 					draftScope={draftScope}
+					resolvedRef={resolvedRef}
 					disabled={submitting || unavailable}
 					onResolve={resolve}
 				/>
@@ -333,16 +336,20 @@ function URLRequest({
 	);
 }
 
+const DRAFT_SAVE_DEBOUNCE_MS = 150;
+
 function FormRequest({
 	activity,
 	harness,
 	draftScope,
+	resolvedRef,
 	disabled,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	harness?: string;
 	draftScope?: ChatDraftScope;
+	resolvedRef: { current: boolean };
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 }) {
@@ -357,7 +364,7 @@ function FormRequest({
 		draftScope && requestId ? readChatElicitationDraft(draftScope, requestId) : undefined,
 	);
 	const [values, setValues] = useState<Record<string, InputValue>>(() =>
-		initialDraft ? initialDraft.values : initialValues(properties),
+		initialDraft ? { ...initialValues(properties), ...initialDraft.values } : initialValues(properties),
 	);
 	const [missing, setMissing] = useState<Set<string>>(new Set());
 	const [activeQuestion, setActiveQuestion] = useState(() => {
@@ -366,15 +373,43 @@ function FormRequest({
 		return Math.min(initialDraft.activeQuestion, maxQuestion);
 	});
 	const [collapsed, setCollapsed] = useState(false);
+	const [draftError, setDraftError] = useState<string>();
+	const hasEditedRef = useRef(false);
+	const pendingDraftRef = useRef<{ values: Record<string, InputValue>; activeQuestion: number } | null>(null);
 
-	function persistFormDraft(nextValues: Record<string, InputValue>, nextActiveQuestion: number) {
-		if (!draftScope || !requestId) return;
-		writeChatElicitationDraft(draftScope, {
-			requestId,
-			values: nextValues,
-			activeQuestion: nextActiveQuestion,
-		});
-	}
+	useEffect(() => {
+		if (!draftScope || !requestId || !hasEditedRef.current || resolvedRef.current) return;
+		const nextDraft = { values, activeQuestion };
+		pendingDraftRef.current = nextDraft;
+		const timer = setTimeout(() => {
+			pendingDraftRef.current = null;
+			if (resolvedRef.current) return;
+			const result = writeChatElicitationDraft(draftScope, {
+				requestId,
+				values: nextDraft.values,
+				activeQuestion: nextDraft.activeQuestion,
+			});
+			setDraftError(
+				result.ok
+					? undefined
+					: "Could not save draft locally. Your answers stay here until storage recovers.",
+			);
+		}, DRAFT_SAVE_DEBOUNCE_MS);
+		return () => clearTimeout(timer);
+	}, [activeQuestion, draftScope, requestId, resolvedRef, values]);
+
+	useEffect(() => {
+		return () => {
+			if (!draftScope || !requestId || resolvedRef.current || !pendingDraftRef.current) return;
+			const pending = pendingDraftRef.current;
+			pendingDraftRef.current = null;
+			writeChatElicitationDraft(draftScope, {
+				requestId,
+				values: pending.values,
+				activeQuestion: pending.activeQuestion,
+			});
+		};
+	}, [draftScope, requestId, resolvedRef]);
 	const visibleProperties = questionGroups?.[activeQuestion] ?? properties;
 	const hasPreviousQuestion = questionGroups !== undefined && activeQuestion > 0;
 	const hasNextQuestion = questionGroups !== undefined && activeQuestion < questionGroups.length - 1;
@@ -445,9 +480,8 @@ function FormRequest({
 		setMissing(absent);
 		if (absent.size > 0) return;
 		if (hasNextQuestion) {
-			const nextQuestion = activeQuestion + 1;
-			setActiveQuestion(nextQuestion);
-			persistFormDraft(values, nextQuestion);
+			hasEditedRef.current = true;
+			setActiveQuestion((current) => current + 1);
 			return;
 		}
 		void onResolve("accept", values);
@@ -471,15 +505,13 @@ function FormRequest({
 			if (property.type === "array") next[name] = [];
 			else delete next[name];
 		}
+		hasEditedRef.current = true;
 		setValues(next);
 		setMissing(new Set());
 		if (hasNextQuestion) {
-			const nextQuestion = activeQuestion + 1;
-			setActiveQuestion(nextQuestion);
-			persistFormDraft(next, nextQuestion);
+			setActiveQuestion((current) => current + 1);
 			return;
 		}
-		persistFormDraft(next, activeQuestion);
 		// With every question left blank, the whole form was skipped.
 		const answered = properties.some(([name]) => !isBlank(next[name]));
 		void (answered ? onResolve("accept", next) : onResolve("decline"));
@@ -529,11 +561,11 @@ function FormRequest({
 									// Unmarked fields are independent, whatever their names.
 									const question = [...otherAnswers].find(([, other]) => other === name)?.[0];
 									const sibling = question ?? otherAnswers.get(name);
+									hasEditedRef.current = true;
 									setValues((current) => {
 										const next: Record<string, InputValue> = { ...current, [name]: value };
 										const singleChoice = sibling && !Array.isArray(current[question ?? name]) && !Array.isArray(value);
 										if (singleChoice && !isBlank(value) && sibling in current) delete next[sibling];
-										persistFormDraft(next, activeQuestion);
 										return next;
 									});
 									setMissing((current) => {
@@ -547,6 +579,11 @@ function FormRequest({
 						))}
 					</div>
 				</div>
+				{draftError ? (
+					<p role="alert" className="shrink-0 px-3 pb-1 pt-1.5 text-xs leading-snug text-destructive">
+						{draftError}
+					</p>
+				) : null}
 				<DockFooter>
 					<div className="flex items-center gap-1">
 						{hasPreviousQuestion ? (
@@ -560,9 +597,8 @@ function FormRequest({
 								disabled={disabled}
 								onClick={() => {
 									setMissing(new Set());
-									const nextQuestion = activeQuestion - 1;
-									setActiveQuestion(nextQuestion);
-									persistFormDraft(values, nextQuestion);
+									hasEditedRef.current = true;
+									setActiveQuestion((current) => current - 1);
 								}}
 							>
 								<ChevronLeft aria-hidden="true" className="size-icon-md" />
@@ -577,8 +613,8 @@ function FormRequest({
 										disabled={disabled || step >= activeQuestion}
 										onClick={() => {
 											setMissing(new Set());
+											hasEditedRef.current = true;
 											setActiveQuestion(step);
-											persistFormDraft(values, step);
 										}}
 										className={cn(
 											"size-1.5 rounded-full transition-colors",

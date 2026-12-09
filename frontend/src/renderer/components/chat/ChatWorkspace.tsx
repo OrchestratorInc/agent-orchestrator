@@ -2107,17 +2107,29 @@ function ChatWorkspaceContent({
 	const stablePendingUserInput = useStableValue(pendingUserInput);
 	useEffect(() => {
 		if (!draftPersistenceAvailable) return;
-		const savedRequestId = readChatSessionDraft(draftScope).elicitation?.requestId;
-		if (!savedRequestId) return;
-		const resolved = snapshot.items.some(
-			(item) =>
-				item.kind === "activity" &&
-				item.requestId === savedRequestId &&
-				item.status !== "running" &&
-				item.status !== "pending",
-		);
-		if (resolved) clearChatElicitationDraft(draftScope, savedRequestId);
-	}, [draftPersistenceAvailable, draftScope, snapshot.items]);
+		const savedIds = Object.keys(readChatSessionDraft(draftScope).elicitations ?? {});
+		if (savedIds.length === 0) return;
+		const turnRunning = turn?.state === "running";
+		for (const savedRequestId of savedIds) {
+			const resolved = snapshot.items.some(
+				(item) =>
+					item.kind === "activity" &&
+					item.requestId === savedRequestId &&
+					item.status !== "running" &&
+					item.status !== "pending",
+			);
+			const stillPending = snapshot.items.some(
+				(item) =>
+					item.kind === "activity" &&
+					item.activityKind === "user_input" &&
+					item.status === "pending" &&
+					item.requestId === savedRequestId,
+			);
+			if (resolved || (!stillPending && !turnRunning)) {
+				clearChatElicitationDraft(draftScope, savedRequestId);
+			}
+		}
+	}, [draftPersistenceAvailable, draftScope, snapshot.items, turn?.state]);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const composerSettings = useMemo(
 		() =>
