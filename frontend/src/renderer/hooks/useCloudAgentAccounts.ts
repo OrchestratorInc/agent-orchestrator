@@ -89,9 +89,10 @@ export function cloudAgentAccountName(account: Pick<CloudCpAgentAccount, "agent"
 		: t("cloudCredential.method.apiKey", { provider });
 }
 
-/** A subscription login, as opposed to an API key: the plan's limits apply. */
+/** A subscription login, as opposed to an API key: the plan's limits apply. agy's Google sign-in (google_oauth) is one. */
 export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "credentialType">): boolean {
-	return account.credentialType === "oauth_token" || account.credentialType === "auth_json" || account.credentialType === "access_token";
+	return account.credentialType === "oauth_token" || account.credentialType === "auth_json" || account.credentialType === "access_token" ||
+		account.credentialType === "google_oauth";
 }
 
 export function useCloudAgentAccountActions() {
