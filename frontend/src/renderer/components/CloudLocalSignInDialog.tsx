@@ -127,7 +127,7 @@ export function CloudLocalSignInDialog() {
 
 				<div className="flex items-center gap-2 px-4 pr-12 pt-3">
 					<DialogTitle className="text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{t("cloudLocalAuth.title")}</DialogTitle>
-					<span className="rounded bg-muted px-1.5 py-0.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">
+					<span className="rounded bg-muted px-1.5 py-0.5 text-caption font-medium uppercase tracking-wide text-muted-foreground">
 						{t("cloudLocalAuth.devBadge")}
 					</span>
 				</div>

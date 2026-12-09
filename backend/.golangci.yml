@@ -103,6 +103,18 @@ linters:
             - "**/internal/autoreview/*.go"
             - "**/internal/review/*.go"
             - "**/internal/reviewgateway/*.go"
+            - "**/internal/attachmentstore/*.go"
+            - "**/internal/mobilebridge/*.go"
+            - "**/internal/observe/*.go"
+            - "**/internal/observe/*/*.go"
+            - "**/internal/domain/*.go"
+            - "**/internal/ports/*.go"
+            - "**/internal/pricing/*.go"
+            - "**/internal/pricing/catalogsync/*.go"
+            - "**/internal/storage/sqlite/*.go"
+            - "**/internal/storage/sqlite/searchtext/*.go"
+            - "**/internal/storage/sqlite/timestamps/*.go"
+            - "**/internal/storage/sqlite/store/*.go"
             - "!$test"
           deny:
             - pkg: errors
@@ -124,7 +136,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway)/[\w.-]+$)
+      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?|domain|ports|pricing(/catalogsync)?|storage/sqlite(/searchtext|/timestamps|/store)?)/[\w.-]+$)
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,

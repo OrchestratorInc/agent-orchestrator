@@ -2,10 +2,11 @@ package sentryobs
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 

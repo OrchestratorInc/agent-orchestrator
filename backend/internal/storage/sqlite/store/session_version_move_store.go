@@ -3,9 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -22,7 +22,7 @@ func (s *Store) PutSessionVersionMove(ctx context.Context, move domain.SessionVe
 	}
 	n, err := s.qw.PutSessionVersionMove(ctx, gen.PutSessionVersionMoveParams{SessionID: string(move.SessionID), Intent: string(intent)})
 	if err == nil && n == 0 {
-		return fmt.Errorf("session %s already has a version move; resume it first", move.SessionID)
+		return errors.Errorf("session %s already has a version move; resume it first", move.SessionID)
 	}
 	return err
 }
@@ -37,7 +37,7 @@ func (s *Store) ListSessionVersionMoves(ctx context.Context) ([]domain.SessionVe
 	for _, row := range rows {
 		var move domain.SessionVersionMove
 		if err := json.Unmarshal([]byte(row.Intent), &move); err != nil {
-			return nil, fmt.Errorf("decode version move for %s: %w", row.SessionID, err)
+			return nil, errors.Errorf("decode version move for %s: %w", row.SessionID, err)
 		}
 		move.SessionID, move.Stage, move.Attempts = domain.SessionID(row.SessionID), row.Stage, int(row.Attempts)
 		moves = append(moves, move)

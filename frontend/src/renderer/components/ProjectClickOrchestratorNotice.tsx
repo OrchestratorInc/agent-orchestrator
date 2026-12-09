@@ -22,6 +22,7 @@ import { aoBridge } from "../lib/bridge";
 import { EASE_OUT, MOTION_S } from "../lib/motion";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { useShellMaybe } from "../lib/shell-context";
+import { captureRendererEvent } from "../lib/telemetry";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_PROJECT_KIND } from "../types/workspace";
@@ -94,7 +95,7 @@ const PREVIEW_BOARD_COLUMNS = [
 				title: "Add default orchestrator setting",
 				branch: "orchestrator/default-orchestrator",
 				status: "Idle",
-				statusClass: "text-status-working/80",
+				statusClass: "text-status-working",
 				working: false,
 				memory: "123 MB",
 				age: "2m ago",
@@ -207,10 +208,10 @@ function ProjectClickPreview() {
 							<span className="size-2.5 rounded-full bg-[#febc2e]/90" />
 							<span className="size-2.5 rounded-full bg-[#28c840]/90" />
 						</div>
-						<PanelLeft className="size-3.5 text-muted-foreground/80" />
+						<PanelLeft className="size-icon-sm text-passive" />
 						<div className="flex items-center gap-1.5">
 							<AOMascot className="size-4 shrink-0" />
-							<span className="text-[13px] font-semibold tracking-tight text-foreground">
+							<span className="text-control font-semibold tracking-tight text-foreground">
 								{PREVIEW_BRAND}
 							</span>
 						</div>
@@ -219,19 +220,19 @@ function ProjectClickPreview() {
 					<div className="flex flex-1 flex-col px-2 pt-1">
 						{/* Top navigation rows */}
 						<div aria-hidden="true" className="mb-2.5 flex flex-col gap-0.5">
-							<div className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium text-sidebar-foreground/85 [&_svg]:size-4 [&_svg]:shrink-0">
+							<div className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-control font-medium text-sidebar-foreground [&_svg]:size-icon-md [&_svg]:shrink-0">
 								<Search className="text-muted-foreground" />
 								<span className="min-w-0 flex-1 truncate">{t("shell.search")}</span>
-								<span className="font-sans text-[11px] text-passive">{PREVIEW_SEARCH_SHORTCUT}</span>
+								<span className="font-sans text-caption text-passive">{PREVIEW_SEARCH_SHORTCUT}</span>
 							</div>
-							<div className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium text-sidebar-foreground/85 [&_svg]:size-4 [&_svg]:shrink-0">
+							<div className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-control font-medium text-sidebar-foreground [&_svg]:size-icon-md [&_svg]:shrink-0">
 								<CalendarClock className="text-muted-foreground" />
 								<span className="min-w-0 flex-1 truncate">{t("automations.title")}</span>
 							</div>
-							<div className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium text-sidebar-foreground/85 [&_svg]:size-4 [&_svg]:shrink-0">
+							<div className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-control font-medium text-sidebar-foreground [&_svg]:size-icon-md [&_svg]:shrink-0">
 								<Package className="text-muted-foreground" />
 								<span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>
-								<span className="font-sans text-[11px] tabular-nums text-passive">{PREVIEW_ARTIFACTS_COUNT}</span>
+								<span className="font-sans text-caption tabular-nums text-passive">{PREVIEW_ARTIFACTS_COUNT}</span>
 							</div>
 						</div>
 
@@ -242,10 +243,10 @@ function ProjectClickPreview() {
 						>
 							<span className="inline-flex items-center gap-1.5">
 								<span>{PREVIEW_SESSIONS_HEADING}</span>
-								<ChevronRight className="size-3.5 text-muted-foreground/80" />
+								<ChevronRight className="size-icon-sm text-passive" />
 							</span>
-							<span className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground/80">
-								<Plus className="size-icon-md" />
+							<span className="inline-flex size-6 items-center justify-center rounded-md text-passive">
+								<Plus className="size-icon-sm" />
 							</span>
 						</div>
 
@@ -256,10 +257,10 @@ function ProjectClickPreview() {
 						>
 							<span className="inline-flex items-center gap-1.5">
 								<span>{t("shell.projects")}</span>
-								<ChevronRight className="size-3.5 rotate-90 text-muted-foreground/80" />
+								<ChevronRight className="size-icon-sm rotate-90 text-passive" />
 							</span>
-							<span className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground/80">
-								<Plus className="size-icon-md" />
+							<span className="inline-flex size-6 items-center justify-center rounded-md text-passive">
+								<Plus className="size-icon-sm" />
 							</span>
 						</div>
 
@@ -279,13 +280,13 @@ function ProjectClickPreview() {
 
 							<div
 								className={cn(
-									"relative flex h-8.5 w-full items-center gap-2 rounded-lg px-2.5 pr-sidebar-project-actions text-[13.5px] font-medium",
-									rowActive || rowHovered ? "text-foreground" : "text-sidebar-foreground/85",
+									"relative flex h-8.5 w-full items-center gap-2 rounded-lg px-2.5 pr-sidebar-project-actions text-control font-medium",
+									rowActive || rowHovered ? "text-foreground" : "text-sidebar-foreground",
 								)}
 							>
 								<span
 									aria-hidden="true"
-									className="relative z-[1] inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-black/50 p-0.5 ring-1 ring-white/10"
+									className="relative z-[1] inline-flex size-4 shrink-0 items-center justify-center rounded-xs bg-black/50 p-0.5 ring-1 ring-white/10"
 								>
 									<AOMascot className="size-3" />
 								</span>
@@ -301,13 +302,13 @@ function ProjectClickPreview() {
 							>
 								<span
 									className={cn(
-										"inline-flex size-6 items-center justify-center rounded-md [&_svg]:size-icon-md",
+										"inline-flex size-6 items-center justify-center rounded-md [&_svg]:size-icon-sm",
 										!showOrchestrator ? "text-foreground" : "text-muted-foreground",
 									)}
 								>
 									<LayoutGrid strokeWidth={!showOrchestrator ? 2.25 : 2} />
 								</span>
-								<span className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground [&_svg]:size-icon-md">
+								<span className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground [&_svg]:size-icon-sm">
 									<MoreVertical strokeWidth={2} />
 								</span>
 							</div>
@@ -333,19 +334,19 @@ function ProjectClickPreview() {
 								{PREVIEW_SIDEBAR_SESSIONS.map((session) => (
 									<li key={session.id} className="sidebar-tree-item">
 										<div className="relative flex h-8 w-full items-center rounded-lg">
-											<div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-1.5 pr-9 text-[13px]">
+											<div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-1.5 pr-9 text-control">
 												<span className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5">
 													{session.kind === "working" ? (
-														<LoaderCircle className="-mx-0.5 size-3 animate-spin text-status-working motion-reduce:animate-none" />
+														<LoaderCircle className="-mx-0.5 size-icon-xs animate-spin text-status-working motion-reduce:animate-none" />
 													) : (
-														<GitPullRequest className="-mx-0.5 size-3 text-violet-400" />
+														<GitPullRequest className="-mx-0.5 size-icon-xs text-violet-400" />
 													)}
 												</span>
 												<span className="min-w-0 flex-1 truncate text-muted-foreground">
 													{session.title}
 												</span>
 											</div>
-											<span className="pointer-events-none absolute inset-y-0 right-2 flex items-center font-sans text-micro tabular-nums text-passive">
+											<span className="pointer-events-none absolute inset-y-0 right-2 flex items-center font-sans text-caption tabular-nums text-passive">
 												{session.age}
 											</span>
 										</div>
@@ -362,16 +363,16 @@ function ProjectClickPreview() {
 					<div className="flex h-11 shrink-0 items-center justify-between px-2">
 						{showOrchestrator ? (
 							<div className="flex items-center gap-2">
-								<span className="inline-flex h-8 items-center gap-2 rounded-lg bg-secondary/90 pl-2.5 pr-1.5 text-[13px] font-medium text-foreground">
-									<AgentAvatar className="size-3.5 shrink-0" decorative provider="claude-code" />
+								<span className="inline-flex h-8 items-center gap-2 rounded-lg bg-secondary/90 pl-2.5 pr-1.5 text-control font-medium text-foreground">
+									<AgentAvatar className="size-icon-sm shrink-0" decorative provider="claude-code" />
 									<span>{t("projectClickNotice.previewOrchestrator")}</span>
-									<MoreVertical className="ml-1 size-3.5 text-muted-foreground/80" />
+									<MoreVertical className="ml-1 size-icon-sm text-passive" />
 								</span>
-								<Plus className="size-3.5 text-muted-foreground/80" />
+								<Plus className="size-icon-sm text-passive" />
 							</div>
 						) : (
 							<>
-								<span className="text-[15px] font-semibold tracking-tight text-foreground">
+								<span className="text-subtitle font-semibold tracking-tight text-foreground">
 									{t("projectClickNotice.previewBoard")}
 								</span>
 								{/* Sits at the far right of the 768px pane (outside the 560px crop) */}
@@ -380,8 +381,8 @@ function ProjectClickPreview() {
 										<span className="size-1.5 rounded-full bg-emerald-400" />
 										{PREVIEW_MEMORY}
 									</span>
-									<span className="inline-flex h-8 w-48 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-card/70 px-3 text-xs text-muted-foreground/75">
-										<Search className="size-3.5 shrink-0" />
+									<span className="inline-flex h-8 w-48 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-card/70 px-3 text-xs text-passive">
+										<Search className="size-icon-sm shrink-0" />
 										<span>{PREVIEW_BOARD_SEARCH}</span>
 									</span>
 								</div>
@@ -390,26 +391,26 @@ function ProjectClickPreview() {
 					</div>
 
 					{/* Rounded Interface v2 center panel (instant switch, zero fake transitions) */}
-					<div className="relative min-h-0 flex-1 overflow-hidden rounded-[10px] border border-(--color-border-settings-dialog) bg-background">
+					<div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-(--color-border-settings-dialog) bg-background">
 						{showOrchestrator ? (
 							/* Real full-width Orchestrator chat thread cropped naturally at top-left */
-							<div className="mx-auto flex w-full max-w-[700px] flex-col gap-3 px-7 pt-5 text-[13.5px] leading-[1.6] text-foreground/90">
+							<div className="mx-auto flex w-full max-w-[700px] flex-col gap-3 px-7 pt-5 text-control leading-[1.6] text-foreground">
 								<ul className="flex flex-col gap-2 pl-4 [list-style-type:disc]">
 									{PREVIEW_CHAT_BULLETS.map((item) => (
 										<li key={item.code}>
 											<span className="font-semibold text-foreground">{item.lead}</span>{" "}
-											<code className="rounded bg-secondary/85 px-1.5 py-0.5 font-mono text-[12px] text-sky-400">
+											<code className="rounded bg-secondary/85 px-1.5 py-0.5 font-mono text-label text-sky-400">
 												{item.code}
 											</code>{" "}
 											<span>{item.tail}</span>
 										</li>
 									))}
 								</ul>
-								<p className="pt-1 text-foreground/90">{PREVIEW_CHAT_CLOSING}</p>
-								<div className="flex items-center gap-3.5 pt-1 text-muted-foreground/75">
-									<Copy className="size-4" />
-									<Undo2 className="size-4" />
-									<GitBranch className="size-4" />
+								<p className="pt-1 text-foreground">{PREVIEW_CHAT_CLOSING}</p>
+								<div className="flex items-center gap-3.5 pt-1 text-passive">
+									<Copy className="size-icon-md" />
+									<Undo2 className="size-icon-md" />
+									<GitBranch className="size-icon-md" />
 								</div>
 							</div>
 						) : (
@@ -423,11 +424,11 @@ function ProjectClickPreview() {
 										<div className="flex h-10 shrink-0 items-center justify-between border-b border-(--color-border-overlay) px-4">
 											<div className="flex items-center gap-2">
 												<span className={cn("size-2 rounded-full", col.dotClass)} />
-												<span className={cn("text-[13px] font-medium", col.titleClass)}>
+												<span className={cn("text-control font-medium", col.titleClass)}>
 													{col.label}
 												</span>
 											</div>
-											<span className="text-xs tabular-nums text-muted-foreground/75">
+											<span className="text-xs tabular-nums text-passive">
 												{col.count}
 											</span>
 										</div>
@@ -439,25 +440,25 @@ function ProjectClickPreview() {
 												>
 													<div className="flex items-center gap-2">
 														<AgentAvatar className="size-4 shrink-0" decorative provider={card.provider} />
-														<span className="truncate text-[13px] font-medium text-foreground">
+														<span className="truncate text-control font-medium text-foreground">
 															{card.title}
 														</span>
 													</div>
 													<div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-														<GitBranch className="size-3.5 shrink-0 text-muted-foreground/70" />
+														<GitBranch className="size-icon-sm shrink-0 text-passive" />
 														<span className="truncate">{card.branch}</span>
 													</div>
 													<div className="mt-3 flex items-center justify-between border-t border-(--color-border-overlay) pt-2.5 text-xs">
 														<span className={cn("inline-flex items-center gap-1.5 font-medium", card.statusClass)}>
 															{card.working ? (
-																<LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" />
+																<LoaderCircle className="size-icon-xs animate-spin motion-reduce:animate-none" />
 															) : null}
 															{card.status}
 														</span>
-														<span className="tabular-nums text-muted-foreground/75">
+														<span className="tabular-nums text-passive">
 															{card.memory}
 														</span>
-														<span className="tabular-nums text-muted-foreground/75">
+														<span className="tabular-nums text-passive">
 															{card.age}
 														</span>
 													</div>
@@ -558,11 +559,19 @@ export function ProjectClickOrchestratorNotice() {
 	const handleConfirm = () => {
 		setOpenOrchestratorOnProjectClick(true);
 		markSeen();
+		void captureRendererEvent("ao.projects.click_target_changed", {
+			opens_orchestrator: true,
+			source: "notice_modal",
+		});
 	};
 
 	const handleOptOut = () => {
 		setOpenOrchestratorOnProjectClick(false);
 		markSeen();
+		void captureRendererEvent("ao.projects.click_target_changed", {
+			opens_orchestrator: false,
+			source: "notice_modal",
+		});
 	};
 
 	return (

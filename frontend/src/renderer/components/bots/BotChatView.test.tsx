@@ -73,6 +73,7 @@ const bot: Bot = {
 	id: "b1",
 	name: "Release bot",
 	color: "teal",
+	objective: "Ship it",
 	runtime: "local",
 	homeSessionId: "home-1",
 	settings: { version: 1 },

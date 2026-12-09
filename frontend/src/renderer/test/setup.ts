@@ -277,6 +277,8 @@ if (typeof window !== "undefined") {
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => true,
+			onFocused: () => () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -366,6 +368,10 @@ if (typeof window !== "undefined") {
 				: { id: "file-manager", name: "Finder", kind: "file_manager" },
 			openArtifactInBrowser: async () => undefined,
 			copyWorkspacePath: async () => undefined,
+		},
+		localFile: {
+			inspect: async () => { throw new Error("That file no longer exists."); },
+			openInDefaultApp: async () => ({ outcome: "opened" as const }),
 		},
 		telemetry: {
 			getBootstrap: async () => null,
