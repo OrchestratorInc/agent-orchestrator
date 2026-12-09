@@ -2,6 +2,7 @@ import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
@@ -57,6 +58,8 @@ export function TitlebarNav({
 }) {
   const { t } = useTranslation();
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
+  // Left sidebar v2 draws the brand in its own top row.
+  const leftSidebarV2 = useLeftSidebarV2Enabled();
   const isSidebarOpen = useUiStore(sidebarIsVisible);
   const router = useRouter();
   const canGoBack = useCanGoBack();
@@ -103,10 +106,8 @@ export function TitlebarNav({
     : isFullScreen
       ? "left-titlebar-cluster-left-fullscreen"
       : "left-titlebar-cluster-left";
-  // top-0 plus the traffic-light row height puts this row on the native
-  // buttons' centreline; fullscreen has no frame, so it uses the flush row.
   const topClass = isMac ? "top-0" : "top-0.75";
-  const heightClass = isMac && !isFullScreen ? "h-traffic-light-clearance" : "h-toolbar";
+  const heightClass = isMac ? "h-traffic-light-clearance" : "h-toolbar";
 
   // With the sidebar open the brand sits where the history arrows would be;
   // collapsed, the arrows take its place immediately.
@@ -118,7 +119,7 @@ export function TitlebarNav({
   const brandRef = useRef<HTMLSpanElement>(null);
   const [brandMaxWidth, setBrandMaxWidth] = useState<number | undefined>(undefined);
   useEffect(() => {
-    if (!showBrand) return;
+    if (!showBrand || leftSidebarV2) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     if (!sidebar) return;
     let lastSidebarWidth = -1;
@@ -139,7 +140,43 @@ export function TitlebarNav({
     return () => {
       observer.disconnect();
     };
-  }, [isFullScreen, showBrand, zoomFactor]);
+  }, [isFullScreen, showBrand, zoomFactor, leftSidebarV2]);
+
+  // The sidebar's width variable is written to the sidebar's own elements, not
+  // to this row, so v2's toggle reads the sidebar's width from the element.
+  const [sidebarWidth, setSidebarWidth] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (!leftSidebarV2 || !showBrand) return;
+    const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
+    if (!sidebar) return;
+    setSidebarWidth(sidebar.offsetWidth || undefined);
+    // The observer's own size, so a drag forces no layout.
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? sidebar.offsetWidth;
+      setSidebarWidth(width ? Math.round(width) : undefined);
+    });
+    observer.observe(sidebar);
+    return () => observer.disconnect();
+  }, [leftSidebarV2, showBrand]);
+
+  // Left sidebar v2, open: only the toggle, lined up over the sidebar's Search
+  // button (the sidebar header's 12px inset, then the 28px button). The brand
+  // is the sidebar's own top row, and the arrows wait for the sidebar to shut.
+  // Until the sidebar is measured it sits at the default width.
+  if (leftSidebarV2 && showBrand) {
+    return (
+      <nav
+        aria-label={t("shell.titlebarNavLabel")}
+        className={`fixed ${topClass} z-titlebar flex ${heightClass} items-center`}
+        data-slot="titlebar-nav"
+        style={{ left: sidebarWidth ? `${sidebarWidth - 40}px` : "calc(var(--sidebar-width) - 40px)" }}
+      >
+        <TitlebarButton label={t("shell.collapseSidebar")} onClick={toggleSidebar} shortcut="toggle-sidebar">
+          <PanelLeft className="size-icon-md" aria-hidden="true" />
+        </TitlebarButton>
+      </nav>
+    );
+  }
 
   return (
     <nav
@@ -154,7 +191,7 @@ export function TitlebarNav({
         onClick={toggleSidebar}
         shortcut="toggle-sidebar"
       >
-        <PanelLeft className="size-icon-lg" aria-hidden="true" />
+        <PanelLeft className="size-icon-md" aria-hidden="true" />
       </TitlebarButton>
       {/* The brand and the history arrows trade places instantly with the sidebar.
           The hidden side collapses to width 0 and is inert, so it never leaves an
@@ -199,7 +236,7 @@ export function TitlebarNav({
               onClick={onBack ?? (() => router.history.back())}
               shortcut="history-back"
             >
-              <ArrowLeft className="size-icon-lg" aria-hidden="true" />
+              <ArrowLeft className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
             <TitlebarButton
               disabled={historyLocked || !canGoForward}
@@ -207,7 +244,7 @@ export function TitlebarNav({
               onClick={() => router.history.forward()}
               shortcut="history-forward"
             >
-              <ArrowRight className="size-icon-lg" aria-hidden="true" />
+              <ArrowRight className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
           </div>
         </div>

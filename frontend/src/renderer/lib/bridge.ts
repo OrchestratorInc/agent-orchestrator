@@ -257,6 +257,14 @@ export const aoBridge: AoBridge =
 				throw new Error("Desktop app is required to copy a workspace path.");
 			},
 		},
+		localFile: {
+			inspect: async () => {
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
+			},
+			openInDefaultApp: async () => {
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
+			},
+		},
 		telemetry: {
 			getBootstrap: async () => null,
 			getAnalyticsOptOut: async () => false,
@@ -565,6 +573,10 @@ export const aoBridge: AoBridge =
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
 			previewFolderUpload: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
+			prepareBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
+			sendBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
+			discardBrowserSignins: async () => undefined,
+			clearBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

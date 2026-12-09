@@ -15,13 +15,13 @@ const (
 
 var connectorTools = []catalogTool{
 	{
-		name: "connector_list", title: "List connectors",
+		name: "connector_list", title: "List connectors", noToken: true,
 		desc: "Lists the connectors: the MCP servers that Orchestrator gives to every new session. Each has a key that starts its tool names, " +
 			"a status, and inThisSession, which says whether this session started with it. A session keeps the connectors it started with.",
 		call: callConnectorList,
 	},
 	{
-		name: "connector_propose", title: "Ask the user to add a connector", act: true, ungated: true,
+		name: "connector_propose", title: "Ask the user to add a connector", act: true, ungated: true, session: true,
 		desc: "Asks the user to add an MCP server as a connector. The user sees the request in this chat and approves or declines it; " +
 			"nothing is added before they approve. Call it only when the task needs a server that connector_list does not have, and say why in reason. " +
 			"Give a server URL, or a command with its arguments. Never put a token, a key or a password in any field: " +

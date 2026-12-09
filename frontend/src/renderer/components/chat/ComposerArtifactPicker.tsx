@@ -78,7 +78,7 @@ function MatchedName({ name, query }: { name: string; query: string }) {
 }
 
 function SharedMark({ className }: { className?: string }) {
-	return <Users aria-hidden="true" className={cn("size-3 shrink-0 text-muted-foreground", className)} />;
+	return <Users aria-hidden="true" className={cn("size-icon-xs shrink-0 text-muted-foreground", className)} />;
 }
 
 /** Where a picked artifact is from: its session and project, kept, or shared with this person. */
@@ -119,7 +119,7 @@ export function ArtifactMenuPanel({ sessionId, projectId, onAdd, onBrowse, onClo
 					onBack();
 				}}
 			>
-				<ChevronLeft aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<ChevronLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span className="text-foreground">{t("artifactPicker.title")}</span>
 			</OptionMenuItem>
 			<ArtifactMenuList sessionId={sessionId} projectId={projectId} onAdd={onAdd} onBrowse={onBrowse} onClose={onClose} onBack={onBack} />
@@ -223,7 +223,7 @@ const ArtifactMenuRow = memo(function ArtifactMenuRow({ item, query, onPick }: {
 	const Icon = artifactFileIcon(item.row);
 	return (
 		<OptionMenuItem onSelect={() => onPick(item)} title={item.row.path} className="gap-2">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="min-w-0 flex-1 truncate text-foreground"><MatchedName name={item.row.name} query={query} /></span>
 			{item.shared ? <SharedMark /> : null}
 			<span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatTimeCompact(new Date(pickerTime(item)).toISOString())}</span>
@@ -398,7 +398,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 							return (
 								<div key={virtual.key} data-index={virtual.index} ref={virtualizer.measureElement} className="absolute inset-x-0" style={{ transform: `translateY(${virtual.start}px)` }}>
 									{entry.kind === "heading" ? (
-										<p className="px-2 pt-2 pb-1 text-micro tracking-wide text-passive">{t(BUCKET_LABEL[entry.bucket])}</p>
+										<p className="px-2 pt-2 pb-1 text-caption tracking-wide text-passive">{t(BUCKET_LABEL[entry.bucket])}</p>
 									) : (
 										<BrowseRow
 											id={`artifact-browse-${virtual.index}`}
@@ -455,7 +455,7 @@ const BrowseRow = memo(function BrowseRow({ id, item, query, active, checked, so
 			className={cn("flex cursor-default items-center gap-2.5 rounded-md px-2 py-1.5", active && "bg-interactive-hover")}
 		>
 			<Checkbox checked={checked} tabIndex={-1} aria-hidden="true" onClick={(event) => { event.stopPropagation(); onToggle(item); }} />
-			<Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+			<Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="truncate text-sm text-foreground"><MatchedName name={item.row.name} query={query} /></span>
 				<span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">

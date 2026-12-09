@@ -138,6 +138,7 @@ const OpenChatLink = createContext<{
 	sessionId?: string;
 	open?: (url: string) => void;
 	openFile?: (path: string, line?: number) => void;
+	openFileDefault?: (path: string) => void | Promise<void>;
 	remoteHost?: boolean;
 	hostLocalLinks?: boolean;
 	sessionLinkHostId?: string;
@@ -148,7 +149,21 @@ const OpenChatLink = createContext<{
 	workspacePaths: string[];
 	findFile: (reference: string) => string | undefined;
 	findDir: (reference: string) => boolean;
+	otherWorkspace?: boolean;
 }>({ workspacePaths: [], findFile: () => undefined, findDir: () => false });
+
+export function ChatLinkSessionScope({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const parentMenu = useContext(ChatPathMenuContext);
+	const value = useMemo(
+		() => (sessionId ? { ...parent, sessionId, openFile: undefined, openFileDefault: undefined, markdownFileSource: undefined, workspacePaths: EMPTY_WORKSPACE_PATHS, findFile: () => undefined, findDir: () => false, otherWorkspace: true } : parent),
+		[parent, sessionId],
+	);
+	const menu = useMemo(() => (sessionId && parentMenu ? { ...parentMenu, sessionId } : parentMenu), [parentMenu, sessionId]);
+	return <ChatPathMenuContext.Provider value={menu}>
+		<OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>
+	</ChatPathMenuContext.Provider>;
+}
 const EMPTY_WORKSPACE_PATHS: string[] = [];
 const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
 /**
@@ -176,6 +191,7 @@ export function ChatLinkProvider({
 	sessionId,
 	onLinkOpen,
 	onFileOpen,
+	onFileOpenDefault,
 	remoteHost,
 	hostLocalLinks,
 	sessionLinkHostId,
@@ -189,6 +205,7 @@ export function ChatLinkProvider({
 	sessionId?: string;
 	onLinkOpen?: (url: string) => void;
 	onFileOpen?: (path: string, line?: number) => void;
+	onFileOpenDefault?: (path: string) => void | Promise<void>;
 	remoteHost?: boolean;
 	hostLocalLinks?: boolean;
 	sessionLinkHostId?: string;
@@ -203,17 +220,19 @@ export function ChatLinkProvider({
 	"use no memo";
 	const openLink = useLatestCallback((url: string) => onLinkOpen?.(url));
 	const openFile = useLatestCallback((path: string, line?: number) => line == null ? onFileOpen?.(path) : onFileOpen?.(path, line));
+	const openFileDefault = useLatestCallback((path: string) => onFileOpenDefault?.(path));
 	const openSession = useLatestCallback((url: string) => onSessionLinkOpen?.(url));
 	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
 	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
 	const findDir = useMemo(() => createWorkspaceDirLookup(workspacePaths), [workspacePaths]);
 	const canOpenLink = Boolean(onLinkOpen);
 	const canOpenFile = Boolean(onFileOpen);
+	const canOpenFileDefault = Boolean(onFileOpenDefault);
 	const canOpenSession = Boolean(onSessionLinkOpen);
 	const canOpenPullRequest = Boolean(onPullRequestOpen);
 	const value = useMemo(
-		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, openPullRequest: canOpenPullRequest ? openPullRequest : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, findDir }),
-		[sessionId, canOpenLink, canOpenFile, canOpenSession, canOpenPullRequest, openLink, openFile, openSession, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, findDir],
+		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openFileDefault: canOpenFileDefault ? openFileDefault : undefined, openSession: canOpenSession ? openSession : undefined, openPullRequest: canOpenPullRequest ? openPullRequest : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, findDir }),
+		[sessionId, canOpenLink, canOpenFile, canOpenFileDefault, canOpenSession, canOpenPullRequest, openLink, openFile, openFileDefault, openSession, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, findDir],
 	);
 	const pathMenuValue = useMemo(
 		() => ({ sessionId, remote: Boolean(remoteHost || sessionLinkHostId || sessionLinkSourceKind === "cloud") }),
@@ -362,11 +381,11 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 							aria-pressed={wrap}
 							aria-label="Wrap long lines"
 							title="Wrap long lines"
-							className="[&_svg]:size-3.5"
+							className="[&_svg]:size-icon-sm"
 						>
 							<WrapText aria-hidden="true" />
 						</Button>
-						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" />
+						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" />
 					</div>
 				}
 			/>
@@ -405,7 +424,7 @@ const StreamCode = memo(function StreamCode({ text }: { text: string }) {
 const StreamCopy = memo(function StreamCopy() {
 	const ref = useRef<HTMLSpanElement>(null);
 	const code = () => ref.current?.closest('[data-markdown="code-block"]')?.querySelector("pre code")?.textContent?.replace(/\n$/, "") ?? "";
-	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" /></span>;
+	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" /></span>;
 });
 
 const STREAM_ISLANDS: ReactiveIslands = {
@@ -547,8 +566,9 @@ function MarkdownLink(props: MarkdownLinkProps) {
  */
 function ArtifactFileLink(props: MarkdownLinkProps & { href: string }) {
 	const artifact = artifactLinkForTarget(props.href, useChatLinkWorkspaces());
+	const rawTarget = props.href.split(/[?#]/, 1)[0]!;
 	return artifact
-		? <MarkdownLinkTarget {...props} href={artifact} menuPath={props.menuPath ?? explicitWorkspaceFilePath(props.href)} />
+		? <MarkdownLinkTarget {...props} href={artifact} menuPath={props.menuPath ?? explicitWorkspaceFilePath(rawTarget)} />
 		: <MarkdownLinkTarget {...props} />;
 }
 
@@ -596,13 +616,13 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 		<span
 			aria-hidden="true"
 			data-link-favicon=""
-			className="me-1 inline-flex size-3.5 select-none align-[-0.15em] text-muted-foreground"
+			className="me-1 inline-flex size-icon-sm select-none align-[-0.15em] text-muted-foreground"
 		>
 			<LinkFavicon
 				faviconUrl={favicons?.faviconUrl}
 				faviconDarkUrl={favicons?.faviconDarkUrl}
 				pending={cachedState === undefined && loadable}
-				className="size-3.5 shrink-0"
+				className="size-icon-sm shrink-0"
 			/>
 		</span>
 	);
@@ -610,7 +630,7 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
-	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile } = useContext(OpenChatLink);
+	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, otherWorkspace } = useContext(OpenChatLink);
 	const hrefTarget = href ? href.split(/[?#]/, 1)[0]! : undefined;
 	const filePath = hrefTarget && onFileOpen
 		? workspaceFilePath(hrefTarget, workspacePaths) ?? findFile(hrefTarget) ?? explicitWorkspaceFilePath(hrefTarget)
@@ -619,6 +639,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	// A place in the app (Settings, a project's board) has no hover card and is not an artifact.
 	const placeLink = Boolean(href && isAppLink(href));
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
+	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
 	// artifact directory: the file opener shows it in Artifacts, listed or not.
 	// That file is named by the link's own path, never by a workspace file that
@@ -666,6 +687,16 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 						? () => <MarkdownFrontmatterPreview path={markdownPreviewPath} source={markdownFileSource!} />
 					: undefined}
 			onClick={(event) => {
+				if (openFileDefault && (event.metaKey || event.ctrlKey) && !event.altKey) {
+					const defaultTarget = (sessionLink ? menuPath : undefined)
+						?? openInFiles
+						?? (filePath && hrefTarget && !sessionLink && !isWebLink(hrefTarget) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
+					if (defaultTarget) {
+						event.preventDefault();
+						void openFileDefault(defaultTarget);
+						return;
+					}
+				}
 				if (href && sessionLink) {
 					event.preventDefault();
 					onSessionLinkOpen?.(href);
@@ -836,11 +867,16 @@ function MermaidFence({ code }: { code: string }) {
 
 /** A path this chat can open in Files, and how to open it (at a line when given); undefined when it cannot. */
 export function useWorkspaceFile(path: string | undefined) {
-	const { openFile, findFile } = useContext(OpenChatLink);
+	const { openFile, openFileDefault, findFile } = useContext(OpenChatLink);
 	const filePath = path && openFile ? findFile(path) : undefined;
 	if (!path || !filePath || !openFile) return undefined;
 	const target = workspaceFileOpenTarget(path, filePath);
-	return { filePath, open: (line?: number) => (line == null ? openFile(target) : openFile(target, line)) };
+	return {
+		filePath,
+		target,
+		open: (line?: number) => (line == null ? openFile(target) : openFile(target, line)),
+		openDefault: openFileDefault ? () => { void openFileDefault(target); } : undefined,
+	};
 }
 
 /**
@@ -851,7 +887,18 @@ export function FileReference({ path, line, className, children }: { path: strin
 	const file = useWorkspaceFile(path);
 	if (!file) return <span className={className} title={path}>{children}</span>;
 	return (
-		<Pressable data-chat-find-include="" className={className} title={path} onClick={() => file.open(line)}>
+		<Pressable
+			data-chat-find-include=""
+			className={className}
+			title={path}
+			onClick={(event) => {
+				if ((event.metaKey || event.ctrlKey) && !event.altKey && file.openDefault) {
+					file.openDefault();
+					return;
+				}
+				file.open(line);
+			}}
+		>
 			{children}
 		</Pressable>
 	);
@@ -860,6 +907,11 @@ export function FileReference({ path, line, className, children }: { path: strin
 /** Opens a URL in this chat session's Browser panel; undefined when the chat cannot. */
 export function useChatBrowserOpen() {
 	return useContext(OpenChatLink).open;
+}
+
+/** Opens a file path in the OS default app on local desktop; undefined when unavailable. */
+export function useChatFileDefaultOpen() {
+	return useContext(OpenChatLink).openFileDefault;
 }
 
 /** The workspaces this chat's session links resolve against: the local daemon's, a remote host's, or Cloud's. */
@@ -919,7 +971,7 @@ function NamedPathChip({ named, children, className, ...props }: ComponentPropsW
 	return (
 		<span {...props} data-named-path={named.kind} className={cn("mx-0.5 rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground", className)}>
 			{named.kind === "dir" ? (
-				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-3.5 align-[-2px]" />
+				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-icon-sm align-[-2px]" />
 			) : (
 				<ChatFileIcon path={named.iconPath} className="mr-[5px] align-[-2px]" />
 			)}
@@ -968,7 +1020,13 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 			<Pressable
 				data-chat-find-include=""
 				data-excerpt-include=""
-				onClick={openFile}
+				onClick={(event) => {
+					if ((event.metaKey || event.ctrlKey) && !event.altKey && file.openDefault) {
+						file.openDefault();
+						return;
+					}
+					openFile();
+				}}
 				aria-label={`Open ${file.filePath} in Files`}
 				className="group mx-0.5 inline max-w-full rounded"
 			>

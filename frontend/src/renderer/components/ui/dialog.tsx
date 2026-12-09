@@ -64,7 +64,7 @@ function DialogContent({
 				{children}
 				{showCloseButton && (
 					<DialogPrimitive.Close data-slot="dialog-close" data-dialog-x="" className="absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary">
-						<XIcon className="size-4" />
+						<XIcon className="size-icon-md" />
 						<span className="sr-only">{t("common.close")}</span>
 					</DialogPrimitive.Close>
 				)}

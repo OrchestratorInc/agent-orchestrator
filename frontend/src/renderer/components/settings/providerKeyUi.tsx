@@ -76,7 +76,7 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 					<Button type="button" size="icon-xs" variant="quiet" className="-my-1" aria-label={hint}
 						onPointerDown={(event) => event.preventDefault()}
 						onClick={(event) => { event.preventDefault(); setHintOpen(true); }}>
-						<Info className="size-3.5" aria-hidden="true" />
+						<Info className="size-icon-sm" aria-hidden="true" />
 					</Button>
 				</TooltipTrigger>
 				<TooltipContent className="max-w-72">{hint}</TooltipContent>
@@ -88,7 +88,7 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 /** A consequence the user should read before saving, such as billing. */
 export function KeyWarning({ children, className }: { children: ReactNode; className?: string }) {
 	return <p className={cn("flex items-start gap-1.5 text-xs leading-4 text-settings-label", className)}>
-		<TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
+		<TriangleAlert className="mt-px size-icon-sm shrink-0 text-warning" aria-hidden="true" />
 		<span>{children}</span>
 	</p>;
 }

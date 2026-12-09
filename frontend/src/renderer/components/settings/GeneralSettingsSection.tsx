@@ -8,6 +8,7 @@ import { useLocaleStore } from "../../stores/locale-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
 import { useWindowTranslucencyRestartRequired } from "../../lib/window-translucency";
 import { useUiStore, type ChatSendKeyMode } from "../../stores/ui-store";
+import { captureRendererEvent } from "../../lib/telemetry";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
 import { CliLinkSettings } from "./CliLinkSettingsRow";
@@ -482,7 +483,13 @@ export function GeneralSettingsSection({
 					<Switch
 						aria-label={t("settings.openOrchestratorOnProjectClick")}
 						checked={openOrchestratorOnProjectClick}
-						onCheckedChange={setOpenOrchestratorOnProjectClick}
+						onCheckedChange={(checked) => {
+							setOpenOrchestratorOnProjectClick(checked);
+							void captureRendererEvent("ao.projects.click_target_changed", {
+								opens_orchestrator: checked,
+								source: "settings",
+							});
+						}}
 					/>
 				</SettingsRow>
 				<SettingsRow label={t("settings.navigationGestures")} description={t("settings.navigationGesturesHint")}>
@@ -568,6 +575,7 @@ export function GeneralSettingsSection({
 				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
+				{developerMode && <LeftSidebarV2Row />}
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
@@ -757,6 +765,18 @@ function ModularSidebarRow() {
 	return (
 		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
 			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the redesigned left sidebar (components/SidebarV2). Off by default. */
+function LeftSidebarV2Row() {
+	const { t } = useTranslation();
+	const leftSidebarV2 = useUiStore((state) => state.leftSidebarV2);
+	const setLeftSidebarV2 = useUiStore((state) => state.setLeftSidebarV2);
+	return (
+		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
+			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
 		</SettingsRow>
 	);
 }
