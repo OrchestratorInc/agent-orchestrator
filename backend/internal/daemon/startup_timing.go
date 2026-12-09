@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -81,12 +83,32 @@ func (s *startupSteps) payload(totalKey string) map[string]any {
 	return out
 }
 
-func emitStartupSteps(sink ports.EventSink, name string, steps *startupSteps, totalKey string) {
+func emitStartupSteps(sink ports.EventSink, log *slog.Logger, name string, steps *startupSteps, totalKey string) {
+	payload := steps.payload(totalKey)
 	sink.Emit(context.Background(), ports.TelemetryEvent{
 		Name:       name,
 		Source:     "daemon",
 		OccurredAt: time.Now().UTC(),
 		Level:      ports.TelemetryLevelInfo,
-		Payload:    steps.payload(totalKey),
+		Payload:    payload,
 	})
+	logStartupSteps(log, name, payload)
+}
+
+// logStartupSteps writes the startup step timings to daemon.log too, so how
+// long startup and its reconcile took can be read without telemetry.
+func logStartupSteps(log *slog.Logger, name string, payload map[string]any) {
+	if log == nil {
+		return
+	}
+	keys := make([]string, 0, len(payload))
+	for key := range payload {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	attrs := []any{"event", name}
+	for _, key := range keys {
+		attrs = append(attrs, key, payload[key])
+	}
+	log.Info("daemon startup timings", attrs...)
 }
