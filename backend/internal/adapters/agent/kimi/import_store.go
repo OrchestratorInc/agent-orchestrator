@@ -6,13 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 const kimiImportBudget = 64 << 20

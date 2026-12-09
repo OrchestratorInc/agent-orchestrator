@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"strings"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 type graphReader struct {

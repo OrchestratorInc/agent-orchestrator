@@ -2,7 +2,6 @@ package authprobe
 
 import (
 	"context"
-	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )

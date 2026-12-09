@@ -341,8 +341,8 @@ func TestClaudeSessionMetaAppendsWithoutReplacingPreset(t *testing.T) {
 	if prompt["type"] != "preset" || prompt["preset"] != "claude_code" || prompt["append"] != "AO standing instructions" {
 		t.Fatalf("systemPrompt = %#v", prompt)
 	}
-	if options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options"); options["tools"] != nil {
-		t.Fatalf("ordinary session received a tool restriction: %#v", options)
+	if options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options"); options["tools"] != nil || options["env"] != nil {
+		t.Fatalf("ordinary session received a tool restriction or background env: %#v", options)
 	}
 }
 
@@ -354,9 +354,8 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 				SystemPrompt: "Return only task title and slug JSON.", DisableTools: true,
 				Env: map[string]string{claudeAutoCompactWindowEnv: window},
 			})
-			prompt := meta["systemPrompt"].(map[string]any)
-			if prompt["append"] != "Return only task title and slug JSON." {
-				t.Fatalf("text-only task received tool-use guidance: %#v", prompt)
+			if prompt := meta["systemPrompt"]; prompt != "Return only task title and slug JSON." {
+				t.Fatalf("background system prompt = %#v, want only the task instructions", prompt)
 			}
 			options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
 			tools, ok := options["tools"].([]string)
@@ -366,9 +365,12 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 			if options["strictMcpConfig"] != true || !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
 				t.Fatalf("background task can inherit MCP tools: %#v", options)
 			}
+			env, _ := options["env"].(map[string]string)
+			if env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] != "1" || env["DISABLE_PROMPT_CACHING"] != "1" {
+				t.Fatalf("background env = %#v, want CLAUDE.md files and prompt caching off", env)
+			}
 			if window != "" {
-				env, ok := options["env"].(map[string]string)
-				if !ok || env[claudeAutoCompactWindowEnv] != window {
+				if env[claudeAutoCompactWindowEnv] != window {
 					t.Fatalf("lost compaction environment: %#v", options)
 				}
 			}

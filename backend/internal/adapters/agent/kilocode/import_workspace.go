@@ -1,9 +1,9 @@
 package kilocode
 
 import (
-	"errors"
 	"os"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 

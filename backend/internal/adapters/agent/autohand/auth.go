@@ -3,12 +3,12 @@ package autohand
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"strings"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 

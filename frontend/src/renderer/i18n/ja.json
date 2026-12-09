@@ -1005,6 +1005,7 @@
 	"command.group.attention": "対応が必要",
 	"command.group.current": "アクション",
 	"command.group.files": "Files",
+	"command.group.artifacts": "アーティファクト",
 	"command.group.projects": "プロジェクト",
 	"command.group.prs": "プルリクエスト",
 	"command.group.sessions": "セッション",
