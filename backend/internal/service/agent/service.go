@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1088,11 +1089,19 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			if !cacheMatchesInputs {
 				previous.Catalog.LastSuccessAt = nil
 				previous.Catalog.Metadata = catalogMetadata(request)
-				// These partial models came from the current inputs, so record
-				// them for the binary-only check like a successful discovery.
-				if hasConfigVersion {
-					previous.Catalog.Metadata[catalogConfigFingerprintKey] = configVersion
+			} else {
+				// previous shares cached's map; copy before adding a key.
+				previous.Catalog.Metadata = maps.Clone(previous.Catalog.Metadata)
+				if previous.Catalog.Metadata == nil {
+					previous.Catalog.Metadata = catalogMetadata(request)
 				}
+			}
+			// Partial models always come from the current inputs, so record them
+			// for the binary-only check like a successful discovery, whether or
+			// not the saved catalog they replace already matched (a cold failure
+			// saves an empty fallback without the fingerprint).
+			if hasConfigVersion {
+				previous.Catalog.Metadata[catalogConfigFingerprintKey] = configVersion
 			}
 			if err := s.saveFailedCatalog(persistCtx, previous, discovered, generation, settledFailure); err != nil {
 				discovered.Warning = appendCacheWarning(discovered.Warning)

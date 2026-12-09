@@ -260,3 +260,42 @@ func TestConfigChangeDuringDiscoveryNeverPairsModelsWithTheNewAccount(t *testing
 		t.Fatalf("catalog = %#v, want account A's models dropped under account B", got)
 	}
 }
+
+func TestPartialRetryAfterColdFailureRecordsConfigFingerprint(t *testing.T) {
+	cache := &fakeModelCache{}
+	discoverer := &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}
+	// A cold discovery fails outright: the empty fallback is saved without the
+	// configuration fingerprint.
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// A retry with the same inputs returns partial models.
+	discoverer.err = errors.New("cursor model discovery: partial output")
+	discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "model-one", Label: "Model One"}}
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := storedModelIDs(t, cache); len(ids) != 1 || ids[0] != "model-one" {
+		t.Fatalf("stored models = %v, want the partial catalog saved", ids)
+	}
+
+	// The CLI updates itself and discovery fails: the partial models stay.
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
+		t.Fatalf("catalog = %#v, want the partial catalog kept across the self-update", got)
+	}
+}
