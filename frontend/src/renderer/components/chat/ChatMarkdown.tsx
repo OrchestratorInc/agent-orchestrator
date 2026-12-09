@@ -133,8 +133,8 @@ const InsideArtifactLink = createContext(false);
 const SafeOriginContent = createContext(false);
 /** Images read as their alt text and load nothing; links and code keep their chips. */
 const InertImages = createContext(false);
-/** Web links keep their site icon, which is fetched as soon as the link renders. */
-const LinkIcons = createContext(true);
+/** Web links fetch their site icon on render and their preview on hover or focus. */
+const LinkPreviews = createContext(true);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
 const OpenChatLink = createContext<{
 	sessionId?: string;
@@ -282,7 +282,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	className,
 	safeOrigin = false,
 	inertImages = false,
-	linkIcons = true,
+	linkPreviews = true,
 	remarkPlugins,
 	rehypePlugins,
 }: {
@@ -299,10 +299,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	/** Images show their alt text and load nothing: another session's steer, until the reader opens it. */
 	inertImages?: boolean;
 	/**
-	 * Off for text an agent wrote to ask for something (an approval): its web links
-	 * stay clickable, but no site icon is fetched before the reader acts on it.
+	 * Off for text an agent wrote to ask for something (an approval): its links stay
+	 * clickable, but nothing is fetched for them (site icon, hover preview or its
+	 * preload) before the reader clicks.
 	 */
-	linkIcons?: boolean;
+	linkPreviews?: boolean;
 	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
 	remarkPlugins?: Options["remarkPlugins"];
 	rehypePlugins?: Options["rehypePlugins"];
@@ -320,7 +321,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	return (
 		<SafeOriginContent.Provider value={safeOrigin}>
 			<InertImages.Provider value={inertImages}>
-			<LinkIcons.Provider value={linkIcons}>
+			<LinkPreviews.Provider value={linkPreviews}>
 			<div
 				className={cn(
 					"chat-md leading-[1.58]",
@@ -337,7 +338,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					</Markdown>
 				)}
 			</div>
-			</LinkIcons.Provider>
+			</LinkPreviews.Provider>
 			</InertImages.Provider>
 		</SafeOriginContent.Provider>
 	);
@@ -640,7 +641,7 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
-	const linkIcons = useContext(LinkIcons);
+	const linkPreviews = useContext(LinkPreviews);
 	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, otherWorkspace } = useContext(OpenChatLink);
 	const hrefTarget = href ? href.split(/[?#]/, 1)[0]! : undefined;
 	const filePath = hrefTarget && onFileOpen
@@ -681,7 +682,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	return (
 		<AppLink
 			href={href}
-			noHoverPreview={hostLocal}
+			noHoverPreview={hostLocal || !linkPreviews}
 			inAppOnly={hostLocal}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
@@ -747,7 +748,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				</FileChip>
 			) : (
 				<>
-					{href && linkIcons && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
+					{href && linkPreviews && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
 					<ChatImageLinkScope>
 						<InsideMarkdownLink.Provider value>
 							<InsideArtifactLink.Provider value={sessionLink && !placeLink && !isSessionLink(href!)}>{children}</InsideArtifactLink.Provider>

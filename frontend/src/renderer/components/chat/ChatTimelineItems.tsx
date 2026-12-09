@@ -5022,7 +5022,7 @@ export function ApprovalCard({
 					<div className="relative" data-approval-subject="">
 						<div className="scrollbar-none max-h-40 min-h-[4.5rem] overflow-y-auto py-1 pr-8 pl-[7px]">
 							{plan !== undefined ? (
-								<ChatMarkdown text={plan} inertImages linkIcons={false} className="text-sm leading-relaxed text-foreground" />
+								<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
 							) : (
 								<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-muted-foreground">
 									{subject}
@@ -5039,20 +5039,31 @@ export function ApprovalCard({
 					</div>
 					<div className="flex min-h-7 flex-wrap items-center justify-end gap-1.5">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-						<ChatMarkdown text={question} inertImages linkIcons={false} className="mr-auto min-w-0 pl-[7px] text-sm leading-[1.4] text-foreground" />
+						<ChatMarkdown text={question} inertImages linkPreviews={false} className="mr-auto min-w-0 pl-[7px] text-sm leading-[1.4] text-foreground" />
 						{actions}
 					</div>
 				</>
 			) : (
 				<div className="flex flex-col">
 					{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-					<ChatMarkdown text={question} inertImages linkIcons={false} className="text-sm leading-[1.4] text-foreground" />
+					<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
 
 					<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
-						<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
-						<pre className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
-							{subject}
-						</pre>
+						{plan !== undefined ? (
+							<>
+								<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
+								<div className="scrollbar-none max-h-64 overflow-auto px-3 pt-1 pb-3">
+									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
+								</div>
+							</>
+						) : (
+							<>
+								<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
+								<pre className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
+									{subject}
+								</pre>
+							</>
+						)}
 					</div>
 
 					<div className="mt-2 flex flex-wrap justify-end gap-1.5">{actions}</div>

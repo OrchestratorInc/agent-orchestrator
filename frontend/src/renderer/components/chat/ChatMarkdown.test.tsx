@@ -713,10 +713,15 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("worker-1").tagName).toBe("CODE");
 	});
 
-	it("keeps a web link clickable without fetching its site icon when link icons are off", () => {
-		const { container } = renderWithQueries(<ChatMarkdown linkIcons={false} text="[details](https://example.com/run)" />);
-		expect(screen.getByRole("link", { name: "details" })).toHaveAttribute("href", "https://example.com/run");
-		expect(container.querySelector("[data-link-favicon]")).toBeNull();
+	it("keeps a web link clickable without fetching its icon or preview when link previews are off", () => {
+		const { container } = renderWithQueries(<><ChatMarkdown linkPreviews={false} text="[details](https://example.com/run)" /><ChatMarkdown text="[site](https://example.com/)" /></>);
+		const link = screen.getByRole("link", { name: "details" });
+		expect(link).toHaveAttribute("href", "https://example.com/run");
+		expect(link.querySelector("[data-link-favicon]")).toBeNull();
+		// No hover preview either, so nothing is preloaded or fetched on hover or focus.
+		expect(link).not.toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
 	it("opens links while streaming, as once settled", async () => {
