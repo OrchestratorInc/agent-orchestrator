@@ -3,11 +3,12 @@ package providerkeys
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // harnessFilename records, per variable, the harnesses whose own Account

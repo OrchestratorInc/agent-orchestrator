@@ -10,6 +10,7 @@ import (
 
 	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -245,4 +246,12 @@ func TestBindingPreservesContextualEnvironmentValidation(t *testing.T) {
 	if err := validator.ValidateEnvironment(context.Background(), map[string]string{"CONFIG": "/project/config.yaml"}); err != nil {
 		t.Fatalf("project config rejected: %v", err)
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := buildConfig(fakePlugin{}, Config{}, nil).Probe(t.Context())
+	if !errors.Is(err, ports.ErrChatDriverUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/nativeacp")
 }

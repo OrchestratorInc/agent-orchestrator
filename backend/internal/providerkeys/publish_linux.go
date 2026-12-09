@@ -2,10 +2,11 @@ package providerkeys
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )

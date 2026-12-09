@@ -2,6 +2,7 @@ package kimchiacp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -210,4 +212,12 @@ func TestSubagentLaunchIsKimchisAgentCall(t *testing.T) {
 			t.Errorf("%s: launch = %+v, %v; want %+v, %v", test.name, got, ok, test.want, test.ok)
 		}
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := versionProbe(t.Context(), filepath.Join(t.TempDir(), "missing-kimchi"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/kimchiacp")
 }

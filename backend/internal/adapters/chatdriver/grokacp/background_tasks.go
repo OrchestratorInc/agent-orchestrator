@@ -3,13 +3,12 @@ package grokacp
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -154,13 +153,13 @@ func callTaskMethod(ctx context.Context, conn *acpsdk.ClientSideConnection, meth
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return fmt.Errorf("decode %s: %w", method, err)
+		return errors.Errorf("decode %s: %w", method, err)
 	}
 	if envelope.Error != nil {
-		return fmt.Errorf("%s: %s", method, envelope.Error.Message)
+		return errors.Errorf("%s: %s", method, envelope.Error.Message)
 	}
 	if err := json.Unmarshal(envelope.Result, result); err != nil {
-		return fmt.Errorf("decode %s result: %w", method, err)
+		return errors.Errorf("decode %s result: %w", method, err)
 	}
 	return nil
 }

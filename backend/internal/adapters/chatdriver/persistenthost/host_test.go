@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func TestMain(m *testing.M) {
@@ -1009,4 +1011,17 @@ func TestReconnectOnlyNeverPreparesOrStartsMissingHost(t *testing.T) {
 	if _, err := readDescriptor(cfg.DataDir, cfg.SessionID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("health check wrote a descriptor: %v", err)
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := hostDir("", "../invalid")
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/persistenthost")
+	errorstest.RequireStackless(t, ErrCommandUsage)
+	errorstest.RequireStackless(t, errACPJournalFull)
+	errorstest.RequireStackless(t, ErrAttached)
+	errorstest.RequireStackless(t, ErrUnauthorized)
+	errorstest.RequireStackless(t, ErrIncompatible)
+	errorstest.RequireStackless(t, ErrHostExists)
+	errorstest.RequireStackless(t, ErrOwnershipInconclusive)
+	errorstest.RequireStackless(t, ErrNotRunning)
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -621,4 +622,12 @@ func waitForCall(ctx context.Context, t *testing.T, calls, prefix string) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: "invalid"})
+	if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/opencodev2acp")
 }

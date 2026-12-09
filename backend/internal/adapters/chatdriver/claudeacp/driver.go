@@ -9,7 +9,6 @@ package claudeacp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -27,6 +26,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/agentcreds"
@@ -128,28 +128,28 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		},
 		Probe: func(ctx context.Context) error {
 			if _, err := resolveRuntime(ctx); err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			claudeBinary, err := plugin.ResolveBinary(ctx)
 			if err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			return nil
 		},
 		Launch: func(ctx context.Context, cfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
 			runtimeLaunch, err := resolveRuntime(ctx)
 			if err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			claudeBinary, err := plugin.ResolveBinary(ctx)
 			if err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			authStarted := time.Now()
 			if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
@@ -360,7 +360,7 @@ func claudeValidateModel(ctx context.Context, plugin claudePlugin, model string)
 	// A binary AO cannot resolve has no known version, so the model may be tried.
 	if binary, err := plugin.ResolveBinary(ctx); err == nil {
 		if reason := claudecode.UnsupportedModelReason(ctx, binary, model); reason != "" {
-			return fmt.Errorf("%w: model %q: %s", ports.ErrAgentVersionTooOld, model, reason)
+			return errors.Errorf("%w: model %q: %s", ports.ErrAgentVersionTooOld, model, reason)
 		}
 	}
 	return nil
@@ -504,7 +504,7 @@ func validateClaudeACPExecutable(binary, goos string) error {
 	}
 	switch strings.ToLower(filepath.Ext(binary)) {
 	case ".cmd", ".bat":
-		return fmt.Errorf("resolved Claude Code command shim %q, but chat requires the native claude.exe; reinstall or update Claude Code", binary)
+		return errors.Errorf("resolved Claude Code command shim %q, but chat requires the native claude.exe; reinstall or update Claude Code", binary)
 	default:
 		return nil
 	}
@@ -617,7 +617,7 @@ func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
 	if command := strings.TrimSpace(os.Getenv("AO_CLAUDE_ACP_COMMAND")); command != "" {
 		resolved, err := exec.LookPath(command)
 		if err != nil {
-			return runtimeLaunch{}, fmt.Errorf("resolve AO_CLAUDE_ACP_COMMAND %q: %w", command, err)
+			return runtimeLaunch{}, errors.Errorf("resolve AO_CLAUDE_ACP_COMMAND %q: %w", command, err)
 		}
 		return runtimeLaunch{command: resolved}, nil
 	}
@@ -672,10 +672,10 @@ func runtimeDirectoryBesideExecutable() string {
 func requireFile(path, label string) error {
 	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("%s at %s: %w", label, path, err)
+		return errors.Errorf("%s at %s: %w", label, path, err)
 	}
 	if info.IsDir() {
-		return fmt.Errorf("%s at %s is a directory", label, path)
+		return errors.Errorf("%s at %s is a directory", label, path)
 	}
 	return nil
 }
@@ -693,13 +693,13 @@ func requireNodeVersion(ctx context.Context, node string) error {
 	// packaged resources, never prompt/provider input.
 	out, err := aoprocess.CommandContext(ctx, node, "--version").Output() //nolint:gosec // Resolved local executable, not provider input.
 	if err != nil {
-		return fmt.Errorf("run packaged Node: %w", err)
+		return errors.Errorf("run packaged Node: %w", err)
 	}
 	version := strings.TrimSpace(strings.TrimPrefix(string(out), "v"))
 	majorText, _, _ := strings.Cut(version, ".")
 	major, err := strconv.Atoi(majorText)
 	if err != nil || major < minimumNodeMajor {
-		return fmt.Errorf("claude-agent-acp requires Node %d+; found %q", minimumNodeMajor, strings.TrimSpace(string(out)))
+		return errors.Errorf("claude-agent-acp requires Node %d+; found %q", minimumNodeMajor, strings.TrimSpace(string(out)))
 	}
 	nodeVersionsChecked.Store(node, struct{}{})
 	return nil

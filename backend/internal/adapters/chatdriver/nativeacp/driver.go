@@ -5,7 +5,6 @@ package nativeacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 
 	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -138,24 +138,24 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		Capabilities:        capabilities,
 		Probe: func(ctx context.Context) error {
 			if cfg.Configure == nil {
-				return fmt.Errorf("%w: incomplete native ACP binding for %s",
+				return errors.Errorf("%w: incomplete native ACP binding for %s",
 					ports.ErrChatDriverUnavailable, cfg.Harness)
 			}
 			if cfg.Preflight != nil {
 				if err := cfg.Preflight(ctx); err != nil {
-					return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+					return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 				}
 			}
 			bin, err := plugin.ResolveBinary(ctx)
 			if err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if cfg.VersionProbe != nil {
 				versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				versionErr := cfg.VersionProbe(versionCtx, bin)
 				cancel()
 				if versionErr != nil {
-					return fmt.Errorf("%w: %w", ports.ErrChatDriverIncompatible, versionErr)
+					return errors.Errorf("%w: %w", ports.ErrChatDriverIncompatible, versionErr)
 				}
 			}
 			status, err := plugin.AuthStatus(ctx)
@@ -172,12 +172,12 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		},
 		Launch: func(ctx context.Context, launchCfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
 			if cfg.Configure == nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: incomplete native ACP binding for %s",
+				return acpdriver.Launch{}, errors.Errorf("%w: incomplete native ACP binding for %s",
 					ports.ErrChatDriverUnavailable, cfg.Harness)
 			}
 			binary, err := plugin.ResolveBinary(ctx)
 			if err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			args, overrides, err := cfg.Configure(ctx, launchCfg)
 			if err != nil {

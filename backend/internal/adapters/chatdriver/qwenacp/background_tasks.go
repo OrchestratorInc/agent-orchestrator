@@ -3,12 +3,12 @@ package qwenacp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
