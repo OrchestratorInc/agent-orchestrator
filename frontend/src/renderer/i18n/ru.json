@@ -3143,6 +3143,7 @@
 	"shell.addOrchestrator": "Добавить оркестратор",
 	"shell.removeFromList": "Убрать из списка",
 	"shell.activityWorking": "Работает",
+	"shell.activityFixingCi": "Исправление CI",
 	"shell.activityInput": "Нужен ответ",
 	"shell.activityReview": "Ревью",
 	"shell.activityReady": "Готово к слиянию",

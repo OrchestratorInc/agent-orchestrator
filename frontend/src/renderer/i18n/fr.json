@@ -2690,6 +2690,7 @@
 	"shell.addOrchestrator": "Ajouter un orchestrateur",
 	"shell.removeFromList": "Retirer de la liste",
 	"shell.activityWorking": "En cours",
+	"shell.activityFixingCi": "Correction CI",
 	"shell.activityInput": "Réponse requise",
 	"shell.activityReview": "Revue",
 	"shell.activityReady": "Prêt à fusionner",

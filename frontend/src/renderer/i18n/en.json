@@ -3094,6 +3094,7 @@
 	"shell.addOrchestrator": "Add orchestrator",
 	"shell.removeFromList": "Remove from list",
 	"shell.activityWorking": "Working",
+	"shell.activityFixingCi": "Fixing CI",
 	"shell.activityInput": "Needs input",
 	"shell.activityReview": "Review",
 	"shell.activityReady": "Ready to merge",

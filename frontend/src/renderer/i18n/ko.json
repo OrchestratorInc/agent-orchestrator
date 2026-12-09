@@ -2636,6 +2636,7 @@
 	"shell.addOrchestrator": "오케스트레이터 추가",
 	"shell.removeFromList": "목록에서 제거",
 	"shell.activityWorking": "작업 중",
+	"shell.activityFixingCi": "CI 수정 중",
 	"shell.activityInput": "입력 필요",
 	"shell.activityReview": "리뷰",
 	"shell.activityReady": "병합 준비됨",
