@@ -428,13 +428,13 @@ func TestAddRepoRetryFinishesAFailedIgnoreCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	site := f.repo(t, "site")
-	if _, err := f.mgr.AddRepo(ctx, domain.ProjectID(owned.ID), project.AddRepoInput{Path: site}); err == nil {
+	if _, err := f.mgr.AddRepo(ctx, owned.ID, project.AddRepoInput{Path: site}); err == nil {
 		t.Fatal("AddRepo succeeded although the ignore commit failed")
 	}
 	if err := os.Remove(hook); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.mgr.AddRepo(ctx, domain.ProjectID(owned.ID), project.AddRepoInput{Path: site}); err != nil {
+	if _, err := f.mgr.AddRepo(ctx, owned.ID, project.AddRepoInput{Path: site}); err != nil {
 		t.Fatalf("retry AddRepo: %v", err)
 	}
 	if status := gitIn(t, owned.Path, "status", "--porcelain", "--", ".gitignore"); status != "" {
