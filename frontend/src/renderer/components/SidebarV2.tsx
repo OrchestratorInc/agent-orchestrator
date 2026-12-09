@@ -41,7 +41,6 @@ import {
 	Settings,
 	Smartphone,
 	Trash2,
-	TriangleAlert,
 	User,
 	ArrowLeft,
 	MessagesSquare,
@@ -169,7 +168,7 @@ import { Badge } from "./ui/badge";
 import { cn } from "../lib/utils";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
-import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
@@ -1633,9 +1632,9 @@ projects={workspaceError ? null : (
 							)}
 							threadsActive={selection.isThreads}
 							threadsUnread={threads.count}
+							devices={<FooterDevicesMenu onOpenConnectPage={selection.goConnectMobile} tabIndex={isCollapsed ? -1 : 0} />}
 							leading={
 								<FooterAppMenu
-									onConnectMobile={() => selection.goConnectMobile()}
 									onOpenSettings={() => selection.goGlobalSettings()}
 									onOpenUsage={selection.goUsage}
 									tabIndex={isCollapsed ? -1 : 0}
@@ -3425,6 +3424,7 @@ function SidebarNavStrip({
 	threadsUnread,
 	onOpenThreads,
 	projects,
+	devices,
 	leading,
 }: {
 	/** Absent while the command palette is off. */
@@ -3439,7 +3439,9 @@ function SidebarNavStrip({
 	onOpenThreads?: () => void;
 	/** The Projects menu, absent while the projects failed to load. */
 	projects: ReactNode;
-	/** The app menu (account, Settings, Usage, Mobile) at the row's start. */
+	/** The Devices menu (paired phones, pairing, Stay Awake), just before Projects. */
+	devices?: ReactNode;
+	/** The app menu (account, Settings, Usage) at the row's start. */
 	leading?: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -3475,6 +3477,7 @@ function SidebarNavStrip({
 					<MessagesSquare aria-hidden="true" />
 				</SidebarStripButton>
 			) : null}
+			{devices}
 			{projects}
 		</div>
 	);
@@ -4940,13 +4943,11 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
  * the warning is not hidden inside the menu.
  */
 function FooterAppMenu({
-	onConnectMobile,
 	onOpenSettings,
 	onOpenUsage,
 	tabIndex,
 	usageActive,
 }: {
-	onConnectMobile: () => void;
 	onOpenSettings: () => void;
 	onOpenUsage: () => void;
 	tabIndex: number;
@@ -4958,16 +4959,12 @@ function FooterAppMenu({
 	const { available: localAuthAvailable } = useCloudLocalAuth();
 	const openLocalSignIn = useLocalSignInDialogStore((s) => s.openDialog);
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
-	// Held here, not in the menu row, so a failed toggle outlives the menu.
-	const stay = useFooterStayAwake();
-	const attention = awakeNeedsAttention(stay);
 	const signedIn = configured && status === "authenticated";
 	const canSignIn = configured && status === "unauthenticated";
 	const label = signedIn ? t("shell.signedInAs", { email: session?.user.email ?? "Orchestrator Cloud" }) : t("shell.settings");
 
 	return (
-		// Sign in and Connect mobile both live in this menu, so `ao app highlight`
-		// outlines the button for either: the wrapper answers to cloud-sign-in.
+		// Sign in lives in this menu, so `ao app highlight cloud-sign-in` outlines it.
 		<span className="inline-flex" data-ao-target="cloud-sign-in">
 		<DropdownMenu>
 			<Tooltip>
@@ -4977,7 +4974,6 @@ function FooterAppMenu({
 							aria-label={label}
 							className="relative [&_svg]:size-icon-md"
 							data-active={usageActive ? "true" : undefined}
-							data-ao-target="mobile-pair"
 							data-testid="footer-app-menu"
 							size="icon-sm"
 							tabIndex={tabIndex}
@@ -4985,14 +4981,6 @@ function FooterAppMenu({
 							variant="quiet"
 						>
 							{signedIn ? <AccountAvatar size="sm" user={session?.user} /> : <User aria-hidden="true" />}
-							{attention ? (
-								<TriangleAlert
-									aria-hidden="true"
-									className="absolute -right-0.5 -top-0.5 size-icon-glyph! fill-background text-error"
-									data-testid="awake-inactive-indicator"
-									strokeWidth={2.5}
-								/>
-							) : null}
 						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
@@ -5013,11 +5001,6 @@ function FooterAppMenu({
 					<Gauge aria-hidden="true" />
 					{t("usage.title")}
 				</DropdownMenuItem>
-				<DropdownMenuItem data-telemetry-id="sidebar.connect_mobile" onSelect={onConnectMobile}>
-					<Smartphone aria-hidden="true" />
-					{t("settings.connectMobile")}
-				</DropdownMenuItem>
-				{isMac ? <AwakeMenuItem stay={stay} /> : null}
 				{signedIn || canSignIn ? <DropdownMenuSeparator /> : null}
 				{signedIn ? (
 					<DropdownMenuItem onSelect={requestSignOut} variant="destructive">

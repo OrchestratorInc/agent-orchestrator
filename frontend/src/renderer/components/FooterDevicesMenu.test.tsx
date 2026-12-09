@@ -1,0 +1,120 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FooterDevicesMenu } from "./FooterDevicesMenu";
+import { TooltipProvider } from "./ui/tooltip";
+
+const mocks = vi.hoisted(() => ({
+	devices: vi.fn(),
+	status: vi.fn(),
+	code: vi.fn(),
+}));
+
+vi.mock("./settings/MobileDevicesSection", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./settings/MobileDevicesSection")>()),
+	fetchDevices: mocks.devices,
+}));
+vi.mock("./settings/ConnectMobileContent", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./settings/ConnectMobileContent")>()),
+	fetchMobileStatus: mocks.status,
+}));
+vi.mock("../lib/mobile-pairing-code", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/mobile-pairing-code")>()),
+	fetchPairingCode: mocks.code,
+}));
+// The code is drawn on a canvas jsdom lacks; the value is what matters here.
+vi.mock("./settings/PairingQr", () => ({
+	PairingQr: ({ value }: { value: string | null }) => <div data-qr-value={value ?? ""} data-testid="pairing-qr" />,
+}));
+vi.mock("./AwakeControl", () => ({
+	useFooterStayAwake: () => ({}),
+	awakeNeedsAttention: () => false,
+	AwakeMenuItem: () => null,
+}));
+
+const now = new Date().toISOString();
+const iphone = { id: "d1", kind: "device", deviceName: "iPhone 17 Pro", platform: "ios", live: true, lastSeenAt: now };
+const ipad = { id: "d2", kind: "device", deviceName: "iPad Air", platform: "ios", live: false, lastSeenAt: new Date(Date.now() - 2 * 3600_000).toISOString() };
+const account = { id: "account", kind: "account", live: false, lastSeenAt: now };
+const onStatus = {
+	enabled: true,
+	password: "pw",
+	hostId: "host-1",
+	host: "mac",
+	endpoints: [{ kind: "lan", host: "192.168.1.2", port: 3001 }],
+};
+
+function renderMenu(onOpenConnectPage = vi.fn()) {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(
+		<QueryClientProvider client={client}>
+			<TooltipProvider delayDuration={0}>
+				<FooterDevicesMenu onOpenConnectPage={onOpenConnectPage} />
+			</TooltipProvider>
+		</QueryClientProvider>,
+	);
+	return { onOpenConnectPage };
+}
+
+describe("FooterDevicesMenu", () => {
+	beforeEach(() => {
+		mocks.status.mockResolvedValue(onStatus);
+		mocks.code.mockResolvedValue({ code: "one-time", expiresAt: Date.now() + 600_000 });
+	});
+	afterEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("lists paired devices, leaves out the account entry, and dots the button while one is connected", async () => {
+		mocks.devices.mockResolvedValue([iphone, ipad, account]);
+		const user = userEvent.setup();
+		renderMenu();
+		const trigger = await screen.findByRole("button", { name: "Devices, Connected" });
+		expect(trigger.querySelector("[data-devices-live]")).not.toBeNull();
+
+		await user.click(trigger);
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.getByText("Connected")).toBeInTheDocument();
+		expect(screen.getByText("Last seen 2h ago")).toBeInTheDocument();
+		expect(screen.queryByText("Account devices (shared)")).toBeNull();
+		expect(screen.getByTestId("devices-connect")).toHaveTextContent("Connect another device");
+	});
+
+	it("offers to connect a device when none is paired", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		expect(await screen.findByText("Use Orchestrator from your phone.")).toBeInTheDocument();
+		expect(screen.getByTestId("devices-connect")).toHaveTextContent("Connect a device");
+	});
+
+	it("shows the code in the menu and notices the phone that pairs with it", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+
+		const qr = await screen.findByTestId("pairing-qr");
+		expect(qr.getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/);
+		expect(screen.getByText("Waiting for your phone…")).toBeInTheDocument();
+
+		mocks.devices.mockResolvedValue([iphone]);
+		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
+	}, 10_000);
+
+	it("hands off to the Connect mobile page while the connection is off", async () => {
+		mocks.devices.mockResolvedValue([]);
+		mocks.status.mockResolvedValue({ ...onStatus, enabled: false });
+		const user = userEvent.setup();
+		const { onOpenConnectPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
+		// Let the status land: an unknown status still opens the in-menu code.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await user.click(await screen.findByTestId("devices-connect"));
+		expect(onOpenConnectPage).toHaveBeenCalledTimes(1);
+	});
+});

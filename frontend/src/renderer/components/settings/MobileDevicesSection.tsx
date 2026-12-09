@@ -30,7 +30,7 @@ export const REMOVE_UNDO_MS = 2000;
  * only stops notifying. account: every device signed in to the linked account. */
 type DeviceKind = "device" | "password" | "account";
 
-interface MobileDevice {
+export interface MobileDevice {
 	id: string;
 	kind: DeviceKind;
 	deviceName?: string;

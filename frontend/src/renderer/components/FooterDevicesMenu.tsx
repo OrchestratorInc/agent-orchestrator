@@ -1,0 +1,258 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { Check, ChevronLeft, Laptop, Loader2, QrCode, Settings2, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
+import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
+import { isMacPlatform } from "../lib/platform";
+import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, qrIsReady, qrValueFor } from "./settings/ConnectMobileContent";
+import { fetchDevices, mobileDevicesQueryKey, type MobileDevice } from "./settings/MobileDevicesSection";
+import { PairingQr } from "./settings/PairingQr";
+import { Button } from "./ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+
+/** While the code is on screen, how often to look for the phone that scanned it. */
+const PAIR_POLL_MS = 2_000;
+/** With the menu shut, how often to refresh the trigger's "a device is connected" dot. */
+const IDLE_POLL_MS = 60_000;
+/** How long "iPhone connected" stays before the list comes back. */
+const PAIRED_HOLD_MS = 2_500;
+/** Matches the box around it (size-42). */
+const QR_SIZE = 168;
+
+type View = "list" | "pair";
+
+/**
+ * The sidebar footer's Devices button: the phones and tablets that reach this
+ * computer, a way to pair another one, and Stay Awake.
+ *
+ * Pairing happens in the menu itself. The phone scans the code and redeems it
+ * with the daemon; nothing tells the Mac about the scan, so while the code is
+ * up the device list is re-read every 2 seconds and a new entry means the
+ * phone is in. With the connection off, or for anything beyond the code, the
+ * full Connect mobile page in Settings takes over.
+ */
+export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConnectPage: () => void; tabIndex?: number }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	// Held here, not in the menu row, so a failed toggle is still badged once the menu shuts.
+	const stay = useFooterStayAwake();
+	const attention = awakeNeedsAttention(stay);
+	const [open, setOpen] = useState(false);
+	const [view, setView] = useState<View>("list");
+	const [pairedName, setPairedName] = useState<string | null>(null);
+	const pairing = open && view === "pair" && pairedName === null;
+
+	const devices = useQuery({
+		queryKey: mobileDevicesQueryKey,
+		queryFn: fetchDevices,
+		refetchInterval: pairing ? PAIR_POLL_MS : IDLE_POLL_MS,
+	});
+	const status = useQuery({
+		queryKey: mobileStatusQueryKey,
+		queryFn: fetchMobileStatus,
+		enabled: open,
+		// Through the connection's startup only, as on the Connect mobile page.
+		refetchInterval: (q) => (pairing ? mobileStatusRefetchInterval(q.state.data) : false),
+	});
+	const enabled = status.data?.enabled === true;
+	const code = useQuery({
+		queryKey: mobilePairingCodeQueryKey,
+		queryFn: fetchPairingCode,
+		enabled: pairing && enabled,
+		refetchInterval: PAIRING_CODE_REFRESH_MS,
+		staleTime: PAIRING_CODE_REFRESH_MS,
+	});
+
+	const listed = (devices.data ?? []).filter((device) => device.kind !== "account");
+	const anyLive = listed.some((device) => device.live);
+
+	// The ids present when the code went up; a new one is the phone that scanned it.
+	const knownIds = useRef<Set<string> | null>(null);
+	useEffect(() => {
+		if (!pairing) {
+			knownIds.current = null;
+			return;
+		}
+		if (!devices.data) return;
+		if (knownIds.current === null) {
+			knownIds.current = new Set(devices.data.map((device) => device.id));
+			return;
+		}
+		const added = devices.data.find((device) => device.kind !== "account" && !knownIds.current?.has(device.id));
+		if (!added) return;
+		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
+		// That code is spent: the next pairing fetches a fresh one.
+		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+	}, [devices.data, pairing, queryClient, t]);
+
+	useEffect(() => {
+		if (pairedName === null) return;
+		const timer = setTimeout(() => {
+			setPairedName(null);
+			setView("list");
+		}, PAIRED_HOLD_MS);
+		return () => clearTimeout(timer);
+	}, [pairedName]);
+
+	const onOpenChange = (next: boolean) => {
+		setOpen(next);
+		if (!next) {
+			setView("list");
+			setPairedName(null);
+		}
+	};
+
+	const startPairing = (event: Event) => {
+		// The Connect mobile page turns the connection on and explains what it needs.
+		if (status.data && !enabled) return onOpenConnectPage();
+		event.preventDefault();
+		setView("pair");
+	};
+
+	const codeValue = (() => {
+		const data = status.data;
+		const pairingCode = code.data && Date.now() < code.data.expiresAt ? code.data.code : "";
+		if (!data || !pairingCode || !qrIsReady({ enabled, endpoints: data.endpoints, tunnel: data.tunnel })) return null;
+		return qrValueFor({
+			hostId: data.hostId ?? "",
+			host: data.endpoints?.[0]?.host ?? "",
+			platform: "",
+			password: pairingCode,
+			endpoints: data.endpoints ?? [],
+		});
+	})();
+	const label = t("devices.title");
+
+	return (
+		<DropdownMenu open={open} onOpenChange={onOpenChange}>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<DropdownMenuTrigger asChild>
+						<Button
+							aria-label={anyLive ? `${label}, ${t("devices.connected")}` : label}
+							className="relative [&_svg]:size-icon-md"
+							data-ao-target="mobile-pair"
+							data-telemetry-id="sidebar.devices"
+							data-testid="footer-devices-menu"
+							size="icon-sm"
+							tabIndex={tabIndex}
+							type="button"
+							variant="quiet"
+						>
+							<Smartphone aria-hidden="true" />
+							{attention ? (
+								<TriangleAlert
+									aria-hidden="true"
+									className="absolute -right-0.5 -top-0.5 size-icon-glyph! fill-background text-error"
+									data-testid="awake-inactive-indicator"
+									strokeWidth={2.5}
+								/>
+							) : anyLive ? (
+								<span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-status-ready" data-devices-live="" />
+							) : null}
+						</Button>
+					</DropdownMenuTrigger>
+				</TooltipTrigger>
+				<TooltipContent side="top">{label}</TooltipContent>
+			</Tooltip>
+			<DropdownMenuContent align="end" className="w-64" collisionPadding={8} data-footer-devices-menu="" side="top" sideOffset={8}>
+				{pairedName !== null ? (
+					<div className="flex flex-col items-center gap-2 px-2 pb-4 pt-5 text-center" data-devices-paired="" role="status">
+						<span className="grid size-7 place-items-center rounded-full bg-status-ready/15 text-status-ready">
+							<Check aria-hidden="true" className="size-icon-sm" />
+						</span>
+						<span className="text-sm text-foreground">{t("devices.paired", { name: pairedName })}</span>
+					</div>
+				) : view === "pair" ? (
+					<>
+						<DropdownMenuItem onSelect={(event) => { event.preventDefault(); setView("list"); }}>
+							<ChevronLeft aria-hidden="true" />
+							{label}
+						</DropdownMenuItem>
+						<div className="flex flex-col items-center gap-2 px-2 pb-2 pt-1" data-devices-pairing="">
+							<div className="grid size-42 place-items-center overflow-hidden rounded-md bg-white">
+								{codeValue ? (
+									<PairingQr size={QR_SIZE} value={codeValue} />
+								) : (
+									<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
+								)}
+							</div>
+							<span className="text-xs text-muted-foreground">{t("devices.scanHint")}</span>
+							<span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+								{codeValue ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : null}
+								{codeValue ? t("devices.waiting") : t("devices.preparing")}
+							</span>
+						</div>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem onSelect={onOpenConnectPage}>
+							<Settings2 aria-hidden="true" />
+							{t("devices.moreOptions")}
+						</DropdownMenuItem>
+					</>
+				) : (
+					<>
+						<DropdownMenuLabel className="text-caption font-medium tracking-normal text-muted-foreground">{label}</DropdownMenuLabel>
+						{listed.length === 0 ? (
+							<p className="px-2 pb-1 text-xs text-muted-foreground">{t("devices.empty")}</p>
+						) : (
+							listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenConnectPage} t={t} />)
+						)}
+						<DropdownMenuItem data-testid="devices-connect" onSelect={startPairing}>
+							<QrCode aria-hidden="true" />
+							{listed.length === 0 ? t("devices.connect") : t("devices.connectAnother")}
+						</DropdownMenuItem>
+						{isMacPlatform() ? (
+							<>
+								<DropdownMenuSeparator />
+								<AwakeMenuItem stay={stay} />
+							</>
+						) : null}
+					</>
+				)}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
+function DeviceRow({ device, onSelect, t }: { device: MobileDevice; onSelect: () => void; t: TFunction }) {
+	const Icon = deviceIcon(device);
+	return (
+		<DropdownMenuItem data-device-row={device.id} onSelect={onSelect}>
+			<Icon aria-hidden="true" />
+			<span className="flex min-w-0 flex-1 flex-col">
+				<span className="truncate">{device.deviceName || t("mobile.devices.unnamed")}</span>
+				<span className="truncate text-caption text-muted-foreground">
+					{device.live ? t("devices.connected") : t("devices.lastSeen", { time: timeAgo(device.lastSeenAt, t) })}
+				</span>
+			</span>
+			{device.live ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-ready" /> : null}
+		</DropdownMenuItem>
+	);
+}
+
+function deviceIcon(device: MobileDevice) {
+	const platform = (device.platform ?? "").toLowerCase();
+	const name = (device.deviceName ?? "").toLowerCase();
+	if (platform === "darwin" || platform === "windows" || platform === "linux") return Laptop;
+	if (name.includes("ipad") || name.includes("tablet")) return Tablet;
+	return Smartphone;
+}
+
+function timeAgo(iso: string, t: TFunction, now = Date.now()): string {
+	const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+	if (!Number.isFinite(minutes) || minutes < 1) return t("time.justNow");
+	if (minutes < 60) return t("time.minutesAgo", { n: minutes });
+	const hours = Math.floor(minutes / 60);
+	if (hours < 24) return t("time.hoursAgo", { n: hours });
+	return t("time.daysAgo", { n: Math.floor(hours / 24) });
+}
