@@ -162,14 +162,13 @@ import { lastProjectId } from "../lib/last-project";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
+import { AgentAvatar } from "./AgentAvatar";
 import { ProjectIcon } from "./ProjectIcon";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
 import { OrchestratorReplyIcon, orchestratorReplyLabel, ReplyBadge } from "./OrchestratorReplyIcon";
 import { Badge } from "./ui/badge";
 import { cn } from "../lib/utils";
-import { getDisplayStatusLabel } from "@aoagents/product-ui";
-import { AgentAvatar } from "./AgentAvatar";
 import { sessionPRLine } from "../lib/session-pr-line";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
@@ -4014,47 +4013,26 @@ function ProjectlessMark({ className }: { className?: string }) {
 	return <span aria-hidden="true" className={cn("inline-flex shrink-0 rounded-xs border border-dashed border-passive/70", className)} data-projectless-mark="" />;
 }
 
-/** Phrases that only say the agent is not running: the line names the project
- *  (or the branch) instead. */
-const QUIET_DISPLAY_STATUSES = new Set(["Exited", "Idle", "Terminated"]);
-
 /**
- * A Detailed row's second line: what the session is doing (its PRs' state, else
- * the daemon's status phrase, else the project or the branch), then where it runs when that is not
- * this computer (the cloud, or a remote machine by name), and the time or the
- * status mark at the right end.
+ * A Detailed row's second line: the session's PRs (else the project, or the branch), then where the
+ * session runs when that is not this computer (the cloud, or a remote machine
+ * by name), and the agent's logo at the right end.
  */
-function SessionRowDetail({
-	session,
-	project,
-	cloud,
-	hostLabel,
-	trailing,
-	className,
-}: {
-	session: WorkspaceSession;
-	project?: SessionRowProject;
-	cloud: boolean;
-	hostLabel?: string;
-	/** The time or the activity in words, at the line's right end. */
-	trailing?: ReactNode;
-	className?: string;
-}) {
+function SessionRowDetail({ session, project, cloud, hostLabel }: { session: WorkspaceSession; project?: SessionRowProject; cloud: boolean; hostLabel?: string }) {
 	const { t } = useTranslation();
+	// The session's PRs say more than its branch, so they take the branch's place.
 	const prLine = sessionPRLine(session.prs ?? []);
-	const phrase = session.displayStatus && !QUIET_DISPLAY_STATUSES.has(session.displayStatus) ? session.displayStatus : undefined;
 	let label: string;
 	if (prLine?.key === "shell.prLine.allMerged") label = t(prLine.key, { total: prLine.total });
 	else if (prLine) {
 		const line = t(prLine.key, { number: prLine.number });
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
-	} else if (phrase) label = getDisplayStatusLabel(phrase, (key, values) => t(key as never, values));
-	else label = project?.name ?? session.branch ?? t("shell.noProject");
+	} else label = project?.name ?? session.branch ?? t("shell.noProject");
 	return (
-		<span className={cn("flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground", className)} data-session-detail="">
+		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
-			) : session.branch || phrase || prLine ? null : (
+			) : session.branch || prLine ? null : (
 				<ProjectlessMark className="size-icon-sm" />
 			)}
 			<span className="min-w-0 shrink truncate" data-session-detail-text="">{label}</span>
@@ -4063,13 +4041,15 @@ function SessionRowDetail({
 					<CloudMark className="opacity-70" />
 				</span>
 			) : hostLabel ? (
-				<span className="inline-flex min-w-0 max-w-1/2 shrink items-center gap-1 text-passive" data-session-where="host" title={t("shell.runsOnHost", { host: hostLabel })}>
+				<span className="inline-flex min-w-0 max-w-1/2 shrink-0 items-center gap-1 text-passive" data-session-where="host" title={t("shell.runsOnHost", { host: hostLabel })}>
 					<Monitor aria-hidden="true" className="size-icon-xs shrink-0" />
 					<span className="truncate">{hostLabel}</span>
 				</span>
 			) : null}
 			<span className="min-w-1 flex-1" />
-			{trailing}
+			<span className="inline-flex shrink-0" data-session-agent={session.provider}>
+				<AgentAvatar className="size-icon-sm! shrink-0 opacity-70" decorative provider={session.provider} />
+			</span>
 		</span>
 	);
 }
@@ -4110,25 +4090,28 @@ function attentionLabelKey(displayStatus: string | undefined) {
 	}
 }
 
-/** At the second line's end. It stays while the row is hovered: the row's
- *  buttons sit on the title line, and the hover card has the details. */
-const ACTIVITY_LABEL_FLOW_CLASS = "flex shrink-0 items-center";
+/**
+ * In the title's own line, after it: the title is cut where this starts,
+ * however wide it is. Hovered or focused it leaves the line, and the row's
+ * archive and menu buttons take the room instead.
+ */
+const ACTIVITY_LABEL_FLOW_CLASS =
+	"flex shrink-0 items-center group-hover/session-row:hidden focus-visible-in-session-row:hidden";
 
 /**
- * The right end of a detailed row's second line: the mark of what the session
- * is doing or needs, while there is something; otherwise the time of the last
- * message, with the unread dot after it. A pinned row ends with its pin.
+ * The right end of a detailed row's top line: what the session is doing or
+ * needs, in words beside its mark, while there is something; otherwise the
+ * time of the last message, with the unread dot after it.
  */
-const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinned = false }: { session: WorkspaceSession; pinned?: boolean }) {
+const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const indicator = getSessionRowIndicator(session);
 	const unread = useSessionUnread(session);
 	if (!indicator) {
 		return (
 			<span className={cn(ACTIVITY_LABEL_FLOW_CLASS, "gap-1")} data-session-activity="">
-				{pinned ? null : <SessionMessageAge inline session={session} />}
+				<SessionMessageAge inline session={session} />
 				{unread ? <SessionStatusDot indicator={null} session={session} /> : null}
-				{pinned ? <Pin aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" data-session-pin-inline="" /> : null}
 			</span>
 		);
 	}
@@ -4136,17 +4119,15 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinne
 	return (
 		<span
 			className={cn(
+				// Bounded, so a long translation truncates instead of squeezing the title out.
 				ACTIVITY_LABEL_FLOW_CLASS,
+				"max-w-[calc(var(--size-sidebar-session-activity)-var(--space-2))] whitespace-nowrap text-caption font-medium",
 				ACTIVITY_LABEL_TONE[indicator],
 			)}
 			data-session-activity={indicator}
-			title={t(key)}
 		>
 			<SessionStatusDot indicator={indicator} session={session} />
-			{/* The mark alone shows; its words stay for screen readers and the tooltip. */}
-			<span className="sr-only">{t(key)}</span>
-			{/* A pinned row that has something to say keeps its pin after the mark. */}
-			{pinned ? <Pin aria-hidden="true" className="ml-1.5 size-icon-xs shrink-0 text-muted-foreground" data-session-pin-inline="" /> : null}
+			<span className="min-w-0 truncate">{t(key)}</span>
 		</span>
 	);
 });
@@ -4662,40 +4643,25 @@ const SessionRow = memo(function SessionRow({
 							type="button"
 						>
 							{detailed ? (
-								// Detailed is a card: the title on the first line with the harness's
-								// logo at its end, and under it what the session is doing, with its
-								// mark (or the time) at the right end. Hovered, archive and the menu
-								// take the logo's place, so the title ends before them and the
-								// second line keeps its mark.
+								// Detailed is a card: the title, whose right end has the time
+								// (or the activity in words), over the project with the agent's
+								// logo at its right end. Hovered, archive and the menu take the
+								// time's place, so the title ends before them.
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 									<span
 										className={cn(
 											"flex h-5 min-w-0 items-center gap-1.5",
 											// The row menu keeps the buttons up after the pointer has left
 											// the row for it, so the title keeps their room until it closes.
-											actionsMenuOpen && "pr-sidebar-project-actions",
+											// Otherwise a pinned row's pin sits over this end of the line.
+											actionsMenuOpen ? "pr-sidebar-project-actions" : session.isPinned && !indicator && "pr-6",
 											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 										)}
 									>
 										{titleLine}
-										{/* The harness at the title line's end; the row's buttons take its place on hover. */}
-										<span
-											className={cn(
-												"inline-flex size-icon-sm shrink-0 group-hover/session-row:hidden focus-visible-in-session-row:hidden",
-												actionsMenuOpen && "hidden",
-											)}
-											data-session-harness={session.provider}
-										>
-											<AgentAvatar className="size-icon-sm" decorative provider={session.provider} />
-										</span>
+										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel session={session} />}
 									</span>
-									<SessionRowDetail
-										cloud={cloud}
-										hostLabel={hostLabel}
-										project={project}
-										session={session}
-										trailing={<SessionActivityLabel pinned={session.isPinned === true} session={session} />}
-									/>
+									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
 								</span>
 							) : (
 								<>
@@ -4841,10 +4807,8 @@ const SessionActions = memo(function SessionActions({
 
 	return (
 		<div
-			// Detailed rows keep the hover buttons at the title line's end, 4px
-			// in from the row's top as from its right, so their 6px corners
-			// nest in the row's 10px one (outer radius less the gap).
-			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-1 h-6" : "bottom-0")}
+			// Detailed rows keep the time and the hover buttons on the title line.
+			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-1.25 h-5" : "bottom-0")}
 			data-session-actions=""
 			onPointerDown={(event) => event.stopPropagation()}
 		>
@@ -4919,8 +4883,8 @@ const SessionActions = memo(function SessionActions({
 				    mark sits, so hovering adds archive beside it without moving it. */}
 				{pinned && !detailed ? pinButton : null}
 			</div>
-			{/* A detailed row's pin sits at its second line's end, after its mark. */}
-			{detailed ? null : pinned ? <SessionPinMark /> : <SessionMessageAge session={session} />}
+			{/* A detailed row has no status mark, so what a pinned session needs outranks its resting pin. */}
+			{pinned && !(detailed && getSessionRowIndicator(session)) ? <SessionPinMark /> : detailed ? null : <SessionMessageAge session={session} />}
 		</div>
 	);
 });

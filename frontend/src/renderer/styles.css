@@ -3591,9 +3591,8 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		pointer-events: auto;
 	}
 
-	/* A compact row's time and resting pin give way to the hover actions in their
-	   place. A detailed row's second line keeps its mark: its actions sit on the title line. */
-	.group\/session-row:hover [data-session-actions] :is([data-session-message-age], [data-session-pin-mark]) {
+	/* A detailed row's activity label gives way too: the hover actions take its place. */
+	.group\/session-row:hover :is([data-session-message-age], [data-session-pin-mark], [data-session-activity]) {
 		opacity: 0;
 	}
 }

@@ -607,45 +607,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(within(folder).getByRole("button", { name: "Open baby" })).toBeInTheDocument();
 	});
 
-	it("adds the project, not the agent, on a second line in the Detailed density", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		const row = screen.getByRole("button", { name: "Open fix login" });
-		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
-		// The agent is not named on the row: its time or activity ends the line.
-		expect(row.querySelector("[data-session-agent]")).toBeNull();
-		// The title has the first line to itself; the time or activity ends the second.
-		expect(row.querySelector("[data-session-detail] [data-session-activity]")).not.toBeNull();
-		expect(row.querySelectorAll("[data-session-activity]")).toHaveLength(1);
-	});
-
-	it("keeps a pinned detailed row's pin after its activity", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
-		const pinned = { ...session, isPinned: true, status: "needs_input" as const };
-		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
-
-		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
-		// The activity says what it needs, and the pin still shows the row is pinned.
-		expect(detail?.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
-	});
-
-	it("says what a detailed row's session is doing on its second line, with the harness logo on the title line", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
-		const reviewing = { ...session, displayStatus: "Reviewing" };
-		renderSidebar({ workspaces: [{ ...workspace, sessions: [reviewing] }] });
-
-		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
-		// The daemon's phrase replaces the project name; the project keeps its icon.
-		expect(detail?.querySelector("[data-session-detail-text]")).toHaveTextContent("Reviewing");
-		expect(detail).not.toHaveTextContent("Project One");
-		// The harness logo ends the title line, and gives way to the row's buttons on hover.
-		expect(detail?.querySelector("[data-session-harness]")).toBeNull();
-		const harness = screen.getByRole("button", { name: "Open fix login" }).querySelector('[data-session-harness="claude-code"]');
-		expect(harness).toHaveClass("group-hover/session-row:hidden");
-	});
-
-	it("leads a detailed row's second line with its PRs", () => {
+	it("puts a detailed row's PRs where its branch or project would be", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		const facts = (number: number, overrides: Partial<WorkspaceSession["prs"][number]> = {}) => ({
 			url: `https://github.com/acme/app/pull/${number}`,
@@ -658,32 +620,22 @@ describe("Sessions view menu (group by, density, folders)", () => {
 			updatedAt: "2026-06-30T00:00:00Z",
 			...overrides,
 		});
-		const withPRs = { ...session, displayStatus: "Reviewing", prs: [facts(6, { state: "merged" }), facts(7, { ci: "failing" })] };
+		const withPRs = { ...session, prs: [facts(6, { state: "merged" }), facts(7, { ci: "failing" })] };
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [withPRs] }] });
 
-		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail-text]");
-		expect(detail).toHaveTextContent("#7 CI failing · 2 PRs");
+		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
+		expect(detail?.querySelector("[data-session-detail-text]")).toHaveTextContent("#7 CI failing · 2 PRs");
+		// The agent's logo still ends the line.
+		expect(detail?.querySelector('[data-session-agent="claude-code"]')).not.toBeNull();
 	});
 
-	it("names the project, not Exited, on a stopped detailed row's second line", () => {
+	it("adds the project and agent on a second line in the Detailed density", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
-		const stopped = { ...session, displayStatus: "Exited" };
-		renderSidebar({ workspaces: [{ ...workspace, sessions: [stopped] }] });
-
-		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail-text]");
-		expect(detail).toHaveTextContent("Project One");
-	});
-
-	it("ends a pinned idle detailed row's second line with its pin, not the time", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
-		const pinned = { ...session, isPinned: true, lastInteractionAt: "2026-06-30T00:00:00Z" };
-		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
+		renderSidebar({ workspaces: [project, adhoc] });
 
 		const row = screen.getByRole("button", { name: "Open fix login" });
-		expect(row.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
-		expect(row.querySelector("[data-session-message-age]")).toBeNull();
-		// The hover bar has no second pin mark for a detailed row.
-		expect(document.querySelector("[data-session-pin-mark]")).toBeNull();
+		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
+		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
 	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
