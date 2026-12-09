@@ -42,6 +42,12 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 		}
 		return page.LastRequest
 	}
+	replied := func(got *domain.ConversationLastRequest) string {
+		if got == nil || got.RepliedTo == nil {
+			return ""
+		}
+		return got.RepliedTo.Text
+	}
 
 	prompt("turn-brief", "Build the pinned header", domain.MessageOriginHuman, "", true)
 	for i, turnID := range []string{"turn-ci-1", "turn-ci-2", "turn-ci-3"} {
@@ -49,7 +55,7 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 	}
 	at = at.Add(10 * time.Second)
 	prompt("turn-peer", "From another session", domain.MessageOriginHuman, "peer-session", true)
-	if got := lastRequest(); got == nil || got.ID != "turn-brief-prompt" || got.Kind != "message" || !got.Opening {
+	if got := lastRequest(); !reflect.DeepEqual(requestIDs(got), []string{"turn-brief-prompt"}) || got.Requests[0].Kind != "message" || got.RepliedTo != nil || !got.Opening {
 		t.Fatalf("last request = %+v, want the opening brief", got)
 	}
 
@@ -57,8 +63,8 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 	prompt("turn-continue", "Continue", domain.MessageOriginHuman, "", true)
 	prompt("turn-queued", "Still waiting in the queue", domain.MessageOriginHuman, "", false)
 	got := lastRequest()
-	if got == nil || got.ID != "turn-user-prompt" || got.Text != "Now make it collapsible" || got.Opening {
-		t.Fatalf("last request = %+v, want the newest typed message", got)
+	if !reflect.DeepEqual(requestIDs(got), []string{"turn-user-prompt"}) || got.Requests[0].Text != "Now make it collapsible" || replied(got) != "turn-ci-3 reply" || got.Opening {
+		t.Fatalf("last request = %+v, want the newest typed message after the last agent reply", got)
 	}
 
 	at = at.Add(time.Second)
@@ -90,17 +96,88 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 	}
 	seedToolTurn(t, s, conversation, session, "turn-ci-4", 1, at.Add(time.Second))
 	got = lastRequest()
-	if got == nil || got.ID != "steer-mine" || got.Kind != "steer" || got.Text != "Also run the full suite" || got.Opening {
-		t.Fatalf("last request = %+v, want the user's own steer", got)
+	if !reflect.DeepEqual(requestIDs(got), []string{"turn-user-prompt", "steer-mine"}) || got.Requests[1].Kind != "steer" || got.Requests[1].Text != "Also run the full suite" || replied(got) != "turn-ci-3 reply" {
+		t.Fatalf("last request = %+v, want the user's message and own steer since the agent last replied", got)
 	}
 
 	typed := strings.Repeat("x", 3990)
 	prompt("turn-attached", typed+"\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-a1.png", domain.MessageOriginHuman, "", true)
 	prompt("turn-attachment-only", "Attached files (read these files in the workspace):\n- .ao/attachments/attachment-b2.png", domain.MessageOriginHuman, "", true)
 	got = lastRequest()
-	if got == nil || got.ID != "turn-attached-prompt" || got.Text != typed || got.Truncated {
+	if !reflect.DeepEqual(requestIDs(got), []string{"turn-attached-prompt"}) || got.Requests[0].Text != typed || got.Requests[0].Truncated || replied(got) != "turn-ci-4 reply" {
 		t.Fatalf("last request = %+v, want the typed words without the attachment block or an attachment-only send", got)
 	}
+}
+
+// The user's messages since the agent last replied come with that reply: what they
+// answered. A notice in between is not a reply, and a long reply keeps its end.
+func TestConversationSnapshotLastRequestKeepsTheReplyItAnswers(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	at := histClock
+	turn := func(turnID, text string, origin domain.MessageOrigin, reply string) {
+		t.Helper()
+		at = at.Add(time.Second)
+		if _, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+			ID: turnID + "-prompt", Text: text, Origin: origin,
+		}, turnID, at); err != nil {
+			t.Fatalf("append %s: %v", turnID, err)
+		}
+		if err := s.BindTurnToProvider(ctx, turnID, "provider-"+turnID, at); err != nil {
+			t.Fatalf("bind %s: %v", turnID, err)
+		}
+		if reply != "" {
+			if err := s.AppendAssistantDelta(ctx, conversation, turnID+"-reply", "provider-"+turnID, reply, turnID+"-reply", at); err != nil {
+				t.Fatalf("reply %s: %v", turnID, err)
+			}
+		}
+		if err := s.SettleTurn(ctx, conversation, "provider-"+turnID, domain.TurnStateCompleted, "", at); err != nil {
+			t.Fatalf("settle %s: %v", turnID, err)
+		}
+	}
+	lastRequest := func() *domain.ConversationLastRequest {
+		t.Helper()
+		page, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.LastRequest
+	}
+
+	turn("turn-hi", "Hi", domain.MessageOriginHuman, "")
+	turn("turn-plan", "Plan the uploader work", domain.MessageOriginHuman, "")
+	if got := lastRequest(); !reflect.DeepEqual(requestIDs(got), []string{"turn-hi-prompt", "turn-plan-prompt"}) || got.RepliedTo != nil || got.Opening {
+		t.Fatalf("first messages = %+v, want both and no reply", got)
+	}
+
+	turn("turn-retries", "Add retries", domain.MessageOriginHuman, "Done. Would you like me to also cap the backoff?")
+	turn("turn-ci", "CI failed on #42: lint", domain.MessageOriginAutomation, "")
+	turn("turn-yes", "Yes", domain.MessageOriginHuman, "")
+	turn("turn-only", "But only for uploads", domain.MessageOriginHuman, "")
+	got := lastRequest()
+	if !reflect.DeepEqual(requestIDs(got), []string{"turn-yes-prompt", "turn-only-prompt"}) || got.RepliedTo == nil ||
+		got.RepliedTo.Text != "Done. Would you like me to also cap the backoff?" || got.RepliedTo.Kind != "message" || got.Opening {
+		t.Fatalf("last request = %+v, want both answers and the question they answered", got)
+	}
+
+	turn("turn-logs", "Check the logs", domain.MessageOriginHuman, strings.Repeat("a", 5000)+" Shall I ship it?")
+	turn("turn-ship", "Ship it", domain.MessageOriginHuman, "")
+	got = lastRequest()
+	if !reflect.DeepEqual(requestIDs(got), []string{"turn-ship-prompt"}) || got.RepliedTo == nil || !got.RepliedTo.Truncated ||
+		!strings.HasSuffix(got.RepliedTo.Text, " Shall I ship it?") || len([]rune(got.RepliedTo.Text)) != 4000 {
+		t.Fatalf("last request = %+v, want the long reply cut from its start", got)
+	}
+}
+
+func requestIDs(request *domain.ConversationLastRequest) []string {
+	if request == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(request.Requests))
+	for _, item := range request.Requests {
+		ids = append(ids, item.ID)
+	}
+	return ids
 }
 
 // A client that holds the history reads only the rows after its floor.

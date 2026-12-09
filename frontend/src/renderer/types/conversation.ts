@@ -1192,13 +1192,18 @@ export interface McpServer {
 	origin?: string;
 }
 
-export interface ConversationLastRequest {
+export interface ConversationRequestItem {
 	id: string;
 	kind: "message" | "steer";
 	sequence: number;
 	text: string;
 	truncated?: boolean;
 	createdAt: string;
+}
+
+export interface ConversationLastRequest {
+	requests: ConversationRequestItem[];
+	repliedTo?: ConversationRequestItem;
 	opening?: boolean;
 }
 
