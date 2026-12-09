@@ -12,7 +12,6 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { shortcutCategoryLabelKeys, shortcutLabelKeys } from "../i18n/key-maps";
 import type { MessageKey } from "../i18n/messages";
-import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { useUiStore } from "../stores/ui-store";
@@ -129,7 +128,7 @@ function ShortcutItem({ row, isMac }: { row: ShortcutRow; isMac: boolean }) {
 				<span className="inline-flex shrink-0 items-center gap-1.5" data-slot="shortcut-bindings">
 					{row.bindings.map((keys, index) => (
 						<span key={`${keys.join("+")}-${index}`} className="inline-flex items-center gap-1.5">
-							{index > 0 ? <span className="text-muted-foreground/60" aria-hidden="true">/</span> : null}
+							{index > 0 ? <span className="text-passive" aria-hidden="true">/</span> : null}
 							<CommandShortcut keys={[chordText(keys, isMac)]} />
 							<span className="sr-only">{shortcutKeysDescription(keys)}</span>
 						</span>
@@ -162,7 +161,6 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	// Each opening starts with every shortcut listed, however the list closed
 	// (Esc, the ✕, Customize, or the shortcut pressed again).
 	useEffect(() => { if (!open) setQuery(""); }, [open]);
-	const isCommandPaletteEnabled = useCommandPaletteEnabled();
 	const overrides = useKeybindingsStore((state) => state.overrides);
 	// Dictation is in preview behind Developer mode.
 	const developerMode = useUiStore((state) => state.developerMode);
@@ -170,14 +168,12 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	const helpBindings = effectiveShortcutBindings("keyboard-shortcuts", isMac, overrides);
 
 	const sections = useMemo(() => {
-		const paletteShortcuts: readonly AppShortcutId[] = ["command-palette", "quick-open-file"];
 		return buildSections(t, isMac, overrides, (id) =>
 			// The dialog's own chord sits in the footer, so it is not repeated as a row.
 			id !== "keyboard-shortcuts" &&
-			(!paletteShortcuts.includes(id) || isCommandPaletteEnabled) &&
 			(id !== "dictate" || developerMode) &&
 			(!isSplitPaneShortcut(id) || splitPanes));
-	}, [developerMode, isCommandPaletteEnabled, isMac, overrides, splitPanes, t]);
+	}, [developerMode, isMac, overrides, splitPanes, t]);
 
 	const shownSections = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);

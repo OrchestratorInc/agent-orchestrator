@@ -130,7 +130,7 @@ describe("ShellTerminalTab rename", () => {
 		// At the right edge, taking no room, so selecting a tab never widens it.
 		expect(slot).toHaveAttribute("data-terminal-tab-action");
 		expect(slot.previousElementSibling).toBe(tab);
-		expect(slot).toHaveClass("absolute", "right-2", "size-icon-base");
+		expect(slot).toHaveClass("absolute", "right-2", "size-icon-md");
 		for (const name of ["left-2", "mr-2", "opacity-0"]) expect(slot).not.toHaveClass(name);
 		// The title fades out under it.
 		expect(tab).toHaveClass("[mask-image:linear-gradient(to_left,transparent_24px,black_36px)]");

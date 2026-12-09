@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -772,4 +773,13 @@ func TestClaudeFamilyVersion(t *testing.T) {
 			t.Errorf("claudeFamilyVersion(%q) = %q, want %q", id, got, want)
 		}
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := checkpointUnsettled("missing boundary")
+	var mismatch *ports.ChatHistoryUnsettledError
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("error = %v, want checkpoint mismatch", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/claudeacp")
 }

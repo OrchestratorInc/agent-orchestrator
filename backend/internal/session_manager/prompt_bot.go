@@ -36,8 +36,48 @@ type botContextProvider func(botPromptContext) string
 // in them changes while a session runs: the bot's repos, which do, reach the
 // home session through REPOS.md.
 var botContextProviders = []botContextProvider{
+	botObjectiveContext,
 	botRoleContext,
 	botReposContext,
+}
+
+// botObjectiveContext gives the home session its objective: OBJECTIVE.md in
+// its folder, which Orchestrator rewrites whenever the objective, or whether
+// the bot may change it, changes. Being in the system prompt, the pointer
+// outlives compaction; the objective as it was at launch comes along once.
+// Workers get none: each does one task the home session gave it.
+func botObjectiveContext(c botPromptContext) string {
+	if !c.Home {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## Your Objective\n")
+	b.WriteString("- `OBJECTIVE.md` in this folder is your objective: what you work toward across every request. Plan your work and your workers toward it.\n")
+	b.WriteString("- Read it again before you plan work or start a worker. Anything earlier in this conversation about your objective may be out of date.\n")
+	b.WriteString("- Never edit `OBJECTIVE.md`. Orchestrator rewrites it whenever your objective changes. Its last lines say whether you may change your objective, and how.\n\n")
+	b.WriteString("### Your objective when this session started (OBJECTIVE.md is always current)\n\n")
+	b.WriteString(c.Bot.Settings.EffectiveObjective())
+	return b.String()
+}
+
+// botObjectiveFileText renders a bot's OBJECTIVE.md: the objective, then
+// whether the bot may change it. The permission lives here rather than in
+// the prompt, so turning it on or off reaches a running home session.
+func botObjectiveFileText(bot domain.Bot) string {
+	var b strings.Builder
+	b.WriteString("# Objective\n\n")
+	b.WriteString(bot.Settings.EffectiveObjective())
+	b.WriteString("\n\n---\n\n")
+	if strings.TrimSpace(bot.Settings.Objective) == "" {
+		b.WriteString("This is the default objective: the user has not set one.\n")
+	}
+	b.WriteString("Orchestrator keeps this file current. Do not edit it.\n")
+	if bot.Settings.ObjectiveEditable {
+		fmt.Fprintf(&b, "The user lets you change your objective. When it should change (the user asks, or part of it is done), run `ao bot objective %s --set \"<the whole new objective>\"`, then tell the user in one line what changed.\n", bot.ID)
+	} else {
+		b.WriteString("Only the user can change your objective. If you think it should change, suggest the new text to the user and let them set it.\n")
+	}
+	return b.String()
 }
 
 func botContextSections(c botPromptContext) []string {
