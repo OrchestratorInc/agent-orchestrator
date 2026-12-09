@@ -1457,7 +1457,8 @@ SELECT conversation_turns.id,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
-       conversation_messages.sender_display_name
+       conversation_messages.sender_display_name,
+       conversation_messages.continuation
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -1840,6 +1841,14 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             json_extract(conversation_activities.detail_json, '$.event') = 'steer'
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.origin'), 'human') = 'human'
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.senderSessionId'), '') = ''
+            AND COALESCE(json_extract(conversation_activities.detail_json, '$.continuation'), 0) = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM conversation_messages AS source
+                WHERE source.conversation_id = sqlc.arg(conversation_id)
+                  AND source.turn_id = json_extract(conversation_activities.detail_json, '$.sourceTurnId')
+                  AND source.role = 'user'
+                  AND source.continuation = 1
+            )
           ELSE 0 END
       AND (conversation_activities.turn_id IS NULL OR conversation_activities.turn_id NOT IN (
           SELECT hidden.id FROM conversation_turns AS hidden

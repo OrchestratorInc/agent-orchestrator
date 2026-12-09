@@ -747,6 +747,7 @@ type QueuedTurn struct {
 	// AuthoredByUser is user-written content AO delivered as automation, which
 	// the user may promote like their own typed message.
 	AuthoredByUser    bool
+	Continuation      bool
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string

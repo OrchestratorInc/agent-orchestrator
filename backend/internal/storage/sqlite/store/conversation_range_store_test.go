@@ -74,6 +74,8 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 		{"steer-mine", `{"event":"steer","text":"Also run the full suite","origin":"human"}`},
 		{"steer-peer", `{"event":"steer","text":"Peer guidance","origin":"human","senderSessionId":"peer-session"}`},
 		{"system-plain", "not json"},
+		{"steer-continue-flag", `{"event":"steer","text":"Continue from where you stopped.","origin":"human","continuation":true}`},
+		{"steer-continue-source", `{"event":"steer","text":"Continue from where you stopped.","origin":"human","sourceTurnId":"turn-continue"}`},
 	} {
 		at = at.Add(time.Second)
 		if err := s.UpsertActivity(ctx, conversation, "provider-turn-steered", domain.ConversationActivity{
