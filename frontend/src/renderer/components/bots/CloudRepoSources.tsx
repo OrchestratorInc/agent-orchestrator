@@ -1,0 +1,412 @@
+import { Check, FolderOpen, Search } from "@/components/app-icons";
+import { type ReactNode, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { apiErrorMessage } from "../../lib/api-client";
+import { aoBridge } from "../../lib/bridge";
+import type { CloudCpGitHubAppRepository } from "../../lib/cloud-cp/types";
+import {
+	committedUploadHint,
+	createdRepositoryUrl,
+	createFolderRepository,
+	describeLocalFolder,
+	folderLabel,
+	FolderPushError,
+	folderPushErrorText,
+	gitHubFullNameFromRemote,
+	grantedRepositoryForRemote,
+	leftOutNotice,
+	type LocalFolderInfo,
+	pushFolderToCreatedRepository,
+	repositoryOwner,
+} from "../../lib/cloud-folder-upload";
+import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository } from "../../lib/cloud-project-repos";
+import { cn } from "../../lib/utils";
+import { useCloudGitHubAppConnection } from "../CloudProjectSetup";
+import { GitHubIcon } from "../GitHubIcon";
+import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { Input } from "../ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { SETUP_CARD_CLASS } from "./SetupQuestionCard";
+import { type BotView } from "./bot-ops";
+
+/**
+ * Where a cloud orchestrator's repos come from (Orchestrator V2, repoKind
+ * "github"): the repositories the organization's GitHub App grants, or a
+ * folder on this computer, which joins as the GitHub repository it already
+ * is, as a copy the user chose to upload when the app cannot see that
+ * repository, or as a new private repository when it is on no GitHub at all.
+ * A repo is saved by its GitHub URL through the bot's saveRepos.
+ */
+
+/** A granted repository as the repo lists show it. */
+export type CloudRepoChoice = { url: string; fullName: string; owner: string; isPrivate: boolean };
+
+export function cloudRepoChoice(repo: CloudCpGitHubAppRepository): CloudRepoChoice {
+	return { url: canonicalGitHubUrl(repo.fullName), fullName: repo.fullName, owner: repositoryOwner(repo.fullName), isPrivate: repo.isPrivate };
+}
+
+/** The GitHub account every repo of the bot comes through: its first repo's, if it has one. */
+export function cloudRepoAccount(urls: readonly string[]): string | undefined {
+	for (const url of urls) {
+		const fullName = gitHubFullNameFromRemote(url);
+		if (fullName) return repositoryOwner(fullName).toLowerCase();
+	}
+	return undefined;
+}
+
+type FolderStep =
+	| { kind: "checking"; path: string }
+	| { kind: "notGranted"; path: string; fullName: string; info: LocalFolderInfo }
+	| { kind: "review"; path: string; info: LocalFolderInfo; name: string; owner: string }
+	| { kind: "uploading"; path: string };
+
+/**
+ * The cloud repo sources for one bot: the granted repositories, the GitHub
+ * connection, and adding a folder from this computer. `onRepo` takes each
+ * repository a folder becomes (its URL); `element` is the folder's card
+ * (asking for access, or reviewing an upload) while one is on its way.
+ */
+export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo }: {
+	cloudOrgId?: string;
+	enabled: boolean;
+	/** The bot's repos (and ones picked but not saved), by URL. */
+	existing: readonly string[];
+	onRepo: (url: string) => Promise<unknown> | unknown;
+}) {
+	const { t } = useTranslation();
+	const { client } = useCloudCp(enabled);
+	const github = useCloudGitHubAppConnection(() => undefined, enabled);
+	const granted = useMemo(() => (github.repositories.data ?? []).map(cloudRepoChoice), [github.repositories.data]);
+	const accounts = useMemo(() => github.activeInstallations.map((installation) => installation.accountLogin), [github.activeInstallations]);
+	const account = cloudRepoAccount(existing);
+	const [step, setStep] = useState<FolderStep>();
+	const [error, setError] = useState<{ message: string; detail?: string }>();
+
+	const finish = async (url: string) => {
+		await onRepo(url);
+		setStep(undefined);
+	};
+
+	const resolve = async (path: string, info?: LocalFolderInfo) => {
+		setError(undefined);
+		setStep({ kind: "checking", path });
+		const described = info ?? (await describeLocalFolder(path));
+		const repos = github.repositories.data ?? [];
+		const existingRepo = grantedRepositoryForRemote(described.remote, repos);
+		if (existingRepo) {
+			await finish(canonicalGitHubUrl(existingRepo.fullName));
+			return;
+		}
+		const fullName = gitHubFullNameFromRemote(described.remote);
+		if (fullName) {
+			// On GitHub, but the app can't see it: ask before uploading a copy.
+			setStep({ kind: "notGranted", path, fullName, info: described });
+			return;
+		}
+		setStep(reviewStep(path, described));
+	};
+
+	const reviewStep = (path: string, info: LocalFolderInfo): FolderStep => ({
+		kind: "review",
+		path,
+		info,
+		name: gitHubRepositoryNameFromFolder(folderLabel(path)),
+		owner: account ?? (accounts.length === 1 ? accounts[0] : ""),
+	});
+
+	const openFolder = async () => {
+		const path = await aoBridge.app.chooseDirectory({ title: t("projectBots.cloudRepos.chooseFolder") });
+		if (!path) return;
+		try {
+			await resolve(path);
+		} catch (err) {
+			setStep(undefined);
+			setError({ message: apiErrorMessage(err, t("bots.repos.addFailed")) });
+		}
+	};
+
+	const upload = async (path: string, info: LocalFolderInfo, name: string, owner: string) => {
+		setError(undefined);
+		if (!cloudOrgId) return;
+		if (info.refusal) {
+			setError(folderPushErrorText(t, info.refusal, path));
+			return;
+		}
+		setStep({ kind: "uploading", path });
+		try {
+			const created = await createFolderRepository(client, cloudOrgId, { name: name.trim(), ...(owner ? { owner } : {}) });
+			await pushFolderToCreatedRepository(path, created);
+			await finish(createdRepositoryUrl(created));
+		} catch (err) {
+			setStep(reviewStep(path, info));
+			setError(err instanceof FolderPushError ? folderPushErrorText(t, err, path) : { message: apiErrorMessage(err, t("bots.repos.addFailed")) });
+		}
+	};
+
+	const giveAccess = async (path: string, info: LocalFolderInfo) => {
+		setError(undefined);
+		await github.connect();
+		// Back from GitHub: the folder joins as its repository once the app sees it.
+		const repos = (await github.repositories.refetch()).data ?? [];
+		const now = grantedRepositoryForRemote(info.remote, repos);
+		if (now) await finish(canonicalGitHubUrl(now.fullName));
+		else await resolve(path, info);
+	};
+
+	let element: ReactNode = null;
+	if (step?.kind === "checking" || step?.kind === "uploading") {
+		element = (
+			<div className={SETUP_CARD_CLASS} role="status">
+				<p className="px-1 text-sm text-muted-foreground">
+					{step.kind === "checking"
+						? t("projectBots.cloudRepos.checking", { folder: folderLabel(step.path) })
+						: t("projectBots.cloudRepos.uploading", { folder: folderLabel(step.path) })}
+				</p>
+			</div>
+		);
+	} else if (step?.kind === "notGranted") {
+		element = (
+			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="not-granted">
+				<p className="px-1 text-sm font-medium text-foreground">{t("projectBots.cloudRepos.notGrantedTitle", { repository: step.fullName })}</p>
+				<p className="px-1 text-xs text-muted-foreground">{t("projectBots.cloudRepos.notGrantedHint", { folder: folderLabel(step.path), repository: step.fullName })}</p>
+				<div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+					<Button size="sm" variant="primary" disabled={github.busy} onClick={() => void giveAccess(step.path, step.info)}>
+						<GitHubIcon className="size-icon-sm" />
+						{t("projectBots.cloudRepos.giveAccess")}
+					</Button>
+					<Button size="sm" variant="secondary" onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
+					<span className="flex-1" />
+					<Button size="sm" variant="quiet" className="text-muted-foreground" onClick={() => setStep(undefined)}>{t("bots.repoSetup.pickOther")}</Button>
+				</div>
+				<p className="px-1 text-xs text-muted-foreground">{t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })}</p>
+			</div>
+		);
+	} else if (step?.kind === "review") {
+		const ownerChoices = account ? [account] : accounts;
+		const nameInvalid = !isValidGitHubRepositoryName(step.name.trim());
+		element = (
+			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="review">
+				<p className="px-1 text-sm font-medium text-foreground">{t("projectBots.cloudRepos.reviewTitle", { folder: folderLabel(step.path) })}</p>
+				<p className="px-1 text-xs text-muted-foreground">{t("projectBots.cloudRepos.reviewHint")}</p>
+				<div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2 px-1">
+					<label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+						{t("bots.repoSetup.owner")}
+						<Select value={step.owner} onValueChange={(owner) => setStep({ ...step, owner })} disabled={ownerChoices.length < 2}>
+							<SelectTrigger aria-label={t("bots.repoSetup.owner")}><SelectValue placeholder={t("bots.repoSetup.ownerPlaceholder")} /></SelectTrigger>
+							<SelectContent>
+								{ownerChoices.map((owner) => <SelectItem key={owner} value={owner}>{owner}</SelectItem>)}
+							</SelectContent>
+						</Select>
+					</label>
+					<label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+						{t("bots.repoSetup.name")}
+						<Input value={step.name} onChange={(event) => setStep({ ...step, name: event.target.value })} aria-invalid={nameInvalid} />
+					</label>
+					<span className="pb-2 text-xs text-muted-foreground">{t("bots.repoSetup.private")}</span>
+				</div>
+				<ul className="flex flex-col gap-1 px-1 text-xs text-muted-foreground">
+					<li>{step.info.committed ? committedUploadHint(t, step.info.committed) : t("projectBots.cloudRepos.uploadsFiles")}</li>
+					{step.info.leftOut?.length ? <li>{leftOutNotice(t, step.info.leftOut)}</li> : null}
+				</ul>
+				<div className="flex items-center gap-1.5 px-1 pt-1">
+					<Button size="sm" variant="quiet" className="text-muted-foreground" onClick={() => setStep(undefined)}>{t("bots.repoSetup.back")}</Button>
+					<span className="flex-1" />
+					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
+						{t("projectBots.cloudRepos.createAndUpload")}
+					</Button>
+				</div>
+			</div>
+		);
+	}
+	const errorElement = error ? (
+		<p role="alert" className="text-sm text-error" title={error.detail}>{error.message}</p>
+	) : null;
+
+	return {
+		granted,
+		account,
+		connected: github.appConnected,
+		connecting: github.busy,
+		connect: () => void github.connect(),
+		openFolder: () => void openFolder(),
+		busy: Boolean(step) && step?.kind !== "review" && step?.kind !== "notGranted",
+		element: element || errorElement ? <div className="flex flex-col gap-2">{element}{errorElement}</div> : null,
+	};
+}
+
+/**
+ * Picks granted repositories to add, grouped by GitHub account: once the bot
+ * has one, only that account's can join (every repo of an orchestrator comes
+ * through one GitHub App installation).
+ */
+export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, account, onAdd, onGiveAccess }: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	granted: readonly CloudRepoChoice[];
+	existing: readonly string[];
+	account?: string;
+	onAdd: (urls: string[]) => Promise<unknown>;
+	onGiveAccess: () => void;
+}) {
+	const { t } = useTranslation();
+	const [query, setQuery] = useState("");
+	const [picked, setPicked] = useState<string[]>([]);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string>();
+	const pickedAccount = account ?? cloudRepoAccount(picked);
+	const shown = granted.filter((repo) =>
+		!existing.some((url) => sameRepository(url, repo.url)) && repo.fullName.toLowerCase().includes(query.trim().toLowerCase()));
+	const owners = [...new Set(shown.map((repo) => repo.owner))];
+	const close = (next: boolean) => {
+		if (!next) {
+			setPicked([]);
+			setQuery("");
+			setError(undefined);
+		}
+		onOpenChange(next);
+	};
+	const add = async () => {
+		setBusy(true);
+		setError(undefined);
+		try {
+			await onAdd(picked);
+			close(false);
+		} catch (err) {
+			setError(apiErrorMessage(err, t("bots.repos.addFailed")));
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<Dialog open={open} onOpenChange={close}>
+			<DialogContent className="max-w-[min(520px,calc(100vw-24px))]" data-cloud-repo-picker="">
+				<DialogHeader>
+					<DialogTitle>{t("projectBots.cloudRepos.pickTitle")}</DialogTitle>
+					<DialogDescription>{t("projectBots.cloudRepos.pickHint")}</DialogDescription>
+				</DialogHeader>
+				<div className="relative">
+					<Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-icon-sm -translate-y-1/2 text-muted-foreground" />
+					<Input className="pl-8" value={query} placeholder={t("projectBots.cloudRepos.search")} aria-label={t("projectBots.cloudRepos.search")} onChange={(event) => setQuery(event.target.value)} />
+				</div>
+				<div className="flex max-h-80 flex-col gap-1 overflow-y-auto">
+					{owners.length === 0 ? <p className="px-1 py-2 text-sm text-muted-foreground">{t("projectBots.cloudRepos.noneLeft")}</p> : null}
+					{owners.map((owner) => {
+						const otherAccount = Boolean(pickedAccount) && owner.toLowerCase() !== pickedAccount;
+						return (
+							<div key={owner} className="flex flex-col">
+								<p className="flex items-center gap-1.5 px-1 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+									<GitHubIcon className="size-icon-xs" />
+									{owner}
+									{otherAccount ? <span className="font-normal">{t("projectBots.cloudRepos.otherAccount")}</span> : null}
+								</p>
+								{shown.filter((repo) => repo.owner === owner).map((repo) => {
+									const on = picked.includes(repo.url);
+									return (
+										<label key={repo.url} className={cn("flex min-h-9 items-center gap-3 rounded-md px-2 text-sm text-foreground hover:bg-interactive-hover", otherAccount && "pointer-events-none opacity-50")}>
+											<Checkbox
+												checked={on}
+												disabled={otherAccount || busy}
+												onCheckedChange={(checked) => setPicked((current) => (checked ? [...current, repo.url] : current.filter((url) => url !== repo.url)))}
+											/>
+											<span className="min-w-0 flex-1 truncate">{repo.fullName}</span>
+											<span className="shrink-0 text-xs text-muted-foreground">{repo.isPrivate ? t("bots.repoSetup.private") : t("bots.repoSetup.public")}</span>
+										</label>
+									);
+								})}
+							</div>
+						);
+					})}
+				</div>
+				{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
+				<DialogFooter className="items-center sm:justify-between">
+					<Button variant="quiet" size="sm" className="text-muted-foreground" onClick={onGiveAccess}>
+						<GitHubIcon className="size-icon-sm" />
+						{t("projectBots.cloudRepos.giveAccessMore")}
+					</Button>
+					<Button variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void add()}>
+						<Check aria-hidden="true" />
+						{t("projectBots.cloudRepos.add")}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/**
+ * The cloud "+ Repo" for an orchestrator that exists (panel and composer
+ * tray): From GitHub opens the picker; Open a local folder resolves the
+ * folder. Each repo saves to the bot at once. `menu(trigger)` is the menu on
+ * the caller's trigger; `element` is a folder's card, for the caller to place.
+ */
+export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disabled }: {
+	bot: BotView;
+	saveRepos: (paths: string[]) => Promise<unknown>;
+	cloudOrgId?: string;
+	enabled: boolean;
+	disabled?: boolean;
+}): { menu: (trigger: ReactNode) => ReactNode; element: ReactNode } {
+	const { t } = useTranslation();
+	const existing = bot.repos.map((repo) => repo.path);
+	const [pickerOpen, setPickerOpen] = useState(false);
+	const sources = useCloudRepoSources({
+		cloudOrgId,
+		enabled,
+		existing,
+		onRepo: (url) => saveRepos([...existing, url]),
+	});
+	const menu = (trigger: ReactNode) => (
+		<>
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild disabled={disabled || sources.busy}>
+					{trigger}
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="start">
+					<DropdownMenuItem onSelect={() => setPickerOpen(true)}>
+						<GitHubIcon className="size-icon-sm" />
+						{t("projectBots.cloudRepos.fromGitHub")}
+					</DropdownMenuItem>
+					<DropdownMenuItem onSelect={sources.openFolder}>
+						<FolderOpen aria-hidden="true" />
+						{t("bots.repos.openFolder")}
+					</DropdownMenuItem>
+				</DropdownMenuContent>
+			</DropdownMenu>
+			<CloudRepoPickerDialog
+				open={pickerOpen}
+				onOpenChange={setPickerOpen}
+				granted={sources.granted}
+				existing={existing}
+				account={sources.account}
+				onAdd={(urls) => saveRepos([...existing, ...urls])}
+				onGiveAccess={sources.connect}
+			/>
+		</>
+	);
+	return { menu, element: sources.element };
+}
+
+/** The cloud "+ Repo" as one row of a repo list: the menu on `trigger`, then a folder's card under it. */
+export function CloudRepoAddRow({ bot, saveRepos, cloudOrgId, disabled, trigger, cardClassName }: {
+	bot: BotView;
+	saveRepos: (paths: string[]) => Promise<unknown>;
+	cloudOrgId?: string;
+	disabled?: boolean;
+	trigger: ReactNode;
+	/** Wraps the card, such as the tray's full-width row. */
+	cardClassName?: string;
+}) {
+	const adder = useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled: true, disabled });
+	return (
+		<>
+			{adder.menu(trigger)}
+			{adder.element ? <div className={cardClassName}>{adder.element}</div> : null}
+		</>
+	);
+}
+
+export type CloudRepoSources = ReturnType<typeof useCloudRepoSources>;

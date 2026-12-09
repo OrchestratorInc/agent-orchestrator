@@ -24,6 +24,8 @@ export const FREESTYLE_PROVIDER = "freestyle";
 export const SHARE_FEATURE = "share";
 /** Offering feature of a control plane that starts Cloud standalone agents (POST /orgs/{orgId}/standalone-agents). */
 export const STANDALONE_AGENTS_FEATURE = "standalone_agents";
+/** Offering feature of a control plane that offers Orchestrator V2's cloud orchestrators (POST /orgs/{orgId}/orchestrators). */
+export const ORCHESTRATORS_FEATURE = "orchestrators";
 /** Offering feature the control plane sends while its session attachment routes are on. */
 export const ATTACHMENTS_FEATURE = "attachments";
 /** Offering feature the control plane sends when a queued chat message can be edited (editQueuedMessage). */
