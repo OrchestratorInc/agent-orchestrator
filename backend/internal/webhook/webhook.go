@@ -83,6 +83,8 @@ type Dispatcher struct {
 	gen     context.Context
 	endGen  context.CancelFunc
 	owners  func(context.Context, string) string
+
+	botActive func(context.Context, string) bool
 }
 
 // NewDispatcher builds a dispatcher that reads the webhook from dataDir.
@@ -195,6 +197,14 @@ func (d *Dispatcher) SetOwners(owners func(context.Context, string) string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.owners = owners
+}
+
+// SetBotActive sets how the dispatcher asks, before each delivery, whether a
+// bot may still get its sessions' events.
+func (d *Dispatcher) SetBotActive(active func(context.Context, string) bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.botActive = active
 }
 
 // Remove deletes the saved webhook.
@@ -321,7 +331,7 @@ func (d *Dispatcher) Run(ctx context.Context, events <-chan domain.NotificationE
 func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	p.HostID = d.hostID
 	d.mu.Lock()
-	gen, owners := d.gen, d.owners
+	gen, owners, botActive := d.gen, d.owners, d.botActive
 	cfg, set, err := load(d.dataDir)
 	d.mu.Unlock()
 	if err != nil {
@@ -348,7 +358,8 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 			d.mu.Lock()
 			now, err := loadBots(d.dataDir)
 			d.mu.Unlock()
-			return err == nil && now[owner] == bot && owners(ctx, p.SessionID) == owner
+			return err == nil && now[owner] == bot && owners(ctx, p.SessionID) == owner &&
+				(botActive == nil || botActive(ctx, owner))
 		})
 	}
 }

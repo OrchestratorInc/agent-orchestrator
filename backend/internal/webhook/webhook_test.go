@@ -323,21 +323,25 @@ func TestSaveBotValidatesAndKeepsThePrivateFile(t *testing.T) {
 	}
 }
 
-func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplaced(t *testing.T) {
-	for _, change := range []string{"release", "replace"} {
+func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplacedOrItsKeyRevoked(t *testing.T) {
+	for _, change := range []string{"release", "replace", "revoke"} {
 		t.Run(change, func(t *testing.T) {
 			var d *Dispatcher
 			var owner atomic.Value
 			owner.Store("key-1")
+			var revoked atomic.Bool
 			var changed sync.Once
 			hits := make(chan string, 4)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits <- r.Header.Get("Authorization")
 				changed.Do(func() {
-					if change == "release" {
+					switch change {
+					case "release":
 						owner.Store("")
-					} else {
+					case "replace":
 						_ = d.SaveBot("key-1", Config{URL: "https://new.example/hook", Key: "new"})
+					case "revoke":
+						revoked.Store(true)
 					}
 				})
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -348,6 +352,7 @@ func TestABotRetryStopsWhenTheSessionIsReleasedOrItsWebhookReplaced(t *testing.T
 				t.Fatal(err)
 			}
 			d.SetOwners(func(context.Context, string) string { return owner.Load().(string) })
+			d.SetBotActive(func(_ context.Context, id string) bool { return id == "key-1" && !revoked.Load() })
 			d.SessionStopped(domain.SessionRecord{ID: "s-1"})
 			if got := <-hits; got != "Bearer old" {
 				t.Fatalf("first attempt auth = %q", got)
