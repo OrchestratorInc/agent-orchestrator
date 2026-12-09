@@ -806,6 +806,10 @@ describe("InlineMedia", () => {
 		const wide = screen.getByRole("img", { name: "Wide" });
 		expect(wide.style.width).toBe("600px");
 		expect(wide.style.aspectRatio).toBe("600 / 180");
+
+		// A very tall, thin photo keeps a fractional width rather than rounding to none.
+		render(<ActivityRow activity={mediaActivity({ id: "m4.png", path: "/api/v1/sessions/proj-1/media/m4.png", title: "Thin", width: 1, height: 1000 })} />);
+		expect(screen.getByRole("img", { name: "Thin" }).style.width).toBe("0.384px");
 	});
 
 	it("replaces a photo that fails to load with an error and a retry", async () => {

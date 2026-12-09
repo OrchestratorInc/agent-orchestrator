@@ -69,7 +69,8 @@ function photoBoxStyle(media: MediaRef): React.CSSProperties | undefined {
 	const { width, height } = media;
 	if (!width || !height) return undefined;
 	return {
-		width: Math.min(width, Math.round((width * PHOTO_MAX_HEIGHT_PX) / height)),
+		// Kept fractional: rounding would give a very tall, thin photo no width at all.
+		width: Math.min(width, (width * PHOTO_MAX_HEIGHT_PX) / height),
 		aspectRatio: `${width} / ${height}`,
 	};
 }
