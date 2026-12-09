@@ -111,7 +111,10 @@ type Service struct {
 	backgroundWakes       map[domain.SessionID]bool
 	// sleptForWake is when a relay last put an exited agent to sleep to wake
 	// it for its messages (exitedWakeRetry).
-	sleptForWake       map[domain.SessionID]time.Time
+	sleptForWake map[domain.SessionID]time.Time
+	// startupReady holds background wakes until the daemon's startup ends
+	// (SetStartupGate).
+	startupReady       <-chan struct{}
 	autoResumeMu       sync.Mutex
 	autoResumeRetryAt  map[string]time.Time
 	autoResumeInFlight map[string]bool
