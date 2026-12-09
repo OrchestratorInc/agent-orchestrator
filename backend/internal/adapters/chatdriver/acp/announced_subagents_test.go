@@ -1390,3 +1390,38 @@ func TestNamedChildEndIsSentAgainAfterReattaching(t *testing.T) {
 		t.Fatalf("ends remembered past %v = %+v; want none", announcedResendFor, kept.AnnouncedEnds)
 	}
 }
+
+// A restored end keeps the conversation awake while its record is being read,
+// and after a read that fails, until it is sent.
+func TestRestoredEndKeepsConversationAwakeWhileItIsRead(t *testing.T) {
+	reading, release := make(chan struct{}), make(chan struct{})
+	c := namedChildAgentConversation(func() (string, string, bool) {
+		reading <- struct{}{}
+		<-release
+		return "", "", false
+	})
+	kept, err := json.Marshal(rememberedClientState{AnnouncedEnds: []announcedEnd{
+		{Session: "child-1", Launch: "call_bg", Turn: "turn-1", Run: "call_bg", At: time.Now()},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.restoreAnnouncedSubagents(kept)
+	canHibernate := func() bool {
+		ok, err := c.CanHibernate(context.Background())
+		if err != nil {
+			t.Fatalf("CanHibernate: %v", err)
+		}
+		return ok
+	}
+	pending := make(chan bool)
+	go func() { pending <- c.finishEndedNamedChildren() }()
+	<-reading
+	if canHibernate() {
+		t.Fatal("CanHibernate = true while the restored end's record is read; want false")
+	}
+	close(release)
+	if !<-pending || canHibernate() {
+		t.Fatal("after an unread record, want the end still to come and CanHibernate false")
+	}
+}

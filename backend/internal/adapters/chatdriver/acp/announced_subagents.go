@@ -374,37 +374,35 @@ func (c *conversation) resendPending(now time.Time) bool {
 // the agent's record still says it: the run's end and its hand-back, under the
 // items they had, so one the daemon saved before it stopped is only written
 // again. One whose record cannot be read is tried again until
-// announcedResendFor has passed since its end.
+// announcedResendFor has passed since its end. Each end stays among the
+// resends, which keep the conversation awake (resendPending), until it is sent
+// or that time has passed.
 func (c *conversation) resendRestoredEnds() {
 	c.mu.Lock()
-	resends := c.resends
-	c.resends = nil
+	resends := slices.Clone(c.resends)
 	c.mu.Unlock()
-	var retry []announcedEnd
 	for _, end := range resends {
-		if time.Since(end.At) >= announcedResendFor {
-			continue
+		if time.Since(end.At) < announcedResendFor {
+			status, report, ok := c.announcedSubagents.Ended(c.announcedEnv, end.Session, end.Launch)
+			if !ok || status == "" {
+				continue
+			}
+			ended := announcedEndStatus(status)
+			run := &announcedChild{launch: end.Launch, turn: end.Turn, run: end.Run}
+			c.mu.Lock()
+			events := []ports.ChatEvent{
+				c.announcedRunEvent(run, end.Session, ended),
+				c.announcedHandback(run, end.Session, ended, handbackReport(ended, status, report, "")),
+			}
+			c.mu.Unlock()
+			for _, event := range events {
+				c.emit(event)
+			}
 		}
-		status, report, ok := c.announcedSubagents.Ended(c.announcedEnv, end.Session, end.Launch)
-		if !ok || status == "" {
-			retry = append(retry, end)
-			continue
-		}
-		ended := announcedEndStatus(status)
-		run := &announcedChild{launch: end.Launch, turn: end.Turn, run: end.Run}
 		c.mu.Lock()
-		events := []ports.ChatEvent{
-			c.announcedRunEvent(run, end.Session, ended),
-			c.announcedHandback(run, end.Session, ended, handbackReport(ended, status, report, "")),
-		}
+		c.resends = slices.DeleteFunc(c.resends, func(queued announcedEnd) bool { return queued == end })
 		c.mu.Unlock()
-		for _, event := range events {
-			c.emit(event)
-		}
 	}
-	c.mu.Lock()
-	c.resends = append(c.resends, retry...)
-	c.mu.Unlock()
 }
 
 // announcedSubagentNotification handles an announcement. It reports whether
