@@ -59,7 +59,7 @@ function MacAwakeControl({ className, tabIndex }: AwakeControlProps) {
 						onClick={stay.toggle}
 						className={cn(
 							NAV_ROW_HIGHLIGHT_HOST_CLASS,
-							"inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg disabled:opacity-50",
+							"inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg disabled:opacity-50",
 							// The shared navigation highlight owns both the selected fill and hover pill.
 							highlighted ? "text-foreground" : "text-muted-foreground",
 							className,
