@@ -443,10 +443,14 @@ export function CenterPane({
 		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
 	}, [activeWorkspaceTab, closeFocusedSplitPane, inspectorScoped, target.kind, onCloseShellTerminal]);
 
+	// A session switch brings its own tabs; only a tab added within the session scrolls to the end.
+	const lastCountSessionRef = useRef(sessionId);
 	useEffect(() => {
-		if (availableAuxiliaryKeys.length > previousTabCountRef.current) scrollTabsToEnd();
+		const sessionChanged = lastCountSessionRef.current !== sessionId;
+		lastCountSessionRef.current = sessionId;
+		if (!sessionChanged && availableAuxiliaryKeys.length > previousTabCountRef.current) scrollTabsToEnd();
 		previousTabCountRef.current = availableAuxiliaryKeys.length;
-	}, [availableAuxiliaryKeys.length, scrollTabsToEnd]);
+	}, [availableAuxiliaryKeys.length, scrollTabsToEnd, sessionId]);
 
 	const activeAuxiliaryTabKey =
 		reviewerChatSelected && reviewerChat
