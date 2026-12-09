@@ -118,6 +118,17 @@ describe("FormKeyboardScrollView", () => {
 		expect(fixtures.scrollTo).toHaveBeenCalledWith({ y: 176, animated: true });
 	});
 
+	it("doesn't scroll when the keyboard closed while the field was measured", async () => {
+		fixtures.positions.Host = { x: 0, y: 600, width: 400, height: 60 };
+		fixtures.keyboard = { isVisible: true, height: 300 };
+		render();
+		act(() => reveal!());
+		fixtures.keyboard = { isVisible: false, height: 0 };
+		rerender();
+		await settle();
+		expect(fixtures.scrollTo).not.toHaveBeenCalled();
+	});
+
 	it("drops a measurement for a field that lost focus while it was measured", async () => {
 		// Two Hosts, named in mount order: a low one under the keys, a high one clear of them.
 		fixtures.positions.low = { x: 0, y: 600, width: 400, height: 60 };

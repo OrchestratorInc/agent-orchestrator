@@ -37,15 +37,17 @@ export function FormKeyboardScrollView({ children, onScroll, ...props }: ScrollV
 	geometry.current = { keyboard, windowHeight };
 
 	const reveal = useCallback((attempt = 0) => {
-		const { keyboard: keys, windowHeight: screen } = geometry.current;
 		const focused = focusedHost.current;
 		const host = focused ? findNodeHandle(focused) : null;
 		const page = scroll.current ? findNodeHandle(scroll.current) : null;
-		if (!keys || host == null || page == null) return;
+		if (!geometry.current.keyboard || host == null || page == null) return;
 		const measuredAt = offset.current;
 		void Promise.all([KeyboardControllerNative.viewPositionInWindow(host), KeyboardControllerNative.viewPositionInWindow(page)]).then(([field, frame]) => {
 			// Another field took focus meanwhile: its own reveal places the page.
 			if (focusedHost.current !== focused) return;
+			// The keyboard as it is now: it may have closed, or changed height, meanwhile.
+			const { keyboard: keys, windowHeight: screen } = geometry.current;
+			if (!keys) return;
 			// The page moved while it was measured (a scroll still settling):
 			// the positions may not match the offset, so measure again.
 			if (offset.current !== measuredAt) {
