@@ -1,9 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { state, navigate, surface, update, leaveBot } = vi.hoisted(() => ({
+const { state, navigate, surface, update, leaveBot, inspector, overview } = vi.hoisted(() => ({
 	state: {
 		enabled: true,
 		settings: {} as object | undefined,
@@ -18,6 +18,8 @@ const { state, navigate, surface, update, leaveBot } = vi.hoisted(() => ({
 	surface: vi.fn(),
 	update: vi.fn(),
 	leaveBot: vi.fn(),
+	inspector: vi.fn(),
+	overview: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
@@ -54,8 +56,33 @@ vi.mock("../PageTopbar", () => ({
 }));
 vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../SessionInspectorRail")>()),
-	SessionInspectorRail: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? <div data-testid="rail">{children}</div> : null),
+	SessionInspectorRail: ({ isOpen, children, quickDetails }: { isOpen: boolean; children: React.ReactNode; quickDetails?: React.ReactNode }) => (
+		<>
+			{quickDetails}
+			{isOpen ? <div data-testid="rail">{children}</div> : null}
+		</>
+	),
 }));
+// The modular sidebar's inspector and overview card, recorded with their props.
+vi.mock("../SessionInspector", () => ({
+	SessionInspector: (props: { summaryTab?: { label: string; lead: React.ReactNode } }) => {
+		inspector(props);
+		return <div data-testid="inspector"><span>{props.summaryTab?.label}</span>{props.summaryTab?.lead}</div>;
+	},
+}));
+vi.mock("../SessionQuickDetails", () => ({
+	QUICK_DETAILS_DOCK_MIN_WIDTH_PX: 940,
+	QUICK_DETAILS_RESERVE_PX: 316,
+	SessionQuickDetailsFloatingPanel: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? <div data-testid="overview">{children}</div> : null),
+	SessionQuickDetailsPanel: (props: { onOpenInspectorView: (view: string) => void }) => {
+		overview(props);
+		return <button type="button" onClick={() => props.onOpenInspectorView("browser")}>open Browser</button>;
+	},
+	SessionQuickDetailsTrigger: ({ onToggle }: { onToggle: () => void }) => <button type="button" onClick={onToggle}>overview</button>,
+}));
+vi.mock("../../hooks/useBrowserView", () => ({ useBrowserView: () => ({ navState: { url: "" } }) }));
+vi.mock("../BrowserPanel", () => ({ useBrowserAnnotationQueue: () => ({}) }));
+vi.mock("../../hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: undefined }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: ({ bot }: { bot: Bot }) => <div data-testid="panel">{bot.name}</div> }));
 vi.mock("./BotSetup", () => ({
 	BotSetup: ({ onRecord }: { onRecord: (record: object) => void }) => (
@@ -328,4 +355,68 @@ describe("BotChatView", () => {
 		expect(screen.queryByRole("button", { name: "Bot settings" })).not.toBeInTheDocument();
 	});
 
+	describe("with the modular sidebar on", () => {
+		const worker = (id: string) => ({ id, projectId: "p1", kind: "worker", status: "working", activity: { state: "active", lastActivityAt: "2026-11-01T00:00:00Z" }, isTerminated: false, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" });
+		beforeEach(() => {
+			inspector.mockReset();
+			overview.mockReset();
+			useUiStore.setState({ developerMode: true, modularSidebar: true, inspectorSessions: {}, isQuickDetailsOpen: true });
+		});
+
+		it("opens the home session's inspector, its Summary named after the bot with the bot's details on top", () => {
+			render(<BotChatView botId="b1" panelOpen onPanelOpenChange={vi.fn()} />);
+			expect(inspector).toHaveBeenLastCalledWith(expect.objectContaining({
+				orchestrator: true,
+				session: expect.objectContaining({ id: "home-1" }),
+				summaryTab: expect.objectContaining({ label: "Release bot" }),
+			}));
+			expect(within(screen.getByTestId("inspector")).getByTestId("panel")).toHaveTextContent("Release bot");
+			expect(useUiStore.getState().inspectorSessions["home-1"]?.isOpen).toBe(true);
+			// The rail is open, so the overview card is not.
+			expect(screen.queryByTestId("overview")).not.toBeInTheDocument();
+		});
+
+		it("shows the overview card while the panel is closed, headed by the bot, its rows opening the panel on their tab", async () => {
+			state.sessions = [worker("w1"), worker("w2")];
+			const onPanelOpenChange = vi.fn();
+			render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={onPanelOpenChange} />);
+			expect(overview).toHaveBeenLastCalledWith(expect.objectContaining({
+				heading: expect.objectContaining({ label: "Release bot" }),
+				orchestrator: true,
+				sessionCount: 2,
+				subagentsAvailable: false,
+			}));
+			await userEvent.click(within(screen.getByTestId("overview")).getByRole("button", { name: "open Browser" }));
+			expect(useUiStore.getState().inspectorSessions["home-1"]?.view).toBe("browser");
+			expect(onPanelOpenChange).toHaveBeenLastCalledWith(true);
+		});
+
+		it("closes the page's panel when the inspector closes itself, as when its last tab closes", () => {
+			const onPanelOpenChange = vi.fn();
+			render(<BotChatView botId="b1" panelOpen onPanelOpenChange={onPanelOpenChange} />);
+			expect(onPanelOpenChange).not.toHaveBeenCalled();
+			act(() => useUiStore.getState().setInspectorOpen("home-1", false));
+			expect(onPanelOpenChange).toHaveBeenLastCalledWith(false);
+		});
+
+		it("hands the chat the rail's Subagents tab, which its subagents open", () => {
+			const onPanelOpenChange = vi.fn();
+			render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={onPanelOpenChange} />);
+			const props = surface.mock.lastCall?.[0] as { subagentContainer?: HTMLDivElement | null; onRevealSubagents?: () => void };
+			// No box until the chat reports subagents and the tab draws one.
+			expect(props.subagentContainer).toBeNull();
+			act(() => props.onRevealSubagents?.());
+			expect(useUiStore.getState().inspectorSessions["home-1"]?.view).toBe("subagents");
+			expect(onPanelOpenChange).toHaveBeenLastCalledWith(true);
+		});
+
+		it("keeps the bot panel alone, with no overview card, while the modular sidebar is off", () => {
+			useUiStore.setState({ modularSidebar: false });
+			render(<BotChatView botId="b1" panelOpen onPanelOpenChange={vi.fn()} />);
+			expect(inspector).not.toHaveBeenCalled();
+			expect(screen.getByRole("complementary", { name: "Bot details" })).toBeInTheDocument();
+			const props = surface.mock.lastCall?.[0] as { onRevealSubagents?: () => void };
+			expect(props.onRevealSubagents).toBeUndefined();
+		});
+	});
 });

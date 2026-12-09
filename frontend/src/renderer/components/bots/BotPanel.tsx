@@ -167,12 +167,12 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
  * sessions it started and its repos, each in a rounded box. The workers' PR
  * settings are in bot settings. Every field saves as it changes.
  */
-export function BotPanel({ bot }: { bot: BotView }) {
+export function BotPanel({ bot, className }: { bot: BotView; className?: string }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const sessions = ops.sessions;
 	return (
-		<div className="flex flex-col gap-6 p-4">
+		<div className={cn("flex flex-col gap-6 p-4", className)}>
 			<div className="flex flex-col items-center gap-1 text-center">
 				<BotLookPopover
 					name={bot.name}

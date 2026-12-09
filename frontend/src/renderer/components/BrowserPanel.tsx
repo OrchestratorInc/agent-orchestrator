@@ -174,7 +174,8 @@ type BrowserPanelProps = {
 	session?: WorkspaceSession;
 	active: boolean;
 	poppedOut: boolean;
-	onTogglePopOut: (next: boolean) => void;
+	/** Maximize and back; without it (a page with no centre to fill) there is no button. */
+	onTogglePopOut?: (next: boolean) => void;
 	topbarHost?: HTMLElement | null;
 };
 
@@ -1535,17 +1536,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
-				<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
-					<Button
-						aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
-						onClick={() => onTogglePopOut(!poppedOut)}
-						size="icon-sm"
-						type="button"
-						variant="quiet"
-					>
-						{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
-					</Button>
-				</BrowserControlTooltip>
+				{onTogglePopOut ? (
+					<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
+						<Button
+							aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
+							onClick={() => onTogglePopOut(!poppedOut)}
+							size="icon-sm"
+							type="button"
+							variant="quiet"
+						>
+							{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
+						</Button>
+					</BrowserControlTooltip>
+				) : null}
 				<DropdownMenu
 					onOpenChange={(open) => {
 						setControlsOpen(open);

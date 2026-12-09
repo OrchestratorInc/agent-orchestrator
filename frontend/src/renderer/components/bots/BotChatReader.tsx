@@ -20,6 +20,9 @@ export type BotChatReaderProps = {
 	timelineStart?: ReactNode;
 	setupActive: boolean;
 	hideStartup: boolean;
+	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
+	subagentContainer?: HTMLDivElement | null;
+	onRevealSubagents?: () => void;
 };
 
 /**
@@ -28,7 +31,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	return (
@@ -47,6 +50,8 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />}
 							welcomePrompts={false}
 							composerTray={<BotRepoTray bot={bot} />}
+							subagentContainer={subagentContainer}
+							onRevealSubagents={onRevealSubagents}
 							timelineStart={timelineStart}
 							// An open setup question shows even while older messages are still unread.
 							timelineStartWithOlder={setupActive}
