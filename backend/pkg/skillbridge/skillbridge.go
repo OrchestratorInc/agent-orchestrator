@@ -495,6 +495,12 @@ func readFrontmatter(path string) (name, description string, err error) {
 	if err != nil {
 		return "", "", errors.New("SKILL.md cannot be read")
 	}
+	return parseFrontmatter(data)
+}
+
+// parseFrontmatter reads a SKILL.md's name and description, or why agents
+// would not load it.
+func parseFrontmatter(data []byte) (name, description string, err error) {
 	front, _, ok := splitFrontmatter(data)
 	if !ok {
 		return "", "", errors.New("SKILL.md has no frontmatter")
@@ -625,9 +631,9 @@ func copyFile(file skillEntry, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	// The owner can always write the copy, so it can be replaced later; the
-	// source's execute bits are kept for a skill's scripts.
-	mode := file.mode | 0o600
+	// Copies are the owner's alone and stay writable so they can be replaced;
+	// the owner's execute bit is kept for a skill's scripts.
+	mode := file.mode&0o100 | 0o600
 	if cloneFile(file.source, target) == nil {
 		return os.Chmod(target, mode)
 	}
