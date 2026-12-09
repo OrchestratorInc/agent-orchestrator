@@ -25,8 +25,8 @@ const PAIR_POLL_MS = 2_000;
 const IDLE_POLL_MS = 60_000;
 /** How long "iPhone connected" stays before the list comes back. */
 const PAIRED_HOLD_MS = 2_500;
-/** The menu's inner width (w-64, less its border and padding): the code is drawn square across it. */
-const QR_SIZE = 246;
+/** The menu's width less its border (w-64): the code, with its own quiet zone, is drawn edge to edge across it. */
+const QR_SIZE = 254;
 
 type View = "list" | "pair";
 
@@ -187,15 +187,18 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 					</div>
 				) : view === "pair" ? (
 					<>
-						{/* The code fills the menu's width as a square, flush with its
-						    padding, with two lines on how to scan it under it. */}
-						<div className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-sm bg-white" data-devices-pairing="">
+						{/* The code fills the top of the menu edge to edge as a square,
+						    like the empty state's render (the menu's corners clip it),
+						    with two lines on how to scan it under it. */}
+						<div className="-mx-1 -mt-1">
+						<div className="relative grid aspect-square w-full place-items-center overflow-hidden border-b border-border bg-white" data-devices-pairing="">
 							{codeValue ? (
 								<PairingQr size={QR_SIZE} value={codeValue} />
 							) : (
 								<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
 							)}
 							<span className="sr-only" role="status">{codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
+						</div>
 						</div>
 						{/* No separator: the copy and the row under it sit where the empty
 						    state's do, so the words don't jump when Connect opens this. */}
