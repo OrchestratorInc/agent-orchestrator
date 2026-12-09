@@ -181,7 +181,7 @@ const CAPTION_KEYS = ["projectBots.intro.step1", "projectBots.intro.step2", "pro
  * short drawing of the app. It decides nothing, so its only action is
  * Continue; the ✕ closes it too.
  */
-export function OrchestratorV2Intro({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function OrchestratorV2Intro({ open, onOpenChange, onContinue }: { open: boolean; onOpenChange: (open: boolean) => void; onContinue?: () => void }) {
 	const { t } = useTranslation();
 	const reduce = useReducedMotion() ?? false;
 	const [scene, setScene] = useState(0);
@@ -221,7 +221,7 @@ export function OrchestratorV2Intro({ open, onOpenChange }: { open: boolean; onO
 					))}
 				</div>
 				<div className="flex justify-end px-4 pt-3 pb-4">
-					<Button type="button" variant="primary" onClick={() => onOpenChange(false)}>{t("projectBots.intro.continue")}</Button>
+					<Button type="button" variant="primary" onClick={() => (onContinue ? onContinue() : onOpenChange(false))}>{t("projectBots.intro.continue")}</Button>
 				</div>
 			</DialogContent>
 		</Dialog>

@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOrchestratorMode, useOrchestratorModeSupported, useUpdateOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { cn } from "../../lib/utils";
+import { useLeaveSettingsForOrchestrator } from "../projectbots/ProjectBotsSidebar";
 import { OrchestratorV2Intro } from "../projectbots/OrchestratorV2Intro";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
@@ -16,8 +17,10 @@ export function OrchestratorModeRow() {
 	const { t } = useTranslation();
 	const supported = useOrchestratorModeSupported();
 	const mode = useOrchestratorMode();
-	const { update, saving, error } = useUpdateOrchestratorMode();
+	const { update, save, saving, error } = useUpdateOrchestratorMode();
+	const turnedOn = useRef<Promise<boolean>>(Promise.resolve(false));
 	const [introOpen, setIntroOpen] = useState(false);
+	const leaveSettings = useLeaveSettingsForOrchestrator();
 	if (!supported) return null;
 	return (
 		<>
@@ -34,13 +37,27 @@ export function OrchestratorModeRow() {
 				checked={mode === "v2"}
 				disabled={saving}
 				onCheckedChange={(on) => {
-					update(on ? "v2" : "v1");
+					if (!on) {
+						update("v1");
+						return;
+					}
 					// Turning V2 on shows once what changes.
-					if (on) setIntroOpen(true);
+					turnedOn.current = save("v2");
+					setIntroOpen(true);
 				}}
 			/>
 		</SettingsRow>
-		<OrchestratorV2Intro open={introOpen} onOpenChange={setIntroOpen} />
+		<OrchestratorV2Intro
+			open={introOpen}
+			onOpenChange={setIntroOpen}
+			// Continue leaves Settings for the orchestrators once V2 is saved; if it did not save, Settings stays to show why.
+			onContinue={() => {
+				setIntroOpen(false);
+				void turnedOn.current.then((saved) => {
+					if (saved) leaveSettings();
+				});
+			}}
+		/>
 		</>
 	);
 }

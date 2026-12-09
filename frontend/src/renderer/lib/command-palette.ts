@@ -198,6 +198,8 @@ export type CommandPaletteContext = {
 	reviewStatesBySessionId?: Readonly<Record<string, PRReviewState[]>>;
 	/** Signed in to Cloud, so a shared session's link can be opened. */
 	cloudReady?: boolean;
+	/** Orchestrator V2: projects show as orchestrators, so the commands name them so. */
+	orchestrators?: boolean;
 };
 
 // Sessions sit above Projects, as in the sidebar. The palette places
@@ -643,7 +645,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 			items.push({
 				id: "current-project-settings",
 				group: "current",
-				title: t("command.projectSettings"),
+				title: ctx.orchestrators ? t("shell.orchestratorSettings") : t("command.projectSettings"),
 				keywords: ["settings", "config", currentProject.name],
 				action: {
 					kind: "navigate",
@@ -791,12 +793,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		action: { kind: "navigate", target: { to: "/" } },
 	});
 	// Projects and most sessions wait for a search; these list them all.
+	const goToProject = ctx.orchestrators ? t("command.goToOrchestrator") : t("command.goToProject");
 	items.push({
 		id: "global-go-to-project",
 		group: "global",
-		title: t("command.goToProject"),
-		keywords: ["projects", "repos", "open project", "switch project"],
-		action: { kind: "open-view", view: { mode: "go-to", target: "projects", title: t("command.goToProject") } },
+		title: goToProject,
+		keywords: ["projects", "orchestrators", "repos", "open project", "switch project"],
+		action: { kind: "open-view", view: { mode: "go-to", target: "projects", title: goToProject } },
 	});
 	items.push({
 		id: "global-go-to-session",
@@ -833,8 +836,8 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	items.push({
 		id: "global-new-project",
 		group: "global",
-		title: t("command.newProject"),
-		keywords: ["add", "import", "repo", "workspace"],
+		title: ctx.orchestrators ? t("projectBots.create.title") : t("command.newProject"),
+		keywords: ["add", "import", "repo", "workspace", "project", "orchestrator"],
 		action: { kind: "open-new-project" },
 	});
 	items.push({
