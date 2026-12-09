@@ -57,12 +57,14 @@ function useArtifactFileReader(): ArtifactFileReader {
  * Opens are read once per mount.
  */
 function useRankedArtifacts(sessionId: string | undefined, knownProjectId?: string) {
-	const { groups, workspaceQuery } = useAllArtifacts();
+	const { groups, pending } = useAllArtifacts();
 	const opened = useMemo(() => readOpenedArtifacts(), []);
 	const items = useMemo(() => pickerArtifacts(groups, opened), [groups, opened]);
 	const projectId = useMemo(() => knownProjectId ?? contextProjectId(items, sessionId), [knownProjectId, items, sessionId]);
 	const ranked = useMemo(() => rankArtifacts(items, { sessionId, projectId }), [items, sessionId, projectId]);
-	return { ranked, projectId, loading: workspaceQuery.isLoading && items.length === 0 };
+	// Nothing yet while every source loads; once some are in, their rows show and
+	// `more` says the rest are still on their way.
+	return { ranked, projectId, loading: pending && items.length === 0, more: pending && items.length > 0 };
 }
 
 function MatchedName({ name, query }: { name: string; query: string }) {
@@ -129,7 +131,7 @@ export function ArtifactMenuPanel({ sessionId, projectId, onAdd, onBrowse, onClo
 
 function ArtifactMenuList({ sessionId, projectId, onAdd, onBrowse, onClose, onBack }: { sessionId?: string; projectId?: string; onAdd: AddArtifacts; onBrowse: () => void; onClose: () => void; onBack: () => void }) {
 	const { t } = useTranslation();
-	const { ranked, loading } = useRankedArtifacts(sessionId, projectId);
+	const { ranked, loading, more } = useRankedArtifacts(sessionId, projectId);
 	const read = useArtifactFileReader();
 	const [query, setQuery] = useState("");
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -193,7 +195,7 @@ function ArtifactMenuList({ sessionId, projectId, onAdd, onBrowse, onClose, onBa
 				/>
 			</div>
 			<div ref={listRef} className="max-h-[19rem] min-h-0 overflow-y-auto py-1 settings-thin-scrollbar">
-				{loading ? (
+				{loading || (more && empty) ? (
 					<OptionMenuItem disabled>{t("common.loading")}</OptionMenuItem>
 				) : empty ? (
 					<OptionMenuItem disabled>{t(results ? "artifactPicker.noMatches" : "artifactPicker.empty")}</OptionMenuItem>
@@ -209,6 +211,8 @@ function ArtifactMenuList({ sessionId, projectId, onAdd, onBrowse, onClose, onBa
 						) : null}
 					</>
 				)}
+				{/* Rows already in stay; the sources still loading add theirs below. */}
+				{more && !empty ? <OptionMenuItem disabled>{t("common.loading")}</OptionMenuItem> : null}
 			</div>
 			<div className="-mx-(--space-1) -mb-(--space-1) shrink-0 border-t border-border px-(--space-1) py-1">
 				<OptionMenuItem onSelect={onBrowse} data-telemetry-id="composer.artifacts.browse">
@@ -271,7 +275,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 	// @tanstack/react-virtual's useVirtualizer mutates its returned instance in place.
 	"use no memo";
 	const { t } = useTranslation();
-	const { ranked, projectId, loading } = useRankedArtifacts(sessionId, knownProjectId);
+	const { ranked, projectId, loading: nothingYet, more } = useRankedArtifacts(sessionId, knownProjectId);
 	const read = useArtifactFileReader();
 	const source = useArtifactSource();
 	const [query, setQuery] = useState("");
@@ -322,6 +326,16 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 		if (items.length === 0 || items.length > room) return;
 		onAdd(items.map((item) => item.row), read);
 		onClose();
+	};
+	// A double-click adds the ticked artifacts with the clicked one. Past the
+	// message's room it ticks it instead, so the limit notice says why nothing was added.
+	const addWith = (item: PickerArtifact) => {
+		const items = selected.has(item.key) ? [...selected.values()] : [...selected.values(), item];
+		if (items.length > room) {
+			setSelected(new Map(items.map((entry) => [entry.key, entry])));
+			return;
+		}
+		add(items);
 	};
 	const activeItem = activeIndex === undefined ? undefined : (entries[activeIndex] as Extract<BrowseEntry, { kind: "row" }> | undefined)?.item;
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -386,7 +400,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 				))}
 			</div>
 			<div ref={scrollRef} id="artifact-browse-list" role="listbox" aria-multiselectable="true" aria-label={t("artifactPicker.browseTitle")} className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1 settings-thin-scrollbar">
-				{loading ? (
+				{nothingYet || (more && entries.length === 0) ? (
 					<p className="px-3 py-8 text-center text-sm text-muted-foreground">{t("common.loading")}</p>
 				) : entries.length === 0 ? (
 					<p className="px-3 py-8 text-center text-sm text-muted-foreground">{t(searching || filter !== "all" ? "artifactPicker.noMatches" : "artifactPicker.empty")}</p>
@@ -408,7 +422,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 											checked={selected.has(entry.item.key)}
 											source={source(entry.item, sessionId)}
 											onToggle={toggle}
-											onAdd={(item) => add([item])}
+											onAdd={addWith}
 											onHover={() => setActive(rowIndexes.indexOf(virtual.index))}
 										/>
 									)}
@@ -417,10 +431,12 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 						})}
 					</div>
 				)}
+				{/* Rows already in stay; the sources still loading add theirs. */}
+				{more && entries.length > 0 ? <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{t("common.loading")}</p> : null}
 			</div>
 			<div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-2.5">
 				<span role={tooMany ? "alert" : undefined} className={cn("min-w-0 flex-1 truncate text-xs text-muted-foreground", tooMany && "text-destructive")}>{status}</span>
-				<Button type="button" size="sm" variant="quiet" onClick={onClose}>{t("confirm.cancel")}</Button>
+				<Button type="button" size="sm" variant="secondary" onClick={onClose}>{t("confirm.cancel")}</Button>
 				<Button type="button" size="sm" disabled={selected.size === 0 || tooMany} onClick={() => add([...selected.values()])}>
 					{selected.size > 1 ? t("artifactPicker.addCount", { count: selected.size }) : t("artifactPicker.add")}
 				</Button>
@@ -452,7 +468,7 @@ const BrowseRow = memo(function BrowseRow({ id, item, query, active, checked, so
 			onClick={() => onToggle(item)}
 			onDoubleClick={() => onAdd(item)}
 			onPointerMove={onHover}
-			className={cn("flex cursor-default items-center gap-2.5 rounded-md px-2 py-1.5", active && "bg-interactive-hover")}
+			className={cn("flex items-center gap-2.5 rounded-md px-2 py-1.5", active && "bg-interactive-hover")}
 		>
 			<Checkbox checked={checked} tabIndex={-1} aria-hidden="true" onClick={(event) => { event.stopPropagation(); onToggle(item); }} />
 			<Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
