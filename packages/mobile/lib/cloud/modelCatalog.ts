@@ -52,6 +52,7 @@ export function releaseCatalogRefreshMs(reads: number): number {
 const sessionCatalogs = new Map<string, CloudChatModels>();
 const agentCatalogs = new Map<string, { at: number; catalog: CloudChatModels }>();
 const agentRequests = new Map<string, Promise<CloudChatModels>>();
+const agentGenerations = new Map<string, number>();
 // Another account's lists are not this one's: forgotten on sign-out and an
 // account switch, and an answer to a request made before that is dropped.
 let accountGeneration = 0;
@@ -60,6 +61,7 @@ forgetOnCloudAccountChange(() => {
 	sessionCatalogs.clear();
 	agentCatalogs.clear();
 	agentRequests.clear();
+	agentGenerations.clear();
 });
 
 /** A worker's answer belongs to that worker and its agent: a restart can bring another CLI, and a switch another agent. */
@@ -90,7 +92,10 @@ export function cachedAgentCatalog(orgId: string, agent: string, now = Date.now(
 
 export function invalidateAgentCatalog(orgId: string, agent: string, askedFor = accountGeneration): void {
 	if (askedFor !== accountGeneration) return;
-	agentCatalogs.delete(`${orgId}/${agent}`);
+	const key = `${orgId}/${agent}`;
+	agentGenerations.set(key, (agentGenerations.get(key) ?? 0) + 1);
+	agentCatalogs.delete(key);
+	agentRequests.delete(key);
 }
 
 /**
@@ -107,9 +112,12 @@ export function agentModelCatalog(client: Pick<CloudClient, "listAgentModels">, 
 	const pending = agentRequests.get(key);
 	if (pending) return pending;
 	const generation = accountGeneration;
+	const keyGeneration = agentGenerations.get(key) ?? 0;
 	const request = client.listAgentModels(orgId, agent)
 		.then((catalog) => {
-			if (generation === accountGeneration) agentCatalogs.set(key, { at: Date.now(), catalog });
+			if (generation === accountGeneration && (agentGenerations.get(key) ?? 0) === keyGeneration) {
+				agentCatalogs.set(key, { at: Date.now(), catalog });
+			}
 			return catalog;
 		})
 		.finally(() => { if (agentRequests.get(key) === request) agentRequests.delete(key); });
