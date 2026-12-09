@@ -2183,7 +2183,7 @@ func (w *Workspace) resolveConfiguredRemoteBranch(ctx context.Context, repo, con
 
 func (w *Workspace) fetchConfiguredBaseBestEffort(ctx context.Context, repo, defaultBranch string) {
 	branch := strings.TrimSpace(defaultBranch)
-	if branch == "" {
+	if branch == "" || strings.HasPrefix(branch, "refs/") {
 		return
 	}
 	remote, branch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, branch)
@@ -2222,10 +2222,12 @@ func (w *Workspace) resolveWorktreeRefsFromDefault(ctx context.Context, repo, br
 		return worktreeRefs{}, err
 	}
 	var baseCandidates []string
-	if _, resolvedBranch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, defaultBranch); err != nil {
-		baseCandidates = configuredBaseRefCandidates(defaultBranch)
+	if trimmed := strings.TrimSpace(defaultBranch); strings.HasPrefix(trimmed, "refs/") {
+		baseCandidates = []string{trimmed}
+	} else if _, resolvedBranch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, trimmed); err != nil {
+		baseCandidates = configuredBaseRefCandidates(trimmed)
 	} else if qualifiedRemote {
-		baseCandidates = []string{strings.TrimSpace(defaultBranch)}
+		baseCandidates = []string{trimmed}
 	} else {
 		baseCandidates = []string{"origin/" + resolvedBranch, "refs/heads/" + resolvedBranch}
 	}
