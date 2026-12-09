@@ -54,7 +54,7 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&o.needsInput, "needs-input", false, "Report that input is needed")
 	f.BoolVar(&o.stuck, "stuck", false, "Report that work is stuck")
 	f.BoolVar(&o.done, "done", false, "Report that work is done")
-	f.StringVar(&o.forAudience, "for", "", "Who --needs-input or --stuck asks: user or orchestrator (default: the project's orchestrator, unless the note names the user)")
+	f.StringVar(&o.forAudience, "for", "", "Who --needs-input or --stuck asks: user or orchestrator (default: the project's orchestrator, unless the note addresses the user by name)")
 	ctx.bindJSON(cmd, &o.json)
 	return cmd
 }
