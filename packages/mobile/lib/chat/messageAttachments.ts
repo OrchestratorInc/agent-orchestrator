@@ -4,6 +4,7 @@
 // Mirrors frontend/src/renderer/components/chat/messageAttachments.ts.
 const ATTACHMENT_REFERENCE_BLOCK =
 	/(?:^|\n\n)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)|Attached files are available in the worktree):\n((?:- [^\n]+(?:\n|$))+)$/;
+const REFERENCE_BLOCKS_PER_MESSAGE = 2;
 const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
@@ -19,7 +20,9 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
 export function editableMessageText(text: string): { body: string; attachments: string[] } {
 	let body = text;
 	let attachments: string[] = [];
-	for (let match = ATTACHMENT_REFERENCE_BLOCK.exec(body); match?.[1]; match = ATTACHMENT_REFERENCE_BLOCK.exec(body)) {
+	for (let block = 0; block < REFERENCE_BLOCKS_PER_MESSAGE; block++) {
+		const match = ATTACHMENT_REFERENCE_BLOCK.exec(body);
+		if (!match?.[1]) break;
 		const paths = match[1].trimEnd().split("\n").map((line) => line.slice(2));
 		// Only reinterpret paths AO itself stages: prose quoting the same wording about
 		// docs/screenshot.png must stay readable text.

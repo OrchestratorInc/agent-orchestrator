@@ -6,13 +6,16 @@ import { fileMediaKind } from "../../lib/file-media";
 // its durable history.
 const ATTACHMENT_REFERENCE_BLOCK =
 	/(?:^|\n\n)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$/;
+const REFERENCE_BLOCKS_PER_MESSAGE = 2;
 const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
 export function stagedAttachmentParts(text: string): { body: string; attachments: string[] } {
 	let body = text;
 	let attachments: string[] = [];
-	for (let match = ATTACHMENT_REFERENCE_BLOCK.exec(body); match?.[1]; match = ATTACHMENT_REFERENCE_BLOCK.exec(body)) {
+	for (let block = 0; block < REFERENCE_BLOCKS_PER_MESSAGE; block++) {
+		const match = ATTACHMENT_REFERENCE_BLOCK.exec(body);
+		if (!match?.[1]) break;
 		const paths = match[1]
 			.trimEnd()
 			.split("\n")
