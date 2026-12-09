@@ -276,7 +276,7 @@ describe("find in chat interactions", () => {
 		get.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
 		render(<Harness />); await openAndSearch();
 		const status = screen.getAllByRole("status").find((element) => element.querySelector(".animate-spin"))!;
-		expect(status.querySelector("svg")).toHaveClass("size-4", "shrink-0", "motion-reduce:animate-none");
+		expect(status.querySelector("svg")).toHaveClass("size-icon-md", "shrink-0", "motion-reduce:animate-none");
 		expect(screen.getByText("Searching…")).toHaveClass("sr-only");
 		act(() => screen.getByRole("textbox", { name: "Composer" }).focus());
 		expect(get.mock.calls[0][1].signal.aborted).toBe(true); expect(status.querySelector(".animate-spin")).toBeNull();

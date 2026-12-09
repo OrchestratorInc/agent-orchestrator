@@ -94,7 +94,7 @@ export function CatalogProviderPicker({ providers, value, onChange, disabled, la
 					<span className="truncate">{provider.name}</span>
 					<span className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-settings-muted">
 						{provider.models > 0 ? t("settings.harness.loginUi.catalogModels", { count: provider.models }) : null}
-						{selected ? <Check className="size-3.5 text-settings-label" aria-hidden="true" /> : null}
+						{selected ? <Check className="size-icon-sm text-settings-label" aria-hidden="true" /> : null}
 					</span>
 				</div>;
 			})}

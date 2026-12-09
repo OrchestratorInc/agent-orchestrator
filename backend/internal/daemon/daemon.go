@@ -392,6 +392,7 @@ func Run(buildVersion string) (retErr error) {
 		}()
 	}
 	startGitHubLoginResolver(ctx, cfg, telemetryIdentity, log)
+	startHelperErrorDrain(ctx, cfg.DataDir, telemetryPolicy)
 	cdcPipe, err := startCDC(ctx, store, log)
 	if err != nil {
 		return err
@@ -514,8 +515,10 @@ func Run(buildVersion string) (retErr error) {
 	// The review and chat services and the hook route start before the SCM
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
+	createdPRs := &createdPRClaimer{}
 	chatSvc := chatsvc.New(chatsvc.Options{
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
+		PRCreated:           createdPRs.ClaimCreatedPRs,
 		Store:               store,
 		Sessions:            store,
 		Renders:             attachmentstore.New(cfg.DataDir),
@@ -744,6 +747,7 @@ func Run(buildVersion string) (retErr error) {
 		}
 		return errors.Errorf("wire session service: %w", err)
 	}
+	createdPRs.Bind(sessionSvc)
 	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	// The runtime reaper also observes reviewers serving an in-progress review
 	// run; the review engine reduces each pass into run transitions. Its first
@@ -1540,6 +1544,7 @@ func Run(buildVersion string) (retErr error) {
 		Events:             cdcPipe.Broadcaster,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
+		CreatedPRs:         createdPRs,
 		NativeSessions:     nativeSessions,
 		TerminalReplies:    agents,
 		UsageHooks:         usageHooks,
@@ -2028,6 +2033,9 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	}
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {
 		return errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
+	}
+	if errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) {
+		return errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
 	}
 	return err
 }

@@ -7,6 +7,7 @@ import { filterCommands, type CommandItem } from "./command-palette";
 import { APP_LOCALES, type AppLocale } from "../i18n/locales";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
+import { captureRendererEvent } from "./telemetry";
 import { useUiStore, type ChatSendKeyMode } from "../stores/ui-store";
 import type { ThemePreference, ThemeStyle } from "./theme";
 import { THEMES } from "./theme-palettes";
@@ -170,7 +171,13 @@ const TOGGLES = {
 	"interface-v2": (on: boolean) => useUiStore.getState().setNewDesktopUi(on),
 	"project-avatars": (on: boolean) => useUiStore.getState().setProjectAvatars(on),
 	"render-math": (on: boolean) => useUiStore.getState().setRenderMath(on),
-	"open-orchestrator-on-project-click": (on: boolean) => useUiStore.getState().setOpenOrchestratorOnProjectClick(on),
+	"open-orchestrator-on-project-click": (on: boolean) => {
+		useUiStore.getState().setOpenOrchestratorOnProjectClick(on);
+		void captureRendererEvent("ao.projects.click_target_changed", {
+			opens_orchestrator: on,
+			source: "cmdk",
+		});
+	},
 	"navigation-gestures": (on: boolean) => useUiStore.getState().setNavigationGestures(on),
 	"copy-on-select": (on: boolean) => useUiStore.getState().setTerminalCopyOnSelect(on),
 	sound: (on: boolean) => void useSoundNotificationsStore.getState().setEnabled(on),

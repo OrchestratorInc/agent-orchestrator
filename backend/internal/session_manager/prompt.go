@@ -37,10 +37,14 @@ type taskPromptConfig struct {
 }
 
 type systemPromptConfig struct {
-	Role                  sessionPromptRole
-	Standalone            bool
+	Role       sessionPromptRole
+	Standalone bool
+	// Onboarding replaces the standalone worker role with the first-run
+	// chat's guide (onboarding_prompt.go). Only meaningful with Standalone.
+	Onboarding            bool
 	Project               promptProject
 	OrchestratorSessionID string
+	ParentSessionID       string
 	ProjectRules          string
 	OrchestratorRules     string
 	// TimeZone is the user's IANA zone name; empty omits the section.
@@ -104,12 +108,16 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
 	case sessionPromptRoleWorker:
+		if cfg.Standalone && cfg.Onboarding {
+			sections = append(sections, onboardingSystemPrompt())
+			break
+		}
 		if cfg.Standalone {
 			sections = append(sections, standaloneWorkerSystemPrompt(), workerContainerLabelPrompt())
 			break
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
-		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != ""))
+		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID)))
 		if orchestratorID != "" {
 			sections = append(sections, workerOrchestratorPrompt(orchestratorID))
 		}
@@ -376,7 +384,8 @@ Your job is to coordinate work, not to perform implementation. `)
 - When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: ` + "`" + `ao://sessions/{project-id}/{session-id}` + "`" + `.
 - When referring the human to any file inside a session's artifact directory, whether reported or found by listing it, link it as ` + "`" + `ao://sessions/{project-id}/{session-id}/artifacts/{path}` + "`" + `, where ` + "`" + `{session-id}` + "`" + ` owns that directory (` + "`" + `artifacts/{session-id}/` + "`" + ` under the Orchestrator data directory) and ` + "`" + `{path}` + "`" + ` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
 - Use stable project and session IDs from ` + "`" + `ao project ls` + "`" + `, ` + "`" + `ao session ls` + "`" + `, or ` + "`" + `AO_PROJECT_ID` + "`" + `/` + "`" + `AO_SESSION_ID` + "`" + `; never substitute display names.
-- Percent-encode each ID and artifact path segment when necessary. Do not add query strings, fragments, action routes, or path segments beyond these two forms.
+- Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
+- To point the human at a place in the app instead of describing where to click, link it: ` + "`" + `ao://settings/{section}` + "`" + ` (for example ` + "`" + `agents` + "`" + `, ` + "`" + `mobile` + "`" + `, ` + "`" + `general` + "`" + `), ` + "`" + `ao://artifacts` + "`" + `, ` + "`" + `ao://automations` + "`" + `, ` + "`" + `ao://projects/{project-id}` + "`" + ` (its board), or ` + "`" + `ao://projects/{project-id}/settings` + "`" + `. Add ` + "`" + `#{section-name}` + "`" + ` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's ` + "`" + `commands/links.md` + "`" + ` lists every section.
 - These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
 
 `)
@@ -435,7 +444,8 @@ type workerScope struct {
 	// owner names what the rules and workflow belong to: "project" or "bot".
 	owner string
 	// reports: the worker reports to an orchestrator with ao report.
-	reports bool
+	reports   bool
+	reportsTo string
 	// links: the app's session links resolve for this worker.
 	links bool
 	// localOnly: no remote repository, so no PR/MR, CI or remote review.
@@ -451,16 +461,22 @@ type workerScope struct {
 	projectID string
 }
 
-func workerSystemPrompt(project promptProject, hasOrchestrator bool) string {
+func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string) string {
 	parallelHelp := "- If parallel help is needed for CI or review follow-up and an orchestrator is attached to this project, ask it to spawn additional worker sessions instead of delegating inside the runtime.\n- If no orchestrator is attached, continue serially and report the need for additional workers to the human."
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
 	if hasOrchestrator {
 		parallelHelp = "- If parallel help is needed for CI or review follow-up, ask the orchestrator to spawn additional worker sessions instead of using the agent runtime's built-in subagent or task-delegation tools."
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
 	}
+	reportsTo := "the active project orchestrator"
+	if parentID != "" {
+		reportsTo = "the session that started you (`" + parentID + "`)"
+		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
+	}
 	return workerPromptText(workerScope{
 		owner:        "project",
 		reports:      true,
+		reportsTo:    reportsTo,
 		links:        true,
 		localOnly:    strings.TrimSpace(project.Repo) == "",
 		parallelHelp: parallelHelp,
@@ -506,7 +522,7 @@ func workerPromptText(s workerScope) string {
 	if s.reports {
 		reports = `## Worker Reports
 
-Use ` + "`ao report`" + ` to persist meaningful progress for the active project orchestrator. ` + "`AO_SESSION_ID`" + ` selects this worker automatically.
+Use ` + "`ao report`" + ` to persist meaningful progress for ` + s.reportsTo + `. ` + "`AO_SESSION_ID`" + ` selects this worker automatically.
 
 - After a meaningful milestone, run ` + "`ao report --checkpoint --note <text>`" + `.
 - When a decision or missing input blocks progress, run ` + "`ao report --needs-input --note <text>`" + `.

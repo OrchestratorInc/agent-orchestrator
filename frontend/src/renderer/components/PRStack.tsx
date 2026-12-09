@@ -84,7 +84,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 			{/* How far behind, in the words and mark of the branch's own "commits behind main". */}
 			{(layer.behindParent ?? 0) > 0 ? (
 				<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground" title={t("pr.stack.behindTitle", { count: layer.behindParent })}>
-					<GitMerge aria-hidden="true" className="size-3 shrink-0" />
+					<GitMerge aria-hidden="true" className="size-icon-xs shrink-0" />
 					{t("pr.stack.behindCount", { count: layer.behindParent })}
 					<span className="sr-only">{t("pr.stack.needsRebase")}</span>
 				</span>

@@ -1,9 +1,11 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	findActiveTrigger,
 	moveHighlight,
 	rankFiles,
 	rankSkills,
+	withReferences,
 } from "./composerSuggest";
 import type { ChatSkill } from "../../types/conversation";
 
@@ -250,10 +252,24 @@ describe("rankFiles", () => {
 		);
 	});
 
-	it("narrows on a directory fragment", () => {
+	it("narrows on a directory fragment, with the folder itself first", () => {
 		expect(rankFiles(paths, "ports/").map((item) => item.value)).toEqual([
+			"backend/internal/ports/",
 			"backend/internal/ports/chat.go",
 		]);
+		expect(rankFiles(paths, "ports/")[0]).toMatchObject({ label: "ports/", detail: "backend/internal" });
+	});
+
+	it("offers no folder until the query has a slash", () => {
+		expect(rankFiles(paths, "chat").map((item) => item.value)).not.toContain("frontend/src/renderer/components/chat/");
+	});
+
+	it("puts changed files first among equal matches and marks them", () => {
+		const changed = { paths: new Set(["frontend/src/renderer/components/chat/ChatWorkspace.tsx"]), badge: "Changed" };
+		const [first, second] = rankFiles(paths, "", changed);
+		expect(first).toMatchObject({ label: "ChatWorkspace.tsx", badge: "Changed" });
+		expect(second).toMatchObject({ value: "AGENTS.md" });
+		expect(second?.badge).toBeUndefined();
 	});
 
 	it("shows the basename as the label and the parent as the detail", () => {
@@ -276,6 +292,30 @@ describe("rankFiles", () => {
 	it("prefers a shallower path among equal matches", () => {
 		const ranked = rankFiles(["a/b/c/notes.md", "notes.md"], "notes");
 		expect(ranked[0]?.value).toBe("notes.md");
+	});
+});
+
+describe("withReferences", () => {
+	const source = {
+		sessions: [{ href: "ao://sessions/p/s1", title: "Top bar fix", provider: "codex", detail: "In review" }],
+		pullRequests: [{ url: "https://github.com/o/r/pull/7", number: 7, detail: "Top bar fix" }],
+	};
+	const sections = { files: "Files", sessions: "Sessions", pullRequests: "Pull requests" };
+
+	it("keeps files first, then sessions and pull requests, each under its heading", () => {
+		const rows = withReferences(rankFiles(["topbar.ts"], "top"), source, "top", sections);
+		expect(rows.map((row) => [row.section, row.label])).toEqual([
+			["Files", "topbar.ts"],
+			["Sessions", "Top bar fix"],
+			["Pull requests", "#7"],
+		]);
+		expect(rows[1]?.reference).toEqual({ kind: "session", href: "ao://sessions/p/s1", title: "Top bar fix", provider: "codex" });
+		expect(rows[2]?.reference).toEqual({ kind: "link", href: "https://github.com/o/r/pull/7" });
+	});
+
+	it("returns the files as they came when no session or pull request matches", () => {
+		const files = rankFiles(["notes.md"], "notes");
+		expect(withReferences(files, source, "notes", sections)).toBe(files);
 	});
 });
 
