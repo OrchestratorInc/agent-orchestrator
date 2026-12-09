@@ -56,7 +56,7 @@ export function ArtifactMenuLoading({ onBack }: { onBack: () => void }) {
 					onBack();
 				}}
 			>
-				<ChevronLeft aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<ChevronLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span className="text-foreground">{t("artifactPicker.title")}</span>
 			</OptionMenuItem>
 			<OptionMenuItem disabled>{t("common.loading")}</OptionMenuItem>
