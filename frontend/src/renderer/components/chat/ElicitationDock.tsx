@@ -364,7 +364,7 @@ function FormRequest({
 		draftScope && requestId ? readChatElicitationDraft(draftScope, requestId) : undefined,
 	);
 	const [values, setValues] = useState<Record<string, InputValue>>(() =>
-		initialDraft ? { ...initialValues(properties), ...initialDraft.values } : initialValues(properties),
+		initialDraft ? initialDraft.values : initialValues(properties),
 	);
 	const [missing, setMissing] = useState<Set<string>>(new Set());
 	const [activeQuestion, setActiveQuestion] = useState(() => {

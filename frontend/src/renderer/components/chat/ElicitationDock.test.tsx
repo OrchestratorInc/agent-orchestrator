@@ -908,4 +908,31 @@ describe("ElicitationDock", () => {
 			setItemSpy.mockRestore();
 		}
 	});
+
+	it("keeps an intentionally skipped defaulted question cleared across remount", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const scope = { sessionId: "session-skip-default", incarnation: "inc-skip-default" };
+		const schemaWithDefault = {
+			...optionalClaudeQuestions,
+			properties: {
+				...optionalClaudeQuestions.properties,
+				question_0: {
+					...optionalClaudeQuestions.properties.question_0,
+					default: "Native",
+				},
+			},
+		};
+		const req = { ...activity({ inputMode: "form", schema: schemaWithDefault }), id: "act-skip", requestId: "req-skip" };
+
+		const first = render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={vi.fn()} />);
+		await user.click(screen.getByRole("button", { name: "Skip" }));
+		first.unmount();
+
+		const onResolve = vi.fn().mockResolvedValue(undefined);
+		render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={onResolve} />);
+		await user.click(screen.getByRole("radio", { name: /Go/ }));
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onResolve).toHaveBeenCalledWith("req-skip", "accept", { question_1: "Go" });
+	});
 });

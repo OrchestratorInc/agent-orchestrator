@@ -2110,6 +2110,7 @@ function ChatWorkspaceContent({
 		const savedIds = Object.keys(readChatSessionDraft(draftScope).elicitations ?? {});
 		if (savedIds.length === 0) return;
 		const turnRunning = turn?.state === "running";
+		const authoritativeHistory = !loadingQuietly && settingsReady && snapshot.turns.length > 0;
 		for (const savedRequestId of savedIds) {
 			const resolved = snapshot.items.some(
 				(item) =>
@@ -2125,11 +2126,11 @@ function ChatWorkspaceContent({
 					item.status === "pending" &&
 					item.requestId === savedRequestId,
 			);
-			if (resolved || (!stillPending && !turnRunning)) {
+			if (resolved || (authoritativeHistory && !stillPending && !turnRunning)) {
 				clearChatElicitationDraft(draftScope, savedRequestId);
 			}
 		}
-	}, [draftPersistenceAvailable, draftScope, snapshot.items, turn?.state]);
+	}, [draftPersistenceAvailable, draftScope, loadingQuietly, settingsReady, snapshot.items, snapshot.turns.length, turn?.state]);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const composerSettings = useMemo(
 		() =>
