@@ -161,7 +161,6 @@ import {
 	ContinuedMarker,
 	HumanMessage,
 	humanBubbleClass,
-	humanVisibleText,
 	OriginMessage,
 	SteerMessage,
 	TurnActions,
@@ -237,6 +236,7 @@ import type { ComposerReferenceSource } from "./composerSuggest";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
+import { LastRequestBar, pickLastRequest, sentItemText, userRequestBody, type LastRequest, type SentHumanItem } from "./LastRequestBar";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
@@ -2304,12 +2304,25 @@ function ChatWorkspaceContent({
 		() => (queueEdit ? { id: `${queueEdit.turnId}:${queueEdit.ownerId ?? queueEdit.expectedRevision ?? "legacy"}`, text: queueEdit.text, attachments: queueEdit.attachments, stagedAttachments: queueEdit.stagedAttachments } : undefined),
 		[queueEdit],
 	);
-	const sentMessageList = useMemo(
-		() => sentMessageHistory(snapshot, localEchos ?? [], openingTurnId, backgroundWakeQueuedTurnIds),
-		[backgroundWakeQueuedTurnIds, localEchos, openingTurnId, snapshot],
+	const sentItems = useMemo(() => sentHumanItems(snapshot, openingTurnId), [openingTurnId, snapshot]);
+	const unsentEchos = useMemo(
+		() => unsentLocalEchos(snapshot, localEchos ?? [], backgroundWakeQueuedTurnIds),
+		[backgroundWakeQueuedTurnIds, localEchos, snapshot],
 	);
+	const sentMessageList = useMemo(() => sentMessageHistory(sentItems, unsentEchos), [sentItems, unsentEchos]);
 	// Stable across streaming deltas, so the memoized composer only renders for a new prompt.
 	const sentMessages = useStableValue(sentMessageList);
+	const lastRequest = useStableValue(useMemo(
+		() => pickLastRequest({ sent: sentItems, pendingEcho: unsentEchos.at(-1), server: snapshot.lastRequest, wholeHistoryLoaded: !snapshot.hasMoreBefore }),
+		[sentItems, unsentEchos, snapshot.lastRequest, snapshot.hasMoreBefore],
+	));
+	const showLastRequest = useCallback((request: LastRequest) => {
+		const target = request.target;
+		if (!target) return;
+		annotationNavigationRef.current?.("messageId" in target
+			? { text: request.text, messageId: target.messageId }
+			: { text: request.text, activitySequence: target.activitySequence });
+	}, []);
 	// Empty chats center the prompt; once a turn or item exists the composer docks
 	// at the bottom and stays there for the rest of the session.
 	const orchestratorStarting = sessionRole === "orchestrator" && startupState !== "failed" && (
@@ -2704,6 +2717,7 @@ function ChatWorkspaceContent({
 					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
 					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
+					{lastRequest && !conversationEmpty ? <LastRequestBar key={snapshot.conversationId} request={lastRequest} onShow={showLastRequest} /> : null}
 					<div
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
 						data-composer-placement={conversationEmpty ? "center" : "dock"}
@@ -8147,36 +8161,39 @@ function isHumanSteer(item: ConversationItem): item is ConversationActivity {
 }
 
 /**
- * The messages Up and Down recall into the composer, oldest first: the human prompts
- * and steers the timeline shows as sent, then local echoes the daemon has not
- * returned yet. The daemon already leaves other branches out; rolled-back turns and
- * queued prompts, which the dock edits, are skipped here. A repeat of the message
- * before it is one stop, not two.
+ * The human prompts and steers the timeline shows as sent, oldest first. The daemon
+ * already leaves other branches out; rolled-back turns and queued prompts, which the
+ * dock edits, are skipped here.
  */
-function sentMessageHistory(
-	snapshot: ConversationSnapshot,
-	localEchos: readonly ConversationLocalEcho[],
-	openingTurnId: string | undefined,
-	backgroundQueuedTurnIds: ReadonlySet<string>,
-): string[] {
+function sentHumanItems(snapshot: ConversationSnapshot, openingTurnId: string | undefined): SentHumanItem[] {
 	const skipped = hiddenTimelineTurnIds(snapshot);
 	if (openingTurnId) skipped.delete(openingTurnId);
 	for (const turn of snapshot.turns) if (turn.rolledBack) skipped.add(turn.id);
-	const human = snapshot.items.filter(
-		(item): item is ConversationMessage => item.kind === "message" && item.role === "user" && item.origin === "human",
-	);
-	const sent = [...human, ...snapshot.items.filter(isHumanSteer)]
-		.filter((item) => !item.turnId || !skipped.has(item.turnId))
+	return snapshot.items
+		.filter(
+			(item): item is SentHumanItem =>
+				((item.kind === "message" && item.role === "user" && item.origin === "human") || isHumanSteer(item)) &&
+				(!item.turnId || !skipped.has(item.turnId)),
+		)
 		.sort((a, b) => a.sequence - b.sequence);
-	const texts = [
-		...sent.map((item) => item.kind === "message" ? item.text : item.detail?.text ?? item.summary),
-		...localEchos
-			.filter((echo) => !echo.queued && !human.some((item) => echoMatchesItem(echo, item, backgroundQueuedTurnIds)))
-			.map((echo) => echo.text),
-	];
-	return texts.reduce<string[]>((history, text) => {
-		// The body the bubble shows; AO's attachment and report footers are not the user's words.
-		const body = stagedAttachmentParts(humanVisibleText(text)).body;
+}
+
+function unsentLocalEchos(
+	snapshot: ConversationSnapshot,
+	localEchos: readonly ConversationLocalEcho[],
+	backgroundQueuedTurnIds: ReadonlySet<string>,
+): ConversationLocalEcho[] {
+	return localEchos.filter((echo) => !echo.queued && !snapshot.items.some((item) => echoMatchesItem(echo, item, backgroundQueuedTurnIds)));
+}
+
+/**
+ * The messages Up and Down recall into the composer, oldest first: the sent prompts
+ * and steers, then local echoes the daemon has not returned yet. A repeat of the
+ * message before it is one stop, not two.
+ */
+function sentMessageHistory(sent: readonly SentHumanItem[], unsent: readonly ConversationLocalEcho[]): string[] {
+	return [...sent.map(sentItemText), ...unsent.map((echo) => echo.text)].reduce<string[]>((history, text) => {
+		const body = userRequestBody(text);
 		if (body.trim() && body !== history.at(-1)) history.push(body);
 		return history;
 	}, []);

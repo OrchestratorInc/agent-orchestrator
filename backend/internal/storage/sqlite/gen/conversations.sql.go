@@ -3704,6 +3704,78 @@ func (q *Queries) SelectConversationEditDelivery(ctx context.Context, arg Select
 	return i, err
 }
 
+const selectConversationLastUserRequest = `-- name: SelectConversationLastUserRequest :one
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?2
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+), user_requests AS (
+    SELECT conversation_messages.id, conversation_messages.sequence, conversation_messages.text, conversation_messages.created_at
+    FROM conversation_messages
+    JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
+    WHERE conversation_messages.conversation_id = ?2
+      AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
+      AND conversation_messages.role = 'user'
+      AND conversation_messages.origin = 'human'
+      AND conversation_messages.sender_session_id = ''
+      AND conversation_messages.continuation = 0
+      AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
+          SELECT hidden.id FROM conversation_turns AS hidden
+          WHERE hidden.conversation_id = ?2
+            AND (
+              hidden.rolled_back_at IS NOT NULL
+              OR (hidden.promoted_to_turn_id IS NOT NULL AND hidden.batched_input = 0)
+              OR hidden.state IN ('cancelled', 'queued')
+            )
+      ))
+)
+SELECT id, sequence, CAST(substr(text, 1, ?1) AS TEXT) AS text,
+       CAST(length(text) > ?1 AS INTEGER) AS truncated,
+       created_at,
+       CAST((SELECT COUNT(*) FROM user_requests) = 1 AS INTEGER) AS opening
+FROM user_requests
+ORDER BY sequence DESC
+LIMIT 1
+`
+
+type SelectConversationLastUserRequestParams struct {
+	TextLimit      int64
+	ConversationID string
+}
+
+type SelectConversationLastUserRequestRow struct {
+	ID        string
+	Sequence  int64
+	Text      string
+	Truncated int64
+	CreatedAt time.Time
+	Opening   int64
+}
+
+func (q *Queries) SelectConversationLastUserRequest(ctx context.Context, arg SelectConversationLastUserRequestParams) (SelectConversationLastUserRequestRow, error) {
+	row := q.db.QueryRowContext(ctx, selectConversationLastUserRequest, arg.TextLimit, arg.ConversationID)
+	var i SelectConversationLastUserRequestRow
+	err := row.Scan(
+		&i.ID,
+		&i.Sequence,
+		&i.Text,
+		&i.Truncated,
+		&i.CreatedAt,
+		&i.Opening,
+	)
+	return i, err
+}
+
 const selectConversationMessageByClientID = `-- name: SelectConversationMessageByClientID :one
 SELECT id, conversation_id, turn_id, sequence, revision, role, origin, text, streaming, provider_item_id, client_message_id, created_at, updated_at, delivery_content_json, branch_id, client_payload_hash, sender_session_id, sender_project_id, sender_display_name, continuation, authored_by_user FROM conversation_messages
 WHERE conversation_id = ? AND client_message_id = ? AND client_message_id <> ''

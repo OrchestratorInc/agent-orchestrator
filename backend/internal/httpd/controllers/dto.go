@@ -4594,6 +4594,9 @@ type ConversationSnapshotResponse struct {
 	Usage *ConversationUsagePayload `json:"usage,omitempty"`
 	// RateLimits is where the account stands. Omitted until the provider reports.
 	RateLimits *ConversationRateLimitsPayload `json:"rateLimits,omitempty"`
+	// LastRequest is the newest message the user typed, wherever it sits in history.
+	// Omitted when the user has typed nothing in this conversation.
+	LastRequest *ConversationLastRequestResponse `json:"lastRequest,omitempty"`
 	// CompactedAt is when history was last summarized to reclaim context, or absent
 	// if never. On the snapshot rather than derived from the timeline so a client can
 	// label the control without scanning every activity.
@@ -4729,6 +4732,19 @@ type ConversationMCPSignInResponse struct {
 type FinishConversationMCPSignInRequest struct {
 	Server      string `json:"server" maxLength:"128"`
 	CallbackURL string `json:"callbackUrl" maxLength:"4096"`
+}
+
+// ConversationLastRequestResponse is the newest message the user typed, so a
+// client can show it without paging back through history to find it.
+type ConversationLastRequestResponse struct {
+	MessageID string `json:"messageId"`
+	Sequence  int64  `json:"sequence"`
+	// Text is cut at a bound; Truncated says the message itself is longer.
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated,omitempty"`
+	CreatedAt string `json:"createdAt" format:"date-time"`
+	// Opening means this is the only message the user typed: the brief the session started with.
+	Opening bool `json:"opening,omitempty"`
 }
 
 // ConversationUsagePayload is the conversation's token position.

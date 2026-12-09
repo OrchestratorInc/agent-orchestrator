@@ -562,6 +562,7 @@ func Run(buildVersion string) (retErr error) {
 				BranchPoints:                     rows.BranchPoints,
 				BranchedFromEarlierMessage:       rows.BranchedFromEarlierMessage,
 				BatchedDeliveries:                rows.BatchedDeliveries,
+				LastRequest:                      rows.LastRequest,
 			}, nil
 		}),
 		PageReader: chatsvc.SnapshotPageReaderFunc(func(ctx context.Context, conversationID string, beforeSequence, afterSequence, limit int64) (chatsvc.ConversationRows, error) {
@@ -583,6 +584,7 @@ func Run(buildVersion string) (retErr error) {
 				OldestSequence:                   rows.OldestSequence,
 				HasMoreBefore:                    rows.HasMoreBefore,
 				AfterSequence:                    rows.AfterSequence,
+				LastRequest:                      rows.LastRequest,
 			}, nil
 		}),
 		Drivers: chatDrivers,

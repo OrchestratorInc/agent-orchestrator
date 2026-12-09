@@ -10048,6 +10048,16 @@ export interface components {
             data: string;
             mimeType: string;
         };
+        ConversationLastRequestResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            messageId: string;
+            opening?: boolean;
+            /** Format: int64 */
+            sequence: number;
+            text: string;
+            truncated?: boolean;
+        };
         ConversationMCPServerPayload: {
             error?: string;
             failureReason?: string;
@@ -10183,6 +10193,7 @@ export interface components {
             conversationId: string;
             harness?: string;
             hasMoreBefore: boolean;
+            lastRequest?: components["schemas"]["ConversationLastRequestResponse"];
             /** Format: int64 */
             latestSequence: number;
             mcpServers?: components["schemas"]["ConversationMCPServerPayload"][];

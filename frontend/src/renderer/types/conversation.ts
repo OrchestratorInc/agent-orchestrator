@@ -1050,6 +1050,15 @@ export interface McpServer {
 	failureReason?: string;
 }
 
+export interface ConversationLastRequest {
+	messageId: string;
+	sequence: number;
+	text: string;
+	truncated?: boolean;
+	createdAt: string;
+	opening?: boolean;
+}
+
 export interface ConversationSnapshot {
 	supportsFileReferences?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
@@ -1080,6 +1089,7 @@ export interface ConversationSnapshot {
 	/** Undefined until the provider reports. Distinct from a conversation using
 	 *  nothing, so the meter is withheld rather than drawn empty. */
 	usage?: ConversationUsage;
+	lastRequest?: ConversationLastRequest;
 	/**
 	 * When history was last summarized to reclaim context, or absent if never.
 	 *
