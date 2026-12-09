@@ -731,7 +731,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
 	});
 
-	it("points the Create orchestrator row at the project whose page is open, ahead of the stored last project", () => {
+	it("points the New orchestrator row at the project whose page is open, ahead of the stored last project", () => {
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
 		// The shell records the open project only after the sidebar renders, so storage can still hold the previous one.
 		localStorage.setItem("ao.newTask.lastProject", "proj-1");
@@ -740,7 +740,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(document.querySelector("[data-orchestrator-starter]")).toHaveAttribute("data-orchestrator-starter", "proj-0");
 	});
 
-	it("offers a dimmed Create orchestrator row for the last project while none are listed", async () => {
+	it("offers a New orchestrator row for the last project while none are listed", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
 		localStorage.setItem("ao.newTask.lastProject", "proj-1");
@@ -748,10 +748,11 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const starter = document.querySelector("[data-orchestrator-starter]");
 		// The last project wins over the first one in the list.
 		expect(starter).toHaveAttribute("data-orchestrator-starter", "proj-1");
-		expect(starter).toHaveTextContent("Create orchestrator");
-		expect(starter).toHaveTextContent("Project One");
+		// The project is in the name and tooltip; the compact row is just the slot and its label.
+		expect(starter).toHaveTextContent("New orchestrator");
+		expect(starter).not.toHaveTextContent("Project One");
 
-		await user.click(screen.getByRole("button", { name: "Create orchestrator · Project One" }));
+		await user.click(screen.getByRole("button", { name: "Start an orchestrator for Project One" }));
 
 		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-1"]);
 		expect(document.querySelector("[data-orchestrator-starter]")).toBeNull();
