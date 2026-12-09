@@ -143,11 +143,21 @@ describe("ArtifactPageFrame clipboard", () => {
 		expect(writeText).not.toHaveBeenCalled();
 		expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-1", error: { code: -32000, message: "Clipboard write denied" } }, "*");
 
-		// Granted when focused with active user gesture.
+		// Granted when focused with active user gesture and window focus.
 		act(() => iframe.focus());
 		post({ jsonrpc: "2.0", id: "ao-copy-2", method: "ao/clipboard-write", params: { text: "turn=45" } }, iframe.contentWindow);
 		await waitFor(() => expect(writeText).toHaveBeenCalledWith("turn=45"));
 		expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-2", result: {} }, "*");
+
+		// Denied when the window no longer has system focus.
+		const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+		try {
+			post({ jsonrpc: "2.0", id: "ao-copy-3", method: "ao/clipboard-write", params: { text: "bg" } }, iframe.contentWindow);
+			expect(writeText).toHaveBeenCalledTimes(1);
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-3", error: { code: -32000, message: "Clipboard write denied" } }, "*");
+		} finally {
+			hasFocus.mockRestore();
+		}
 	});
 });
 

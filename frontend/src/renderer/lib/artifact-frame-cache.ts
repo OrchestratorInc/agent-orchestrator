@@ -35,6 +35,7 @@ const entries = new Map<string, FrameEntry>();
 const entryByFrame = new WeakMap<HTMLIFrameElement, FrameEntry>();
 const pendingMoves = new Map<Element, FrameEntry>();
 let parkingDock: HTMLDivElement | null = null;
+let nextFrameId = 0;
 
 function supportsAtomicMove(parent: Element): boolean {
 	return typeof (parent as AtomicMoveElement).moveBefore === "function";
@@ -148,6 +149,26 @@ export function evictArtifactFrameGroup(group: string, keepKey?: string): void {
 	}
 }
 
+export function invalidateArtifactFrame(key: string): void {
+	const entry = entries.get(key);
+	if (!entry) return;
+	if (!entry.active) {
+		dropEntry(entry);
+		return;
+	}
+	entries.delete(key);
+	entryByFrame.delete(entry.frame);
+}
+
+export function invalidateArtifactFrameByName(name: string): void {
+	if (!name) return;
+	for (const entry of [...entries.values()]) {
+		if (!entry.active && entry.frame.name === name) {
+			dropEntry(entry);
+		}
+	}
+}
+
 export function parkArtifactFramesInside(container: Element): void {
 	for (const frame of container.querySelectorAll("iframe")) {
 		const entry = entryByFrame.get(frame);
@@ -182,6 +203,7 @@ export function acquireArtifactFrame(slot: Element, spec: ArtifactFrameSpec): Ac
 	evictArtifactFrameGroup(spec.group, spec.key);
 
 	const frame = document.createElement("iframe");
+	frame.name = `ao-artifact-frame-${++nextFrameId}`;
 	frame.className = spec.className;
 	frame.title = spec.title;
 	frame.setAttribute("sandbox", spec.sandbox);

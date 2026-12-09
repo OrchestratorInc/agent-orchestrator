@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup } from "../lib/artifact-frame-cache";
+import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup, invalidateArtifactFrame, invalidateArtifactFrameByName } from "../lib/artifact-frame-cache";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 
-function CachedCloudIframe({ cacheGroup, cacheKey, onLoad, title, url, zoom }: {
+function CachedCloudIframe({ cacheGroup, cacheKey, onFrameName, onLoad, title, url, zoom }: {
 	cacheGroup: string;
 	cacheKey: string;
+	onFrameName?: (name: string | undefined) => void;
 	onLoad: () => void;
 	title: string;
 	url: string;
@@ -24,6 +25,8 @@ function CachedCloudIframe({ cacheGroup, cacheKey, onLoad, title, url, zoom }: {
 	titleRef.current = title;
 	const onLoadRef = useRef(onLoad);
 	onLoadRef.current = onLoad;
+	const onFrameNameRef = useRef(onFrameName);
+	onFrameNameRef.current = onFrameName;
 
 	useLayoutEffect(() => {
 		const slot = slotRef.current;
@@ -38,8 +41,10 @@ function CachedCloudIframe({ cacheGroup, cacheKey, onLoad, title, url, zoom }: {
 			allow: "clipboard-write *",
 			referrerPolicy: "no-referrer",
 		});
+		onFrameNameRef.current?.(acquired.frame.name || undefined);
 		setFrameState({ frame: acquired.frame, reused: acquired.reused });
 		return () => {
+			onFrameNameRef.current?.(undefined);
 			acquired.release();
 		};
 	}, [cacheGroup, cacheKey]);
@@ -110,16 +115,26 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 	const { t } = useTranslation();
 	// The URL whose page has finished loading, so a new URL starts over.
 	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const uncachedFrameName = `ao-cloud-frame-${useId()}`;
+	const frameNameRef = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		const prefix = source === "cloud" ? artifactFilesPrefix(url) : undefined;
 		if (!prefix) return;
+		const currentPath = artifactPathUnder(prefix, url);
 		return aoBridge.cloudArtifact.onFrameNavigated((navigation) => {
+			if (navigation.frameName && navigation.frameName !== frameNameRef.current) {
+				invalidateArtifactFrameByName(navigation.frameName);
+				return;
+			}
 			const path = artifactPathUnder(prefix, navigation.url);
 			if (path === undefined) return;
-			if (navigation.status === 401 || navigation.status === 403) onAccessRefused?.();
+			const refusedNav = navigation.status === 401 || navigation.status === 403;
+			const navigatedAway = Boolean(path && path !== currentPath);
+			if (cacheKey && (refusedNav || navigatedAway)) invalidateArtifactFrame(cacheKey);
+			if (refusedNav) onAccessRefused?.();
 			if (path) onNavigate?.(path);
 		});
-	}, [url, source, onAccessRefused, onNavigate]);
+	}, [url, source, cacheKey, onAccessRefused, onNavigate]);
 	const status = useQuery({
 		queryKey: [source === "host" ? "host-artifact-status" : "cloud-artifact-status", url],
 		queryFn: async ({ signal }) => {
@@ -160,6 +175,7 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 			<CachedCloudIframe
 				cacheGroup={cacheGroup ?? cacheKey}
 				cacheKey={cacheKey}
+				onFrameName={(name) => { frameNameRef.current = name; }}
 				onLoad={() => setLoadedUrl(url)}
 				title={title}
 				url={url}
@@ -171,6 +187,8 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 		<iframe
 			allow={thumbnail ? undefined : "clipboard-write *"}
 			className={thumbnail ? "absolute left-0 top-0 origin-top-left border-0 bg-white" : "block h-full w-full border-0 bg-white"}
+			name={thumbnail ? undefined : uncachedFrameName}
+			ref={thumbnail ? undefined : (node) => { frameNameRef.current = node?.name || undefined; }}
 			style={thumbnail
 				? { width: 1000, height: thumbnail.height ?? 625, transform: `scale(${thumbnail.width / 1000})` }
 				: zoom !== 1 ? { width: `${100 / zoom}%`, height: `${100 / zoom}%`, transform: `scale(${zoom})`, transformOrigin: "0 0" } : undefined}

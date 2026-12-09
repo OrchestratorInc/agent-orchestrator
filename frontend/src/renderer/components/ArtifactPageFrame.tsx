@@ -85,7 +85,7 @@ export function ArtifactPageFrame({ src, title, revision = "", className = "abso
 		const onMessage = (event: MessageEvent) => {
 			if (event.source !== frame.contentWindow) return;
 			const active = document.activeElement === frame && navigator.userActivation?.isActive !== false;
-			if (handleRenderClipboardWrite(event.data, frame, active, (text) => aoBridge.clipboard.writeText(text))) return;
+			if (handleRenderClipboardWrite(event.data, frame, active && document.hasFocus(), (text) => aoBridge.clipboard.writeText(text))) return;
 			const url = readRenderLinkRequest(event.data);
 			if (!url || !active) return;
 			if (openInAppBrowserRef.current) openInAppBrowserRef.current(url);

@@ -10,7 +10,7 @@ vi.mock("../lib/cloud-cp/renderer-client", () => ({ cloudCpFetch: async () => ne
 const ROOT = "https://cp.test/api/cloud/v1/artifact-files/token/";
 
 describe("CloudArtifactFrame", () => {
-	let navigate: (navigation: { url: string; status: number }) => void = () => {};
+	let navigate: (navigation: { url: string; status: number; frameName?: string }) => void = () => {};
 
 	beforeEach(() => {
 		mocks.status = 200;
@@ -107,6 +107,16 @@ describe("CloudArtifactFrame", () => {
 		renderFrame({ onNavigate });
 		await screen.findByTitle("index.html");
 		act(() => navigate({ url: "https://cp.test/api/cloud/v1/artifact-files/other/page.html", status: 200 }));
+		expect(onNavigate).not.toHaveBeenCalled();
+	});
+
+	it("ignores navigation events from a different iframe name", async () => {
+		const onAccessRefused = vi.fn();
+		const onNavigate = vi.fn();
+		renderFrame({ onAccessRefused, onNavigate });
+		await screen.findByTitle("index.html");
+		act(() => navigate({ url: `${ROOT}other.html`, status: 401, frameName: "ao-artifact-frame-other" }));
+		expect(onAccessRefused).not.toHaveBeenCalled();
 		expect(onNavigate).not.toHaveBeenCalled();
 	});
 });

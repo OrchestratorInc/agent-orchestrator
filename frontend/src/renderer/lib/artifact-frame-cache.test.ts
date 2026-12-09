@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acquireArtifactFrame, clearArtifactFrameCache, commitArtifactFramesInside, moveElement, parkArtifactFramesInside } from "./artifact-frame-cache";
+import { acquireArtifactFrame, clearArtifactFrameCache, commitArtifactFramesInside, invalidateArtifactFrame, invalidateArtifactFrameByName, moveElement, parkArtifactFramesInside } from "./artifact-frame-cache";
 
 type MutableMoveBeforeProto = { moveBefore?: (node: Node, child: Node | null) => void };
 
 describe("artifact-frame-cache", () => {
 	const elementProto = Element.prototype as unknown as MutableMoveBeforeProto;
 	const originalMoveBefore = elementProto.moveBefore;
-	let moveBeforeSpy: ReturnType<typeof vi.fn>;
+	let moveBeforeSpy: ReturnType<typeof vi.fn<(target: Element, node: Node, child: Node | null) => void>>;
 
 	beforeEach(() => {
-		moveBeforeSpy = vi.fn();
+		moveBeforeSpy = vi.fn<(target: Element, node: Node, child: Node | null) => void>();
 		elementProto.moveBefore = function (this: Element, node: Node, child: Node | null) {
 			moveBeforeSpy(this, node, child);
 			this.insertBefore(node, child);
@@ -168,5 +168,34 @@ describe("artifact-frame-cache", () => {
 		expect(frames[0]!.isConnected).toBe(false);
 		expect(frames[1]!.isConnected).toBe(false);
 		expect(frames[9]!.isConnected).toBe(true);
+	});
+
+	it("drops active or parked entries when invalidated by key or frame name", () => {
+		const slot = document.createElement("div");
+		document.body.append(slot);
+		const first = acquireArtifactFrame(slot, {
+			key: "cloud:s1:a.html:v1",
+			group: "cloud:s1:a.html",
+			src: "https://cp.test/a.html",
+			title: "a.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+		});
+		invalidateArtifactFrame("cloud:s1:a.html:v1");
+		first.release();
+		expect(first.frame.isConnected).toBe(false);
+
+		const second = acquireArtifactFrame(slot, {
+			key: "cloud:s1:b.html:v1",
+			group: "cloud:s1:b.html",
+			src: "https://cp.test/b.html",
+			title: "b.html",
+			className: "",
+			sandbox: "allow-scripts allow-forms",
+		});
+		second.release();
+		expect(second.frame.isConnected).toBe(true);
+		invalidateArtifactFrameByName(second.frame.name);
+		expect(second.frame.isConnected).toBe(false);
 	});
 });

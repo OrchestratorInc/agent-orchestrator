@@ -136,7 +136,7 @@ function RenderDocument({
 			}
 			// Only while the reader is using this frame: a page can post on load.
 			const active = document.activeElement === frame && navigator.userActivation?.isActive !== false;
-			if (handleRenderClipboardWrite(event.data, frame, active, (text) => aoBridge.clipboard.writeText(text))) return;
+			if (handleRenderClipboardWrite(event.data, frame, active && document.hasFocus(), (text) => aoBridge.clipboard.writeText(text))) return;
 			if (!active) return;
 			const url = readRenderLinkRequest(event.data);
 			if (url) window.open(url, "_blank", "noopener,noreferrer");

@@ -36,6 +36,7 @@ import {
 	systemPreferences,
 	WebContentsView,
 	webContents,
+	webFrameMain,
 	type WebContents,
 	type OpenDialogOptions,
 } from "electron";
@@ -1446,14 +1447,15 @@ async function createWindowInternal(): Promise<void> {
 
 	// A cloud artifact frame's page can open another file of its session; the
 	// renderer follows it (the file's name, a refused link) by its URL.
-	shellWebContents.on("did-frame-navigate", (_event, url, httpResponseCode, _statusText, isMainFrame) => {
+	shellWebContents.on("did-frame-navigate", (_event, url, httpResponseCode, _statusText, isMainFrame, frameProcessId, frameRoutingId) => {
 		if (isMainFrame) return;
 		try {
 			if (cloudArtifactPrefix(new URL(url)) === undefined) return;
 		} catch {
 			return;
 		}
-		shellWebContents.send("cloudArtifact:frameNavigated", { url, status: httpResponseCode });
+		const frameName = webFrameMain.fromId(frameProcessId, frameRoutingId)?.name || undefined;
+		shellWebContents.send("cloudArtifact:frameNavigated", { url, status: httpResponseCode, ...(frameName ? { frameName } : {}) });
 	});
 
 	// Agent pages framed in the chat (renders, HTML artifacts) stay off this
