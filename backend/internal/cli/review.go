@@ -141,6 +141,7 @@ type reviewTriggerOptions struct {
 	effort   string
 	rerun    bool
 	noInject bool
+	json     bool
 }
 
 // envReviewSessionID is set only inside reviewer panes (see
@@ -170,7 +171,7 @@ func newReviewCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.AddCommand(newReviewListCommand(ctx))
 	cmd.AddCommand(newReviewSubmitCommand(ctx))
-	cmd.AddCommand(newReviewPostGitHubCommand())
+	cmd.AddCommand(newReviewPostGitHubCommand(ctx))
 	cmd.AddCommand(newReviewCancelCommand(ctx))
 	cmd.AddCommand(newReviewTriggerCommand(ctx))
 	return cmd
@@ -180,8 +181,9 @@ func newReviewCommand(ctx *commandContext) *cobra.Command {
 // endpoint inside a wildcard. Read both values as data and invoke gh by argv.
 var reviewEndpoint = regexp.MustCompile(`^` + ports.ReviewEndpointPattern + `$`)
 
-func newReviewPostGitHubCommand() *cobra.Command {
-	return &cobra.Command{
+func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
+	var session string
+	cmd := &cobra.Command{
 		Use:    "post-github",
 		Short:  "Post a GitHub pull request review from JSON on stdin",
 		Hidden: true,
@@ -189,6 +191,7 @@ func newReviewPostGitHubCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var request struct {
 				Endpoint string          `json:"endpoint"`
+				RunID    string          `json:"runId"`
 				Review   json.RawMessage `json:"review"`
 			}
 			if err := json.NewDecoder(cmd.InOrStdin()).Decode(&request); err != nil {
@@ -201,12 +204,66 @@ func newReviewPostGitHubCommand() *cobra.Command {
 			if err := json.Unmarshal(request.Review, &fields); err != nil || string(fields["event"]) != `"COMMENT"` {
 				return errors.New("expected a GitHub COMMENT review")
 			}
+			// OpenCode V2 task prompts still use the endpoint-only form.
+			// Even an empty explicit flag opts in to the run guard, so Codex
+			// cannot fall back when a shell strips all reviewer environment.
+			explicit := cmd.Flags().Changed("session")
+			if explicit || request.RunID != "" || os.Getenv("AO_REVIEW_HARNESS") == string(domain.ReviewerCodex) {
+				worker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID"))
+				if explicit {
+					requested := strings.TrimSpace(session)
+					if worker != "" && requested != "" && requested != worker {
+						return errors.New("check review run before posting: --session does not match the reviewer worker")
+					}
+					worker = requested
+				}
+				var commitID string
+				_ = json.Unmarshal(fields["commit_id"], &commitID)
+				if err := ctx.checkReviewPostRun(cmd.Context(), worker, request.RunID, request.Endpoint, commitID); err != nil {
+					return fmt.Errorf("check review run before posting: %w", err)
+				}
+			}
 			post := aoprocess.CommandContext(cmd.Context(), "gh", "api", "--method", "POST", request.Endpoint, "--input", "-", "--jq", ".id")
 			post.Stdin = bytes.NewReader(request.Review)
 			post.Stdout, post.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
 			return post.Run()
 		},
 	}
+	cmd.Flags().StringVar(&session, "session", "", "Worker session ID for the review run")
+	return cmd
+}
+
+// checkReviewPostRun rejects work left in a persistent reviewer's chat after
+// its run became terminal. Submit already checks this, but it runs after gh.
+func (c *commandContext) checkReviewPostRun(ctx context.Context, worker, runID, endpoint, commitID string) error {
+	if worker == "" || runID == "" || commitID == "" {
+		return errors.New("review worker, runId and commit_id are required")
+	}
+	var res struct {
+		Runs []reviewRun `json:"runs"`
+	}
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(worker)+"/reviews", &res); err != nil {
+		return err
+	}
+	for _, run := range res.Runs {
+		if run.ID != runID || run.SessionID != worker {
+			continue
+		}
+		switch domain.ReviewRunStatus(run.Status) {
+		case domain.ReviewRunLaunching, domain.ReviewRunRunning:
+			// The endpoint was already validated; match it and the commit to
+			// this run so a stale task cannot borrow a current run's ID.
+			parts := strings.Split(endpoint, "/")
+			pr, err := url.Parse(run.PRURL)
+			if err != nil || !strings.EqualFold(strings.TrimSuffix(pr.Path, "/"), "/"+parts[1]+"/"+parts[2]+"/pull/"+parts[4]) ||
+				!strings.EqualFold(run.TargetSHA, commitID) {
+				return fmt.Errorf("GitHub review does not match the PR and commit for run %q", runID)
+			}
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf("review run %q is not active; skip this task", runID)
 }
 
 func newReviewListCommand(ctx *commandContext) *cobra.Command {
@@ -443,6 +500,7 @@ GitHub approval and does not authorize merging.`,
 	f.StringVar(&opts.effort, "effort", "", "Reviewer reasoning effort for this pass only")
 	f.BoolVar(&opts.rerun, "rerun", false, "Review heads that already have a review again, or add another reviewer alongside a running one")
 	f.BoolVar(&opts.noInject, "no-inject", false, "Leave the session's review auto-inject setting unchanged")
+	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -476,6 +534,9 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 		return err
 	}
 	out := cmd.OutOrStdout()
+	if opts.json {
+		return writeJSON(out, res)
+	}
 	if !res.Created {
 		// Only reachable from an older daemon that ignores the same-commit
 		// policy; a current daemon answers 409 instead.
@@ -565,6 +626,19 @@ func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse
 	}
 	if err := tw.Flush(); err != nil {
 		return err
+	}
+	// Surface underlying failure details for failed review passes that ended without submitting.
+	for _, review := range res.Reviews {
+		run := review.LatestRun
+		if run == nil || run.Status != "failed" || run.Body == "" {
+			continue
+		}
+		detail := domain.SanitizeControlChars(strings.TrimSpace(run.Body))
+		if detail != "" {
+			if _, err := fmt.Fprintf(out, "#%d: review run %s failed: %s\n", review.PRNumber, run.ID, detail); err != nil {
+				return err
+			}
+		}
 	}
 	// A "review done" message the worker has not received yet is easy to
 	// miss; name the run and why its last delivery failed.

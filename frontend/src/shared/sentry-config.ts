@@ -10,6 +10,15 @@ export const DEFAULT_DAEMON_SENTRY_DSN =
 export const DEFAULT_ELECTRON_SENTRY_DSN =
 	"https://6d68b5ece8d8d1fd9985ff87186966d1@o4511955966361600.ingest.us.sentry.io/4512334283931648";
 
+// Nightly builds send every non-fatal error (no 1-in-10 install sample) through
+// these keys instead. Each has a low daily rate limit in Sentry, so events over
+// it are dropped at ingestion without spending the org quota.
+export const NIGHTLY_DAEMON_SENTRY_DSN =
+	"https://b6002173da1c022079ef394cd454cbc3@o4511955966361600.ingest.us.sentry.io/4512334276329472";
+
+export const NIGHTLY_ELECTRON_SENTRY_DSN =
+	"https://574e4eb0292a05a96d588c31f0f7102e@o4511955966361600.ingest.us.sentry.io/4512334283931648";
+
 // Only a published stable (0.14.10), release candidate (0.15.8-rc.1) or nightly
 // (0.14.11-nightly.202611100625) build reports errors. A release candidate
 // reports as stable (sentryEnvironment) and differs only by its version. A self-built copy can carry any version (0.13.0,
@@ -22,7 +31,9 @@ export function isPublishedSentryBuild(version: string, isDev: boolean): boolean
 }
 
 export function daemonSentryDsn(override: string | undefined, version: string, isDev: boolean): string {
-	return override ?? (isPublishedSentryBuild(version, isDev) ? DEFAULT_DAEMON_SENTRY_DSN : "");
+	if (override !== undefined) return override;
+	if (!isPublishedSentryBuild(version, isDev)) return "";
+	return sentryEnvironment(version) === "nightly" ? NIGHTLY_DAEMON_SENTRY_DSN : DEFAULT_DAEMON_SENTRY_DSN;
 }
 
 export const SAFE_FUNCTION = /^[A-Za-z_$][A-Za-z0-9_$.:<>]*$/;

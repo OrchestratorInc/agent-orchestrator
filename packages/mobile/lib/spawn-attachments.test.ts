@@ -15,6 +15,16 @@ describe("appendSpawnAttachments", () => {
 		expect(result.error).toBe("archive.zip must be under 50 MB.");
 	});
 
+	it("holds files to a smaller limit where Cloud takes less, naming it", () => {
+		const result = appendSpawnAttachments([], [
+			{ name: "small.pdf", mimeType: "application/pdf", data: "YQ==", bytes: 25 * 1024 * 1024 },
+			{ name: "big.pdf", mimeType: "application/pdf", data: "Yg==", bytes: 25 * 1024 * 1024 + 1 },
+		], 25 * 1024 * 1024);
+
+		expect(result.attachments.map((item) => item.name)).toEqual(["small.pdf"]);
+		expect(result.error).toBe("big.pdf must be under 25 MB.");
+	});
+
 	it("rejects SVG files before they reach the daemon", () => {
 		const result = appendSpawnAttachments([], [
 			{ name: "diagram.svg", mimeType: "image/svg+xml", data: "PHN2Zy8+", bytes: 6 },
@@ -26,6 +36,14 @@ describe("appendSpawnAttachments", () => {
 });
 
 describe("readSpawnAttachments", () => {
+	it("refuses a file over the limit without reading it", async () => {
+		const readData = vi.fn(async () => "YQ==");
+		const result = await readSpawnAttachments([], [{ name: "video.mov", mimeType: "video/quicktime", bytes: 2 * 1024 * 1024, readData }], 1024 * 1024);
+		expect(readData).not.toHaveBeenCalled();
+		expect(result.attachments).toEqual([]);
+		expect(result.error).toBe("video.mov must be under 1 MB.");
+	});
+
 	it("retains encoded data for a file reported at 11 MiB", async () => {
 		const readData = vi.fn(async () => "YQ==");
 		const result = await readSpawnAttachments([], [

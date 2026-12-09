@@ -103,7 +103,14 @@ func (s *Service) preflight(ctx context.Context, sessionID domain.SessionID, rt 
 	}
 	if !verdict.NeedsApproval && (!described.identified || described.partial) {
 		// The element (or its form) could not be read: ask rather than guess.
-		verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryScript,
+		// Only an element the runtime reports as itself unreadable may be
+		// remembered for the site; a describe that failed or timed out, or a
+		// name that matched several controls, stays a script and always asks.
+		category := approval.CategoryScript
+		if described.unreadable {
+			category = approval.CategoryUnidentified
+		}
+		verdict = approval.Verdict{NeedsApproval: true, Category: category,
 			Summary: unidentifiedSummary(action, args, target.PageURL),
 			Reason:  "Orchestrator could not read what this acts on, so it asks first."}
 	}
@@ -305,6 +312,10 @@ type describedTarget struct {
 	// (duplicate labels, a page that blocks scripts), so a benign verdict is
 	// not trustworthy.
 	partial bool
+	// unreadable means the runtime read the page and reports that the element
+	// itself cannot be read (no role or name, or not reachable by page
+	// scripts, as in a closed shadow root), rather than that reading failed.
+	unreadable bool
 }
 
 // describe asks the runtime about the target. When it cannot answer (an older
@@ -343,10 +354,11 @@ func (s *Service) describe(ctx context.Context, sessionID domain.SessionID, rt r
 		return describedTarget{target: fallback}
 	}
 	var described struct {
-		Target  approval.Target        `json:"target"`
-		Image   string                 `json:"image"`
-		Binding map[string]interface{} `json:"binding"`
-		Partial bool                   `json:"partial"`
+		Target     approval.Target        `json:"target"`
+		Image      string                 `json:"image"`
+		Binding    map[string]interface{} `json:"binding"`
+		Partial    bool                   `json:"partial"`
+		Unreadable bool                   `json:"unreadable"`
 	}
 	raw, err := json.Marshal(result.Value)
 	if err != nil || json.Unmarshal(raw, &described) != nil {
@@ -361,7 +373,7 @@ func (s *Service) describe(ctx context.Context, sessionID domain.SessionID, rt r
 		target.Key = fallback.Key
 	}
 	identified := target.Role != "" || target.Name != "" || target.IsSubmit
-	return describedTarget{target: target, image: described.Image, binding: described.Binding, identified: identified, partial: described.Partial}
+	return describedTarget{target: target, image: described.Image, binding: described.Binding, identified: identified, partial: described.Partial, unreadable: described.Unreadable}
 }
 
 func approvalRefusal(decision approval.Decision, summary string, timeout time.Duration) *ApprovalError {

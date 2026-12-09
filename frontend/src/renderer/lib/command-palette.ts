@@ -23,6 +23,7 @@ import {
 } from "./session-reviews";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
+import { withoutBotSessions } from "./bots";
 import type { components } from "../../api/schema";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import type { GlobalSettingsSection } from "../stores/ui-store";
@@ -532,7 +533,10 @@ export function buildProjectActions(workspace: WorkspaceSummary, ctx: ProjectAct
 		row("orchestrator", ctx.hasOrchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower"), { kind: "open-orchestrator", projectId: workspace.id }, { disabled: ctx.restarting });
 	}
 	if (!isStandalone && !isAgent) {
-		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } });
+		// It was "Open dashboard" until it took the app's own word. A search for the
+		// old name still finds it: the English word, and the old word and whole old
+		// label in the language on screen (never shown, only matched).
+		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } }, { keywords: ["dashboard", t("shell.dashboard"), t("shell.openDashboardFormer")] });
 	}
 	if (archivedCount > 0) {
 		row("archive", t("shell.archivedSessions"), { kind: "open-archive", projectId: workspace.id }, { state: String(archivedCount) });
@@ -679,7 +683,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// person now (input, CI, conflicts, changes requested), then their review
 	// turn, each most recent first. A PR ready to merge waits on nobody.
 	const attentionSessions = workspaces
-		.flatMap((workspace) => workerSessions(workspace.sessions).map((session) => ({ workspace, session })))
+		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions)).map((session) => ({ workspace, session })))
 		.filter(({ session }) => session.id !== currentSessionId && sessionIsActive(session))
 		.map((entry) => ({ ...entry, rank: attentionMarkerRank(entry.session), at: lastInteraction(entry.session) }))
 		.filter((entry) => entry.rank >= 0)
@@ -707,7 +711,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// Most recently worked in first, so the blank palette's few rows are the
 	// sessions the person is likely to go back to. Stable for equal times.
 	const sessionRows = workspaces
-		.flatMap((workspace) => workerSessions(workspace.sessions)
+		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))
 			.filter((session) => !attentionIds.has(session.id) && session.id !== currentSessionId)
 			.map((session) => ({ workspace, session })))
 		.map((entry, index) => ({ ...entry, index, at: lastInteraction(entry.session) }))
@@ -1120,10 +1124,18 @@ export function displayGroups(
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
 	if (!query.trim()) return [...groupCommands(capBlankGroups(visibleForQuery(local, query)), t), ...searchGroups];
-	// A search lists actions and general commands first, then sessions, then
-	// projects and PRs. The palette highlights the best match wherever it sits.
+	// Rank local groups by their strongest selectable match so the selected row
+	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
-		.sort((a, b) => searchGroupRank(a.id) - searchGroupRank(b.id));
+		.map((group) => {
+			const ranked = group.items
+				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
+				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index);
+			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
+			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
+		})
+		.sort((a, b) => b.topScore - a.topScore || searchGroupRank(a.group.id) - searchGroupRank(b.group.id))
+		.map((entry) => entry.group);
 	return [...groups, ...searchGroups];
 }
 

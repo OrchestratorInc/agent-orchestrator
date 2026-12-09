@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import {
@@ -5,8 +6,12 @@ import {
 	cloudLifecycleStage,
 	cloudSessionStartRequestInFlight,
 	cloudStartupProblem,
+	cloudWaitingOnProvider,
 	cloudWorkerAnswering,
 	isCloudPausedStage,
+	PROVIDER_UNAVAILABLE_CODE,
+	START_REQUEST_TIMEOUT_CODE,
+	START_REQUEST_TIMEOUT_MS,
 	requestCloudWorkspaceCheckout,
 	restoreCloudSession,
 	resumeCloudSession,
@@ -180,7 +185,21 @@ describe("cloudStartupProblem", () => {
 	});
 
 	it.each(["bootstrapping", "provisioning", "failed"])("keeps a startup error as a retrying note while AO is still trying (%s)", (runtimeState) => {
-		expect(cloudStartupProblem(withRuntime(runtimeState, { startupError }))).toEqual({ phase: "retrying", message: startupError.message });
+		expect(cloudStartupProblem(withRuntime(runtimeState, { startupError }))).toEqual({ phase: "retrying", message: startupError.message, code: startupError.code });
+	});
+
+	it("reads a provider wait as waiting on the provider while AO retries, and as failed once it stops", () => {
+		const providerWait = { code: PROVIDER_UNAVAILABLE_CODE, message: "Waiting on the sandbox provider, which isn't responding right now.", at: "2026-11-28T13:00:00Z" };
+		for (const runtimeState of ["stopped", "restoring", "provisioning", "failed"]) {
+			expect(cloudWaitingOnProvider(withRuntime(runtimeState, { startupError: providerWait }))).toBe(true);
+		}
+		// Not a wait for anything once the worker is back, or once AO stopped trying.
+		expect(cloudWaitingOnProvider(withRuntime("restoring", { startupError: providerWait }, true))).toBe(false);
+		expect(cloudWaitingOnProvider(withRuntime("terminated", { startupError: providerWait }))).toBe(false);
+		expect(cloudStartupProblem(withRuntime("terminated", { startupError: providerWait }))).toMatchObject({ phase: "failed", code: PROVIDER_UNAVAILABLE_CODE });
+		// Any other startup reason is not a provider wait.
+		expect(cloudWaitingOnProvider(withRuntime("provisioning", { startupError }))).toBe(false);
+		expect(cloudWaitingOnProvider(withRuntime("provisioning"))).toBe(false);
 	});
 
 	it("falls back to the runtime error when the runtime was parked without a startup reason", () => {
@@ -306,5 +325,37 @@ describe("cloudWorkerAnswering", () => {
 		const local = session("running", "running", true);
 		delete local.cloud;
 		expect(cloudWorkerAnswering(local)).toBe(false);
+	});
+});
+
+// A start request that never settles (a dropped connection, a hung proxy)
+// used to hold every Retry and Resume of the session forever: Retry was
+// disabled, or its click was dropped. Its slot is now freed after a bound and
+// its callers get an error to show.
+describe("a start request that never answers", () => {
+	it("frees the session's start slot, and fails a clicked retry, so Retry can be used again", async () => {
+		vi.useFakeTimers();
+		try {
+			// A resume sent on opening the session that never answers.
+			const hung = { resumeSession: vi.fn(() => new Promise<never>(() => undefined)) };
+			void resumeCloudSession(hung, "org-1", "stuck-1");
+			expect(cloudSessionStartRequestInFlight("org-1", "stuck-1")).toBe(true);
+			await vi.advanceTimersByTimeAsync(START_REQUEST_TIMEOUT_MS);
+			expect(cloudSessionStartRequestInFlight("org-1", "stuck-1")).toBe(false);
+
+			// A clicked retry that never answers ends with an error to show.
+			const stuckRetry = retryCloudSessionStartup({ retrySessionStartup: vi.fn(() => new Promise<never>(() => undefined)) }, "org-1", "stuck-1");
+			const failure = stuckRetry.catch((error: unknown) => error);
+			await vi.advanceTimersByTimeAsync(START_REQUEST_TIMEOUT_MS);
+			expect(await failure).toMatchObject({ code: START_REQUEST_TIMEOUT_CODE });
+			expect(cloudSessionStartRequestInFlight("org-1", "stuck-1")).toBe(false);
+
+			// The next Retry is a real request.
+			const retrySessionStartup = vi.fn().mockResolvedValue({ session: { id: "stuck-1" } });
+			await retryCloudSessionStartup({ retrySessionStartup }, "org-1", "stuck-1");
+			expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "stuck-1");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

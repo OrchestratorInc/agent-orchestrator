@@ -34,7 +34,7 @@ it("reads a session's pull requests afresh once their states change, and reuses 
 	const listSessionPullRequests = vi.fn()
 		.mockResolvedValueOnce({ pullRequests: [pr("open")] })
 		.mockResolvedValueOnce({ pullRequests: [pr("merged")] });
-	fixtures.cloud = { client: { baseUrl: "https://cloud", listSessionPullRequests }, org: { id: "org" }, status: "ready" };
+	fixtures.cloud = { client: { baseUrl: "https://cloud", listSessionPullRequests }, org: { id: "org" }, status: "ready", shared: [] };
 
 	act(() => { renderer = create(<Probe targets={[{ sessionId: "s1", stamp: "1:open" }]} />); });
 	await flush();

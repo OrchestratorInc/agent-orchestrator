@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FINISHED_TASK_TABS_KEPT, failedTaskKey, rememberedFileDisplayMode, sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "./ui-store";
+import { FINISHED_TASK_TABS_KEPT, failedTaskKey, normalizeInspectorOpenTabs, rememberedFileDisplayMode, sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "./ui-store";
 import { sessionUiKey } from "../lib/hosts";
 import { previewDocumentThemeStyle } from "../lib/theme";
 import { aoBridge } from "../lib/bridge";
@@ -196,6 +196,127 @@ describe("theme preference", () => {
 		expect(set).toHaveBeenCalledWith("dark");
 		expect(useUiStore.getState().themePreference).toBe("dark");
 	});
+
+	it("shows the appearance main reports while System is on, even when the media query has not moved", () => {
+		// The test media query reports dark; main says the window material is light.
+		useUiStore.setState({ themePreference: "system", resolvedTheme: "dark" });
+		useUiStore.getState().syncSystemTheme("light");
+
+		expect(useUiStore.getState().resolvedTheme).toBe("light");
+		expect(document.documentElement.dataset.theme).toBe("light");
+		expect(window.localStorage.getItem("ao.theme")).toBeNull();
+	});
+
+	it("does not read the OS appearance while a Light or Dark choice is on its way", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let runUpdate: (() => void) | undefined;
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				runUpdate = update;
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			// Dark is sent to main, but the store still says System until the update runs.
+			useUiStore.getState().setThemePreference("dark");
+			expect(useUiStore.getState().themePreference).toBe("system");
+			lookup.mockClear();
+			useUiStore.getState().recheckSystemTheme();
+
+			// On Windows and Linux the lookup itself would put main back on System.
+			expect(lookup).not.toHaveBeenCalled();
+			runUpdate?.();
+			expect(useUiStore.getState().themePreference).toBe("dark");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
+	it("drops a System update still queued in its transition when the appearance changes again", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let runUpdate: (() => void) | undefined;
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				runUpdate = update;
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			lookup.mockResolvedValue("light");
+			useUiStore.getState().recheckSystemTheme();
+			await vi.waitFor(() => expect(runUpdate).toBeDefined());
+			// The media query reports dark, which the store still shows, before the
+			// queued light update runs.
+			useUiStore.getState().syncSystemTheme();
+			runUpdate?.();
+
+			expect(useUiStore.getState().resolvedTheme).toBe("dark");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
+	it("replaces a queued System update that choosing System again cancels", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		const updates: Array<() => void> = [];
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				updates.push(update);
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			lookup.mockResolvedValue("light");
+			useUiStore.getState().recheckSystemTheme();
+			await vi.waitFor(() => expect(updates).toHaveLength(1));
+			// A toggle that lands back on System, before the queued light update runs.
+			useUiStore.getState().setThemePreference("system");
+			await vi.waitFor(() => expect(updates).toHaveLength(2));
+			for (const update of updates) update();
+
+			expect(useUiStore.getState().themePreference).toBe("system");
+			expect(useUiStore.getState().resolvedTheme).toBe("light");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
+	it("drops a re-check that resolves after a newer appearance change", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let resolveLookup: (theme: "light" | "dark") => void = () => undefined;
+		lookup.mockReturnValue(new Promise((resolve) => {
+			resolveLookup = resolve;
+		}));
+
+		useUiStore.getState().recheckSystemTheme();
+		// The media query moves (it reports dark) before the read comes back light.
+		useUiStore.getState().syncSystemTheme();
+		resolveLookup("light");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(useUiStore.getState().resolvedTheme).toBe("dark");
+	});
+
+	it("ignores a System re-check once Light or Dark is chosen", () => {
+		useUiStore.getState().syncSystemTheme("light");
+
+		expect(useUiStore.getState().themePreference).toBe("dark");
+		expect(useUiStore.getState().resolvedTheme).toBe("dark");
+	});
 });
 
 describe("color theme selection", () => {
@@ -308,7 +429,23 @@ describe("cloud review cleanup", () => {
 		expect(useUiStore.getState()).toBe(state);
 	});
 
-	it("manages modular inspector tabs with Summary always pinned first", () => {
+	it("clears Computer use's new-step dot when its tab opens, either way", () => {
+		useUiStore.setState({ inspectorSessions: {} });
+		const store = useUiStore.getState();
+		store.initializeInspectorSession("sess-cu", false, true);
+
+		store.setComputerUseUnseen("sess-cu", true);
+		store.openInspectorTab("sess-cu", "computerUse");
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.computerUseUnseen).toBe(false);
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.openTabs).toEqual(["summary", "computerUse"]);
+
+		store.setInspectorView("sess-cu", "summary");
+		store.setComputerUseUnseen("sess-cu", true);
+		store.setInspectorView("sess-cu", "computerUse");
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.computerUseUnseen).toBe(false);
+	});
+
+	it("manages modular inspector tabs, Summary first and closable", () => {
 		useUiStore.setState({ inspectorSessions: {} });
 		const store = useUiStore.getState();
 
@@ -330,13 +467,14 @@ describe("cloud review cleanup", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "browser"]);
 		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("summary");
 
-		// Summary is pinned and cannot be closed.
+		// Summary closes like any other tab.
 		store.closeInspectorTab("sess-mod", "summary");
-		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("browser");
 
 		// setInspectorView also opens the target tab automatically.
 		store.setInspectorView("sess-mod", "artifacts");
-		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "browser", "artifacts"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["browser", "artifacts"]);
 		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("artifacts");
 	});
 });
@@ -365,6 +503,44 @@ describe("chat send key preference", () => {
 		expect(useUiStore.getState().chatSendKeyMode).toBe(mode);
 		expect(window.localStorage.getItem("ao.chatSendKeyMode")).toBe(mode);
 		expect((await bootStore()).getState().chatSendKeyMode).toBe(mode);
+	});
+});
+
+describe("bot chat style preference", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ botChatStyles: {} });
+	});
+
+	it("opens every bot in Bubbles by default, ignoring unknown or unreadable saved values", async () => {
+		expect((await bootStore()).getState().botChatStyles).toEqual({});
+		vi.resetModules();
+		window.localStorage.setItem("ao.botChatStyles", JSON.stringify({ b1: "cards", b2: "full", b3: "bubbles" }));
+		expect((await bootStore()).getState().botChatStyles).toEqual({ b2: "full" });
+		vi.resetModules();
+		window.localStorage.setItem("ao.botChatStyles", "not json");
+		expect((await bootStore()).getState().botChatStyles).toEqual({});
+	});
+
+	it("keeps each bot's style apart and across a renderer restart", async () => {
+		useUiStore.getState().setBotChatStyle("b1", "full");
+		useUiStore.getState().setBotChatStyle("b2", "full");
+		useUiStore.getState().setBotChatStyle("b2", "bubbles");
+		expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		expect((await bootStore()).getState().botChatStyles).toEqual({ b1: "full" });
+	});
+
+	it("applies the style even when it cannot be saved", () => {
+		const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("full", "QuotaExceededError");
+		});
+		try {
+			useUiStore.getState().setBotChatStyle("b1", "full");
+			expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		} finally {
+			setItem.mockRestore();
+		}
 	});
 });
 
@@ -466,6 +642,78 @@ describe("navigation gestures", () => {
 		vi.resetModules();
 		store = await bootStore();
 		expect(store.getState().navigationGestures).toBe(true);
+	});
+});
+
+describe("open orchestrator on project click", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false, projectClickOrchestratorNoticeSeen: false });
+	});
+
+	it("is on by default and persists changes across restarts", async () => {
+		let store = await bootStore();
+		expect(store.getState().openOrchestratorOnProjectClick).toBe(true);
+		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(false);
+
+		store.getState().setOpenOrchestratorOnProjectClick(false);
+		store.getState().markProjectClickOrchestratorNoticeSeen();
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
+
+		vi.resetModules();
+		store = await bootStore();
+		expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
+		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+	});
+
+	it("still updates in-memory state when localStorage.setItem throws", async () => {
+		const store = await bootStore();
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("QuotaExceededError");
+		});
+		try {
+			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
+			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
+			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+		} finally {
+			setItemSpy.mockRestore();
+		}
+	});
+});
+
+describe("left sidebar v2 switch", () => {
+	it("still switches when localStorage.setItem throws", () => {
+		useUiStore.setState({ leftSidebarV2: false });
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("QuotaExceededError");
+		});
+		try {
+			expect(() => useUiStore.getState().setLeftSidebarV2(true)).not.toThrow();
+			expect(useUiStore.getState().leftSidebarV2).toBe(true);
+		} finally {
+			setItemSpy.mockRestore();
+			useUiStore.setState({ leftSidebarV2: false });
+		}
+	});
+});
+
+describe("folder drop request", () => {
+	it("marks a taken drop as handled and leaves the next one pending", () => {
+		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });
+		useUiStore.getState().requestCreateProjectFromPath("/dropped/first");
+		const first = useUiStore.getState().folderDropRequest;
+		expect(first).toEqual({ nonce: 1, path: "/dropped/first" });
+
+		useUiStore.getState().consumeFolderDropRequest(1);
+		expect(useUiStore.getState().folderDropHandledNonce).toBe(1);
+
+		useUiStore.getState().requestCreateProjectFromPath("/dropped/second");
+		expect(useUiStore.getState().folderDropRequest).toEqual({ nonce: 2, path: "/dropped/second" });
+		expect(useUiStore.getState().folderDropHandledNonce).toBe(1);
+		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });
 	});
 });
 
@@ -635,6 +883,33 @@ describe("palette search requests", () => {
 	});
 });
 
+describe("Interface v2 default", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+	});
+
+	it("is on by default for someone who never touched the switch, even outside Developer mode", async () => {
+		window.localStorage.setItem("ao.developerMode", "false");
+		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+
+		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
+		expect(readStoredNewDesktopUi()).toBe(true);
+	});
+
+	it("stays off for someone who explicitly switched it off", async () => {
+		window.localStorage.setItem("ao.developerMode", "false");
+		window.localStorage.setItem("ao.newDesktopUi", "false");
+		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+
+		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
+		expect(readStoredNewDesktopUi()).toBe(false);
+
+		window.localStorage.setItem("ao.developerMode", "true");
+		expect(readStoredNewDesktopUi()).toBe(false);
+	});
+});
+
 describe("retired new sidebar design switch", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
@@ -785,7 +1060,7 @@ describe("artifactsView memory", () => {
 describe("modular inspector tab reordering", () => {
 	beforeEach(() => useUiStore.setState({ inspectorSessions: {} }));
 
-	it("reorders open inspector tabs including Summary while preserving hidden tabs and non-closable Summary", () => {
+	it("reorders open inspector tabs including Summary while preserving hidden tabs", () => {
 		const store = useUiStore.getState();
 		store.openInspectorTab("sess-1", "files");
 		store.openInspectorTab("sess-1", "reviews");
@@ -800,6 +1075,15 @@ describe("modular inspector tab reordering", () => {
 		store.closeInspectorTab("sess-1", "reviews");
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "files", "browser"]);
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+	});
+
+	it("falls back to Summary once the last tab closes", () => {
+		const store = useUiStore.getState();
+		store.openInspectorTab("sess-1", "files");
+		store.closeInspectorTab("sess-1", "summary");
+		store.closeInspectorTab("sess-1", "files");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+		expect(normalizeInspectorOpenTabs(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs)).toEqual(["summary"]);
 	});
 
 	it("keeps a hidden tab in its slot when the visible tabs are reordered", () => {

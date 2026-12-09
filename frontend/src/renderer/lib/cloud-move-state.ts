@@ -27,6 +27,15 @@ const MOVE_STATE_TEXT = {
  */
 const MOVE_REFUSAL_TEXT = {
 	INTERFACE_TRANSITION_IN_PROGRESS: "move.switchInProgress",
+	// Connecting the repository to Cloud found neither the GitHub App nor a saved GitHub token.
+	token_missing: "move.githubAccessNeeded",
+	// Cloud would not start the session under the organization's plan.
+	PLAN_REQUIRED: "move.planRequired",
+	WORKER_SLOTS_FULL: "move.planSlotsFull",
+	ORCHESTRATOR_SLOTS_FULL: "move.planSlotsFull",
+	SESSION_LIMIT_REACHED: "move.planSlotsFull",
+	WINDOW_LIMIT_REACHED: "move.planUsageLimit",
+	WEEKLY_LIMIT_REACHED: "move.planUsageLimit",
 } as const;
 
 /** The translated text for a move-state code, or undefined for any other. */
