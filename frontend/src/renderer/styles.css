@@ -363,6 +363,8 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--animate-overlay-in: overlay-in var(--duration-quick) var(--ease-out);
 	--animate-modal-in: modal-in var(--duration-fast) var(--ease-out);
 	--animate-popover-in: popover-in var(--duration-normal) var(--ease-out);
+	/* The media viewer settles in from just under full size: scale only, the scrim carries the fade. */
+	--animate-lightbox-in: lightbox-in var(--duration-fast) var(--ease-out);
 	/* Exits are shorter than entries: the system is responding, not deciding.
 	   They ease out too, so they start moving at once instead of lagging. */
 	--animate-overlay-out: overlay-out var(--duration-quick) var(--ease-out);
@@ -3172,6 +3174,15 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 	to {
 		opacity: 0;
 		scale: 0.95;
+	}
+}
+
+@keyframes lightbox-in {
+	from {
+		scale: 0.98;
+	}
+	to {
+		scale: 1;
 	}
 }
 

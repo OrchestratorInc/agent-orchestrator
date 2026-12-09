@@ -12,7 +12,7 @@ import { Button, type ButtonProps } from "../ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { AttachmentLightbox } from "./AttachmentLightbox";
+import { AttachmentLightbox, MEDIA_BUTTON_FILL } from "./AttachmentLightbox";
 import { copyChatImage } from "./chat-image-actions";
 import { useChatRemoteSession } from "./chat-image-source";
 import { formatAttachmentSize } from "./messageAttachments";
@@ -141,16 +141,16 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	}
 
 	const actionBar = (
-		<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-0.5 rounded-md border border-border/60 bg-background/85 p-0.5 opacity-0 shadow-xs backdrop-blur-xs transition-opacity duration-fast group-hover/media:opacity-100 group-focus-within/media:opacity-100 motion-reduce:transition-none">
-			<MediaAction label={t("chat.media.save")} disabled={saving} onClick={save}>
+		<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-fast group-hover/media:opacity-100 group-focus-within/media:opacity-100 motion-reduce:transition-none">
+			<MediaAction className={MEDIA_BUTTON_FILL} label={t("chat.media.save")} disabled={saving} onClick={save}>
 				<Download aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
 			{!remote ? (
-				<MediaAction label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
+				<MediaAction className={MEDIA_BUTTON_FILL} label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
 					<FilePlus aria-hidden="true" className="size-icon-sm" />
 				</MediaAction>
 			) : null}
-			<MediaAction label={t("chat.media.expand")} onClick={() => setExpanded(true)}>
+			<MediaAction className={MEDIA_BUTTON_FILL} label={t("chat.media.expand")} onClick={() => setExpanded(true)}>
 				<Maximize2 aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
 		</div>
@@ -229,6 +229,8 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					src={src}
 					name={media.title}
 					details={details}
+					onSaveAsArtifact={remote ? undefined : saveArtifact}
+					artifactBusy={savingArtifact}
 					wrapMedia={media.kind === "image" ? wrapPhotoMenu : undefined}
 				/>
 			) : null}
