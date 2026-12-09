@@ -106,6 +106,8 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 
 	const onOpenChange = (next: boolean) => {
 		setOpen(next);
+		// The idle refresh is a minute apart; an opened menu shows the list as it is now.
+		if (next) void devices.refetch();
 		if (!next) {
 			setView("list");
 			setPairedName(null);
@@ -165,7 +167,8 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 				</TooltipTrigger>
 				<TooltipContent side="top">{label}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent align="end" className="w-64" collisionPadding={8} data-footer-devices-menu="" side="top" sideOffset={8}>
+			{/* Keeps its icons: the device kinds and the QR mark name these rows faster than words. */}
+			<DropdownMenuContent align="end" className="menu-keeps-icons w-64" collisionPadding={8} data-footer-devices-menu="" side="top" sideOffset={8}>
 				{pairedName !== null ? (
 					<div className="flex flex-col items-center gap-2 px-2 pb-4 pt-5 text-center" data-devices-paired="" role="status">
 						<span className="grid size-7 place-items-center rounded-full bg-status-ready/15 text-status-ready">
@@ -180,7 +183,7 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 							{label}
 						</DropdownMenuItem>
 						<div className="flex flex-col items-center gap-2 px-2 pb-2 pt-1" data-devices-pairing="">
-							<div className="grid size-42 place-items-center overflow-hidden rounded-md bg-white">
+							<div className="relative grid size-42 place-items-center overflow-hidden rounded-md bg-white">
 								{codeValue ? (
 									<PairingQr size={QR_SIZE} value={codeValue} />
 								) : (
