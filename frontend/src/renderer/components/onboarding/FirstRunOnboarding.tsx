@@ -671,7 +671,7 @@ const FADE_FOOT = "pb-10 [mask-image:linear-gradient(to_bottom,black_calc(100%-2
 function Waiting({ children }: { children: ReactNode }) {
 	return (
 		<p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-			<LoaderCircle className="size-icon-base animate-spin" aria-hidden="true" />
+			<LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />
 			{children}
 		</p>
 	);
@@ -700,7 +700,7 @@ function RowState({ children }: { children: ReactNode }) {
 }
 
 function RowSpinner() {
-	return <LoaderCircle className="size-icon-base animate-spin text-muted-foreground" aria-hidden="true" />;
+	return <LoaderCircle className="size-icon-md animate-spin text-muted-foreground" aria-hidden="true" />;
 }
 
 /** One row of a shared list (settings card: filled, no outline, hairline
@@ -750,7 +750,7 @@ function MoreHarnessesRow({ ids, expanded, onShow }: { ids: string[]; expanded: 
 					{/* Each mark sits over the one after it. */}
 					{marks.map((id, index) => (
 						<span key={id} className="relative grid size-5 place-items-center rounded-full bg-(--schematic-solid) ring-2 ring-(--schematic-solid)" style={{ zIndex: marks.length - index }}>
-							<AgentAvatar provider={id} className="size-icon-base" decorative />
+							<AgentAvatar provider={id} className="size-icon-md" decorative />
 						</span>
 					))}
 				</span>
@@ -1065,12 +1065,12 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 					{SIGN_IN_PERKS.map(({ icon: Icon, title, detail, priced }) => (
 						<CheckRow
 							key={title}
-							icon={<Icon className="size-icon-md text-muted-foreground" />}
+							icon={<Icon className="size-icon-sm text-muted-foreground" />}
 							label={
 								<span className="inline-flex items-center gap-1.5">
 									{t(title)}
 									{priced && cloudBadge ? (
-										<Badge variant="outline" className="h-4 px-1.5 text-2xs" data-testid="cloud-offer-badge" data-offer={cloudBadge.kind}>
+										<Badge variant="outline" className="h-4 px-1.5 text-caption" data-testid="cloud-offer-badge" data-offer={cloudBadge.kind}>
 											{cloudOfferBadgeLabel(cloudBadge, t)}
 										</Badge>
 									) : null}
@@ -1325,7 +1325,7 @@ function ToolsStep({ onNext, onSkip, login }: {
 		return (
 			<CheckRow
 				key={agent.id}
-				icon={<AgentAvatar provider={agent.id} className="size-icon-base" decorative />}
+				icon={<AgentAvatar provider={agent.id} className="size-icon-md" decorative />}
 				label={agent.label}
 				detail={manual && !view.ended ? plan?.reason : undefined}
 				trailing={view.busy ? <InstallProgress compact job={view.job} label={agent.label} />
@@ -1391,7 +1391,7 @@ function ToolsStep({ onNext, onSkip, login }: {
 					<RowGroup title={t("firstRun.toolsGithubHeading")} hint={t("firstRun.toolsGithubHint")}>
 						<ul className={ROW_LIST}>
 							<CheckRow
-								icon={<GitHubIcon className="size-icon-base text-muted-foreground" />}
+								icon={<GitHubIcon className="size-icon-md text-muted-foreground" />}
 								label={t("firstRun.githubTitle")}
 								trailing={ghView.busy ? <InstallProgress compact job={ghView.job} label={t("firstRun.githubTitle")} />
 									: !ghInstalled && ghView.job?.status === "unsupported" ? null
@@ -1425,7 +1425,7 @@ function ToolsStep({ onNext, onSkip, login }: {
 								onClick={() => void checkAgain()}
 								disabled={checking}
 							>
-								<RefreshCw className={cn("size-icon-md", checking && "animate-spin")} aria-hidden="true" />
+								<RefreshCw className={cn("size-icon-sm", checking && "animate-spin")} aria-hidden="true" />
 							</Button>
 						}
 					>
@@ -1515,7 +1515,7 @@ function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
 				    menu row, checkmark included, into the trigger. */}
 				<SelectValue>
 					<span className="flex min-w-0 items-center gap-2">
-						<AgentAvatar provider={value} className="size-icon-base" decorative />
+						<AgentAvatar provider={value} className="size-icon-md" decorative />
 						<span className="min-w-0 truncate">{labelFor(value)}</span>
 					</span>
 				</SelectValue>
@@ -1578,7 +1578,7 @@ function WorkDefaultsStep({ onNext }: { onNext: () => void }) {
 			trailing={<Switch id={id} checked={choices[key]} onCheckedChange={(checked) => change({ [key]: checked })} />}
 		/>
 	);
-	const iconClass = "size-icon-md text-muted-foreground";
+	const iconClass = "size-icon-sm text-muted-foreground";
 	return (
 		<StepSplit title={t("firstRun.defaultsTitle")} body={t("firstRun.defaultsBody")}>
 			<ul className={ROW_LIST}>

@@ -990,7 +990,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		<>
 			{installers.error || authPlans.error || agents.error || jobs.error ? (
 				<div className="flex items-center gap-2 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
-					<TriangleAlert className="size-4" aria-hidden="true" />
+					<TriangleAlert className="size-icon-md" aria-hidden="true" />
 					{jobs.error instanceof Error ? jobs.error.message : t("settings.harness.loadFailed")}
 				</div>
 			) : null}
@@ -1029,17 +1029,17 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{/* AO Cloud's side shares it: one mark per harness, whichever places it covers. */}
-								{details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-4 animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>
-									: details.authBusy ? <LoaderCircle className="size-4 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+								{details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>
+									: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
 									: localUpdate || cloudUpdate ? <CircleArrowUp
-										className="size-4 shrink-0 text-settings-muted"
+										className="size-icon-md shrink-0 text-settings-muted"
 										aria-label={localUpdate && cloudUpdate ? (hostId ? t("settings.harness.cloud.updatesAvailableBoth", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.cloud.updatesAvailableBothLocal"))
 											: localUpdate ? t("settings.harness.versionAvailable", { version: versionLabel(details.advisory!.latestVersion!) })
 											: t("settings.harness.cloud.versionAvailable", { version: versionLabel(cloudSide!.details!.latestVersion!) })}
 										role="img"
 									/>
 									: details.listTone === "error" || cloudNeedsAttention(cloudSide) ? <HarnessStatusDot tone="error" /> : null}
-								{split ? null : <ChevronRight className="size-4 shrink-0 text-settings-muted" aria-hidden="true" />}
+								{split ? null : <ChevronRight className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" />}
 							</Pressable>;
 						})}
 						{rows.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.noResults")}</p> : null}

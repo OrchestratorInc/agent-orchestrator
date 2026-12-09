@@ -8257,7 +8257,7 @@ describe("SessionInspector branch summary", () => {
     expect(label("Conflicts")).toHaveClass("text-muted-foreground");
     const tally = screen.getByTestId("pr-checks-tally");
     expect(tally.querySelector("[data-state='failed']")).toHaveClass("text-error");
-    expect(tally.querySelector("[data-state='failed']")).not.toHaveClass("text-micro");
+    expect(tally.querySelector("[data-state='failed']")).not.toHaveClass("text-caption");
   });
 
   it("opens the PR's tab from the PR row's title", async () => {
@@ -8487,29 +8487,40 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.queryByTestId("inspector-add-tab")).not.toBeInTheDocument();
   });
 
-  it("shows Summary first with closable modular tabs and + New tab launcher when Modular sidebar is enabled in Developer mode", async () => {
+  it("shows Summary first with closable modular tabs and a + menu of panels when Modular sidebar is enabled in Developer mode", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
 
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
     expect(screen.getByTestId("inspector-add-tab")).toBeInTheDocument();
 
+    // + opens a menu, not a New tab page.
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-tab-new")).toBeInTheDocument();
+    // Marked as an overlay, so it draws above a live Browser page.
+    expect(screen.getByTestId("inspector-tab-menu")).toHaveAttribute("data-browser-native-overlay", "true");
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
     expect(screen.getByTestId("inspector-launcher-item-reviews")).toBeInTheDocument();
     expect(screen.getByTestId("inspector-launcher-item-files")).toBeInTheDocument();
     expect(screen.getByTestId("inspector-launcher-item-browser")).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("inspector-launcher-item-reviews"));
-    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-tab-menu")).not.toBeInTheDocument();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Reviews"]);
+
+    // A panel already open is still listed, unchecked: picking it goes to its tab.
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-reviews"));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Reviews"]);
+    expect(screen.getByRole("tab", { name: "Reviews" })).toHaveAttribute("aria-selected", "true");
 
     await userEvent.click(screen.getByRole("button", { name: "Close Reviews" }));
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("closes Summary like any tab and brings it back from the New tab launcher", async () => {
+  it("closes Summary like any tab and brings it back from the + menu", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
 
@@ -8526,8 +8537,10 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("keeps the New tab page when a controlled parent hands back the Summary view after the last tab closes", async () => {
+  it("closes the sidebar when the last tab closes, and keeps Summary for the next time it opens", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const key = sessionUiKey("sess-1");
+    useUiStore.getState().setInspectorOpen(key, true);
     type View = NonNullable<ComponentProps<typeof SessionInspector>["view"]>;
     function Controlled() {
       const [view, setView] = useState<View>("summary");
@@ -8539,38 +8552,30 @@ describe("SessionInspector modular sidebar", () => {
     await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
     await userEvent.click(screen.getByRole("button", { name: "Close Summary" }));
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Files"]);
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(true);
 
+    // No stand-in page: the sidebar closes, and Summary waits behind it.
     await userEvent.click(screen.getByRole("button", { name: "Close Files" }));
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["New tab"]);
-    expect(screen.getByTestId("inspector-launcher-item-summary")).toBeInTheDocument();
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+
+    // Reopened, a panel picked from + joins Summary instead of replacing it.
+    act(() => useUiStore.getState().setInspectorOpen(key, true));
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Files"]);
   });
 
-  it("replaces the last tab with the New tab page, and closes the sidebar when that closes too", async () => {
+  it("closes the sidebar when Summary is the only tab and it closes", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     const key = sessionUiKey("sess-1");
     useUiStore.getState().setInspectorOpen(key, true);
     renderWithQuery(<SessionInspector isInspectorVisible session={session([], { outputType: "pr" })} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Close Summary" }));
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["New tab"]);
-    expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("inspector-launcher-item-summary")).toBeInTheDocument();
-    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(true);
-
-    // Picking from the page opens that tab in its place, with the sidebar still open.
-    await userEvent.click(screen.getByTestId("inspector-launcher-item-summary"));
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
-    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(true);
-    await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
-    await userEvent.click(screen.getByRole("button", { name: "Close Summary" }));
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Files"]);
-    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(true);
-
-    await userEvent.click(screen.getByRole("button", { name: "Close Files" }));
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["New tab"]);
-    await userEvent.click(screen.getByTestId("inspector-close-tab-new"));
     expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
   });
 
   it("runs the tab shortcuts on the sidebar's tabs while working in the sidebar", async () => {
@@ -8622,7 +8627,7 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Files"]);
   });
 
-  it("lists Computer use in the New tab launcher with its new-step dot, so a closed tab can come back", async () => {
+  it("lists Computer use in the + menu with its new-step dot, so a closed tab can come back", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     const respond = commonGetsResponder([], "", []);
     getMock.mockImplementation(async (path: string) =>
@@ -8648,29 +8653,7 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-launcher-item-computerUse")).toBeInTheDocument();
   });
 
-  it("closes the New tab launcher when launcherDismissSignal changes", async () => {
-    useUiStore.setState({ developerMode: true, modularSidebar: true });
-    const onLauncherOpenChange = vi.fn();
-    const inspector = (signal: number) => (
-      <SessionInspector launcherDismissSignal={signal} onLauncherOpenChange={onLauncherOpenChange} session={session([], { outputType: "pr" })} />
-    );
-    const { queryClient, rerender } = renderWithQuery(inspector(0));
-
-    await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-launcher-item-files")).toBeInTheDocument();
-    onLauncherOpenChange.mockClear();
-
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <TooltipProvider>{inspector(1)}</TooltipProvider>
-      </QueryClientProvider>,
-    );
-    expect(screen.queryByTestId("inspector-launcher-item-files")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
-    expect(onLauncherOpenChange).toHaveBeenLastCalledWith(false);
-  });
-
-  it("keeps the New tab launcher open when an unavailable view falls back to Summary", async () => {
+  it("keeps the + menu open when an unavailable view falls back to Summary", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     const onViewChange = vi.fn();
     const inspector = (view: "sideChat" | "summary", withSideChat: boolean) => (
@@ -8689,13 +8672,13 @@ describe("SessionInspector modular sidebar", () => {
     );
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
 
     // Side chat stops being available: the inspector falls back to Summary on its own.
     rerender(wrap(inspector("sideChat", false)));
     expect(onViewChange).toHaveBeenLastCalledWith("summary");
     rerender(wrap(inspector("summary", false)));
-    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
   });
 
   it("shows a local PR in its own sidebar tab, labelled by number, and offers it in the launcher", async () => {
@@ -8827,13 +8810,13 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("closes the New tab launcher when a PR is asked for while its tab is showing", async () => {
+  it("closes the + menu when a PR is asked for while its tab is showing", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     renderWithQuery(<SessionInspector session={session([pr(12, "open")])} view="pr" />);
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
     act(() => { showPRInSidebar(sessionUiKey("sess-1"), "https://example.com/pr/12", "summary"); });
-    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-tab-menu")).not.toBeInTheDocument();
   });
 
   it.each([

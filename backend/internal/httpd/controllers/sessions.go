@@ -29,6 +29,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -233,7 +234,10 @@ type SessionsController struct {
 	ArtifactVersions ArtifactVersionService
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
 	Canvas *canvas.Store
-	HostID string
+	// Snapshots prepares artifacts for a client publishing them elsewhere;
+	// nil leaves the artifact-snapshots routes unimplemented.
+	Snapshots *artifactsnapshot.Store
+	HostID    string
 }
 
 // Register mounts the session routes on the supplied router.
@@ -255,6 +259,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Delete("/sessions/{sessionId}/artifact-files", c.deleteArtifactFile)
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
 	c.registerCanvasRoutes(r)
+	c.registerArtifactSnapshotRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)

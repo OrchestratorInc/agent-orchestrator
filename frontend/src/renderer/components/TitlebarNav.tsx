@@ -106,10 +106,8 @@ export function TitlebarNav({
     : isFullScreen
       ? "left-titlebar-cluster-left-fullscreen"
       : "left-titlebar-cluster-left";
-  // top-0 plus the traffic-light row height puts this row on the native
-  // buttons' centreline; fullscreen has no frame, so it uses the flush row.
   const topClass = isMac ? "top-0" : "top-0.75";
-  const heightClass = isMac && !isFullScreen ? "h-traffic-light-clearance" : "h-toolbar";
+  const heightClass = isMac ? "h-traffic-light-clearance" : "h-toolbar";
 
   // With the sidebar open the brand sits where the history arrows would be;
   // collapsed, the arrows take its place immediately.
@@ -174,7 +172,7 @@ export function TitlebarNav({
         style={{ left: sidebarWidth ? `${sidebarWidth - 40}px` : "calc(var(--sidebar-width) - 40px)" }}
       >
         <TitlebarButton label={t("shell.collapseSidebar")} onClick={toggleSidebar} shortcut="toggle-sidebar">
-          <PanelLeft className="size-icon-lg" aria-hidden="true" />
+          <PanelLeft className="size-icon-md" aria-hidden="true" />
         </TitlebarButton>
       </nav>
     );
@@ -193,7 +191,7 @@ export function TitlebarNav({
         onClick={toggleSidebar}
         shortcut="toggle-sidebar"
       >
-        <PanelLeft className="size-icon-lg" aria-hidden="true" />
+        <PanelLeft className="size-icon-md" aria-hidden="true" />
       </TitlebarButton>
       {/* The brand and the history arrows trade places instantly with the sidebar.
           The hidden side collapses to width 0 and is inert, so it never leaves an
@@ -238,7 +236,7 @@ export function TitlebarNav({
               onClick={onBack ?? (() => router.history.back())}
               shortcut="history-back"
             >
-              <ArrowLeft className="size-icon-lg" aria-hidden="true" />
+              <ArrowLeft className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
             <TitlebarButton
               disabled={historyLocked || !canGoForward}
@@ -246,7 +244,7 @@ export function TitlebarNav({
               onClick={() => router.history.forward()}
               shortcut="history-forward"
             >
-              <ArrowRight className="size-icon-lg" aria-hidden="true" />
+              <ArrowRight className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
           </div>
         </div>

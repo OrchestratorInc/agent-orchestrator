@@ -60,7 +60,7 @@ import {
 	type ReactNode,
 	type Ref,
 } from "react";
-import { ArrowUp, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
+import { ArrowUp, AtSign, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { isMacPlatform } from "../../lib/platform";
 import { useDictation } from "./useDictation";
@@ -87,12 +87,13 @@ import {
 	type ComposerImage,
 	type ComposerEditorSnapshot,
 	type ComposerPromptSuggestion,
+	type ComposerTokenValue,
 	type ComposerTrigger,
 } from "./ComposerEditor";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { messageTokenScope, recordSentComposerTokens, sessionTokenScope } from "./sentComposerTokens";
 import { composerModelPicker, openComposerModelPicker } from "../../lib/composer-shortcuts";
-import { MAX_SUGGESTIONS, moveHighlight, rankFiles, rankSkills, type Suggestion } from "./composerSuggest";
+import { MAX_SUGGESTIONS, moveHighlight, rankFiles, rankSkills, withReferences, type ComposerReferenceSource, type Suggestion } from "./composerSuggest";
 import { useTranslation } from "react-i18next";
 import { MAX_MENTIONS, isPathQuery, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import type { CloudCpMentionPerson, CloudCpMentionTeam } from "../../lib/cloud-cp/types";
@@ -400,6 +401,7 @@ export const ChatComposer = memo(function ChatComposer({
 	messageByteLimit = LOCAL_CHAT_MESSAGE_BYTES,
 	parkUnsentSends = true,
 	mentions: mentionSource,
+	references,
 }: {
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 	/** This conversation's sent human messages, oldest first, recalled with Up and Down. */
@@ -425,6 +427,8 @@ export const ChatComposer = memo(function ChatComposer({
 	) => void | Promise<unknown>;
 	/** People and teams in the `@` menu; absent, `@` offers files only. */
 	mentions?: ComposerMentionSource;
+	/** Sessions, pull requests and changed files in the `@` menu of a local session. */
+	references?: ComposerReferenceSource;
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
@@ -1052,6 +1056,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// A queued message's edit carries its text and files only (the control plane's
 	// edit takes no mentions), so people and teams are not offered while editing one.
 	const mentionsOffered = Boolean(mentionSource) && !editingQueuedTurnId;
+	const changedPaths = references?.changedPaths;
+	const changedAtOpen = useRef<{ key: string; paths: ReadonlySet<string> | undefined } | undefined>(undefined);
 	const suggestionsFor = useCallback((currentTrigger?: ComposerTrigger): Suggestion[] => {
 		if (!currentTrigger || currentTrigger.key === dismissedKeyRef.current) return [];
 		// An empty candidate list is the whole reason the sigil stays ordinary: with
@@ -1062,9 +1068,24 @@ export const ChatComposer = memo(function ChatComposer({
 				: slashCommands;
 			return rankSkills(commands, currentTrigger.query);
 		}
-		const files = rankFiles(filePaths, currentTrigger.query);
-		// A path query (a slash or a dot) is about files: people and teams hide.
-		if (!mentionsOffered || isPathQuery(currentTrigger.query)) return files;
+		// A menu keeps the changed files it opened with: a list that arrives while
+		// it is open must not reorder the rows under the highlight.
+		const opened = changedAtOpen.current?.key === currentTrigger.key
+			? changedAtOpen.current
+			: (changedAtOpen.current = { key: currentTrigger.key, paths: changedPaths });
+		const changed = opened.paths;
+		const files = rankFiles(filePaths, currentTrigger.query, changed ? { paths: changed, badge: t("mention.changed") } : undefined);
+		// A path query (a slash or a dot) is about files and folders: everything else hides.
+		if (isPathQuery(currentTrigger.query)) return files;
+		if (!mentionsOffered) {
+			return references
+				? withReferences(files, references, currentTrigger.query, {
+					files: t("mention.section.files"),
+					sessions: t("mention.section.sessions"),
+					pullRequests: t("mention.section.pullRequests"),
+				})
+				: files;
+		}
 		return [
 			...mentionSuggestions(mentionCandidates, currentTrigger.query, mentionSelf, {
 				inSession: t("mention.section.inSession"),
@@ -1074,7 +1095,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}),
 			...files.map((file) => ({ ...file, section: t("mention.section.files") })),
 		].slice(0, MAX_SUGGESTIONS);
-	}, [slashCommands, filePaths, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, t]);
+	}, [slashCommands, filePaths, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, references, changedPaths, t]);
 
 	const suggestions: Suggestion[] = useMemo(
 		() => suggestionsFor(trigger),
@@ -1084,6 +1105,12 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (fileQuery !== undefined) onFileQuery?.(fileQuery);
 	}, [fileQuery, onFileQuery]);
+	const atOpen = fileQuery !== undefined;
+	const onReferenceQuery = references?.onQuery;
+	useEffect(() => {
+		if (atOpen) onReferenceQuery?.();
+		else changedAtOpen.current = undefined;
+	}, [atOpen, onReferenceQuery]);
 	const mentionQuery = mentionsOffered && fileQuery !== undefined && !isPathQuery(fileQuery) ? fileQuery : undefined;
 	const onMentionQuery = mentionSource?.onQuery;
 	useEffect(() => {
@@ -1168,6 +1195,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const acceptedClearFailed = composerMutation.accepted?.result.ok === false;
 	const draftMutationPending =
 		submitting || composerMutation.pending || acceptedMutationWaiting || Boolean(durableDelivery);
+	const editorDisabled = Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)));
 	const attachBlocked = !takesNextFiles && (fileAttachments.preparing || draftMutationPending);
 	const canRecoverDelivery = Boolean(
 		durableDelivery &&
@@ -1900,6 +1928,17 @@ export const ChatComposer = memo(function ChatComposer({
 		[draftScope, focusEditor, hasDraft, onEditorChange, persistComposerText, setHeldSubmit],
 	);
 
+	const mentionFromAddMenu = useRef(false);
+	const startMention = useCallback(() => {
+		const handle = editor.current;
+		if (!handle) return;
+		handle.focus();
+		const { text, caret } = handle.getSnapshot();
+		const before = text.slice(0, caret ?? text.length);
+		// `@` opens its menu only at the start of a word.
+		handle.insertText(before === "" || /\s$/.test(before) ? "@" : " @");
+	}, []);
+
 	const pick = useCallback((value: string) => {
 		const currentTrigger = triggerRef.current;
 		if (!currentTrigger) return;
@@ -1908,8 +1947,8 @@ export const ChatComposer = memo(function ChatComposer({
 		const opensModelMenu = currentTrigger.kind === "skill" && value === MODEL_COMMAND && modelMenuUsable();
 		if (opensModelMenu) editor.current?.removeTrigger(currentTrigger);
 		else {
-			const mention = suggestionsFor(currentTrigger).find((suggestion) => suggestion.value === value)?.mention;
-			editor.current?.insertToken(currentTrigger, mention ?? value);
+			const chosen = suggestionsFor(currentTrigger).find((suggestion) => suggestion.value === value);
+			editor.current?.insertToken(currentTrigger, chosen?.mention ?? chosen?.reference ?? value);
 		}
 		triggerRef.current = undefined;
 		previousTrigger.current = undefined;
@@ -1954,7 +1993,7 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [submitting]);
 
 	const completeFromEditor = useCallback(
-		(snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab"): string | ComposerMention | typeof CONSUME_TRIGGER | undefined => {
+		(snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab"): ComposerTokenValue | typeof CONSUME_TRIGGER | undefined => {
 			const currentTrigger = snapshot.trigger;
 			if (!currentTrigger) return undefined;
 			if (key === "Enter" && snapshot.text.trim() === "/compact" && onCompact) {
@@ -1976,7 +2015,7 @@ export const ChatComposer = memo(function ChatComposer({
 				openModelMenu();
 				return CONSUME_TRIGGER;
 			}
-			return chosen.mention ?? chosen.value;
+			return chosen.mention ?? chosen.reference ?? chosen.value;
 		},
 		[markMentionPick, markSlashPick, modelMenuUsable, onCompact, openModelMenu, skills, suggestionsFor],
 	);
@@ -3178,7 +3217,7 @@ export const ChatComposer = memo(function ChatComposer({
 					dictating={dictating}
 					images={composerImages}
 					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || staged ? undefined : promptSuggestion}
-					disabled={Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)))}
+					disabled={editorDisabled}
 					readOnly={typingLocked}
 					enterSends={enterSends}
 					concealed={sendConcealed && !optimisticSend}
@@ -3295,7 +3334,7 @@ export const ChatComposer = memo(function ChatComposer({
 											title="Add files or change mode"
 											className={cn("size-7 shrink-0 justify-center rounded-full bg-transparent p-0 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground", GHOST_PILL_CLASS)}
 										>
-											<Plus aria-hidden="true" className="size-3.5" />
+											<Plus aria-hidden="true" className="size-icon-sm" />
 										</OptionMenuTrigger>
 										<OptionMenuContent
 											align="start"
@@ -3305,6 +3344,12 @@ export const ChatComposer = memo(function ChatComposer({
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
 											className="chat-settings-menu max-w-none text-label!"
+											onCloseAutoFocus={(event) => {
+												if (!mentionFromAddMenu.current) return;
+												mentionFromAddMenu.current = false;
+												event.preventDefault();
+												startMention();
+											}}
 										>
 											{artifactPicker && addMenuView === "artifacts" ? (
 												<Suspense fallback={null}>
@@ -3336,6 +3381,17 @@ export const ChatComposer = memo(function ChatComposer({
 															onOpen={() => setAddMenuView("artifacts")}
 														/>
 													) : null}
+													{filePaths.length > 0 || references || mentionSource ? (
+														<ComposerMenuRow
+															icon={AtSign}
+															title="Mention"
+															description={references ? "Reference a file, session or pull request" : mentionSource ? "Reference a file, person or team" : "Reference a file"}
+															disabled={typingLocked || editorDisabled}
+															onSelect={() => {
+																mentionFromAddMenu.current = true;
+															}}
+														/>
+													) : null}
 													{addMenuItems}
 												</>
 											)}
@@ -3354,7 +3410,7 @@ export const ChatComposer = memo(function ChatComposer({
 										aria-label="Attach a file"
 										className="shrink-0"
 									>
-										<Plus aria-hidden="true" className="size-3.5" />
+										<Plus aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</span>
 								)}
@@ -3398,12 +3454,12 @@ export const ChatComposer = memo(function ChatComposer({
 												<>
 													<DictationMeter listening={dictation.phase === "listening"} />
 													{/* The whole pill stops dictation; the square shows where. */}
-													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-current/10">
-														<span className="size-2 rounded-[2px] bg-current" />
+													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
+														<span className="size-2 rounded-(--radius-swatch) bg-current" />
 													</span>
 												</>
 											) : (
-												<Mic aria-hidden="true" className="size-3.5" />
+												<Mic aria-hidden="true" className="size-icon-sm" />
 											)}
 										</Button>
 									</span>
@@ -3425,17 +3481,17 @@ export const ChatComposer = memo(function ChatComposer({
 										data-telemetry-id={canStopTurn ? "composer.stop" : "composer.send"}
 									>
 										{canStopTurn && stopping ? (
-											<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : canStopTurn ? (
-											<Square aria-hidden="true" className="size-2.5 fill-current" />
+											<Square aria-hidden="true" className="size-icon-glyph fill-current" />
 										) : canContinueTurn && !continuing ? (
-											<Play aria-hidden="true" className="size-3 translate-x-px fill-current" />
+											<Play aria-hidden="true" className="size-icon-xs translate-x-px fill-current" />
 										) : continuing || (!starting && (submitting || steerPending || savingQueuedEditPending || sendPending)) ? (
-											<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : showsSteer ? (
-											<CornerUpRight aria-hidden="true" className="size-3.5" />
+											<CornerUpRight aria-hidden="true" className="size-icon-sm" />
 										) : (
-											<ArrowUp aria-hidden="true" className="size-3.5" />
+											<ArrowUp aria-hidden="true" className="size-icon-sm" />
 										)}
 									</Button>
 								</span>

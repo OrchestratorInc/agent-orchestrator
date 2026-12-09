@@ -130,6 +130,9 @@ function ArtifactViewerContent() {
 	const openHistory = useCallback((target: SessionArtifact) => {
 		router.push({ pathname: "/sheets/artifact-history", params: { sessionId, path: target.path, name: target.name, hostId: routeHostId } });
 	}, [routeHostId, router, sessionId]);
+	const openPublish = useCallback((target: SessionArtifact) => {
+		router.push({ pathname: "/artifact-share/[sessionId]", params: { sessionId, path: target.path, hostId: routeHostId } });
+	}, [routeHostId, router, sessionId]);
 
 	// The open comment: on selected text (`quote`), or on the whole file. `key`
 	// remounts the composer for a new selection, which clears what was typed.
@@ -236,7 +239,7 @@ function ArtifactViewerContent() {
 	const headerItems = useMemo(() => artifact ? (
 		<Stack.Toolbar placement="right">
 			{canShowArtifactHistory(artifact) ? <Stack.Toolbar.Button icon={toolbarIcon("history")} accessibilityLabel="Version history" onPress={() => openHistory(artifact)} /> : null}
-			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Artifact actions" onPress={() => openMenu(artifact, { inViewer: true, onAsk: () => askAbout(), onHistory: () => openHistory(artifact) })} />
+			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Artifact actions" onPress={() => openMenu(artifact, { inViewer: true, onPublish: () => openPublish(artifact), onAsk: () => askAbout(), onHistory: () => openHistory(artifact) })} />
 		</Stack.Toolbar>
 	) : null, [artifact, askAbout, openHistory, openMenu]);
 	const openReview = useCallback(() => {

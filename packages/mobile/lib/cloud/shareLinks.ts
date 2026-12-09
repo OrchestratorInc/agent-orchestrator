@@ -118,3 +118,32 @@ export function shareLinkInPath(path: string): ShareLinkTarget | undefined {
 	const bare = /^\/*share\//i.test(path) ? `ao-app://${path.replace(/^\/+/, "")}` : path;
 	return /^(?:ao-app|aomobile):\/\/share\//i.test(bare) ? parseShareLink(bare) : undefined;
 }
+
+/** The link a person shares from a control plane without codes: a page on it that opens the app. */
+export function shareTokenLinkUrl(controlPlaneUrl: string, orgId: string, token: string): string {
+	return `${controlPlaneUrl.replace(/\/+$/, "")}/app/share#${encodeURIComponent(orgId)}/${encodeURIComponent(token)}`;
+}
+
+/** The short link a person shares for a link with a code. */
+export function shareCodeLinkUrl(controlPlaneUrl: string, code: string): string {
+	return `${controlPlaneUrl.replace(/\/+$/, "")}/s/${encodeURIComponent(code)}`;
+}
+
+/**
+ * The link to share for a link just made, as the desktop picks it: with a
+ * well-formed code, the short link the control plane names on its public
+ * site when it names one, else its own /s/<code> page; without one (codes
+ * off), the token link; undefined when the answer carries neither.
+ */
+export function createdShareLinkUrl(
+	controlPlaneUrl: string,
+	orgId: string,
+	link: { code?: string; token?: string; shortUrl?: string },
+): string | undefined {
+	if (isShareCode(link.code)) {
+		const named = link.shortUrl ? parseShareLink(link.shortUrl) : undefined;
+		if (named && "code" in named && named.code === link.code && link.shortUrl!.startsWith("https://")) return link.shortUrl;
+		return shareCodeLinkUrl(controlPlaneUrl, link.code);
+	}
+	return link.token ? shareTokenLinkUrl(controlPlaneUrl, orgId, link.token) : undefined;
+}
