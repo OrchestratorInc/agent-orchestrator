@@ -148,6 +148,12 @@ func (m *Manager) dependencyNews(ctx context.Context, pr domain.PullRequest, dep
 		branch := domain.SanitizeControlChars(dep.TargetBranch)
 		msg := fmt.Sprintf("#%d, which %s waits on, merged into %s. Rebase onto %s (dropping any local merge of #%d), then push.",
 			dep.Number, ident, branch, branch, dep.Number)
+		if dep.TargetBranch != pr.TargetBranch {
+			// Merged elsewhere: this PR's base does not carry it, so rebasing
+			// onto that branch, or dropping a local merge of it, is not the fix.
+			msg = fmt.Sprintf("#%d, which %s waits on, merged into %s, which is not this PR's base (%s): %s does not carry it yet. Check what this PR still needs from it before changing anything.",
+				dep.Number, ident, branch, domain.SanitizeControlChars(pr.TargetBranch), domain.SanitizeControlChars(pr.TargetBranch))
+		}
 		if pr.URL != "" {
 			msg += "\nPR: " + domain.SanitizeControlChars(pr.URL)
 		}
