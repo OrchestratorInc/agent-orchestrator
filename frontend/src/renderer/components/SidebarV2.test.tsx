@@ -643,6 +643,15 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(detail?.querySelector("[data-session-harness]")).toHaveClass("hidden", "group-hover/session-row:inline-flex");
 	});
 
+	it("names the project, not Exited, on a stopped detailed row's second line", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const stopped = { ...session, displayStatus: "Exited" };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [stopped] }] });
+
+		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail-text]");
+		expect(detail).toHaveTextContent("Project One");
+	});
+
 	it("ends a pinned idle detailed row's second line with its pin, not the time", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		const pinned = { ...session, isPinned: true, lastInteractionAt: "2026-06-30T00:00:00Z" };

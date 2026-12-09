@@ -4013,6 +4013,10 @@ function ProjectlessMark({ className }: { className?: string }) {
 	return <span aria-hidden="true" className={cn("inline-flex shrink-0 rounded-xs border border-dashed border-passive/70", className)} data-projectless-mark="" />;
 }
 
+/** Phrases that only say the agent is not running: the line names the project
+ *  (or the branch) instead. */
+const QUIET_DISPLAY_STATUSES = new Set(["Exited", "Idle", "Terminated"]);
+
 /**
  * A Detailed row's second line: what the session is doing (the daemon's status
  * phrase, else the project or the branch), then where it runs when that is not
@@ -4036,8 +4040,9 @@ function SessionRowDetail({
 	className?: string;
 }) {
 	const { t } = useTranslation();
-	const label = session.displayStatus
-		? getDisplayStatusLabel(session.displayStatus, (key, values) => t(key as never, values))
+	const phrase = session.displayStatus && !QUIET_DISPLAY_STATUSES.has(session.displayStatus) ? session.displayStatus : undefined;
+	const label = phrase
+		? getDisplayStatusLabel(phrase, (key, values) => t(key as never, values))
 		: (project?.name ?? session.branch ?? t("shell.noProject"));
 	// The resting mark makes way for the harness's logo while the row is hovered.
 	const restingMark = "group-hover/session-row:hidden focus-visible-in-session-row:hidden";
@@ -4051,7 +4056,7 @@ function SessionRowDetail({
 			</span>
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className={cn("size-icon-sm shrink-0", restingMark)} expanded={false} name={project.name} seed={project.seed} />
-			) : session.branch || session.displayStatus ? null : (
+			) : session.branch || phrase ? null : (
 				<ProjectlessMark className={cn("size-icon-sm", restingMark)} />
 			)}
 			<span className="min-w-0 shrink truncate" data-session-detail-text="">{label}</span>
