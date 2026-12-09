@@ -227,6 +227,34 @@ type KanbanPRFacts struct {
 	// stacked PR's mergeability against that parent branch, so a clean
 	// stacked PR still cannot reach the default branch until the parent lands.
 	StackParent int
+	// WaitingOn are the unmerged PRs this one waits on to merge, outside a
+	// stack: its body's "Depends on #N", its agent's "waiting on #N". AO does
+	// not follow it up meanwhile.
+	WaitingOn []KanbanDependency
+	// Blocks are the open PRs waiting on this one to merge.
+	Blocks []KanbanPRRef
+}
+
+// KanbanDependency is an unmerged PR another waits on: its number, URL, the
+// session that owns it (empty when none), and what holds it, to follow
+// "which" ("needs your approval").
+type KanbanDependency struct {
+	Number  int
+	URL     string
+	Session string
+	Blocker string
+}
+
+// KanbanPRRef names one PR.
+type KanbanPRRef struct {
+	Number int
+	URL    string
+}
+
+// KanbanLink is a PR a card's next step names: its "#N" and URL.
+type KanbanLink struct {
+	Text string `json:"text"`
+	URL  string `json:"url"`
 }
 
 // KanbanBaseFailure is a PR's CI failure its base branch's current head has
@@ -498,6 +526,8 @@ type KanbanPresentation struct {
 	// it waits on, a parent PR, or that a person has to act. Empty when the
 	// agent is working or there is nothing to say. Renderable as-is.
 	NextStep string
+	// NextStepLinks are the PRs NextStep names by number, to link.
+	NextStepLinks []KanbanLink
 }
 
 // FollowUpLimit is how many times AO's follow-up sweep reminds an agent of an
@@ -570,8 +600,60 @@ func DeriveKanbanPresentation(
 	}
 	if !chosen.Merged && !chosen.Closed {
 		presentation.NextStep = nextStep(column, session, chosen, now)
+		presentation.NextStep, presentation.NextStepLinks = withDependencies(presentation.NextStep, chosen, pool)
 	}
 	return presentation
+}
+
+// dependencyStep says which PRs a PR waits on to merge, whose they are, and
+// what holds each: "Waiting on #11855 (immybot-459), which needs your
+// approval".
+func dependencyStep(deps []KanbanDependency) string {
+	parts := make([]string, len(deps))
+	for i, dep := range deps {
+		parts[i] = fmt.Sprintf("#%d", dep.Number)
+		if dep.Session != "" {
+			parts[i] += " (" + dep.Session + ")"
+		}
+		if dep.Blocker == "" {
+			parts[i] += " to merge"
+		} else {
+			parts[i] += ", which " + dep.Blocker
+		}
+	}
+	return "Waiting on " + strings.Join(parts, "; ")
+}
+
+// withDependencies adds to a card's next step the open PRs waiting on its
+// live PRs ("blocks #11960"), so a person sees what landing it unblocks, and
+// links every PR the step names by number.
+func withDependencies(step string, chosen KanbanPRFacts, live []KanbanPRFacts) (string, []KanbanLink) {
+	var links []KanbanLink
+	seen := map[int]bool{}
+	var blocks []string
+	for _, pr := range live {
+		for _, ref := range pr.Blocks {
+			if !seen[ref.Number] {
+				seen[ref.Number] = true
+				blocks = append(blocks, fmt.Sprintf("#%d", ref.Number))
+				links = append(links, KanbanLink{Text: fmt.Sprintf("#%d", ref.Number), URL: ref.URL})
+			}
+		}
+	}
+	switch {
+	case len(blocks) == 0:
+	case step == "":
+		step = "Blocks " + strings.Join(blocks, ", ")
+	default:
+		step += " · blocks " + strings.Join(blocks, ", ")
+	}
+	for _, dep := range chosen.WaitingOn {
+		if text := fmt.Sprintf("#%d", dep.Number); !seen[dep.Number] && strings.Contains(step, text) {
+			seen[dep.Number] = true
+			links = append(links, KanbanLink{Text: text, URL: dep.URL})
+		}
+	}
+	return step, links
 }
 
 // nextStep says what happens next to a live PR whose agent is not working,
@@ -582,6 +664,8 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 	switch {
 	case session.Activity == ActivityWaitingInput || session.Activity == ActivityBlocked:
 		return "Waiting on your answer to the agent"
+	case len(pr.WaitingOn) > 0:
+		return dependencyStep(pr.WaitingOn)
 	case pr.ReviewRun.Running:
 		return "Orchestrator is reviewing it"
 	case inheritsCIFailure(pr):

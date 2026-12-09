@@ -292,6 +292,26 @@ func TestSessionKanbanNextStepReadsTheFollowUpPlan(t *testing.T) {
 	}
 }
 
+// A PR waiting on another to merge says which, whose it is and what holds
+// it, and the card links it.
+func TestSessionKanbanNextStepNamesTheDependencyItWaitsOn(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["immybot-467"] = domain.SessionRecord{ID: "immybot-467", ProjectID: "immybot", AutoInjectCI: true, Activity: domain.Activity{State: domain.ActivityIdle}}
+	st.pr["immybot-467"] = domain.PRFacts{URL: "pr/11960", HeadSHA: "head1", CI: domain.CIPassing, Draft: true}
+	svc := &Service{store: st}
+	svc.SetFollowUpPlanner(fakeFollowUpPlanner{"pr/11960": {WaitingOn: []domain.PRDependency{
+		{Number: 11855, URL: "pr/11855", SessionID: "immybot-459", Blocker: "needs your approval"},
+	}}})
+	got, err := svc.Get(context.Background(), "immybot-467")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NextStep != "Waiting on #11855 (immybot-459), which needs your approval" ||
+		len(got.NextStepLinks) != 1 || got.NextStepLinks[0] != (domain.NextStepLink{Text: "#11855", URL: "pr/11855"}) {
+		t.Fatalf("next step = %q, links %+v, want #11855 named and linked", got.NextStep, got.NextStepLinks)
+	}
+}
+
 // immybot-365: threads the agent answered and the reviewer left open wait on
 // a person, so the card is not left in Validating with nothing moving it.
 func TestSessionKanbanThreadsTheAgentAnsweredNeedAttention(t *testing.T) {

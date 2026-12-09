@@ -174,6 +174,7 @@ export function toWorkspaceSession(
 		kanbanColumn,
 		displayStatus: session.displayStatus || undefined,
 		nextStep: session.nextStep || undefined,
+		nextStepLinks: session.nextStepLinks?.length ? session.nextStepLinks : undefined,
 		statusReadiness,
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),

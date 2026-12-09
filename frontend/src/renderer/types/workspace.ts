@@ -222,6 +222,8 @@ export type WorkspaceSession = {
 	 * "Reminded 3 times, needs you"). Daemon-derived and renderable as-is.
 	 */
 	nextStep?: string;
+	/** The PRs {@link nextStep} names by number ("#11855"), each with its URL. */
+	nextStepLinks?: { text: string; url: string }[];
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * How far this session's start-up got. A Chat spawn answers as soon as the

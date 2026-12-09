@@ -58,6 +58,8 @@ export type BoardSessionPresentation = {
 	 * status, muted.
 	 */
 	nextStep?: string;
+	/** The PRs {@link nextStep} names by number ("#11855"), each linked to its URL. */
+	nextStepLinks?: { text: string; url: string }[];
 	/**
 	 * How a multi-PR session's live PRs stand when they do not all agree with
 	 * the one {@link displayStatus} speaks for: `lead`, when several PRs share
@@ -587,7 +589,7 @@ export function SessionCardView({
 					</div>
 					{nextStepLine ? (
 						<div className="col-span-2 min-w-0 text-caption text-muted-foreground" data-testid="session-next-step">
-							{nextStepLine}
+							{linkPullRequests(nextStepLine, session.nextStepLinks, ExternalLink)}
 						</div>
 					) : null}
 					{pullRequestProgressLabel ? (
@@ -609,6 +611,24 @@ export function SessionCardView({
 			{footer}
 		</div>
 	);
+}
+
+// linkPullRequests links each "#N" in text that names a PR with a URL.
+function linkPullRequests(text: string, links: { text: string; url: string }[] | undefined, ExternalLink: ExternalLinkComponent): ReactNode {
+	if (!links?.length) {
+		return text;
+	}
+	const urls = new Map(links.map((link) => [link.text, link.url]));
+	return text.split(/(#\d+)/).map((part, index) => {
+		const url = urls.get(part);
+		return url ? (
+			<ExternalLink key={index} className="underline-offset-2 hover:underline" href={url} stopPropagation telemetryId="board.pr_link">
+				{part}
+			</ExternalLink>
+		) : (
+			part
+		);
+	});
 }
 
 function boardSessionNeedsAttention(session: BoardSessionPresentation): boolean {

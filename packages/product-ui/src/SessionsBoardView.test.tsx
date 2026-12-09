@@ -839,6 +839,25 @@ describe("SessionsBoardView", () => {
 		expect(screen.getByTestId("session-status")).toHaveTextContent(/^Merge conflicts$/);
 		expect(screen.getByTestId("session-next-step")).toHaveTextContent("Follow-up due 11:16 (reminded 1 of 3)");
 
+		// A PR another waits on is named by number, and the number opens it.
+		rerender(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={labels}
+				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
+				session={{
+					...baseSession,
+					displayStatus: "Draft",
+					kanbanColumn: "needs_attention",
+					nextStep: "Waiting on #11855 (immybot-459), which needs your approval",
+					nextStepLinks: [{ text: "#11855", url: "https://github.com/immense/immybot/pull/11855" }],
+					status: "idle",
+				}}
+			/>,
+		);
+		expect(screen.getByTestId("session-next-step")).toHaveTextContent("Waiting on #11855 (immybot-459), which needs your approval");
+		expect(within(screen.getByTestId("session-next-step")).getByRole("link", { name: "#11855" })).toHaveAttribute("href", "https://github.com/immense/immybot/pull/11855");
+
 		// The daemon's phrase decides the tone even where the older derived status still reads mergeable.
 		rerender(
 			<SessionCardView
