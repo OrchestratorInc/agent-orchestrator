@@ -79,7 +79,7 @@ function BotOnboardingDialog() {
 	};
 
 	return (
-		<DialogContent showCloseButton={false} className="max-w-[32rem] gap-4 rounded-(--radius-panel) bg-popover px-4 pt-4 pb-4 text-popover-foreground">
+		<DialogContent showCloseButton={false} className="max-w-[32rem] gap-4 px-4 pt-4 pb-4">
 			<CloseButton floating aria-label={t("common.close")} onClick={closeBotOnboarding} />
 			<DialogHeader className="items-center text-center">
 				<DialogTitle className="text-lg">{t("bots.onboarding.identityTitle")}</DialogTitle>

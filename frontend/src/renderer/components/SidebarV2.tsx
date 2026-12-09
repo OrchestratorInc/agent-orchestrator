@@ -128,9 +128,8 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
+	DropdownMenuSegment,
+	DropdownMenuSegmentedRow,
 	DropdownMenuSeparator,
 	DropdownMenuShortcut,
 	DropdownMenuSub,
@@ -158,6 +157,7 @@ import { AOMascot } from "./AOMascot";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
+import { lastProjectId } from "../lib/last-project";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
@@ -219,8 +219,6 @@ const CHAT_PREFETCH_REST_MS = 100;
 const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-sm";
 const HOVER_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
-// Menu section labels the sidebar menus use: the shared micro label read as barely there.
-const LEGIBLE_MENU_LABEL_CLASS = "text-caption font-medium tracking-normal text-muted-foreground";
 
 // Shared nav-row chrome (Codex-style): inset pill, 14px type, no accent bar.
 // Plain fill stays for non-interactive status rows; interactive rows use
@@ -1411,7 +1409,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				<SidebarGroup className="min-h-0 flex-1 p-0">
 					{/* Tree (project-sidebar__tree) */}
 					<SidebarGroupContent
-						className="sidebar-sections-container grid min-h-0 flex-1 auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
+						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
 						{/* The create-project flow stays mounted out of sight so it keeps
 						    owning ⌘N on every route; the strip's ⋯ menu opens it on request. */}
@@ -1452,7 +1450,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								projects={projectWorkspaces}
 							/>
 						) : null}
-						{!isIconRail ? <SessionsSectionHeader avatars={projectAvatars} onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
+						{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
 						{workspaceError ? (
 							<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 								<p className="text-sm text-foreground">{t("shell.couldNotLoadProjects")}</p>
@@ -2357,7 +2355,6 @@ const ProjectItem = memo(function ProjectItem({
 										// The collapsed icon rail's project button; expanded, the
 										// shared group header below is the row.
 										"hidden! group-data-[collapsible=icon]:flex!",
-										!workspace.hostId && "cursor-grab active:cursor-grabbing",
 										"transition-none",
 										projectIsDragging && "!cursor-grabbing",
 										projectDragInProgress && "hover:text-sidebar-foreground active:text-sidebar-foreground",
@@ -2449,7 +2446,7 @@ const ProjectItem = memo(function ProjectItem({
 										: "group-hover/group-header:pr-sidebar-project-header-actions group-focus-within/group-header:pr-sidebar-project-header-actions [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions"}
 									active={projectActive}
 									actionsDisabled={projectDragInProgress}
-									buttonClassName={cn(!workspace.hostId && "cursor-grab active:cursor-grabbing", projectIsDragging && "!cursor-grabbing")}
+									buttonClassName={projectIsDragging ? "!cursor-grabbing" : undefined}
 									className="sidebar-expanded-chrome group-data-[collapsible=icon]:hidden"
 									count={sessions.length}
 									data-project-label-row=""
@@ -2737,45 +2734,52 @@ function OrchestratorsSection({
 		name: t("shell.sortName"),
 	};
 	// A shared project's orchestrator belongs to someone else.
+	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const addable = projects.filter((project) => !projectIds.includes(project.id) && !project.shared);
 
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{addable.length > 0 ? (
-					<DropdownMenu>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<DropdownMenuTrigger asChild>
-									<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
-										<Plus aria-hidden="true" />
-									</Button>
-								</DropdownMenuTrigger>
-							</TooltipTrigger>
-							<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
-						</Tooltip>
-						<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-add-orchestrator-menu="">
-							{addable.map((project) => (
-								<DropdownMenuItem
-									key={project.id}
-									onSelect={() => {
-										addOrchestrator(project.id);
-										setOpenOnMount(project.id);
-									}}
-								>
-									<ProjectIcon
-										avatarUrl={avatars.get(projectAvatarKey(project))}
-										className="size-icon-md"
-										expanded={false}
-										name={project.name}
-										seed={project.path || project.id}
-									/>
-									<span className="min-w-0 flex-1 truncate">{project.name}</span>
-								</DropdownMenuItem>
-							))}
-						</DropdownMenuContent>
-					</DropdownMenu>
-				) : null}
+				{/* New project leads; projects without a listed orchestrator follow. */}
+				<DropdownMenu>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<DropdownMenuTrigger asChild>
+								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
+									<Plus aria-hidden="true" />
+								</Button>
+							</DropdownMenuTrigger>
+						</TooltipTrigger>
+						<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
+					</Tooltip>
+					{/* Keeps its icons: the avatars name each project, and New project's
+					    folder lines up with them. */}
+					<DropdownMenuContent align="end" className="menu-keeps-icons max-h-96 min-w-56 overflow-y-auto" data-add-orchestrator-menu="">
+						<DropdownMenuItem data-testid="add-orchestrator-new-project" onSelect={() => requestCreateProject()}>
+							<FolderPlus aria-hidden="true" className="size-icon-md" />
+							<span className="min-w-0 flex-1 truncate">{t("shell.newProject")}</span>
+						</DropdownMenuItem>
+						{addable.length > 0 ? <DropdownMenuSeparator /> : null}
+						{addable.map((project) => (
+							<DropdownMenuItem
+								key={project.id}
+								onSelect={() => {
+									addOrchestrator(project.id);
+									setOpenOnMount(project.id);
+								}}
+							>
+								<ProjectIcon
+									avatarUrl={avatars.get(projectAvatarKey(project))}
+									className="size-icon-md"
+									expanded={false}
+									name={project.name}
+									seed={project.path || project.id}
+								/>
+								<span className="min-w-0 flex-1 truncate">{project.name}</span>
+							</DropdownMenuItem>
+						))}
+					</DropdownMenuContent>
+				</DropdownMenu>
 				{/* How the orchestrator rows look and the order they sit in. */}
 				<DropdownMenu>
 					<Tooltip>
@@ -2788,24 +2792,21 @@ function OrchestratorsSection({
 						</TooltipTrigger>
 						<TooltipContent>{t("shell.orchestratorsOptions")}</TooltipContent>
 					</Tooltip>
-					<DropdownMenuContent align="end" className="min-w-44" data-orchestrators-menu="">
-						<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.density")}</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
+					<DropdownMenuContent align="end" className="min-w-56" data-orchestrators-menu="">
+						<DropdownMenuSegmentedRow data-orchestrators-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 							{(["compact", "detailed"] as const).map((value) => (
-								<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 									{densityLabel[value]}
-								</DropdownMenuRadioItem>
+								</DropdownMenuSegment>
 							))}
-						</DropdownMenuRadioGroup>
-						<DropdownMenuSeparator />
-						<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.sortBy")}</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={sort} onValueChange={(value) => setSort(value as SidebarOrchestratorSort)}>
+						</DropdownMenuSegmentedRow>
+						<DropdownMenuSegmentedRow data-orchestrators-sort="" label={t("shell.sortBy")} onValueChange={(value) => setSort(value as SidebarOrchestratorSort)} value={sort}>
 							{(["recent", "name"] as const).map((value) => (
-								<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 									{sortLabel[value]}
-								</DropdownMenuRadioItem>
+								</DropdownMenuSegment>
 							))}
-						</DropdownMenuRadioGroup>
+						</DropdownMenuSegmentedRow>
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarSectionHeader>
@@ -2933,12 +2934,10 @@ function SidebarSectionHeader({ label, children, ...props }: { label: string; ch
 function SessionsSectionHeader({
 	projects,
 	remoteProjects,
-	avatars,
 	onMarkAllRead,
 }: {
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
-	avatars: ReadonlyMap<string, string>;
 	onMarkAllRead: () => void;
 }) {
 	const { t } = useTranslation();
@@ -2954,62 +2953,32 @@ function SessionsSectionHeader({
 		}
 		return [...hosts].map(([hostId, label]) => ({ hostId, label }));
 	}, [remoteProjects]);
+	// A project shared with this person belongs to its organization, and a Cloud
+	// standalone agent is one session, so neither takes a new one.
 	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const createFolder = useSidebarViewStore((state) => state.createFolder);
 	return (
 		<SidebarSectionHeader data-sessions-header="" label={t("shell.sessions")}>
-			{/* Where the new session goes: no project, or one of the projects. */}
-			<DropdownMenu>
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button
-								aria-label={t("shell.newSession")}
-								className={SECTION_HEADER_BUTTON_CLASS}
-								data-ao-target="new-session"
-								data-telemetry-id="sidebar.new_session"
-								size="none"
-								type="button"
-								variant="quiet"
-							>
-								<Plus aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent>{t("shell.newSession")}</TooltipContent>
-				</Tooltip>
-				<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-new-session-menu="">
-					<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.newSessionIn")}</DropdownMenuLabel>
-					<DropdownMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
-						<ProjectlessMark className="size-4" />
-						<span className="min-w-0 flex-1 truncate">{t("shell.noProject")}</span>
-					</DropdownMenuItem>
-					{/* A project shared with this person belongs to its organization, and
-					    a Cloud standalone agent is one session, so neither takes a new one. */}
-					{projects.filter(takesNewSession).map((project) => (
-						<DropdownMenuItem key={project.id} onSelect={() => requestNewTask(project.id, project.hostId)}>
-							<ProjectIcon
-								avatarUrl={avatars.get(projectAvatarKey(project))}
-								className="size-icon-md"
-								expanded={false}
-								name={project.name}
-								seed={project.path || project.id}
-							/>
-							<span className="min-w-0 flex-1 truncate">{project.name}</span>
-						</DropdownMenuItem>
-					))}
-					{/* A connected computer's projects, named with the computer they are on.
-					    One that is offline cannot start a session. */}
-					{remoteProjects.filter(({ workspace, connected }) => connected && takesNewSession(workspace)).map(({ workspace, hostLabel }) => (
-						<DropdownMenuItem key={sessionUiKey(workspace.id, workspace.hostId)} onSelect={() => requestNewTask(workspace.id, workspace.hostId)}>
-							<ProjectIcon className="size-icon-md" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
-							<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-							<DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut>
-						</DropdownMenuItem>
-					))}
-				</DropdownMenuContent>
-			</DropdownMenu>
+			{/* A new chat in the project last worked in (Projectless when there is
+			    none); the chat page's picker changes it before the first message. */}
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						aria-label={t("shell.newSession")}
+						className={SECTION_HEADER_BUTTON_CLASS}
+						data-ao-target="new-session"
+						data-telemetry-id="sidebar.new_session"
+						onClick={() => requestNewTask(lastProjectId(projects.filter(takesNewSession)) ?? STANDALONE_WORKSPACE_ID)}
+						size="none"
+						type="button"
+						variant="quiet"
+					>
+						<Plus aria-hidden="true" />
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{t("shell.newSession")}</TooltipContent>
+			</Tooltip>
 			<SessionsViewMenu
 				archiveHosts={archiveHosts}
 				onMarkAllRead={onMarkAllRead}
@@ -3552,29 +3521,26 @@ function SessionsViewMenu({
 				</TooltipTrigger>
 				<TooltipContent>{t("shell.sessionsOptions")}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent align="end" className="min-w-44" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+			<DropdownMenuContent align="end" className="min-w-56" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
 				<DropdownMenuItem onSelect={onNewFolder}>{t("shell.newFolder")}</DropdownMenuItem>
 				<DropdownMenuItem onSelect={onNewProject}>{t("shell.newProject")}</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				{/* View choices sit inline and keep the menu open, so the list can be
-				    tried both ways without reopening it. */}
-				<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.density")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
+				{/* Each view choice is a label over a segmented track, and choosing keeps
+				    the menu open, so the list can be tried both ways without reopening it. */}
+				<DropdownMenuSegmentedRow data-sessions-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 					{(["compact", "detailed"] as const).map((value) => (
-						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 							{densityLabel[value]}
-						</DropdownMenuRadioItem>
+						</DropdownMenuSegment>
 					))}
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.groupBy")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={groupBy} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)}>
+				</DropdownMenuSegmentedRow>
+				<DropdownMenuSegmentedRow data-sessions-group-by="" label={t("shell.groupBy")} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)} value={groupBy}>
 					{(["none", "projects", "folders"] as const).map((value) => (
-						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 							{groupByLabel[value]}
-						</DropdownMenuRadioItem>
+						</DropdownMenuSegment>
 					))}
-				</DropdownMenuRadioGroup>
+				</DropdownMenuSegmentedRow>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
 				{archiveHosts.length > 0 ? (
@@ -4636,7 +4602,6 @@ const SessionRow = memo(function SessionRow({
 									!reorder?.isDragging &&
 									!session.cloud?.shared &&
 									"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
-								reorder && "cursor-grab active:cursor-grabbing",
 								reorder?.isDragging && "!cursor-grabbing",
 							)}
 							{...(reorder?.listeners ?? {})}
