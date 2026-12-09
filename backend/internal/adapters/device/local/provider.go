@@ -734,7 +734,12 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 		fail(ports.DevicePlatformAndroid, emuErr.Error())
 	}
 	out = append(append(out, sims...), emus...)
-	out = append(out, p.unreadyPhones(ctx, out)...)
+	phones, phonesErr := p.unreadyPhones(ctx, out)
+	if phonesErr != nil {
+		// Without adb's own list, phones not ready yet are missing from this one.
+		fail(ports.DevicePlatformAndroid, phonesErr.Error())
+	}
+	out = append(out, phones...)
 	p.addEmulatorBoots(ctx, out)
 	// Nothing listed and the hub says why (no avdmanager, simctl failing):
 	// that is an error to show, not an empty machine.
@@ -836,11 +841,16 @@ func (p *Provider) unlistedEmulators(ctx context.Context, listed []ports.DeviceI
 // unreadyPhones returns the Android phones adb sees but cannot use yet, which
 // the hub leaves out (it lists only ready ones): one waiting for its user to
 // allow USB debugging from this machine, or one adb cannot reach. Listed so a
-// picker can say what to do on the phone rather than show nothing.
-func (p *Provider) unreadyPhones(ctx context.Context, listed []ports.DeviceInfo) []ports.DeviceInfo {
+// picker can say what to do on the phone rather than show nothing. A machine
+// without adb has no phones; adb failing is an error, as the list it would
+// have given is missing.
+func (p *Provider) unreadyPhones(ctx context.Context, listed []ports.DeviceInfo) ([]ports.DeviceInfo, error) {
 	out, err := p.run(ctx, adbPath(), "devices", "-l")
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("adb devices: %w", err)
 	}
 	known := make(map[string]bool, len(listed))
 	for _, d := range listed {
@@ -870,7 +880,7 @@ func (p *Provider) unreadyPhones(ctx context.Context, listed []ports.DeviceInfo)
 		known[fields[0]] = true
 		phones = append(phones, ports.DeviceInfo{ID: fields[0], Name: name, Platform: ports.DevicePlatformAndroid, Physical: true, Problem: problem, Wireless: wirelessSerial(fields[0])})
 	}
-	return phones
+	return phones, nil
 }
 
 // runningAVDs maps the name of each running emulator's AVD to its serial.
