@@ -4546,6 +4546,7 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		SessionID: rec.ID,
 		ProjectID: rec.ProjectID,
 	}
+	restoredWorkspace := false
 	if m.workspace != nil {
 		needsRestore, statErr := m.resumeNeedsWorkspaceRestore(ctx, project, rec)
 		if statErr != nil {
@@ -4557,9 +4558,18 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 				return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, restoreErr))
 			}
 			ws = restoredWS
+			restoredWorkspace = true
 		}
 	}
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || meta.RuntimeHandleID == "" {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if forceFresh {
+			rec.Metadata.ProviderConversationID = ""
+		}
+		return m.resumeChatControllerWithWorkspace(
+			ctx, operation, rec, project, ws, requireNativeHistory, false, restoredWorkspace, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict,
+		)
+	}
+	if meta.RuntimeHandleID == "" {
 		return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, project, ws, nil, forceFresh, requireNativeHistory, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict, nil)
 	}
 	handle := ports.RuntimeHandle{ID: meta.RuntimeHandleID}

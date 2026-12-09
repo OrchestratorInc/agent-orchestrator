@@ -1017,7 +1017,13 @@ func TestReconnectOnlyNeverPreparesOrStartsMissingHost(t *testing.T) {
 
 func TestConnectOrStartReportsMissingWorkdir(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "gone")
-	cfg := Config{SessionID: "missing-dir", DataDir: t.TempDir(), Workdir: missing, Argv: []string{"provider"}}
+	cfg := Config{
+		SessionID: "missing-dir", DataDir: t.TempDir(), Workdir: missing, Argv: []string{"provider"},
+		Prepare: func(context.Context) (PreparedProvider, error) {
+			t.Fatal("Prepare ran for invalid workdir")
+			return PreparedProvider{}, nil
+		},
+	}
 	_, err := ConnectOrStart(context.Background(), cfg)
 	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), "fork/exec") {
 		t.Fatalf("missing workdir error = %v, want os.ErrNotExist naming %q without fork/exec", err, missing)

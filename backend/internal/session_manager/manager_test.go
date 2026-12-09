@@ -2895,19 +2895,29 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	t.Run("recreates missing Chat workspace before relaunch", func(t *testing.T) {
 		launcher := &recordingLauncher{}
 		m, st, _ := newChatManager(t, launcher)
+		hooks := &hookRecordingAgent{}
+		m.agents = testAgentRegistry{domain.HarnessClaudeCode: hooks}
 		seedChatResumeSession(st, domain.ActivityExited)
 		missingPath := filepath.Join(t.TempDir(), "missing-chat-ws")
 		ws := m.workspace.(*fakeWorkspace)
 		ws.path = missingPath
 		rec := st.sessions["mer-1"]
+		rec.Harness = domain.HarnessClaudeCode
 		rec.Metadata.WorkspacePath = missingPath
 		st.sessions[rec.ID] = rec
+		hooksAtStart := -1
+		launcher.beforeStart = func(ChatStart) {
+			hooksAtStart = len(hooks.hookCalls)
+		}
 
 		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
 			t.Fatalf("ResumeAgentWithMode: %v", err)
 		}
 		if len(ws.restoreConfigs) != 1 || ws.restoreConfigs[0].Path != missingPath || ws.restoreConfigs[0].Branch != "ao/mer-1" {
 			t.Fatalf("restore configs = %+v, want restore for %q on ao/mer-1", ws.restoreConfigs, missingPath)
+		}
+		if hooksAtStart != 1 || len(hooks.hookCalls) != 1 || hooks.hookCalls[0].WorkspacePath != missingPath {
+			t.Fatalf("hook installs at start=%d total=%+v, want 1 in %q", hooksAtStart, hooks.hookCalls, missingPath)
 		}
 		if len(launcher.started) != 1 || launcher.started[0].WorkspacePath != missingPath {
 			t.Fatalf("chat starts = %+v, want one start in %q", launcher.started, missingPath)
