@@ -731,6 +731,15 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
 	});
 
+	it("points the Create orchestrator row at the project whose page is open, ahead of the stored last project", () => {
+		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
+		// The shell records the open project only after the sidebar renders, so storage can still hold the previous one.
+		localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		mockParams.projectId = "proj-0";
+		renderSidebar({ workspaces: [project, other, adhoc] });
+		expect(document.querySelector("[data-orchestrator-starter]")).toHaveAttribute("data-orchestrator-starter", "proj-0");
+	});
+
 	it("offers a dimmed Create orchestrator row for the last project while none are listed", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };

@@ -1448,6 +1448,7 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						{!workspaceError && !isIconRail ? (
 							<OrchestratorsSection
+								activeProjectId={selection.activeProjectId}
 								activeSessionId={selection.activeSessionId}
 								avatars={projectAvatars}
 								projects={projectWorkspaces}
@@ -2753,10 +2754,13 @@ function OrchestratorStarterRow({
 function OrchestratorsSection({
 	projects,
 	avatars,
+	activeProjectId,
 	activeSessionId,
 }: {
 	projects: readonly WorkspaceSummary[];
 	avatars: ReadonlyMap<string, string>;
+	/** The project in the route, the one the shell is about to record as the last project. */
+	activeProjectId?: string;
 	activeSessionId?: string;
 }) {
 	const { t } = useTranslation();
@@ -2793,11 +2797,14 @@ function OrchestratorsSection({
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const addable = projects.filter((project) => !projectIds.includes(project.id) && !project.shared);
 	// With no orchestrators listed, offer one for the project in front of the
-	// person: the open session's, else the last one they were in, else the first.
+	// person: the open session's, else the one whose page is open (read from the
+	// route, not storage, which the shell writes only after this render), else
+	// the last one they were in, else the first.
 	const starter =
 		listed.length > 0
 			? undefined
 			: (addable.find((project) => activeSessionId && project.sessions.some((session) => session.id === activeSessionId)) ??
+				addable.find((project) => project.id === activeProjectId) ??
 				addable.find((project) => project.id === lastProjectId(addable)) ??
 				addable[0]);
 
