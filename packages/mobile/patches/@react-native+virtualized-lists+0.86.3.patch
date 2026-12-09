@@ -1,5 +1,5 @@
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-index 0fa5b419f5..ca5b3c36f5 100644
+index 0fa5b419f5..0cc1568293 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
 @@ -59,6 +59,11 @@ export type CellMetricProps = {
@@ -23,7 +23,7 @@ index 0fa5b419f5..ca5b3c36f5 100644
      const next: CellMetrics = {
        index: cellIndex,
        length: this._selectLength(layout),
-@@ -113,8 +120,63 @@ export default class ListMetricsAggregator {
+@@ -113,8 +120,77 @@ export default class ListMetricsAggregator {
        return true;
      } else {
        curr.isMounted = true;
@@ -34,12 +34,14 @@ index 0fa5b419f5..ca5b3c36f5 100644
 +  /**
 +   * Notify ListMetricsAggregator that `count` rows were put in above the rows
 +   * it has measured. Every row measured before moved down by `count` places
-+   * and by the same distance, which the first of them to measure again tells.
++   * and by the same distance, which the first of them to measure again tells;
++   * the cells still mounted take both at once.
 +   */
 +  notifyPrepended(count: number): void {
 +    if (count <= 0) {
 +      return;
 +    }
++    this._expirePrepended();
 +    this._prependedPending += count;
 +    this._prependedAt = Date.now();
 +  }
@@ -50,9 +52,18 @@ index 0fa5b419f5..ca5b3c36f5 100644
 +   * reads every earlier row at its old place. Not past half a second.
 +   */
 +  awaitsPrependedLayout(): boolean {
-+    return (
-+      this._prependedPending > 0 && Date.now() - this._prependedAt < 500
-+    );
++    this._expirePrepended();
++    return this._prependedPending > 0;
++  }
++
++  _expirePrepended(): void {
++    if (
++      this._prependedPending > 0 &&
++      Date.now() - this._prependedAt >= 500
++    ) {
++      this._prependedPending = 0;
++      this._measuredSincePrepend.clear();
++    }
 +  }
 +
 +  _catchUpWithPrepended(
@@ -60,9 +71,10 @@ index 0fa5b419f5..ca5b3c36f5 100644
 +    cellIndex: number,
 +    layout: LayoutRectangle,
 +  ): boolean {
++    this._expirePrepended();
 +    if (this._prependedPending <= 0) {
-       return false;
-     }
++      return false;
++    }
 +    const curr = this._cellMetrics.get(cellKey);
 +    if (
 +      curr == null ||
@@ -70,17 +82,19 @@ index 0fa5b419f5..ca5b3c36f5 100644
 +      cellIndex - curr.index !== this._prependedPending
 +    ) {
 +      this._measuredSincePrepend.add(cellKey);
-+      return false;
-+    }
+       return false;
+     }
 +    const places = this._prependedPending;
 +    const distance = this.flowRelativeOffset(layout) - curr.offset;
++    // Only cells on screen now: their place is from the current layout. A
++    // cell measured before and unmounted since may have moved for other
++    // reasons (estimates above it changed); it stays unmeasured, as before.
 +    for (const [key, metrics] of this._cellMetrics) {
-+      if (!this._measuredSincePrepend.has(key)) {
++      if (metrics.isMounted && !this._measuredSincePrepend.has(key)) {
 +        metrics.index += places;
 +        metrics.offset += distance;
 +      }
 +    }
-+    this._highestMeasuredCellIndex += places;
 +    this._prependedPending = 0;
 +    this._measuredSincePrepend.clear();
 +    return true;
