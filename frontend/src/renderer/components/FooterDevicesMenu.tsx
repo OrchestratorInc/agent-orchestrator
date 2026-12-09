@@ -15,7 +15,6 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -188,8 +187,9 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 							)}
 							<span className="sr-only" role="status">{codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
 						</div>
+						{/* No separator: the copy and the row under it sit where the empty
+						    state's do, so the words don't jump when Connect opens this. */}
 						<MenuCopy body={t("devices.scanBody")} data-devices-scan-copy="" title={t("devices.scanTitle")} />
-						<DropdownMenuSeparator />
 						<DropdownMenuItem onSelect={(event) => { event.preventDefault(); setView("list"); }}>
 							<ChevronLeft aria-hidden="true" />
 							{t("devices.back")}
