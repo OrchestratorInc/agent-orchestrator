@@ -25,7 +25,8 @@ import { agentLabel } from "../../lib/agent-options";
 const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
 
 /** Antigravity's launch, as its ACP driver names it. */
-LAUNCH_TOOLS.add("invoke_subagent");
+const AGY_LAUNCH_TOOL = "invoke_subagent";
+LAUNCH_TOOLS.add(AGY_LAUNCH_TOOL);
 
 /** The child's report back to its caller; its payload is the report, not a step. */
 const HANDBACK_TOOL = "SubagentHandback";
@@ -50,6 +51,9 @@ LAUNCH_TOOLS.add("subagent_fork");
  */
 const ASYNC_RESULT = /^Async agent launched/;
 const DELIVERED_ELSEWHERE = /^This agent's report was delivered/;
+
+/** Copilot's note for a background launch. Rows stored before its driver marked them carry only this. */
+const STARTED_IN_BACKGROUND = /^Agent started in background with agent_id:/;
 
 export type SubagentState = "working" | "done" | "failed" | "stopped" | "unknown";
 
@@ -184,13 +188,19 @@ export function readSubagent(
 	const runAfterReport = lastRun !== undefined && (handback === undefined || allSteps.indexOf(lastRun) > allSteps.indexOf(handback));
 	// A step the child itself took after its latest report means it is on another
 	// turn, which will end in a report of its own. A nested child's steps say nothing
-	// about this one: it can keep working after its parent reported.
-	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
+	// about this one: it can keep working after its parent reported. Nor does what an
+	// Antigravity child said once it had reported ("Done; reported back"): its driver
+	// opens a run for any new work, so a message it finished starts none.
+	const closingMessage = (step: ConversationActivity) =>
+		launch.detail?.providerToolName === AGY_LAUNCH_TOOL && isChildMessage(step) && step.status === "completed";
+	const sinceReport = handback === undefined
+		? []
+		: allSteps.slice(allSteps.indexOf(handback) + 1).filter((step) => addressed(step) && !closingMessage(step));
 	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
 	// A background launch settles as soon as the child starts. The OpenCode, Codex,
 	// Copilot and Grok drivers say so in the detail; Claude says it in the result note.
-	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
+	const background = launch.detail?.background === true || ASYNC_RESULT.test(result) || STARTED_IN_BACKGROUND.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
 	const base = {

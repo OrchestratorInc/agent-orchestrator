@@ -440,6 +440,13 @@ describe("readSubagent", () => {
 		expect(agent.report).toBeUndefined();
 	});
 
+	it("never presents the note as a report on a Copilot launch stored without the background mark", () => {
+		const stored = copilotLaunch("a");
+		const agent = readSubagent({ ...stored, detail: { ...stored.detail, background: undefined } }, [step("a1", "tool-a")], false);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
 	// Grok's driver files the child's work itself: its background launch completes at
 	// once, with a plain note, and says it is background in the detail.
 	function grokLaunch(id: string): ConversationActivity {
@@ -822,6 +829,27 @@ describe("Antigravity subagents", () => {
 		const agent = readSubagent(agyLaunch, second, false);
 		expect(agent).toMatchObject({ state: "done", report: "beta" });
 		expect(agent.steps.map((item) => item.id)).toEqual(["hb-1", "ls"]);
+	});
+
+	// agy 1.5.26 closes each child with one more message after its report (#10735).
+	it("keeps the report when the child says it is done after handing it back", () => {
+		const said = (id: string, sequence: number, status: ConversationActivity["status"] = "completed") =>
+			step(id, "tool-agy", { activityKind: "mcp_tool", summary: "Subagent response", status, sequence, detail: { nestedAgent: true, text: "Done; reported back to the parent agent." } });
+		const reported = [run("run-1", "completed", 2), report("hb", "alpha", 3)];
+
+		for (const live of [true, false]) {
+			const agent = readSubagent(agyLaunch, [...reported, said("bye", 4)], live);
+			expect(agent).toMatchObject({ state: "done", report: "alpha" });
+			expect(agent.steps.map((item) => item.id)).toEqual(["bye"]);
+		}
+		// With no run before the report either: the child reported without a tool call.
+		expect(readSubagent(agyLaunch, [report("hb", "alpha", 3), said("bye", 4)], false)).toMatchObject({ state: "done", report: "alpha" });
+		// A message still being written, or a tool call, is the child at work again.
+		expect(readSubagent(agyLaunch, [...reported, said("more", 4, "running")], false).state).toBe("working");
+		expect(readSubagent(agyLaunch, [...reported, said("bye", 4), step("ls", "tool-agy", { sequence: 5 })], false).state).toBe("unknown");
+		// Other children can start a run with a message alone, so theirs still resumes.
+		const other = { ...agyLaunch, detail: { ...agyLaunch.detail, providerToolName: "subagent" } };
+		expect(readSubagent(other, [...reported, said("next", 4)], true).state).toBe("working");
 	});
 });
 
