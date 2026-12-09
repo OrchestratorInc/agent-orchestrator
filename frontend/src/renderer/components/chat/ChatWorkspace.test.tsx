@@ -691,6 +691,15 @@ describe("Last request header", () => {
 		expect(screen.queryByText("The referenced message is no longer available in this chat.")).not.toBeInTheDocument();
 	});
 
+	it("leaves out a message another session sent as a new turn", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("ask", 1, "turn-1", "user", "human", "Fix the flaky login test"),
+			{ ...message("peer", 3, "turn-2", "user", "human", "Rebased #42 for you"), senderSessionId: "peer-session" },
+			...automated,
+		])} />);
+		expect(header()).toHaveTextContent(/: Fix the flaky login test$/);
+	});
+
 	it("keeps the typed request over a newer one that is only attachments", () => {
 		render(<ChatWorkspace snapshot={snapshotOf([
 			message("start", 1, "turn-1", "user", "human", "Start on the login work"),

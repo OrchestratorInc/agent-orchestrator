@@ -8176,7 +8176,7 @@ function sentHumanItems(snapshot: ConversationSnapshot, openingTurnId: string | 
 	return snapshot.items
 		.filter(
 			(item): item is SentHumanItem =>
-				((item.kind === "message" && item.role === "user" && item.origin === "human") || isHumanSteer(item)) &&
+				((item.kind === "message" && item.role === "user" && item.origin === "human" && !item.senderSessionId) || isHumanSteer(item)) &&
 				(!item.turnId || !skipped.has(item.turnId)),
 		)
 		.sort((a, b) => a.sequence - b.sequence);
