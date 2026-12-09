@@ -38,6 +38,14 @@ func TestProjectReposRollbackIsRefusedWhileAddedReposOwnedRootsOrSetupsExist(t *
 		       ('web', 'docs', 'docs', CURRENT_TIMESTAMP, '{}')`)
 	refused("a scanned repo's saved setup")
 	mustExec(t, db, `UPDATE workspace_repos SET setup = '{}'`)
+	mustExec(t, db, `INSERT INTO sessions (id, project_id, num, harness, created_at, updated_at, activity_last_at)
+		VALUES ('web-1', 'web', 1, 'claude-code', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	mustExec(t, db, `INSERT INTO session_worktrees (session_id, repo_name, branch, base_sha, worktree_path, repo_path)
+		VALUES ('web-1', '__root__', 'b', 's', '/ws/web-1', '/tmp/web'),
+		       ('web-1', 'api', 'b', 's', '/ws/web-1/api', '/src/api'),
+		       ('web-1', 'gone', 'b', 's', '/ws/web-1/gone', '/src/gone')`)
+	refused("a session worktree whose repo left the project")
+	mustExec(t, db, `DELETE FROM session_worktrees WHERE repo_name = 'gone'`)
 	downTo(t, db, before)
 	var integrity string
 	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&integrity); err != nil || integrity != "ok" {
