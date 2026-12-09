@@ -204,7 +204,8 @@ func (s *Service) pair(ctx context.Context, pairer ports.DeviceWirelessPairer, r
 	connectCtx, connectDone := context.WithTimeout(ctx, pairingConnectWindow)
 	defer connectDone()
 	for {
-		if listed, err := s.cfg.Provider.List(ctx); err == nil {
+		// Bounded by the connect window: adb stuck listing still ends it.
+		if listed, err := s.cfg.Provider.List(connectCtx); err == nil {
 			for _, d := range listed {
 				if !d.Physical || d.Problem != "" || !strings.HasPrefix(d.ID, guid) {
 					continue
