@@ -199,6 +199,34 @@ describe("session fork controls", () => {
 		expect(within(screen.getByTestId("t-2")).queryByRole("button", { name: "Fork" })).toBeNull();
 	});
 
+	it("offers no Fork on a teammate's Cloud session", async () => {
+		cloud.client.getSessionForkOptions.mockResolvedValue({
+			allowed: false, anyTurn: false, turnIds: [], forks: [], sourcePRs: [],
+			refusal: { code: "FORK_NOT_ALLOWED", message: "Only the person who started this session can fork it." },
+		});
+		renderControls(latestTurnFork(cloudSession));
+		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalled());
+		await act(async () => {});
+		expect(screen.queryByRole("button", { name: "Fork" })).toBeNull();
+	});
+
+	it("asks a Cloud session's fork options again once a newer turn finishes", async () => {
+		cloud.client.getSessionForkOptions.mockResolvedValue({ allowed: true, anyTurn: false, turnIds: ["t-4"], forks: [], sourcePRs: [] });
+		const view = (latest: string) => (
+			<ForkSessionContext.Provider value={cloudSession}>
+				<LatestForkTurnContext.Provider value={latest}>
+					<ForkableTurnContext.Provider value={latest}><TurnForkButton /></ForkableTurnContext.Provider>
+				</LatestForkTurnContext.Provider>
+			</ForkSessionContext.Provider>
+		);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrap = (ui: ReactNode) => <QueryClientProvider client={client}><TooltipProvider>{ui}</TooltipProvider></QueryClientProvider>;
+		const { rerender } = render(wrap(view("t-4")));
+		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalledTimes(1));
+		rerender(wrap(view("t-5")));
+		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalledTimes(2));
+	});
+
 	it("offers no Fork on a Cloud session until its control plane offers forks", async () => {
 		cloud.features = [];
 		try {

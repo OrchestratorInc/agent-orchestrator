@@ -80,7 +80,7 @@ async function requestFork(
 }
 
 /** Whether a session can be forked, where it came from, and its forks. */
-export function useSessionForkOptions(session: WorkspaceSession | undefined, enabled = true) {
+export function useSessionForkOptions(session: WorkspaceSession | undefined, enabled = true, latestTurnId?: string) {
 	const { t } = useTranslation();
 	// A remote host's connection is in the key too, so options that failed
 	// while it was offline are asked for again once it reconnects.
@@ -90,7 +90,7 @@ export function useSessionForkOptions(session: WorkspaceSession | undefined, ena
 		enabled: enabled && Boolean(session) && (!session?.cloud || cloud.available),
 		// Status and setup state are in the key: a busy or still-setting-up
 		// session becomes forkable when it goes idle or its worktree is ready.
-		queryKey: ["session-fork-options", session?.hostId ?? "", host.isRemote ? host.baseUrl ?? "offline" : "", cloud.orgId, session?.id ?? "", session?.status, session?.provisionState ?? ""],
+		queryKey: ["session-fork-options", session?.hostId ?? "", host.isRemote ? host.baseUrl ?? "offline" : "", cloud.orgId, session?.id ?? "", session?.status, session?.provisionState ?? "", ...(latestTurnId ? [latestTurnId] : [])],
 		queryFn: async ({ signal }) => {
 			if (session?.cloud) return cloud.client.getSessionForkOptions(cloud.orgId, session.id, { signal });
 			// Resolved here, not while rendering: a remote host that has
@@ -105,7 +105,7 @@ export function useSessionForkOptions(session: WorkspaceSession | undefined, ena
 	});
 }
 
-function useSessionFork(session: WorkspaceSession, turnId?: string) {
+function useSessionFork(session: WorkspaceSession, turnId?: string, latestTurnId?: string) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -113,7 +113,9 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 	const requestId = useRef<string | null>(null);
 	// Blocks a second click that lands before the pending state renders.
 	const inFlight = useRef(false);
-	const options = useSessionForkOptions(session);
+	// A chat's turn bar asks again once a newer turn finishes: a turn short
+	// enough to end between status changes would leave its answer stale.
+	const options = useSessionForkOptions(session, true, latestTurnId);
 	const cloud = useCloudFork(session);
 	const fork = useMutation({
 		mutationFn: async () => {
@@ -140,7 +142,7 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 		inFlight.current = true;
 		fork.mutate();
 	};
-	return { refusal, unavailable, tooltip, start, pending: fork.isPending, error: fork.error, anyTurn: options.data?.anyTurn === true, turnIds: options.data?.turnIds, supported: !session.cloud || cloud.available };
+	return { refusal, unavailable, tooltip, start, pending: fork.isPending, error: fork.error, anyTurn: options.data?.anyTurn === true, turnIds: options.data?.turnIds, supported: !session.cloud || cloud.available, refusalCode: options.data?.refusal?.code };
 }
 
 /**
@@ -152,13 +154,16 @@ export function TurnForkButton() {
 	const turnId = useContext(ForkableTurnContext);
 	const latestTurnId = useContext(LatestForkTurnContext);
 	if (!session || !turnId) return null;
-	return <TurnForkButtonInner session={session} turnId={turnId} latest={turnId === latestTurnId} />;
+	return <TurnForkButtonInner session={session} turnId={turnId} latestTurnId={latestTurnId} />;
 }
 
-function TurnForkButtonInner({ session, turnId, latest }: { session: WorkspaceSession; turnId: string; latest: boolean }) {
+function TurnForkButtonInner({ session, turnId, latestTurnId }: { session: WorkspaceSession; turnId: string; latestTurnId: string | undefined }) {
 	const { t } = useTranslation();
-	const fork = useSessionFork(session, turnId);
-	if (!fork.supported) return null;
+	const fork = useSessionFork(session, turnId, latestTurnId);
+	const latest = turnId === latestTurnId;
+	// A teammate's Cloud session is theirs to fork: its turns offer nothing,
+	// as a local session's never would. The session menu still says why.
+	if (!fork.supported || fork.refusalCode === "FORK_NOT_ALLOWED") return null;
 	// Older turns fork only where the agent can cut its copy at a turn; Cloud
 	// names them, as it keeps only a session's latest files.
 	if (!latest && !(fork.turnIds ? fork.turnIds.includes(turnId) : fork.anyTurn)) return null;
