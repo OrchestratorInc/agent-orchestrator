@@ -1120,6 +1120,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/orchestrators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Create an Orchestrator V2 orchestrator: a project with no repository yet (standalone, its repositoryUrl a placeholder), private to the caller (privateOrchestrator) and with its look and name already set (bot). Only its owner lists it, is a member of it and starts sessions in it; anyone else reaches it only through a share. Repositories are added afterwards with POST .../repos. No session starts here: the orchestrator starts on POST .../orchestrator/ensure-chat. Offered when offering.features lists orchestrators. A name another orchestrator of the organization has, ignoring case, is refused with 409 and error code orchestrator_name_taken. */
+        post: operations["createOrchestrator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Change how Orchestrator V2 shows the project's orchestrator: its name, look, objective and whether its first-open setup is done. Omitted or null fields are kept; an empty name goes back to the project's name. The objective is added to the orchestrator's instructions, so only the owner of a private orchestrator or an organization owner or admin may change it (403 admin_required). A name another orchestrator of the organization has, ignoring case, is refused with 409 and error code orchestrator_name_taken. Not offered for a standalone agent (404). */
+        patch: operations["updateProjectBot"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description Every repository the project's sessions check out, its main one first, as one list. Empty for a project with no repository. */
+        get: operations["listProjectRepositories"];
+        put?: never;
+        /** @description Add one repository the organization's GitHub App grants. The first repository a project without one gains becomes its main repository (the project is laid out as a workspace from then on); later ones are additional repositories. Every repository must be granted through the same GitHub App installation as the main one (422 repository_installation_mismatch). Repositories decide what every session checks out, so only the owner of a private orchestrator or an organization owner or admin may add one (403 admin_required). A repository already in the project is refused with 409 repository_already_added; one past the limit with 422 validation_error; one the organization does not grant with 404. Sessions already running keep their checkouts. */
+        post: operations["addProjectRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The repository's folder name, as listed. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Remove one repository. Removing the main repository makes the next one main; removing the last leaves the project with no repository, as a new orchestrator starts. Same permission as adding one. Sessions already running keep their checkouts. */
+        delete: operations["removeProjectRepository"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator/ensure-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Bring the project's orchestrator to Chat, as Orchestrator V2 does when it opens a project: start one in Chat when none runs, switch a terminal one to Chat through its interface transition, or answer the one already in Chat. Asking again while a switch runs joins it (switching). harness and model choose the agent only when a new orchestrator starts and the project names none (config.orchestrator). An agent with no Chat interface answers failed with reasonCode chat_unsupported. Not offered for a standalone agent (404). */
+        post: operations["ensureChatOrchestrator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/scratch": {
         parameters: {
             query?: never;
@@ -5326,10 +5428,11 @@ export interface components {
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
             trackerIntake?: components["schemas"]["ProjectTrackerIntake"];
-            /** @description "standalone" for a project created without a repository; "scratch" for one whose repository AO created. */
+            /** @description "standalone" for a project created without a repository; "scratch" for one whose repository AO created; "orchestrator" for one created with POST .../orchestrators. */
             source?: string;
             layout?: components["schemas"]["ProjectLayout"];
             defaultComputeConnectionId?: components["schemas"]["ProjectDefaultComputeConnectionId"];
+            bot?: components["schemas"]["ProjectBotConfig"];
         } & {
             [key: string]: unknown;
         };
@@ -5823,6 +5926,72 @@ export interface components {
             /** @description False for an additional repository that could not be cloned. */
             present: boolean;
         };
+        /** @description How Orchestrator V2 shows the project's orchestrator. name is the project's displayName until one is set (nameSet); color is a palette token, optionally ".character". */
+        ProjectBotIdentity: {
+            name: string;
+            color: string;
+            objective?: string;
+            /** @description Whether its first-open setup (look and name) is done. */
+            setUp: boolean;
+            nameSet: boolean;
+        };
+        /** @description The stored part of ProjectBotIdentity. Written with PATCH .../bot only. */
+        ProjectBotConfig: {
+            name?: string;
+            color?: string;
+            objective?: string;
+            setUp?: boolean;
+        };
+        CreateOrchestratorInput: {
+            name: string;
+            color: string;
+            objective?: string;
+            config?: components["schemas"]["ProjectConfig"];
+        };
+        UpdateProjectBotInput: {
+            name?: string | null;
+            color?: string | null;
+            objective?: string | null;
+            setUp?: boolean | null;
+        };
+        ProjectRepositoryEntry: {
+            /** @description The folder it is checked out in, unique in the project. */
+            name: string;
+            /** Format: uri */
+            url: string;
+            /** @description GitHub owner/name. */
+            fullName?: string;
+            githubRepositoryId?: string;
+            /** @description The repository the project's GitHub access goes through. */
+            main: boolean;
+        };
+        ProjectRepositoryList: {
+            repositories: components["schemas"]["ProjectRepositoryEntry"][];
+        };
+        ProjectRepositoryChange: {
+            project: components["schemas"]["Project"];
+            repositories: components["schemas"]["ProjectRepositoryEntry"][];
+        };
+        AddProjectRepositoryInput: {
+            /** @description A repository the organization's GitHub App grants (GET .../github/repositories). */
+            githubRepositoryId: string;
+        };
+        EnsureChatOrchestratorInput: {
+            harness?: string;
+            model?: string;
+        };
+        EnsureChatOrchestratorResult: {
+            /**
+             * @description ready: session is the orchestrator, in Chat. switching: its interface transition (transitionId) is under way; ask again. waiting: it is starting; ask again. failed: see reason.
+             * @enum {string}
+             */
+            state: "ready" | "switching" | "waiting" | "failed";
+            session?: components["schemas"]["Session"];
+            /** Format: uuid */
+            transitionId?: string;
+            reason?: string;
+            reasonCode?: string;
+        };
         ProjectResponse: {
             project: components["schemas"]["Project"];
         };
@@ -5841,6 +6010,9 @@ export interface components {
             standalone?: boolean;
             /** @description True for a standalone agent's project: its owner's one worker session, with no orchestrator. Only its owner lists it. */
             standaloneAgent?: boolean;
+            /** @description True for an orchestrator created with POST .../orchestrators: its owner's own, listed and worked in only by them. Absent otherwise. */
+            privateOrchestrator?: boolean;
+            bot?: components["schemas"]["ProjectBotIdentity"];
             /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
             canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
@@ -11825,6 +11997,172 @@ export interface operations {
                     "application/json": {
                         project: components["schemas"]["Project"];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createOrchestrator: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestratorInput"];
+            };
+        };
+        responses: {
+            /** @description Orchestrator project created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProjectBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectBotInput"];
+            };
+        };
+        responses: {
+            /** @description The project with its orchestrator's identity. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepositories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's repositories. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepositoryList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addProjectRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddProjectRepositoryInput"];
+            };
+        };
+        responses: {
+            /** @description The project and its repositories after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepositoryChange"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeProjectRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The repository's folder name, as listed. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project and its repositories after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepositoryChange"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    ensureChatOrchestrator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EnsureChatOrchestratorInput"];
+            };
+        };
+        responses: {
+            /** @description Where the orchestrator is. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnsureChatOrchestratorResult"];
                 };
             };
             default: components["responses"]["Error"];
