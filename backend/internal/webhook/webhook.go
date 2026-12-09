@@ -355,11 +355,13 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	}
 	if bot, ok := bots[owner]; ok {
 		go d.deliver(ctx, ctx, bot, p, func() bool {
+			if botActive != nil && !botActive(ctx, owner) {
+				return false
+			}
 			d.mu.Lock()
 			now, err := loadBots(d.dataDir)
 			d.mu.Unlock()
-			return err == nil && now[owner] == bot && owners(ctx, p.SessionID) == owner &&
-				(botActive == nil || botActive(ctx, owner))
+			return err == nil && now[owner] == bot && owners(ctx, p.SessionID) == owner
 		})
 	}
 }
