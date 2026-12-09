@@ -4146,6 +4146,32 @@ func webhookOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/owner", id: "putSessionOwner", tag: "webhook",
+			summary:    "Set the outside bot that owns a session; events of the session also go to its webhook",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.PutSessionOwnerRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionOwnerResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/owner", id: "deleteSessionOwner", tag: "webhook",
+			summary:    "Clear the outside bot that owns a session",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionOwnerResponse{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/webhook/test", id: "testWebhook", tag: "webhook",
 			summary: "Send one test event to the webhook and report its answer",
 			resps: []respUnit{

@@ -7242,6 +7242,8 @@ export interface components {
                 userId: string;
                 name: string;
             };
+            /** @description The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it. */
+            ownerName?: string;
             outputType?: components["schemas"]["SessionOutputType"];
             /** @description How many committed artifact files the session has, on the session read and list routes while the deployment keeps artifacts. */
             artifactCount?: number;
