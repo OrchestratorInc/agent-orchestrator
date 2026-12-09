@@ -5,6 +5,7 @@ import (
 	"errors"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -44,8 +45,9 @@ func TestPairReturnsThePhonesAdbID(t *testing.T) {
 	if err != nil || guid != "adb-69101XEA33V537-AbCdEf" {
 		t.Fatalf("Pair = %q, %v", guid, err)
 	}
-	if _, err := p.Pair(context.Background(), "192.168.29.50:37099", "wrong"); err == nil {
-		t.Fatal("a wrong code paired")
+	_, err = p.Pair(context.Background(), "192.168.29.50:37099", "wrong")
+	if err == nil || !strings.Contains(err.Error(), "Wrong password") || !strings.Contains(err.Error(), "exit status 1") {
+		t.Fatalf("wrong code err = %v, want adb's reason and its exit status", err)
 	}
 }
 
