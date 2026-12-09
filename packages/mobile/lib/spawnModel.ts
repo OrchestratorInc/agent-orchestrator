@@ -141,10 +141,12 @@ function familyMenuModels(models: readonly AgentModelInfo[], selected: string, l
 		});
 	const shown = rows.slice(0, limit);
 	const pickedRow = picked && !shown.some((row) => row.id === picked.variant.id) ? rows.find((row) => row.id === picked.variant.id) : undefined;
+	// Cursor's thinking and fast variants have no control here, so the full list stays a tap away.
+	const allReachable = families.every((family) => !family.hasFast && !family.hasThinkingChoice);
 	return {
 		models: pickedRow ? [...shown, pickedRow] : shown,
 		older: [],
-		total: rows.length,
+		total: allReachable ? rows.length : models.length,
 		defaultLabel: fallbackFamily ? menuModelName(fallbackFamily.label) : undefined,
 	};
 }

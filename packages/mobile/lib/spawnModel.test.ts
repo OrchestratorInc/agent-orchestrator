@@ -281,6 +281,17 @@ describe("menus of agents that list a model per effort", () => {
 		expect(listedModels(menu)).toBe(menu.total);
 	});
 
+	it("keeps All models for variants no control reaches, as Cursor's thinking and fast ones", () => {
+		const cursor = [
+			{ id: "claude-opus-4-7-high", label: "Claude Opus 4.7 High" },
+			{ id: "claude-opus-4-7-low", label: "Claude Opus 4.7 Low" },
+			{ id: "claude-opus-4-7-thinking-high-fast", label: "Claude Opus 4.7 High Thinking Fast" },
+		];
+		const menu = menuModels(cursor, "__auto__", MENU_MODEL_LIMIT, "cursor");
+		expect(menu.models).toHaveLength(1);
+		expect(menu.total).toBe(3);
+	});
+
 	it("keeps the picked level when moving to another model, where that model has it", () => {
 		const ids = menuModels(AGY, "gemini-4-neon-xhigh", MENU_MODEL_LIMIT, "agy").models.map((model) => model.id);
 		expect(ids).toContain("gemini-4-neon-xhigh");
