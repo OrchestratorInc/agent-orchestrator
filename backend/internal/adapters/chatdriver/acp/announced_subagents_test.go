@@ -1047,7 +1047,8 @@ func (nopWriteCloser) Close() error { return nil }
 // A child an agent names only in its background launch's result, as Droid's
 // Task does, works under the launch after the launch completes, until the
 // agent's record of it says it ended. A foreground launch's completion and a
-// refused launch end there.
+// refused launch end there, and an earlier foreground launch whose result names
+// the same child does not take the background launch's run.
 func TestLaunchNamedChildWorksUntilItsRecordedEnd(t *testing.T) {
 	agent := &fakeAgent{}
 	spawn, _ := rawSpawn(agent)
@@ -1068,6 +1069,8 @@ func TestLaunchNamedChildWorksUntilItsRecordedEnd(t *testing.T) {
 	}
 	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
 		for _, update := range []acpsdk.SessionUpdate{
+			launch("call_fg_named", "Look around", map[string]any{"await": true}),
+			launched("call_fg_named", acpsdk.ToolCallStatusCompleted, "session_id: child-1\nUse this report as the subagent's answer.\nLOOKED"),
 			launch("call_bg", "Sleep then echo", map[string]any{}),
 			launched("call_bg", acpsdk.ToolCallStatusCompleted, "Task launched in background.\ntask_id: child-1\nsession_id: child-1"),
 			launch("call_stopped", "Watch the logs", map[string]any{}),
@@ -1141,7 +1144,7 @@ func TestLaunchNamedChildWorksUntilItsRecordedEnd(t *testing.T) {
 			runs[detailOf(e)["parentProviderItemId"].(string)] = e
 		}
 	}
-	for id, background := range map[string]bool{"call_bg": true, "call_stopped": true, "call_fg": false, "call_refused": false} {
+	for id, background := range map[string]bool{"call_fg_named": false, "call_bg": true, "call_stopped": true, "call_fg": false, "call_refused": false} {
 		if got := detailOf(lastOf[conv.providerItemID(id)])["background"] == true; got != background {
 			t.Fatalf("%s background = %v; want %v", id, got, background)
 		}
@@ -1186,5 +1189,127 @@ func TestLaunchNamedChildWorksUntilItsRecordedEnd(t *testing.T) {
 	}
 	if ok, err := conv.CanHibernate(context.Background()); err != nil || !ok {
 		t.Fatalf("CanHibernate once the children ended = %v, %v; want true", ok, err)
+	}
+}
+
+// namedChildConversation follows child-1, which background launch call_bg
+// named on turn-1, reading the agent's record of it through ended.
+func namedChildConversation(ended func() (status, report string, ok bool)) *conversation {
+	c := &conversation{
+		sessionID: "parent", activeTurn: "turn-1",
+		events: make(chan ports.ChatEvent, 64), closing: make(chan struct{}),
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		announcedSubagents: &AnnouncedSubagents{
+			Launch: func(AnnouncedCall) (AnnouncedLaunch, bool) {
+				return AnnouncedLaunch{ToolName: "Task", Title: "Sleep"}, true
+			},
+			Started: func(AnnouncedCall) (string, bool) { return "child-1", true },
+			Ended:   func(map[string]string, string, string) (string, string, bool) { return ended() },
+		},
+		announcedLaunches: []*announcedLaunch{{id: "call_bg", turn: "turn-1", tool: &toolState{id: "call_bg"}}},
+	}
+	c.mu.Lock()
+	c.registerAnnouncedChildLocked("child-1", "parent", nil, "call_bg", "child-1", "Sleep", "call_bg")
+	c.mu.Unlock()
+	return c
+}
+
+// A named child the agent's record says still runs keeps the conversation
+// awake past the quiet a background task may otherwise keep it awake for, up to
+// announcedRecordedRunFor. A record that cannot be read proves nothing.
+func TestRecordedRunningChildKeepsConversationAwakeForABoundedTime(t *testing.T) {
+	var mu sync.Mutex
+	recorded := false
+	c := namedChildConversation(func() (string, string, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		return "", "", recorded
+	})
+	quiet := func() {
+		// The child has said nothing for longer than a quiet run may last.
+		c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID("child-1"), RunID: "call_bg", State: "running"},
+			time.Now().Add(-2*staleBackgroundTask))
+	}
+	canHibernate := func() bool {
+		ok, err := c.CanHibernate(context.Background())
+		if err != nil {
+			t.Fatalf("CanHibernate: %v", err)
+		}
+		return ok
+	}
+
+	quiet()
+	if !c.finishEndedNamedChildren() || !canHibernate() {
+		t.Fatal("an unread record kept the quiet child's run fresh; want it to prove nothing")
+	}
+	mu.Lock()
+	recorded = true
+	mu.Unlock()
+	if !c.finishEndedNamedChildren() || canHibernate() {
+		t.Fatal("CanHibernate = true while the record says the child runs; want false")
+	}
+	quiet()
+	c.mu.Lock()
+	c.announced["child-1"].started = time.Now().Add(-announcedRecordedRunFor)
+	c.mu.Unlock()
+	if !c.finishEndedNamedChildren() || !canHibernate() {
+		t.Fatalf("CanHibernate = false for a run recorded as running past %v; want true", announcedRecordedRunFor)
+	}
+}
+
+// The persistent host keeps a named child's run open until its hand-back is
+// out, so a daemon that stops in between reads the child's end again after it
+// reattaches and hands it back then.
+func TestNamedChildStaysRememberedUntilItsHandbackIsOut(t *testing.T) {
+	ended := func() (string, string, bool) { return "completed", "CHILD_DONE", true }
+	c := namedChildConversation(ended)
+	c.events = make(chan ports.ChatEvent)
+	remembered := func(c *conversation) []rememberedChild {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.rememberedAnnouncedLocked().AnnouncedSubagents
+	}
+	done := make(chan bool)
+	go func() { done <- c.finishEndedNamedChildren() }()
+	first := <-c.events
+	during := remembered(c)
+	if len(during) != 1 || during[0].Session != "child-1" || during[0].Finished || during[0].Started.IsZero() {
+		t.Fatalf("remembered while the hand-back is out = %+v; want child-1 still running", during)
+	}
+	var handback ports.ChatEvent
+	for event := first; ; event = <-c.events {
+		if event.Summary == announcedHandbackTool {
+			handback = event
+			break
+		}
+	}
+	if running := <-done; running {
+		t.Fatal("finishEndedNamedChildren reports a run still open; want none")
+	}
+	if after := remembered(c); len(after) != 0 {
+		t.Fatalf("remembered once the hand-back is out = %+v; want nothing", after)
+	}
+
+	kept, err := json.Marshal(rememberedClientState{AnnouncedSubagents: during})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reattached := namedChildConversation(ended)
+	reattached.announced = nil
+	reattached.restoreAnnouncedSubagents(kept)
+	reattached.finishEndedNamedChildren()
+	for {
+		select {
+		case event := <-reattached.events:
+			if event.Summary != announcedHandbackTool {
+				continue
+			}
+			if event.ProviderItemID != handback.ProviderItemID || event.ProviderTurnID != "turn-1" || event.ActivityStatus != domain.ActivityStatusCompleted {
+				t.Fatalf("hand-back after reattaching = %+v; want %+v again", event, handback)
+			}
+			return
+		default:
+			t.Fatal("no hand-back after reattaching; want the child's end read again")
+		}
 	}
 }

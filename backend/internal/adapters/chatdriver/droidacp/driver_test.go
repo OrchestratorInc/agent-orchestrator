@@ -187,20 +187,20 @@ func TestDroidTaskEndsAsItsRecordSays(t *testing.T) {
 	}).Ended
 	for _, tc := range []struct {
 		child, launch, status, report string
-		ended                         bool
+		recorded                      bool
 	}{
-		{child: "child-a", launch: "call_1", status: "completed", report: "earlier run", ended: true},
-		{child: "child-a", launch: "call_2"},
-		{child: "child-b", launch: "call_3", status: "completed", report: "the spec", ended: true},
-		{child: "child-c", launch: "call_4", status: "cancelled", ended: true},
-		{child: "child-d", launch: "call_5", status: "failed", ended: true},
-		{child: "child-e", launch: "call_6", status: "failed", report: "boom", ended: true},
+		{child: "child-a", launch: "call_1", status: "completed", report: "earlier run", recorded: true},
+		{child: "child-a", launch: "call_2", recorded: true},
+		{child: "child-b", launch: "call_3", status: "completed", report: "the spec", recorded: true},
+		{child: "child-c", launch: "call_4", status: "cancelled", recorded: true},
+		{child: "child-d", launch: "call_5", status: "failed", recorded: true},
+		{child: "child-e", launch: "call_6", status: "failed", report: "boom", recorded: true},
 		{child: "child-b", launch: "call_1"},
 		{child: "child-z", launch: "call_9"},
 	} {
 		status, report, ok := ended(env, tc.child, tc.launch)
-		if status != tc.status || report != tc.report || ok != tc.ended {
-			t.Fatalf("%s from %s = %q %q %v; want %q %q %v", tc.child, tc.launch, status, report, ok, tc.status, tc.report, tc.ended)
+		if status != tc.status || report != tc.report || ok != tc.recorded {
+			t.Fatalf("%s from %s = %q %q %v; want %q %q %v", tc.child, tc.launch, status, report, ok, tc.status, tc.report, tc.recorded)
 		}
 	}
 }

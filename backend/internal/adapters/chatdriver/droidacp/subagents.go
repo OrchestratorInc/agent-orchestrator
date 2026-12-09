@@ -109,8 +109,9 @@ type taskInvocation struct {
 	FinalOutput      string `json:"finalOutput"`
 }
 
-// taskEnd reports how the child a launch started ended, once Droid has
-// recorded it: completed, cancelled or failed, and the child's report.
+// taskEnd reads Droid's record of the child a launch started: how it ended,
+// completed, cancelled or failed, and the child's report, or no status while
+// the record says it still runs. ok is false with no record read.
 func taskEnd(store, child, launch string) (string, string, bool) {
 	data, err := os.ReadFile(store)
 	if err != nil {
@@ -128,7 +129,10 @@ func taskEnd(store, child, launch string) (string, string, bool) {
 			continue
 		}
 		status, ended := taskEndStatus(task)
-		return status, task.FinalOutput, ended
+		if !ended {
+			return "", "", true
+		}
+		return status, task.FinalOutput, true
 	}
 	return "", "", false
 }
