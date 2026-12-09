@@ -440,6 +440,25 @@ describe("DevicePanel", () => {
 		expect(deleteMock).not.toHaveBeenCalled();
 	});
 
+	it("stops a pairing whose start answers after the dialog closed", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const pairing = { id: "p-late", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: androidReady } : { data: { lease: null } }));
+		let answer: (value: unknown) => void = () => {};
+		postMock.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+		deleteMock.mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(deleteMock).not.toHaveBeenCalled();
+
+		await act(async () => answer({ data: { pairing } }));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-late" } } }));
+	});
+
 	it("ends a pairing another window replaced and offers a new code", async () => {
 		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
 		const first = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };

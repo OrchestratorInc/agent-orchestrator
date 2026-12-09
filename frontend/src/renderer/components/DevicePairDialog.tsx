@@ -40,7 +40,12 @@ export function DevicePairDialog({ onClose }: { onClose: () => void }) {
 		void apiClient
 			.POST("/api/v1/devices/wireless-pairings")
 			.then(({ data, error }) => {
-				if (cancelled) return;
+				if (cancelled) {
+					// Closed (or asked for a new code) before the daemon answered:
+					// stop the pairing it started for this request.
+					if (data) void apiClient.DELETE("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: data.pairing.id } } });
+					return;
+				}
 				if (error) throw apiErrorException(error);
 				if (data) {
 					live.current = data.pairing.id;
