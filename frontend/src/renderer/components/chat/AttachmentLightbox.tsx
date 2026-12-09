@@ -7,7 +7,7 @@ import { saveChatImage } from "./chat-image-actions";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { Button, type ButtonProps } from "../ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { VideoPlayer } from "../VideoPlayer";
 
 /** A button on the picture: its own 75% fill of the theme's opaque secondary colour, no border and no hover pill, so every button looks alike. `--solid-secondary` is the real colour in translucent windows, where `--secondary` itself is a faint tint. */
@@ -108,23 +108,26 @@ export function AttachmentLightbox({
 				>
 					{/* The buttons sit on the picture's top right corner, so they follow it however it is sized. */}
 					<div className="relative">
-						<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
-							{kind === "image" ? (
-								<ViewerAction className={MEDIA_BUTTON_FILL} label={t("chat.media.save")} onClick={save}>
-									<Download aria-hidden="true" className="size-icon-sm" />
-								</ViewerAction>
-							) : null}
-							{onSaveAsArtifact ? (
-								<ViewerAction className={MEDIA_BUTTON_FILL} label={t("chat.media.saveAsArtifact")} disabled={artifactBusy} onClick={onSaveAsArtifact}>
-									<FilePlus aria-hidden="true" className="size-icon-sm" />
-								</ViewerAction>
-							) : null}
-							<DialogPrimitive.Close asChild>
-								<ViewerAction className={MEDIA_BUTTON_FILL} label={t("common.close")}>
-									<X aria-hidden="true" className="size-icon-sm" />
-								</ViewerAction>
-							</DialogPrimitive.Close>
-						</div>
+						{/* The viewer is portalled and also opens from places with no app-level provider, so it brings its own. */}
+						<TooltipProvider>
+							<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
+								{kind === "image" ? (
+									<ViewerAction className={MEDIA_BUTTON_FILL} label={t("chat.media.save")} onClick={save}>
+										<Download aria-hidden="true" className="size-icon-sm" />
+									</ViewerAction>
+								) : null}
+								{onSaveAsArtifact ? (
+									<ViewerAction className={MEDIA_BUTTON_FILL} label={t("chat.media.saveAsArtifact")} disabled={artifactBusy} onClick={onSaveAsArtifact}>
+										<FilePlus aria-hidden="true" className="size-icon-sm" />
+									</ViewerAction>
+								) : null}
+								<DialogPrimitive.Close asChild>
+									<ViewerAction className={MEDIA_BUTTON_FILL} label={t("common.close")}>
+										<X aria-hidden="true" className="size-icon-sm" />
+									</ViewerAction>
+								</DialogPrimitive.Close>
+							</div>
+						</TooltipProvider>
 						{wrapMedia ? wrapMedia(bare) : bare}
 					</div>
 					<div className="pointer-events-none flex max-w-[calc(100vw-8rem)] flex-col items-center gap-0.5 text-center leading-tight">
