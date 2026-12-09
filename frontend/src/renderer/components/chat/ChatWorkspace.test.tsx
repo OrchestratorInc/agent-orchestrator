@@ -3314,6 +3314,40 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(within(screen.getByRole("log", { name: "Conversation" })).getByText("Choose a direction")).toBeVisible());
 	});
 
+	// Claude Code woken by its own background work (a CI watch) asks between AO
+	// turns: the question, its tool call and the work before it carry no turn id.
+	it("docks a question the agent asks between turns and delivers the answer", async () => {
+		const user = userEvent.setup();
+		const onResolveInput = vi.fn();
+		const snapshot = withUserInput("pending");
+		snapshot.turns = snapshot.turns.map((turn) => ({ ...turn, state: "completed" as const }));
+		const input = snapshot.items.find((item) => item.id === "input-1");
+		if (!input || input.kind !== "activity") throw new Error("missing input activity");
+		input.turnId = undefined;
+		input.summary = codexInput.detail.message;
+		input.detail = { ...codexInput.detail, inputMode: "form", schema: { ...codexInput.detail.schema, type: "object" } };
+		snapshot.items.push(
+			{
+				kind: "activity", id: "ci-check", sequence: 101, revision: 0,
+				activityKind: "command", status: "completed", summary: "gh run list --branch feature",
+				detail: { command: "gh run list --branch feature" }, createdAt: "2026-08-24T00:00:00Z",
+			},
+			{
+				kind: "activity", id: "ask-tool", sequence: 102, revision: 0,
+				activityKind: "mcp_tool", status: "pending", summary: codexInput.detail.message,
+				detail: { providerToolName: "AskUserQuestion" }, createdAt: "2026-08-24T00:00:00Z",
+			},
+		);
+		render(<ChatWorkspace snapshot={snapshot} onResolveInput={onResolveInput} />);
+
+		const dock = within(screen.getByTestId("elicitation-composer-dock"));
+		expect(dock.getAllByText(codexInput.detail.message).length).toBeGreaterThan(0);
+		expect(within(screen.getByRole("log", { name: "Conversation" })).queryByText(codexInput.detail.message)).not.toBeInTheDocument();
+		await user.click(dock.getByRole("radio", { name: /Native/ }));
+		await user.click(dock.getByRole("button", { name: "Continue" }));
+		expect(onResolveInput).toHaveBeenCalledExactlyOnceWith("input-1", "accept", { first_value: "Native" });
+	});
+
 	it("does not interrupt while an elicitation is open", () => {
 		const onInterrupt = vi.fn();
 		const snapshot = structuredClone(chatFixture);

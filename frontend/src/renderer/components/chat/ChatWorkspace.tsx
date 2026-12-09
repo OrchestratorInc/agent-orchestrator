@@ -300,6 +300,9 @@ const NO_SKILLS: ChatSkill[] = [];
  *
  * A request with no turn id belongs to the session rather than a turn, so a
  * turn-scoped one always wins; between equals the later sequence is the live one.
+ * It still shows when no turn is running: an agent woken by its own background
+ * work (a CI watch, a timer) asks between AO turns, and the daemon closes any
+ * pending request whose provider call is gone, so a pending one is answerable.
  */
 function latestPendingInteraction(
 	items: ConversationItem[],
@@ -311,7 +314,7 @@ function latestPendingInteraction(
 			item.kind !== "activity" ||
 			item.activityKind !== activityKind ||
 			item.status !== "pending" ||
-			(item.turnId ? item.turnId !== turn?.id : !turn)
+			(item.turnId && item.turnId !== turn?.id)
 		) {
 			return latest;
 		}
@@ -3413,10 +3416,12 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	for (const item of snapshot.items) {
 		if (item.turnId && spanningTurns.has(item.turnId)) lastSpanningTurnSequence = Math.max(lastSpanningTurnSequence, item.sequence);
 	}
+	// Keyed by turn, with "" for a question asked between turns: its tool call
+	// carries no turn either.
 	const pendingQuestionTurns = new Set(
 		snapshot.items
 			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending")
-			.map((item) => item.turnId),
+			.map((item) => item.turnId || ""),
 	);
 	return snapshot.items.filter((item) => {
 		if (item.kind !== "activity") return true;
@@ -3435,7 +3440,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			item.activityKind === "mcp_tool" &&
 			item.detail?.providerToolName === "AskUserQuestion" &&
 			(item.status === "pending" || item.status === "running") &&
-			item.turnId && pendingQuestionTurns.has(item.turnId)
+			pendingQuestionTurns.has(item.turnId || "")
 		) return false;
 		return true;
 	});
