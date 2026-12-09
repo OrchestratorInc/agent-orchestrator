@@ -18,7 +18,8 @@ type KanbanColumn string
 const (
 	// KanbanBuilding, shown as Working, is a session whose agent is working
 	// right now, or has just started and not reported yet, whatever its PRs
-	// say.
+	// say, and one with no live PR waiting out a usage limit AO resumes it
+	// from.
 	KanbanBuilding KanbanColumn = "building"
 	// KanbanValidating is an open PR still on its way to ready that no person
 	// has to unblock: AO's own loops (its review pass scheduled, running,
@@ -844,6 +845,11 @@ func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Tim
 	if hold, held := heldForPerson(session); held {
 		return holdPresentation(hold, now)
 	}
+	// A prompt a usage limit refused is still to run, so the work is neither
+	// done nor waiting on a person: AO resumes it at the reset.
+	if !session.UsageLimitResumesAt.IsZero() && !askingPerson(session) {
+		return KanbanPresentation{Column: KanbanBuilding, DisplayStatus: DisplayUsageLimit, NextStep: usageLimitStep(session, now)}
+	}
 	claim, superseded := currentClaim(session)
 	if claim.State == ReportDone && !askingPerson(session) {
 		return KanbanPresentation{
@@ -883,8 +889,6 @@ func stoppedStep(session KanbanSessionFacts, claim KanbanReport, superseded, art
 	switch {
 	case askingPerson(session):
 		return "Waiting on your answer to the agent"
-	case !session.UsageLimitResumesAt.IsZero():
-		return usageLimitStep(session, now)
 	case claim.State == ReportCheckpoint:
 		return "Stopped mid-task" + whenStopped(session, now) + "; last checkpoint: " + shortNote(claim.Note)
 	case superseded:

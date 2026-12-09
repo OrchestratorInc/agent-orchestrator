@@ -175,7 +175,11 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	}
 	parents := stackParents(all)
 	m.recordStackParents(parents)
-	limited := m.usageLimitResumes(ctx, listedBy)
+	swept := make([]domain.SessionID, 0, len(listedBy))
+	for id := range listedBy {
+		swept = append(swept, id)
+	}
+	limited := m.usageLimitResumes(ctx, swept)
 	for _, rec := range recs {
 		listed, ok := listedBy[rec.ID]
 		if !ok {
@@ -198,16 +202,12 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 // usageLimitResumes reads which swept sessions wait out a usage limit AO
 // resumes them from: their latest turn failed on it with a resume scheduled.
 // A failed read sweeps them as before.
-func (m *Manager) usageLimitResumes(ctx context.Context, listedBy map[domain.SessionID][]domain.PullRequest) map[domain.SessionID]domain.LatestTurnFailure {
+func (m *Manager) usageLimitResumes(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]domain.LatestTurnFacts {
 	reader, ok := m.store.(interface {
-		ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error)
+		ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error)
 	})
-	if !ok || len(listedBy) == 0 {
+	if !ok || len(ids) == 0 {
 		return nil
-	}
-	ids := make([]domain.SessionID, 0, len(listedBy))
-	for id := range listedBy {
-		ids = append(ids, id)
 	}
 	resumes, err := reader.ListFailedLatestTurns(ctx, ids)
 	if err != nil {
@@ -383,6 +383,11 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		// any has one left; an item whose budget ran out means the agent does
 		// not stay up for it, so a person has to look: recorded as follow-ups
 		// that ran out, which puts the card in Needs attention.
+		// A limit may have refused a prompt since this pass read the sessions:
+		// AO resumes it at the reset, and a start now would only meet the limit.
+		if !m.usageLimitResumes(ctx, []domain.SessionID{rec.ID})[rec.ID].UsageLimitResumesAt.IsZero() {
+			return nil
+		}
 		charged, spent, err := m.takeResumes(ctx, work)
 		errs := []error{err}
 		if len(spent) > 0 {

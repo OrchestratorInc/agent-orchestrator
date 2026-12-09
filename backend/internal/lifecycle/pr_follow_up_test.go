@@ -1055,12 +1055,40 @@ type usageLimitStore struct {
 	resumes map[domain.SessionID]time.Time
 }
 
-func (u usageLimitStore) ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error) {
-	out := map[domain.SessionID]domain.LatestTurnFailure{}
+func (u usageLimitStore) ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := map[domain.SessionID]domain.LatestTurnFacts{}
 	for id, at := range u.resumes {
-		out[id] = domain.LatestTurnFailure{Error: "You've hit your limit", UsageLimitResumesAt: at}
+		out[id] = domain.LatestTurnFacts{Error: "You've hit your limit", UsageLimitResumesAt: at}
 	}
 	return out, nil
+}
+
+// lateLimitStore reports a usage-limit resume only from its second read on: a
+// limit that refused a prompt after the pass read the sessions.
+type lateLimitStore struct {
+	*fakeStore
+	reads int
+	at    time.Time
+}
+
+func (u *lateLimitStore) ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	u.reads++
+	if u.reads == 1 {
+		return nil, nil
+	}
+	return map[domain.SessionID]domain.LatestTurnFacts{"mer-1": {UsageLimitResumesAt: u.at}}, nil
+}
+
+func TestSweepPRFollowUpsChecksTheLimitAgainBeforeStartingAnAgent(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	store := &lateLimitStore{fakeStore: f.st, at: f.now.Add(3 * time.Hour)}
+	f.m.store = store
+	f.now = f.now.Add(followUpAfter)
+	f.sweep(t)
+	if store.reads != 2 || len(f.calls) != 0 {
+		t.Fatalf("reads = %d, resumes = %v, want the limit read again and the agent left stopped", store.reads, f.calls)
+	}
 }
 
 // An agent a usage limit stopped is resumed by AO at the reset: until then the

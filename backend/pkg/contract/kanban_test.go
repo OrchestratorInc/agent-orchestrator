@@ -590,9 +590,10 @@ func TestDeriveKanbanPresentationWithoutPR(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := contract.DeriveKanbanPresentation(tc.session, nil, time.Unix(3600, 0), testGrace)
-			// Working is the working lane; any stopped agent is a person's turn.
+			// Working is the working lane, with a worker AO resumes after its
+			// usage limit; any other stopped agent is a person's turn.
 			wantColumn := contract.KanbanNeedsAttention
-			if tc.want == contract.DisplayWorking {
+			if tc.want == contract.DisplayWorking || tc.want == contract.DisplayUsageLimit {
 				wantColumn = contract.KanbanBuilding
 			}
 			if got.Column != wantColumn {
@@ -1921,7 +1922,16 @@ func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {
 		{
 			name:     "a usage limit says when the agent resumes",
 			session:  contract.KanbanSessionFacts{SessionFacts: idle, UsageLimitResumesAt: now.Add(4 * time.Hour)},
-			column:   contract.KanbanNeedsAttention,
+			column:   contract.KanbanBuilding,
+			status:   contract.DisplayUsageLimit,
+			nextStep: "Agent resumes 20:00",
+		},
+		{
+			name: "a usage limit after a done report is not done",
+			session: contract.KanbanSessionFacts{
+				SessionFacts: idle, UsageLimitResumesAt: now.Add(4 * time.Hour), LastReport: report(contract.ReportDone, "Shipped"),
+			},
+			column:   contract.KanbanBuilding,
 			status:   contract.DisplayUsageLimit,
 			nextStep: "Agent resumes 20:00",
 		},
