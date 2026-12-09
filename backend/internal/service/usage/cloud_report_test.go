@@ -89,16 +89,26 @@ func TestCloudReportPricesAgyGoogleHoursFromTheGeminiCatalog(t *testing.T) {
 	report, err := reader.CloudReport(1, 0, "UTC", []domain.CloudUsageHour{
 		{Hour: time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), SessionID: "s-agy", Harness: "agy",
 			Upstream: "google", Model: "gemini-4-neon", Requests: 2, InputTokens: 1000, CacheReadInputTokens: 2000, OutputTokens: 100},
+		// agy serves Claude through Google's API too: that hour is still Anthropic's.
+		{Hour: time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), SessionID: "s-agy", Harness: "agy",
+			Upstream: "google", Model: "claude-opus-5-5", Requests: 1, InputTokens: 10, OutputTokens: 100},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Rows) != 1 {
+	rows := map[string]domain.UsageReportRow{}
+	for _, row := range report.Rows {
+		rows[row.ModelID] = row
+	}
+	if len(rows) != 2 {
 		t.Fatalf("rows = %+v", report.Rows)
 	}
-	row := report.Rows[0]
 	// Gemini's own rates, not Vertex's copy of the same model.
-	if row.PricedEvents != 2 || row.InputCostNanos != 1000*3000 || row.CacheReadCostNanos != 2000*150 || row.OutputCostNanos != 100*15000 {
-		t.Fatalf("agy row = %+v", row)
+	if row := rows["gemini-4-neon"]; row.PricedEvents != 2 || row.InputCostNanos != 1000*3000 || row.CacheReadCostNanos != 2000*150 || row.OutputCostNanos != 100*15000 {
+		t.Fatalf("agy gemini row = %+v", row)
+	}
+	// Anthropic's rates (reportPriceTable), not "Not priced" from the Gemini catalog.
+	if row := rows["claude-opus-5-5"]; row.PricedEvents != 1 || row.InputCostNanos != 10*5000 || row.OutputCostNanos != 100*25000 {
+		t.Fatalf("agy claude row = %+v", row)
 	}
 }
