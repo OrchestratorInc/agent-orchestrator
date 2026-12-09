@@ -3346,6 +3346,62 @@ func TestSpawnOrchestratorUsesExplicitModeForNewProjectOrchestrator(t *testing.T
 	}
 }
 
+// A start that does not ask for a new orchestrator brings back the ended one,
+// with its conversation, when it is what a new one would be.
+func TestSpawnOrchestratorRestoresTheEndedOrchestrator(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		saved       domain.AgentHarness
+		mode        domain.SessionMode
+		clean       bool
+		restoreErr  error
+		wantRestore bool
+	}{
+		{name: "the ended orchestrator comes back", wantRestore: true},
+		{name: "in the mode asked for", mode: domain.SessionModeChat, wantRestore: true},
+		{name: "not in another mode", mode: domain.SessionModeTUI},
+		{name: "not after the project moved to another agent", saved: domain.HarnessCodex},
+		{name: "not when a clean start asks for a new one", clean: true},
+		{name: "a new one starts when it cannot come back", restoreErr: sessionmanager.ErrNotRestorable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			project := domain.ProjectRecord{ID: "mer"}
+			project.Config.Orchestrator.Harness = tc.saved
+			st.projects["mer"] = project
+			ended := domain.SessionRecord{
+				ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+				Mode: domain.SessionModeChat, IsTerminated: true, CreatedAt: time.Unix(100, 0).UTC(), UpdatedAt: time.Unix(100, 0).UTC(),
+			}
+			st.sessions["mer-1"] = ended
+			back := ended
+			back.IsTerminated = false
+			fc := &fakeCommander{restoreErr: tc.restoreErr, restoreResult: sessionmanager.RestoreResult{Session: back}}
+			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: tc.saved, Mode: cfg.RequestedMode}
+			}
+			svc := &Service{manager: fc, store: st}
+
+			got, err := svc.SpawnOrchestrator(context.Background(), "mer", tc.clean, tc.mode, "")
+			if err != nil {
+				t.Fatalf("SpawnOrchestrator: %v", err)
+			}
+			if tc.wantRestore {
+				if fc.spawned || got.ID != "mer-1" {
+					t.Fatalf("got %s, spawned %v; want mer-1 restored and nothing spawned", got.ID, fc.spawned)
+				}
+				return
+			}
+			if !fc.spawned {
+				t.Fatalf("got %s with nothing spawned; want a new orchestrator", got.ID)
+			}
+			if tc.restoreErr == nil && len(fc.restoredIDs) != 0 {
+				t.Fatalf("restored %v; want no restore attempt", fc.restoredIDs)
+			}
+		})
+	}
+}
+
 func TestSpawnOrchestratorPassesApprovalOverrideToSpawn(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}

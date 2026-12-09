@@ -1102,7 +1102,8 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 // SpawnOrchestrator spawns an orchestrator session for a project. When clean is
 // true it first tears down any active orchestrator(s) for that project so the new
 // one is the only live coordinator. When clean is false it is idempotent: if an
-// active orchestrator already exists it is returned as-is. A business rule that
+// active orchestrator already exists it is returned as-is, and with none, the
+// most recently ended one is restored with its conversation when it can be. A business rule that
 // belongs here, not in the HTTP controller.
 func (s *Service) SpawnOrchestrator(
 	ctx context.Context,
@@ -1129,6 +1130,19 @@ func (s *Service) SpawnOrchestrator(
 	defer cancelBudget()
 	unlock := s.lockOrchestratorProject(projectID)
 	defer unlock()
+	if !clean {
+		// The orchestrator keeps its conversation: an ended one comes back
+		// before a new one starts. A clean start asks for a new one.
+		existing, err := s.activeOrchestrators(ctx, projectID)
+		if err != nil {
+			return domain.Session{}, err
+		}
+		if len(existing) == 0 {
+			if restored, ok := s.restoreEndedOrchestrator(ctx, project, requestedMode, false); ok {
+				return restored, nil
+			}
+		}
+	}
 	return s.spawnOrchestratorLocked(ctx, projectID, project, clean, requestedMode, approval, "")
 }
 
