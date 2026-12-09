@@ -207,6 +207,10 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 								src={devicesEmptyIphone}
 							/>
 						</div>
+						<div className="px-2 pb-1 pt-2.5" data-devices-empty-copy="">
+							<p className="text-control font-medium text-foreground">{t("devices.emptyTitle")}</p>
+							<p className="mt-0.5 text-xs text-muted-foreground">{t("devices.emptyBody")}</p>
+						</div>
 						<ConnectRow className="mt-1" label={t("devices.connect")} onSelect={startPairing} primary stay={stay} />
 					</>
 				) : (

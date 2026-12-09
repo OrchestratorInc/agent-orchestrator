@@ -1784,6 +1784,8 @@
 	"devices.lastSeen": "Visto por último {{time}}",
 	"devices.connect": "Conectar um dispositivo",
 	"devices.connectAnother": "Conectar outro dispositivo",
+	"devices.emptyTitle": "Seus agentes, no seu celular",
+	"devices.emptyBody": "Acompanhe o trabalho, responda perguntas e aprove mudanças de qualquer lugar.",
 	"devices.back": "Voltar aos dispositivos",
 	"devices.waiting": "Aguardando seu celular…",
 	"devices.preparing": "Preparando…",

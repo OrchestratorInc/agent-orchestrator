@@ -1746,6 +1746,8 @@
 	"devices.lastSeen": "Son görülme {{time}}",
 	"devices.connect": "Cihaz bağla",
 	"devices.connectAnother": "Başka bir cihaz bağla",
+	"devices.emptyTitle": "Ajanların, telefonunda",
+	"devices.emptyBody": "İşlerini takip et, sorularını yanıtla ve değişiklikleri her yerden onayla.",
 	"devices.back": "Cihazlara dön",
 	"devices.waiting": "Telefonun bekleniyor…",
 	"devices.preparing": "Hazırlanıyor…",

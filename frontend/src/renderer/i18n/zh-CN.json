@@ -1750,6 +1750,8 @@
 	"devices.lastSeen": "上次在线 {{time}}",
 	"devices.connect": "连接设备",
 	"devices.connectAnother": "连接其他设备",
+	"devices.emptyTitle": "在手机上掌握你的智能体",
+	"devices.emptyBody": "随时随地查看进展、回答问题并批准更改。",
 	"devices.back": "返回设备",
 	"devices.waiting": "正在等待你的手机…",
 	"devices.preparing": "正在准备…",

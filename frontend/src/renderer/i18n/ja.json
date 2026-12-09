@@ -1750,6 +1750,8 @@
 	"devices.lastSeen": "最終確認 {{time}}",
 	"devices.connect": "デバイスを接続",
 	"devices.connectAnother": "別のデバイスを接続",
+	"devices.emptyTitle": "エージェントをスマートフォンで",
+	"devices.emptyBody": "どこからでも作業を確認し、質問に答え、変更を承認できます。",
 	"devices.back": "デバイスに戻る",
 	"devices.waiting": "スマートフォンを待っています…",
 	"devices.preparing": "準備中…",

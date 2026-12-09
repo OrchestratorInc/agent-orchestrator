@@ -1746,6 +1746,8 @@
 	"devices.lastSeen": "Last seen {{time}}",
 	"devices.connect": "Connect a device",
 	"devices.connectAnother": "Connect another device",
+	"devices.emptyTitle": "Your agents, on your phone",
+	"devices.emptyBody": "Follow their work, answer questions and approve changes from anywhere.",
 	"devices.back": "Back to devices",
 	"devices.waiting": "Waiting for your phone…",
 	"devices.preparing": "Preparing…",

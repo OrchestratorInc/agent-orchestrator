@@ -1750,6 +1750,8 @@
 	"devices.lastSeen": "마지막 확인 {{time}}",
 	"devices.connect": "기기 연결",
 	"devices.connectAnother": "다른 기기 연결",
+	"devices.emptyTitle": "휴대폰에서 만나는 에이전트",
+	"devices.emptyBody": "어디서나 작업을 확인하고, 질문에 답하고, 변경 사항을 승인하세요.",
 	"devices.back": "기기로 돌아가기",
 	"devices.waiting": "휴대폰을 기다리는 중…",
 	"devices.preparing": "준비 중…",

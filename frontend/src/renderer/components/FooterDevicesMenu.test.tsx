@@ -88,9 +88,10 @@ describe("FooterDevicesMenu", () => {
 		const user = userEvent.setup();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
-		// No list and no label: the phone drawing and one button.
+		// No list and no label: the phone render, a line of copy and one button.
 		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect a device");
 		expect(document.querySelector("img[data-devices-empty]")).not.toBeNull();
+		expect(screen.getByText("Your agents, on your phone")).toBeInTheDocument();
 		expect(screen.queryByText("Devices")).toBeNull();
 		// Stay Awake is an icon toggle on Connect's row, not a row of its own.
 		expect(screen.getByTestId("awake-menu-item").parentElement).toBe(screen.getByTestId("devices-connect").parentElement);

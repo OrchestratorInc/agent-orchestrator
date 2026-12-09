@@ -1750,6 +1750,8 @@
 	"devices.lastSeen": "Zuletzt gesehen {{time}}",
 	"devices.connect": "Gerät verbinden",
 	"devices.connectAnother": "Weiteres Gerät verbinden",
+	"devices.emptyTitle": "Deine Agenten auf dem Handy",
+	"devices.emptyBody": "Verfolge ihre Arbeit, beantworte Fragen und gib Änderungen frei, wo immer du bist.",
 	"devices.back": "Zurück zu den Geräten",
 	"devices.waiting": "Warte auf dein Handy…",
 	"devices.preparing": "Wird vorbereitet…",

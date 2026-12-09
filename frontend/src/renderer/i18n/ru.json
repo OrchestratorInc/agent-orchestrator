@@ -1754,6 +1754,8 @@
 	"devices.lastSeen": "Был в сети {{time}}",
 	"devices.connect": "Подключить устройство",
 	"devices.connectAnother": "Подключить ещё устройство",
+	"devices.emptyTitle": "Ваши агенты — в телефоне",
+	"devices.emptyBody": "Следите за работой, отвечайте на вопросы и одобряйте изменения откуда угодно.",
 	"devices.back": "Назад к устройствам",
 	"devices.waiting": "Ждём ваш телефон…",
 	"devices.preparing": "Подготовка…",
