@@ -312,6 +312,23 @@ func TestSessionKanbanNextStepNamesTheDependencyItWaitsOn(t *testing.T) {
 	}
 }
 
+// A stacked PR whose parent is still moving says it waits on the parent to
+// settle, from the sweep's plan.
+func TestSessionKanbanNextStepWaitsOnAMovingStackParent(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["immybot-462"] = domain.SessionRecord{ID: "immybot-462", ProjectID: "immybot", AutoInjectCI: true, Activity: domain.Activity{State: domain.ActivityIdle}}
+	st.pr["immybot-462"] = domain.PRFacts{URL: "pr/11873", HeadSHA: "child-1", CI: domain.CIPassing, Mergeability: domain.MergeConflicting}
+	svc := &Service{store: st}
+	svc.SetFollowUpPlanner(fakeFollowUpPlanner{"pr/11873": {ParentSettling: domain.ParentSettling{Number: 11484, URL: "pr/11484", Reason: "CI running"}}})
+	got, err := svc.Get(context.Background(), "immybot-462")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NextStep != "Waiting on #11484 to settle (CI running), then rebase" {
+		t.Fatalf("next step = %q, want it waiting on #11484 to settle", got.NextStep)
+	}
+}
+
 // immybot-365: threads the agent answered and the reviewer left open wait on
 // a person, so the card is not left in Validating with nothing moving it.
 func TestSessionKanbanThreadsTheAgentAnsweredNeedAttention(t *testing.T) {

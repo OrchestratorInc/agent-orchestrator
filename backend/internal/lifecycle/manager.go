@@ -290,6 +290,13 @@ type Manager struct {
 		sync.Mutex
 		byPR map[string]domain.FollowUpPlan
 	}
+	// stacks is what the follow-up sweep knows of stacked PRs: each child's
+	// parent, and when each parent's head was first seen.
+	stacks struct {
+		sync.Mutex
+		parentOf map[string]string
+		heads    map[string]parentHead
+	}
 	telemetry ports.EventSink
 	delivery  *deliverytelemetry.Recorder
 	// flights tracks, per session, the in-flight tool executions and the

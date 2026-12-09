@@ -340,6 +340,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			blockedCheckErr = errors.Errorf("load CI injection policy for %s: %w", o.URL, prErr)
 		case !prFound:
 			blockedCheckErr = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
+		case pr.AutoInjectCI && m.stackParentMoving(ctx, o.URL):
+			// Stacked on a parent still moving: rebasing now would have to be
+			// done again. The follow-up sweep tells it once the parent settles.
 		case pr.AutoInjectCI:
 			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: mergeConflictSignature(o.Mergeability, pr.HeadSHA), msg: mergeConflictMessage(ident, o.TargetBranch, o.URL), maxAttempts: 0, urgent: true})
 		}
