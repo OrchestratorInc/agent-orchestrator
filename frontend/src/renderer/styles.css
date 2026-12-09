@@ -8801,12 +8801,10 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-composer {
 	transition: none;
 }
 
-/* With the New Chat tray under it, the composer and the tray read as one
- * shape: the tray's sides flow out of the composer's bottom edge through two
- * small fillets, and the composer's own hairline divides the two. The tray sits one fillet lower and far enough in that the fillets
- * start where the composer's corners end; its total height is unchanged. */
+/* With the New Chat tray under it, the tray hangs square from the
+ * composer's bottom edge, set in from its corners, and the composer's own
+ * hairline divides the two. */
 html[data-new-desktop-ui]:not([data-theme="light"]) :is([data-composer-tray], .chat-composer-tray) {
-	--composer-merge-fillet: 6px;
 	--composer-merge-edge: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
 	/* The composer's own fill, so the tray continues it instead of stepping darker. */
 	--composer-merge-fill: var(--color-bg-secondary);
@@ -8827,28 +8825,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor
 	pointer-events: none;
 }
 
-/* The fillets, and the tray's fill between them, in the one-fillet band
- * between the composer and the tray. */
-html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor-chat-composer::before {
-	--f: var(--composer-merge-fillet);
-	content: "";
-	position: absolute;
-	top: 100%;
-	left: var(--radius-chat-composer);
-	right: var(--radius-chat-composer);
-	height: var(--f);
-	pointer-events: none;
-	background:
-		radial-gradient(circle at 0 100%, transparent calc(var(--f) - 1.25px), var(--composer-merge-edge) calc(var(--f) - 0.75px), var(--composer-merge-edge) calc(var(--f) - 0.25px), var(--composer-merge-fill) calc(var(--f) + 0.25px)) 0 0 / var(--f) var(--f) no-repeat,
-		radial-gradient(circle at 100% 100%, transparent calc(var(--f) - 1.25px), var(--composer-merge-edge) calc(var(--f) - 0.75px), var(--composer-merge-edge) calc(var(--f) - 0.25px), var(--composer-merge-fill) calc(var(--f) + 0.25px)) 100% 0 / var(--f) var(--f) no-repeat,
-		linear-gradient(var(--composer-merge-fill), var(--composer-merge-fill)) var(--f) 0 / calc(100% - 2 * var(--f)) var(--f) no-repeat;
-}
-
 html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
-	margin: calc(-0.5rem + var(--composer-merge-fillet)) calc(var(--radius-chat-composer) + var(--composer-merge-fillet) - 1px) 0;
+	margin: -0.5rem calc(var(--radius-chat-composer) + 5px) 0;
 	border: 1px solid var(--composer-merge-edge);
 	border-top: 0;
-	padding: calc(var(--tray-inset) - var(--composer-merge-fillet)) calc(var(--tray-inset) - 1px) calc(var(--tray-inset) - 1px);
+	padding: var(--tray-inset) calc(var(--tray-inset) - 1px) calc(var(--tray-inset) - 1px);
 	background: var(--composer-merge-fill);
 	background-clip: padding-box;
 }
