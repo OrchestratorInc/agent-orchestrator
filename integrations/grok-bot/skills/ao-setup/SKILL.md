@@ -76,7 +76,7 @@ One message, at most 6 lines: per host, its projects and how many sessions are l
 ## 6. Event webhook (optional)
 Orchestrator can message this bot the moment something happens, instead of the bot checking on a schedule. Ask: "Want Orchestrator to tell me the moment a session needs you, finishes or fails?" On yes, do all of it yourself:
 
-1. Create a routine named **AO events to chat** with a webhook trigger and this prompt: `AO events to chat. Follow ao-event.` Reuse it if it exists.
+1. Create a routine named **AO events to chat** with a webhook trigger and this prompt: `AO events to chat. Follow ao-event.` If it exists, reuse it and set its prompt to that.
 2. `ao call webhook.get --host '<NAME>'` for each machine. A machine sends its events to one place: if it says `"set":true` and memory's "Live events" note doesn't list that machine, something else gets them, so ask before replacing it. Then connect the routine. Its key is on the box in `ROUTINE_WEBHOOK_SECRET_<ID>`, where `<ID>` is the first 12 characters of the routine's id in capitals. The URL and key let anyone run the routine: never print the key or post either in chat.
 ```sh
 f(){ export PATH="/workspace/ao-bot/bin:$PATH" U='<routine URL>' K="$ROUTINE_WEBHOOK_SECRET_<ID>"; [ -n "$K" ] || { echo NO_KEY; return 1; }
