@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../hooks/useAgentModelsQuery";
+import { useCloudAgentCatalogOptions } from "../hooks/useCloudModelCatalog";
 import { useAgentManagementMenu } from "../hooks/useAgentManagementMenu";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
@@ -46,6 +47,9 @@ export function ReviewerPicker({
 	hostId,
 	disabled = false,
 	ariaLabel,
+	cloudOrgId,
+	isSelectable,
+	agentOnly = false,
 	onAgentChange,
 	onConfigChange,
 }: {
@@ -64,6 +68,16 @@ export function ReviewerPicker({
 	hostId?: string;
 	disabled?: boolean;
 	ariaLabel: string;
+	/**
+	 * A Cloud session's organization: the models are the ones Cloud lists for the
+	 * agent there (as the chat box's for a Cloud task), and Manage agents opens
+	 * the Cloud agents.
+	 */
+	cloudOrgId?: string;
+	/** Which agents can be picked, in place of the default (ready, or launchable on a host). */
+	isSelectable?: (agent: AgentInfo) => boolean;
+	/** Only the agent can be saved (a control plane without reviewer models): no Model or Effort rows. */
+	agentOnly?: boolean;
 	/** Saves a new reviewer agent, with its model and effort reset. */
 	onAgentChange: (harness: string) => void;
 	/** Saves the session's model, mode, and effort for the current agent. */
@@ -81,13 +95,22 @@ export function ReviewerPicker({
 		priorityRank: REVIEWER_AGENT_PRIORITY_RANK,
 		fallbackAgents,
 	});
-	const selectable = hostId ? isLaunchableAgent : isReadyAgent;
+	const selectable = isSelectable ?? (hostId ? isLaunchableAgent : isReadyAgent);
+	// A caller's own rule also applies to the default agent (a Cloud owner may not be signed in to it).
+	const defaultAgent = ranked.find((agent) => agent.id === defaultHarness);
+	const defaultBlocked = Boolean(isSelectable && agents !== undefined && (!defaultAgent || !isSelectable(defaultAgent)));
 	const otherAgents = ranked.filter((agent) => agent.id !== defaultHarness && (agents === undefined || selectable(agent)));
 	const needsSetup = agents !== undefined && !ranked.some((agent) => agent.id === harness && selectable(agent));
-	const management = useAgentManagementMenu(needsSetup ? harness : undefined, hostId);
+	const management = useAgentManagementMenu(needsSetup ? harness : undefined, hostId, cloudOrgId ? "cloud" : undefined);
 
-	const catalogQuery = useQuery(agentModelsQueryOptions(harness, projectId, hostId));
-	const catalog = catalogQuery.data;
+	// Cloud's list for a Cloud session's agent, else this computer's (as the chat box picks).
+	const cloudCatalogOptions = useCloudAgentCatalogOptions(cloudOrgId);
+	const catalogQuery = useQuery({
+		...((cloudCatalogOptions(harness) ?? agentModelsQueryOptions(harness, projectId, hostId)) as ReturnType<typeof agentModelsQueryOptions>),
+		enabled: !agentOnly,
+	});
+	// An agent-only picker offers no models, even with a list another picker cached under the same key.
+	const catalog = agentOnly ? undefined : catalogQuery.data;
 	const { models: offered } = useOfferedModels(harness, catalog?.models, { hostId, keep: [model, mode] });
 	const isMode = catalog?.selectionMode === "mode";
 	const rows = offered
@@ -152,7 +175,7 @@ export function ReviewerPicker({
 		if (disabled) setOpen(false);
 	}, [disabled]);
 
-	const defaultHarnessLabel = ranked.find((agent) => agent.id === defaultHarness)?.label || agentLabel(defaultHarness);
+	const defaultHarnessLabel = defaultAgent?.label || agentLabel(defaultHarness);
 	const modelRow = (row: { id: string; label: string; unavailableReason?: string }, optionId?: string, searchActive?: boolean) => (
 		<OptionMenuItem
 			key={row.id}
@@ -168,25 +191,32 @@ export function ReviewerPicker({
 			{row.unavailableReason ? (
 				<span className="min-w-0">
 					<span className="block truncate">{row.label}</span>
-					<span className="block whitespace-normal text-micro text-muted-foreground">{row.unavailableReason}</span>
+					<span className="block whitespace-normal text-caption text-muted-foreground">{row.unavailableReason}</span>
 				</span>
 			) : <span className="min-w-0 truncate">{row.label}</span>}
-			{row.id === defaultID ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{t("agentSwitch.defaultModel")}</span> : null}
+			{row.id === defaultID ? <span className="ml-2 shrink-0 text-caption text-passive">{t("agentSwitch.defaultModel")}</span> : null}
 		</OptionMenuItem>
 	);
 
+	// aria-label replaces the pill's text, so it names what the pill shows.
+	const accessibleName = [
+		`${ariaLabel}: ${agentLabel(harness)}`,
+		runsWithLabel,
+		shownEffort ? effortLabel : "",
+		needsSetup ? t("agentSelector.needsSetup") : "",
+	].filter(Boolean).join(", ");
 	return (
 		<OptionMenu open={open} onOpenChange={(next) => setOpen(next && !disabled)} modal={false}>
 			<OptionMenuTrigger
 				variant="ghost"
 				ref={management.triggerRef}
 				disabled={disabled}
-				aria-label={ariaLabel}
-				title={ariaLabel}
+				aria-label={accessibleName}
+				title={accessibleName}
 				className={cn(CHAT_PICKER_TRIGGER_CLASS, "ml-auto min-w-0 max-w-full")}
 				showCaret={false}
 			>
-				<ProviderMark provider={harness} className="size-3.5" />
+				<ProviderMark provider={harness} className="size-icon-sm" />
 				{/* The agent's name is read out and searchable; the mark shows it. */}
 				<span className="sr-only">{agentLabel(harness)}</span>
 				<span className="min-w-0 max-w-[28ch] truncate">{runsWithLabel || agentLabel(harness)}</span>
@@ -202,8 +232,8 @@ export function ReviewerPicker({
 								<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
 									<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 										{/* The project default comes first: picking it follows the project. */}
-										<OptionMenuItem active={value === ""} radio onSelect={() => pickAgent("")} className="text-xs text-foreground">
-											<ProviderMark provider={defaultHarness} className="mr-2 size-3.5" />
+										<OptionMenuItem active={value === ""} radio disabled={defaultBlocked} onSelect={() => pickAgent("")} className="text-xs text-foreground">
+											<ProviderMark provider={defaultHarness} className="mr-2 size-icon-sm" />
 											<span className="min-w-0 truncate">{defaultHarnessLabel}</span>
 											<span className="ml-auto shrink-0 pl-3 text-muted-foreground">{t("agentSwitch.defaultModel")}</span>
 										</OptionMenuItem>
@@ -212,11 +242,12 @@ export function ReviewerPicker({
 												key={agent.id}
 												active={agent.id === value}
 												radio
-												disabled={agent.disabled}
+												// A caller's own rule decides what can be picked (a Cloud agent installs after).
+												disabled={isSelectable ? !isSelectable(agent) : agent.disabled}
 												onSelect={() => pickAgent(agent.id)}
 												className="text-xs text-foreground"
 											>
-												<ProviderMark provider={agent.id} className="mr-2 size-3.5" />
+												<ProviderMark provider={agent.id} className="mr-2 size-icon-sm" />
 												<span className="min-w-0 truncate">{agent.label}</span>
 												{agent.status ? <span className="ml-auto shrink-0 pl-3 text-muted-foreground">{agent.status}</span> : null}
 											</OptionMenuItem>
@@ -234,7 +265,8 @@ export function ReviewerPicker({
 									</OptionMenuItem>
 								</OptionMenuSubContent>
 							</OptionMenuSub>
-							{rows.length > 0 ? (
+							{/* A saved model can be cleared even when the list did not load. */}
+							{rows.length > 0 || model || mode ? (
 								<OptionMenuSub closeOnSelect>
 									<OptionMenuSubTrigger label={t(isMode ? "settings.cloudProject.mode" : "agentSwitch.model")} value={runsWithLabel} />
 									<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
@@ -275,98 +307,6 @@ export function ReviewerPicker({
 						</>
 					)}
 				</ModelMenuChoices>
-			</OptionMenuContent>
-		</OptionMenu>
-	);
-}
-
-/** The reviewer agents AO Cloud can run. */
-const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor"];
-
-/**
- * A Cloud session's reviewer in the same pill and menu as ReviewerPicker. The
- * control plane only takes the reviewer agent, so the menu lists the agents the
- * owner is signed in to (marking one not installed yet) and has no Model or
- * Effort rows.
- */
-export function CloudReviewerPicker({
-	value,
-	credentialHarnesses,
-	workerHarness = "",
-	harnessStatuses,
-	disabled = false,
-	ariaLabel,
-	onAgentChange,
-}: {
-	value: string;
-	/** Agents with a credential connected for the session owner. */
-	credentialHarnesses: string[];
-	/**
-	 * The worker's own agent. With no credentials listed the review gate still
-	 * runs it, so it does not show as needing setup either.
-	 */
-	workerHarness?: string;
-	/** The session runtime's report of each agent binary; empty until it answers. */
-	harnessStatuses: Array<{ harness: string; status: string }>;
-	disabled?: boolean;
-	ariaLabel: string;
-	onAgentChange: (harness: string) => void;
-}) {
-	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	useEffect(() => {
-		if (disabled) setOpen(false);
-	}, [disabled]);
-	const credentialed = (harness: string) => credentialHarnesses.includes(harness) ||
-		(credentialHarnesses.length === 0 && harness === workerHarness);
-	// Only agents the owner is signed in to are offered.
-	const offered = CLOUD_REVIEWER_HARNESSES.filter(credentialed);
-	const statusFor = (harness: string) => {
-		// The saved reviewer can still lack a credential, such as one removed since.
-		if (!credentialed(harness)) return t("agentSelector.needsSetup");
-		const installed = harnessStatuses.find((entry) => entry.harness === harness);
-		return installed && installed.status !== "ready" ? t("agentSwitch.notInstalled") : "";
-	};
-	const status = value ? statusFor(value) : "";
-	// aria-label replaces the pill's text, so it carries the agent and status too.
-	const accessibleName = value ? [`${ariaLabel}: ${agentLabel(value)}`, status].filter(Boolean).join(", ") : ariaLabel;
-
-	return (
-		<OptionMenu open={open} onOpenChange={(next) => setOpen(next && !disabled)} modal={false}>
-			<OptionMenuTrigger
-				variant="ghost"
-				disabled={disabled}
-				aria-label={accessibleName}
-				title={accessibleName}
-				className={cn(CHAT_PICKER_TRIGGER_CLASS, "ml-auto min-w-0 max-w-full")}
-				showCaret={false}
-			>
-				{value ? <ProviderMark provider={value} className="size-3.5" /> : null}
-				<span className="min-w-0 max-w-[28ch] truncate">{value ? agentLabel(value) : ariaLabel}</span>
-				{status ? <span className="shrink-0 text-muted-foreground">{status}</span> : null}
-			</OptionMenuTrigger>
-			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-[12px]!">
-				{offered.length === 0 ? (
-					<OptionMenuItem disabled className="text-xs text-muted-foreground">{t("agentSelector.noneReady")}</OptionMenuItem>
-				) : null}
-				{offered.map((harness) => {
-					const itemStatus = statusFor(harness);
-					return (
-						<OptionMenuItem
-							key={harness}
-							active={harness === value}
-							radio
-							onSelect={() => {
-								if (!disabled && harness !== value) onAgentChange(harness);
-							}}
-							className="text-xs text-foreground"
-						>
-							<ProviderMark provider={harness} className="mr-2 size-3.5" />
-							<span className="min-w-0 truncate">{agentLabel(harness)}</span>
-							{itemStatus ? <span className="ml-auto shrink-0 pl-3 text-muted-foreground">{itemStatus}</span> : null}
-						</OptionMenuItem>
-					);
-				})}
 			</OptionMenuContent>
 		</OptionMenu>
 	);

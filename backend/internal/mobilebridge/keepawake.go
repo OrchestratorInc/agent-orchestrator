@@ -2,7 +2,6 @@ package mobilebridge
 
 import (
 	"context"
-	"errors"
 	"math"
 	"os/exec"
 	"runtime"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )

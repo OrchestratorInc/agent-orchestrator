@@ -45,7 +45,7 @@ export function AccountBadge({ provider, accountProvider, name, email, color, le
 			title={label || undefined}
 			className={cn("inline-flex h-[18px] shrink-0 items-center gap-1", className)}
 		>
-			<ProviderMark provider={provider} className="size-3.5" />
+			<ProviderMark provider={provider} className="size-icon-sm" />
 			<AccountLetters letters={letters} color={color} />
 		</span>
 	);
@@ -57,7 +57,7 @@ function AccountLetters({ letters, color }: { letters: string; color?: AccountCo
 		<span
 			aria-hidden="true"
 			className={cn(
-				"inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[5px] px-1 text-[length:10px] font-semibold leading-none",
+				"inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-sm px-1 text-caption font-semibold leading-none",
 				color ? `${COLOR_CLASS[color]} text-(color:--account-badge-foreground)` : "bg-foreground/20 text-foreground",
 			)}
 		>
@@ -91,11 +91,11 @@ export function ProviderMarkWithAccount({ provider, accountProvider, name, email
 	const initial = Array.from(given || accountAbbreviation({ name, email, provider: accountProvider ?? provider }))[0] ?? "";
 	return (
 		<span role="img" aria-label={label} title={label || undefined} className={cn("relative mr-1.5 inline-flex shrink-0", className)}>
-			<ProviderMark provider={provider} className="size-3.5" />
+			<ProviderMark provider={provider} className="size-icon-sm" />
 			<span
 				aria-hidden="true"
 				className={cn(
-					"absolute -right-1.5 -bottom-px inline-flex size-[10px] items-center justify-center rounded-full text-[length:6.5px] font-bold leading-none",
+					"absolute -right-1.5 -bottom-px inline-flex size-[10px] items-center justify-center rounded-full text-glyph-xs font-bold leading-none",
 					color ? `${COLOR_CLASS[color]} text-(color:--account-badge-foreground)` : "bg-foreground/45 text-background",
 				)}
 			>

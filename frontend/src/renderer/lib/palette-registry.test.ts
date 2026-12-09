@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
+import { useUiStore } from "../stores/ui-store";
 import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, searchSettings, type PalettePreferences } from "./palette-registry";
 import { filterCommands } from "./command-palette";
+
+const { captureRendererEventMock } = vi.hoisted(() => ({
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("./telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
+}));
 
 const t = appI18n.t.bind(appI18n);
 
@@ -117,6 +127,40 @@ describe("palette registry", () => {
 		const sound = items.find((item) => item.id === "setting:sound");
 		expect(math).toMatchObject({ toggled: true, keepOpen: true, action: { kind: "run" } });
 		expect(sound).toMatchObject({ toggled: false, keepOpen: true, action: { kind: "run" } });
+	});
+
+	it("records telemetry when toggling open-orchestrator-on-project-click from the palette", () => {
+		captureRendererEventMock.mockClear();
+		useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		try {
+			const offCmd = buildSettingsCommands(t, {
+				developerMode: false,
+				diagnostics: false,
+				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": true } },
+			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
+			expect(offCmd?.action?.kind).toBe("run");
+			if (offCmd?.action?.kind === "run") offCmd.action.run();
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+				opens_orchestrator: false,
+				source: "cmdk",
+			});
+
+			const onCmd = buildSettingsCommands(t, {
+				developerMode: false,
+				diagnostics: false,
+				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": false } },
+			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
+			expect(onCmd?.action?.kind).toBe("run");
+			if (onCmd?.action?.kind === "run") onCmd.action.run();
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(true);
+			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "cmdk",
+			});
+		} finally {
+			useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		}
 	});
 
 	it("opens a choice list from its setting, naming the current choice", () => {

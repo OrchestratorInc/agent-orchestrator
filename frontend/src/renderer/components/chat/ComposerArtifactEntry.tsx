@@ -33,10 +33,10 @@ export function ArtifactMenuEntry({ disabled, onOpen }: { disabled?: boolean; on
 				onOpen();
 			}}
 		>
-			<Package aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+			<Package aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 text-foreground">{t("artifactPicker.title")}</span>
 			<span className="min-w-0 flex-1 truncate text-muted-foreground">{t("artifactPicker.description")}</span>
-			<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+			<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 		</OptionMenuItem>
 	);
 }

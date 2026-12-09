@@ -160,6 +160,19 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
 	});
 
+	it("draws Retry as an icon button sized like copy and roll back beside it", () => {
+		render(<TurnOutcome state="failed" retry={{ onRetry: vi.fn() }} copyText="Edited the file" onRollback={vi.fn()} />);
+		const retry = screen.getByTestId("retry-turn");
+		const copy = screen.getByRole("button", { name: "Copy message as markdown" });
+		const rollback = screen.getByRole("button", { name: "Roll back to here" });
+		// No word beside the icon; its name is for screen readers and the tooltip.
+		expect(retry).toHaveTextContent(/^$/);
+		expect(retry).toHaveAccessibleName("Retry this turn");
+		expect(retry).not.toHaveAttribute("title");
+		for (const button of [retry, copy, rollback]) expect(button.className).toContain("size-control-md");
+		expect(retry.querySelector("svg")).toHaveClass("size-icon-sm");
+	});
+
 	it("shows a refused login with no way to log in as the plain failure", () => {
 		render(<TurnOutcome state="failed" failureCode="auth_required" error="Not logged in · Please run /login" />);
 		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
@@ -1064,12 +1077,12 @@ describe("ProviderSwitchMarker", () => {
 		expect(to).toHaveAttribute("src", codexLogo);
 		// Marks are decorative: the separator still names the switch in words.
 		expect(screen.getByRole("separator", { name: "Switched from Claude Code to Codex" })).toBeInTheDocument();
-		expect(container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-base')).toHaveLength(2);
+		expect(container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-md')).toHaveLength(2);
 	});
 
 	it("keeps the mark beside a recorded model's name", () => {
 		const { container } = render(switched("claude-code", "codex", { targetModel: "gpt-6", targetEffort: "high" }));
-		const marks = container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-base');
+		const marks = container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-md');
 		expect(marks).toHaveLength(2);
 		expect(marks[1]).toHaveAttribute("src", codexLogo);
 		expect(marks[1]?.nextElementSibling).toHaveTextContent("GPT Six");
@@ -1126,23 +1139,40 @@ describe("MCP tool rows", () => {
 		expect(screen.getByText("Invalid render: the page is empty")).toBeInTheDocument();
 	});
 
-	it("titles another server's tool as tool · server and shows Claude Code's arguments", () => {
+	it("humanizes another server's tool and server chip and shows Claude Code's arguments", () => {
 		render(
 			<ActivityRow activity={{
 				...base, id: "guide", status: "completed", summary: "mcp__claude_ai_Claude_Docs__guide",
 				detail: { providerToolName: "mcp__claude_ai_Claude_Docs__guide", input: { items: ["topic.index"] }, content: content("index") },
 			}} />,
 		);
-		const row = screen.getByRole("button", { name: /guide/ });
-		expect(row).toHaveTextContent("guide· claude_ai_Claude_Docs");
+		const row = screen.getByRole("button", { name: /Guide/ });
+		expect(row).toHaveTextContent("Guide Claude Docs");
+		expect(row.querySelector('[data-step-chip="server"]')).toHaveTextContent("Claude Docs");
 		fireEvent.click(row);
 		expect(screen.getByText("Arguments")).toBeInTheDocument();
 		expect(screen.getByText(/topic\.index/)).toBeInTheDocument();
 	});
 
-	it("says what a running AO call is doing on the live line", () => {
+	it("says what a running AO or external MCP call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
-		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
+		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue", detail: { arguments: { title: "Fix login" } } })).toBe("Create issue Fix login");
+		expect(liveTaskLabel({
+			...base, id: "alt", activityKind: "command", status: "running", summary: "rg",
+			detail: { command: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend" },
+		})).toBe("Searching for ActivityRow +3");
+	});
+
+	it("classifies camelCase MCP tools semantically and ignores inherited prototype keys on server names", () => {
+		const { container, unmount } = render(
+			<ActivityRow activity={{
+				...base, id: "camel", status: "completed", summary: "Called __proto__/getPullRequest",
+				detail: { server: "__proto__", toolName: "getPullRequest", arguments: { pullNumber: 42 } },
+			}} />,
+		);
+		expect(container.querySelector(".icon-git-pull-request")).not.toBeNull();
+		expect(container.querySelector('[data-step-chip="server"]')).toHaveTextContent("Proto");
+		unmount();
 	});
 });
 

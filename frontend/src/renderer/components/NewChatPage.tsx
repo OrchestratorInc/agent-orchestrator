@@ -49,6 +49,7 @@ import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
+import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { TryCloudNudge } from "./nudges/Nudges";
 
@@ -66,6 +67,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const queryClient = useQueryClient();
 	// A Cloud task's session starts spinning up as the page opens (not Coder's).
 	const task = useTaskLaunch({ projectId, hostId });
+	// ao:// links in the echoed brief open in place, as in every other chat.
+	const openSessionLink = useSessionLinkNavigation(hostId);
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = oneRowPerLogin(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
@@ -558,6 +561,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				// from outside this page.
 				key={`${projectId}:${draftRevision}`}
 				snapshot={snapshot}
+				onSessionLinkOpen={openSessionLink}
 				uiSessionId={draftId}
 				assetBaseUrl={remoteBase}
 				assetSessionId={preparedId ?? ""}
@@ -841,7 +845,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			}}
 			renderTrigger={() => (
 				<span className="inline-flex min-w-0 items-center gap-1.5">
-					{projectIcon(projectId, "size-icon-md", "text-muted-foreground")}
+					{projectIcon(projectId, "size-icon-sm", "text-muted-foreground")}
 					<span className="min-w-0 truncate">{selectedProjectName}</span>
 					{cloudProjectIds.has(projectId) && projectId !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark /> : null}
 					{hostLabel ? <span className="shrink-0 text-muted-foreground">· {hostLabel}</span> : null}
@@ -849,7 +853,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			)}
 			renderMenuItem={(option) => (
 				<>
-					{projectIcon(option.value, "size-icon-lg")}
+					{projectIcon(option.value, "size-icon-md")}
 					<span className="min-w-0 truncate">{option.label}</span>
 					{cloudProjectIds.has(option.value) && option.value !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark className="ml-auto" /> : null}
 				</>
@@ -865,7 +869,7 @@ function projectActivityAt(workspace: WorkspaceSummary): number {
 
 // A project draws the sidebar's icon (its repository owner's avatar, or the
 // letter tile or folder); the scratchpads keep their own glyphs. `size` is a
-// size-icon-* class: menu rows size their icons to size-icon-lg, so labels line up.
+// size-icon-* class: menu rows size their icons to size-icon-md, so labels line up.
 function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: { project?: WorkspaceSummary; projectId: string; avatarUrl?: string; size: string; className?: string }) {
 	if (projectId === STANDALONE_WORKSPACE_ID) return <StickyNote aria-hidden="true" className={cn(size, "shrink-0", className)} />;
 	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return <Cloud aria-hidden="true" className={cn(size, "shrink-0", className)} />;
@@ -893,7 +897,7 @@ function MobileConnected() {
 			title={live.map((device) => device.deviceName).filter(Boolean).join(", ") || undefined}
 			onClick={() => openGlobalSettings("mobile")}
 		>
-			<Smartphone aria-hidden="true" className="size-3.5 shrink-0" />
+			<Smartphone aria-hidden="true" className="size-icon-sm shrink-0" />
 			{t("newTask.phoneConnected", { count: live.length })}
 		</Button>
 	);

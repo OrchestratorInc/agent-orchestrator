@@ -102,18 +102,24 @@ export function ContextMeter({
 	);
 }
 
+/** A token count without formatTokenCount's unit, since the card says "tokens" once. */
+function tokens(count: number): string {
+	return formatTokenCount(count).replace(/ tok$/, "");
+}
+
 function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsage; compactsAt?: string; compact?: CompactControl }) {
-	const compactsLine = compactsAt ? <p className="text-muted-foreground">Compacts on its own at {compactsAt.toUpperCase()}</p> : null;
+	const { t } = useTranslation();
+	const compactsAtLabel = compactsAt ? t("contextMeter.compactsAt", { size: compactsAt.toUpperCase() }) : null;
 	const { contextUsed, contextWindow } = usage;
 
 	// Failed turns can report 0 used with a valid model limit. That draws as an
 	// empty 0% ring until the next turn reports a real reading. Without a window
 	// there is no fraction to draw, so only the used count is shown.
 	if (contextWindow <= 0) {
-		const compactUsed = formatTokenCount(contextUsed).replace(/ tok$/, "");
 		return (
 			<ReadoutCard
 				compact={compact}
+				headline={<Headline value={tokens(contextUsed)} rest={t("contextMeter.tokensUsed")} />}
 				trigger={
 					<span
 						role="img"
@@ -125,14 +131,12 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 						<svg aria-hidden="true" className="size-5" viewBox="0 0 24 24">
 							<circle cx="12" cy="12" fill="none" r="9" stroke="currentColor" strokeWidth="3" />
 						</svg>
-						<span aria-hidden="true" className="absolute text-micro">?</span>
+						<span aria-hidden="true" className="absolute text-caption">?</span>
 					</span>
 				}
 			>
-				<ReadoutHeader title="Context window" value="Unknown" />
-				<p className="tabular-nums text-muted-foreground">{compactUsed} tokens used</p>
 				<p className="text-muted-foreground">The provider has not reported a context window, so how full this conversation is cannot be measured.</p>
-				{compactsLine}
+				{compactsAtLabel ? <p className="text-muted-foreground">{compactsAtLabel}</p> : null}
 			</ReadoutCard>
 		);
 	}
@@ -143,11 +147,20 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 	const percent = Math.round(fraction * 100);
 	const severity = contextSeverity(fraction);
 	const exactUsage = `${contextUsed.toLocaleString()} / ${contextWindow.toLocaleString()}`;
-	const compactUsage = `${formatTokenCount(contextUsed).replace(/ tok$/, "")} / ${formatTokenCount(contextWindow).replace(/ tok$/, "")} tokens`;
 
 	return (
 		<ReadoutCard
 			compact={compact}
+			headline={<Headline value={tokens(contextUsed)} rest={t("contextMeter.ofWindow", { window: tokens(contextWindow) })} />}
+			notes={
+				severity !== "normal" ? (
+					<p key="warning" className={PERCENT[severity]}>
+						{severity === "critical"
+							? "The next turn may not fit. Compacting or starting a new conversation will reclaim room."
+							: "Room is running low. A long task may not fit."}
+					</p>
+				) : null
+			}
 			trigger={
 				<div
 					className={cn("inline-flex size-7 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", RING[severity])}
@@ -178,24 +191,46 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 				</div>
 			}
 		>
-			<ReadoutHeader title="Context window" value={`${percent}%`} valueClassName={PERCENT[severity]} />
 			{/* The ring's gauge, laid flat: same colour, so the card reads as the meter opened up. */}
-			<div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-foreground/10">
+			<div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
 				<div
 					className={cn("h-full origin-left rounded-full bg-current transition-transform duration-slow ease-out", RING[severity])}
 					style={{ transform: `scaleX(${fraction})` }}
 				/>
 			</div>
-			<p className="tabular-nums text-muted-foreground">{compactUsage}</p>
-			{compactsLine}
-			{severity !== "normal" ? (
-				<p className={PERCENT[severity]}>
-					{severity === "critical"
-						? "The next turn may not fit. Compacting or starting a new conversation will reclaim room."
-						: "Room is running low. A long task may not fit."}
-				</p>
-			) : null}
+			<div className="flex items-center justify-between gap-3 tabular-nums">
+				<span className={PERCENT[severity]}>{t("contextMeter.percentUsed", { percent })}</span>
+				{compactsAtLabel ? <span className="text-muted-foreground">{compactsAtLabel}</span> : null}
+			</div>
 		</ReadoutCard>
+	);
+}
+
+/** The card's lead: how many tokens the conversation holds, large, and its scale after it. */
+function Headline({ value, rest }: { value: string; rest: string }) {
+	return (
+		<p className="min-w-0 tabular-nums">
+			<span className="text-subtitle font-semibold text-foreground">{value}</span>
+			<span className="text-muted-foreground">{rest}</span>
+		</p>
+	);
+}
+
+/**
+ * The card's layout: the headline with the compact action at its far end, the reading under it, and any notes
+ * (a warning, why compacting cannot run) under a hairline.
+ */
+function ReadoutBody({ headline, action, notes, children }: { headline: ReactNode; action?: ReactNode; notes: ReactNode[]; children: ReactNode }) {
+	const shown = notes.filter(Boolean);
+	return (
+		<div className="flex flex-col gap-2.5 p-3">
+			<div className="flex items-center justify-between gap-3">
+				{headline}
+				{action}
+			</div>
+			{children}
+			{shown.length > 0 ? <div className="flex flex-col gap-1 border-t border-(--color-border-overlay) pt-2.5">{shown}</div> : null}
+		</div>
 	);
 }
 
@@ -204,7 +239,19 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
  * compacted from here, since a tooltip cannot hold a button. The card opens on hover or focus, as
  * the tooltip does, and stays open while the pointer is on it.
  */
-function ReadoutCard({ trigger, compact, children }: { trigger: ReactElement; compact?: CompactControl; children: ReactNode }) {
+function ReadoutCard({
+	trigger,
+	compact,
+	headline,
+	notes,
+	children,
+}: {
+	trigger: ReactElement;
+	compact?: CompactControl;
+	headline: ReactNode;
+	notes?: ReactNode;
+	children: ReactNode;
+}) {
 	// Controlled, so a key on the meter can open it without waiting out the hover delay.
 	const [open, setOpen] = useState(false);
 	if (!compact) {
@@ -212,35 +259,22 @@ function ReadoutCard({ trigger, compact, children }: { trigger: ReactElement; co
 			<Tooltip>
 				<TooltipTrigger asChild>{trigger}</TooltipTrigger>
 				<TooltipContent hideArrow className={READOUT_SURFACE}>
-					<div className={READOUT_BODY}>{children}</div>
+					<ReadoutBody headline={headline} notes={[notes]}>{children}</ReadoutBody>
 				</TooltipContent>
 			</Tooltip>
 		);
 	}
 	return (
 		<HoverCard openDelay={150} open={open} onOpenChange={setOpen}>
-			<CompactCard trigger={trigger} compact={compact} onShow={() => setOpen(true)}>
+			<CompactCard trigger={trigger} compact={compact} headline={headline} notes={notes} onShow={() => setOpen(true)}>
 				{children}
 			</CompactCard>
 		</HoverCard>
 	);
 }
 
-/** The card's title row: what it measures, and the reading at the far end. */
-function ReadoutHeader({ title, value, valueClassName }: { title: string; value: string; valueClassName?: string }) {
-	return (
-		<div className="flex items-baseline justify-between gap-4 text-control font-medium">
-			<span className="text-foreground">{title}</span>
-			<span className={cn("tabular-nums", valueClassName ?? "text-muted-foreground")}>{value}</span>
-		</div>
-	);
-}
-
-// A border separates it without the layered shadow's hover halos. Under Interface v2 the overlay
-// family's corner (rows 8px, 4px in, 1px edge: 13px) so the compact row nests concentrically.
+// A border separates it without the layered shadow's hover halos, in the overlay family's corner.
 const READOUT_SURFACE = "w-64 rounded-[var(--radius-overlay,var(--radius-lg))] border border-(--color-border-overlay) bg-overlay p-0 text-label text-popover-foreground shadow-none";
-/** The details: room around the text, a little less above than beside it since the title carries weight. */
-const READOUT_BODY = "flex flex-col gap-2 px-3 pt-2.5 pb-3";
 const ENTER_CARD_KEYS = new Set(["Enter", " ", "ArrowDown"]);
 
 /**
@@ -248,8 +282,25 @@ const ENTER_CARD_KEYS = new Set(["Enter", " ", "ArrowDown"]);
  * button from the meter: Enter, Space or Down moves focus onto it, and Escape or Tab closes the
  * card back to the meter.
  */
-function CompactCard({ trigger, compact, onShow, children }: { trigger: ReactElement; compact: CompactControl; onShow: () => void; children: ReactNode }) {
+function CompactCard({
+	trigger,
+	compact,
+	headline,
+	notes,
+	onShow,
+	children,
+}: {
+	trigger: ReactElement;
+	compact: CompactControl;
+	headline: ReactNode;
+	notes?: ReactNode;
+	onShow: () => void;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
 	const close = useHoverCardDismiss();
+	const [pending, setPending] = useState(false);
+	const [failed, setFailed] = useState(false);
 	const triggerRef = useRef<HTMLElement | null>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -271,6 +322,24 @@ function CompactCard({ trigger, compact, onShow, children }: { trigger: ReactEle
 		if (enteredByKey.current) triggerRef.current?.focus();
 		enteredByKey.current = false;
 	};
+	const runCompact = async () => {
+		setPending(true);
+		setFailed(false);
+		try {
+			await compact.onCompact();
+			leave();
+		} catch {
+			setFailed(true);
+		} finally {
+			setPending(false);
+		}
+	};
+	const label = pending ? t("contextMeter.compacting") : t("contextMeter.compactNow");
+	const blocked = Boolean(compact.blockedReason);
+	// A failure has to be seen without hovering anything, so it sits with the card's notes.
+	const failure = failed ? (
+		<p key="failed" role="alert" className="text-destructive">{t("contextMeter.compactFailed")}</p>
+	) : null;
 	return (
 		<>
 			<HoverCardTrigger
@@ -301,58 +370,46 @@ function CompactCard({ trigger, compact, onShow, children }: { trigger: ReactEle
 					event.preventDefault();
 					leave();
 				}}
+				// Handled here rather than only in onEscapeKeyDown: with focus on the button its tooltip is the
+				// top layer, and would take Escape for itself, leaving the card open.
 				onKeyDown={(event) => {
-					if (event.key !== "Tab") return;
+					if (event.key !== "Tab" && event.key !== "Escape") return;
 					event.preventDefault();
 					leave();
 				}}
 			>
-				<div className={READOUT_BODY}>{children}</div>
-				<CompactButton {...compact} buttonRef={setButton} onCompacted={leave} />
+				<ReadoutBody
+					headline={headline}
+					notes={[notes, failure]}
+					action={
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									ref={setButton}
+									size="none"
+									variant="ghost"
+									aria-label={label}
+									// aria-disabled rather than disabled while blocked: a disabled button gets no pointer
+									// events, and its tooltip is where the reason it cannot run is shown.
+									aria-disabled={blocked || undefined}
+									// Pulled out by its padding so the glyph, not the hover fill, lines up with the card's edge.
+									// While blocked, hover and press show no fill, but keyboard focus keeps it as its only cue.
+									className="-my-1 -mr-1 size-6 shrink-0 rounded-(--radius-overlay-row,var(--radius-md)) text-muted-foreground hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:not-focus-visible:before:opacity-0 aria-disabled:hover:text-muted-foreground"
+									disabled={pending}
+									onClick={() => {
+										if (!blocked) void runCompact();
+									}}
+								>
+									<ScrollText aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="top" className="max-w-56">{compact.blockedReason ?? label}</TooltipContent>
+						</Tooltip>
+					}
+				>
+					{children}
+				</ReadoutBody>
 			</HoverCardContent>
 		</>
-	);
-}
-
-function CompactButton({
-	onCompact,
-	blockedReason,
-	buttonRef,
-	onCompacted,
-}: CompactControl & { buttonRef: (node: HTMLButtonElement | null) => void; onCompacted: () => void }) {
-	const { t } = useTranslation();
-	const [pending, setPending] = useState(false);
-	const [failed, setFailed] = useState(false);
-	return (
-		// The action sits like a menu's row: under a hairline, 4px in, so its corner nests in the card's.
-		<div className="flex flex-col gap-1 border-t border-(--color-border-overlay) p-1">
-			<Button
-				ref={buttonRef}
-				size="none"
-				variant="ghost"
-				className="h-7 w-full justify-start gap-2 rounded-(--radius-overlay-row,var(--radius-md)) px-2 text-control font-normal"
-				disabled={Boolean(blockedReason) || pending}
-				onClick={async () => {
-					setPending(true);
-					setFailed(false);
-					try {
-						await onCompact();
-						onCompacted();
-					} catch {
-						setFailed(true);
-					} finally {
-						setPending(false);
-					}
-				}}
-			>
-				<ScrollText aria-hidden="true" className="size-icon-sm text-muted-foreground" />
-				{pending ? t("contextMeter.compacting") : t("contextMeter.compactNow")}
-			</Button>
-			{blockedReason ? (
-				<p className="px-2 pb-1 text-muted-foreground">{blockedReason}</p>
-			) : failed ? (
-				<p role="alert" className="px-2 pb-1 text-destructive">{t("contextMeter.compactFailed")}</p>
-			) : null}
-		</div>
 	);
 }

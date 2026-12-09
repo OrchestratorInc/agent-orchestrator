@@ -2,10 +2,11 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -538,6 +539,10 @@ type ChatUserMessage struct {
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// QueuedProviderSwitch is the switch this message waits for in the queue: it
+	// was sent to another agent while the current one was working. It is internal,
+	// never supplied by a client.
+	QueuedProviderSwitch string
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the

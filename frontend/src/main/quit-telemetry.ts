@@ -75,6 +75,7 @@ export function buildQuitEvent(
 					...(install.installedAt ? { installed_at: install.installedAt } : {}),
 					is_ci: install.isCi,
 					is_container: install.isContainer,
+					...(install.machineIdHash ? { machine_id_hash: install.machineIdHash } : {}),
 				}
 			: {}),
 	};

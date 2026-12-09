@@ -191,7 +191,7 @@ function SubagentGroup({
 								className="flex min-h-8 w-full min-w-0 items-center justify-center gap-1.5 rounded-md px-1 text-sm text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover"
 								onClick={() => setExpanded((current) => !current)}
 							>
-								<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0", expanded && "rotate-180")} />
+								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0", expanded && "rotate-180")} />
 								{expanded
 									? t("shell.showLessAgents")
 									: t("shell.showMoreAgents", { count: agents.length - ROWS_COLLAPSED })}
@@ -227,14 +227,14 @@ function SubagentListRow({
 			onClick={onClick}
 		>
 			<SubagentAvatar harness={harness} state={agent.state} centered />
-			<span className="min-w-0 truncate text-foreground/90">{agent.title}</span>
+			<span className="min-w-0 truncate text-foreground">{agent.title}</span>
 			<SubagentTypeLabel agent={agent} />
 			<span className="flex flex-1 items-center justify-end gap-2">
 				<StateGlyph state={agent.state} />
-				{elapsed ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground/70">{elapsed}</span> : null}
+				{elapsed ? <span className="shrink-0 text-caption tabular-nums text-passive">{elapsed}</span> : null}
 				<ChevronRight
 					aria-hidden="true"
-					className="size-3 shrink-0 text-muted-foreground/40 group-hover/agent:text-muted-foreground"
+					className="size-icon-xs shrink-0 text-passive group-hover/agent:text-muted-foreground"
 				/>
 			</span>
 		</Pressable>
@@ -282,7 +282,7 @@ function SubagentConversation({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label={backLabel} onClick={onBack}>
-							<ArrowLeft aria-hidden="true" className="size-3.5" />
+							<ArrowLeft aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent>{backLabel}</TooltipContent>
@@ -295,7 +295,7 @@ function SubagentConversation({
 					<SubagentTypeLabel agent={agent} />
 				</span>
 				<StateGlyph state={agent.state} />
-				{elapsed ? <span className="text-caption tabular-nums text-muted-foreground/70">{elapsed}</span> : null}
+				{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
 			</div>
 			{/* Scrolls like the chat beside it: no painted track, and long words wrap instead of widening it. */}
 			<div className="cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word">
@@ -328,7 +328,7 @@ function SubagentConversation({
 								aria-label={t("sideChat.attachAFile")}
 								className="shrink-0"
 							>
-								<Plus aria-hidden="true" className="size-3.5" />
+								<Plus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 							<TurnSettingsBar
 								models={composerModels}
@@ -339,7 +339,7 @@ function SubagentConversation({
 							/>
 						</div>
 						<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label={t("sideChat.sendMessage")}>
-							<ArrowUp aria-hidden="true" className="size-3.5" />
+							<ArrowUp aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</div>
 				</div>
