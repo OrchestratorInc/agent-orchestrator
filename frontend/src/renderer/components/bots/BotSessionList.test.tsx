@@ -69,6 +69,21 @@ describe("BotSessionList", () => {
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w1" } }));
 	});
 
+	it("opens only the last session clicked, even when an earlier click's read finishes later", async () => {
+		query.data = [session({}), session({ id: "w2", displayName: "Bump deps" })];
+		let finishFirst = () => {};
+		readAhead
+			.mockReturnValueOnce(new Promise<void>((resolve) => (finishFirst = resolve)))
+			.mockResolvedValueOnce(undefined);
+		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
+		await userEvent.click(screen.getByRole("button", { name: /Bump deps/ }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
+		finishFirst();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
 	it("says when there are none", () => {
 		query.data = [];
 		render(<BotSessionList botId="b1" homeSessionId="home-1" />);

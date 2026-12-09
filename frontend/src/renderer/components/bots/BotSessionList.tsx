@@ -1,6 +1,7 @@
 import { getDisplayStatusLabel, NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "@aoagents/product-ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { type BotSession, useBotSessions } from "../../hooks/useBots";
 import { toWorkspaceSession } from "../../hooks/useWorkspaceQuery";
@@ -28,8 +29,15 @@ export function BotSessionList({ botId, homeSessionId, framed = true }: {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	const latestClick = useRef(0);
 	// The bot stays on screen until the session can draw its chat, then the session opens in its place.
-	const open = (sessionId: string) => void readBotSessionAhead(queryClient, sessionId).then(() => navigate({ to: "/sessions/$sessionId", params: { sessionId } }));
+	// Only the last click opens: an earlier one whose read finishes later must not take the user back.
+	const open = (sessionId: string) => {
+		const click = ++latestClick.current;
+		void readBotSessionAhead(queryClient, sessionId).then(() => {
+			if (click === latestClick.current) void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
+		});
+	};
 	const { data: sessions, isLoading, error } = useBotSessions(botId, homeSessionId);
 	if (!homeSessionId) return null;
 	if (isLoading) return <p className="text-sm text-muted-foreground">{t("bots.sessions.loading")}</p>;
