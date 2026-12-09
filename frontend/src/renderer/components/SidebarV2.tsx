@@ -4125,7 +4125,7 @@ const ACTIVITY_LABEL_FLOW_CLASS =
  * needs, in words beside its mark, while there is something; otherwise the
  * time of the last message, with the unread dot after it.
  */
-const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { session: WorkspaceSession }) {
+const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinned = false }: { session: WorkspaceSession; pinned?: boolean }) {
 	const { t } = useTranslation();
 	const indicator = getSessionRowIndicator(session);
 	const unread = useSessionUnread(session);
@@ -4150,6 +4150,8 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { s
 		>
 			<SessionStatusDot indicator={indicator} session={session} />
 			<span className="min-w-0 truncate">{t(key)}</span>
+			{/* A pinned row that has something to say keeps its pin after the words. */}
+			{pinned ? <Pin aria-hidden="true" className="ml-1.5 size-icon-xs shrink-0 text-muted-foreground" data-session-pin-inline="" /> : null}
 		</span>
 	);
 });
@@ -4685,7 +4687,7 @@ const SessionRow = memo(function SessionRow({
 										hostLabel={hostLabel}
 										project={project}
 										session={session}
-										trailing={actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel session={session} />}
+										trailing={actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									/>
 								</span>
 							) : (

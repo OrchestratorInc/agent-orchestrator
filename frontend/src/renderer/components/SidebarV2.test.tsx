@@ -620,6 +620,16 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(row.querySelectorAll("[data-session-activity]")).toHaveLength(1);
 	});
 
+	it("keeps a pinned detailed row's pin after its activity", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const pinned = { ...session, isPinned: true, status: "needs_input" as const };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
+
+		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
+		// The activity says what it needs, and the pin still shows the row is pinned.
+		expect(detail?.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
+	});
+
 	it("marks a projectless session's second line with the dashed tile and its label", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
