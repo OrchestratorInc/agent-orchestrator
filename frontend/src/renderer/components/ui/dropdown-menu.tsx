@@ -316,9 +316,11 @@ export function DropdownMenuSegment({ className, ...props }: React.ComponentProp
 			className={cn(
 				// ! on the padding and line: the menu's row rules give every radio row
 				// 4px of padding on a 20px line, which would not fit a 24px segment.
-				"flex h-6 min-w-0 flex-1 cursor-default select-none items-center justify-center truncate rounded-sm px-1.5 py-0! text-xs leading-6! text-muted-foreground outline-none",
-				// Arrow keys mark the focused segment highlighted; the chosen one is filled.
-				"data-[highlighted]:text-foreground data-[state=checked]:bg-interactive-active data-[state=checked]:text-foreground",
+				"flex h-6 min-w-0 flex-1 cursor-default select-none items-center justify-center truncate rounded-sm border border-transparent px-1.5 py-0! text-xs leading-6! text-muted-foreground outline-none",
+				// The chosen segment is filled. The highlighted one (arrow keys or the
+				// pointer) gets a border, which the app's global focus rules leave alone
+				// (they strip outlines and rings), so focus shows on a chosen segment too.
+				"data-[highlighted]:border-foreground/25 data-[highlighted]:bg-interactive-hover data-[highlighted]:text-foreground data-[state=checked]:bg-interactive-active data-[state=checked]:text-foreground",
 				className,
 			)}
 			{...props}
