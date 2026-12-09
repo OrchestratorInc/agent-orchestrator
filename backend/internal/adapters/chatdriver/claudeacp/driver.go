@@ -519,7 +519,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		}
 		standing += claudePlanGuidance
 	}
-	if standing != "" {
+	if standing != "" && cfg.DisableTools {
+		meta["systemPrompt"] = standing
+	} else if standing != "" {
 		// Append AO's standing instructions to Claude Code's own prompt. Replacing
 		// the preset would discard Claude's native coding/tool instructions.
 		meta["systemPrompt"] = map[string]any{
@@ -529,16 +531,24 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// Claude Code starts cycles on its own after an AO turn, for example to answer
 	// a finished background task. AO has no turn for those, so the SDK's own
 	// running/idle report is the only sign that the agent is working.
-	claudeCode := map[string]any{
-		"emitRawSDKMessages": []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}},
-	}
-	meta["claudeCode"] = claudeCode
+	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 	// Also per session, so a choice made after the adapter started still applies.
 	options := map[string]any{}
+	if cfg.PromptSuggestions && !cfg.DisableTools {
+		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
+		// the adapter drops it unless it is forwarded raw.
+		options["promptSuggestions"] = true
+		rawMessages = append(rawMessages, map[string]string{"type": "prompt_suggestion"})
+	}
+	claudeCode := map[string]any{"emitRawSDKMessages": rawMessages}
+	meta["claudeCode"] = claudeCode
+	env := map[string]string{}
 	if window := cfg.Env[claudeAutoCompactWindowEnv]; window != "" {
-		options["env"] = map[string]string{claudeAutoCompactWindowEnv: window}
+		env[claudeAutoCompactWindowEnv] = window
 	}
 	if cfg.DisableTools {
+		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+		env["DISABLE_PROMPT_CACHING"] = "1"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
@@ -547,6 +557,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// --disallowedTools; deny rules hold in every permission mode.
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
+	}
+	if len(env) > 0 {
+		options["env"] = env
 	}
 	if len(options) > 0 {
 		claudeCode["options"] = options
