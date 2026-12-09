@@ -220,13 +220,20 @@ func withUnansweredRequest(ctx context.Context, store Store, reader SnapshotRead
 		return msg
 	}
 	turn, err := latest.LatestConversationTurn(ctx, conversationID)
-	if err != nil || turn.State != domain.TurnStateInterrupted || !continuationRelevantTurn(turn) {
+	// An interrupted latest turn may be a queued message Stop swept without
+	// starting it; the request that matters is the latest turn that did run.
+	if err != nil || turn.State != domain.TurnStateInterrupted {
 		return msg
 	}
 	rows, err := reader.LoadConversationSnapshot(ctx, conversationID)
 	if err != nil {
 		return msg
 	}
+	stoppedID := ContinuableTurnID(rows.Turns)
+	if stoppedID == "" {
+		return msg
+	}
+	turn.ID = stoppedID
 	var request string
 	for _, message := range rows.Messages {
 		if message.TurnID != turn.ID {
