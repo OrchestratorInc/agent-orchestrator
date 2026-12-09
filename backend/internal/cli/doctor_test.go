@@ -736,6 +736,28 @@ func TestDoctorWarnsOnDefault401WhenAllowlistConfigured(t *testing.T) {
 	}
 }
 
+func TestDoctorFailsOnDefault401WhenAllowlistIncludesDotCom(t *testing.T) {
+	setConfigEnv(t)
+	dotCom := gitlabDoctorServer(t, http.StatusUnauthorized, `{"message":"401 Unauthorized"}`)
+	selfHosted, _ := gitlabDoctorHostServer(t, http.StatusOK, `{"username":"corp-user"}`)
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	t.Setenv("AO_GITLAB_TOKEN", "corp-pat")
+	t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "gitlab.com,gitlab.corp")
+	c.deps.HTTPClient = dotCom.Client()
+	c.deps.DoctorGitLabRESTBase = dotCom.URL
+	c.deps.DoctorGitLabHostRESTBase = func(string) string { return selfHosted.URL }
+
+	checks := c.runDoctor(context.Background())
+	if check := findDoctorCheck(t, checks, "gitlab-token"); check.Level != doctorFail {
+		t.Fatalf("default check = %+v, want FAIL when gitlab.com is explicitly allowlisted", check)
+	}
+	if check := findDoctorCheck(t, checks, "gitlab-token:gitlab.corp"); check.Level != doctorPass {
+		t.Fatalf("host check = %+v, want PASS", check)
+	}
+}
+
 // gitlabDoctorHostServer is gitlabDoctorServer plus a recorder of the bearer
 // tokens it was called with, so tests can assert which credential doctor picked
 // for a host.

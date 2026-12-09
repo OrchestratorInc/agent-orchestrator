@@ -836,9 +836,9 @@ type gitlabProbe struct {
 // the AO_GITLAB_HOST_TOKENS override when present and the default token
 // otherwise. gitlab.com and www.gitlab.com collapse into the default check.
 func (c *commandContext) checkGitLabTokens(ctx context.Context, gitlabCfg config.GitLabConfig) []doctorCheck {
-	hosts := gitlabDoctorHosts(gitlabCfg.AllowedHosts)
+	hosts, includesDotCom := gitlabDoctorHosts(gitlabCfg.AllowedHosts)
 	hostTokens := gitlabDoctorHostTokens(gitlabCfg.HostTokens)
-	allowlistConfigured := len(hosts) > 0
+	downgradeDefaultAuthRejection := len(hosts) > 0 && !includesDotCom
 
 	token, source, tokenErr := c.gitlabToken(ctx)
 
@@ -855,7 +855,7 @@ func (c *commandContext) checkGitLabTokens(ctx context.Context, gitlabCfg config
 			defaultCheck = doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: defaultProbe.name, Message: tokenErr.Error()}
 			return
 		}
-		defaultCheck = c.checkGitLabToken(ctx, defaultProbe, token, source, allowlistConfigured)
+		defaultCheck = c.checkGitLabToken(ctx, defaultProbe, token, source, downgradeDefaultAuthRejection)
 	}()
 
 	for i, host := range hosts {
@@ -877,14 +877,14 @@ func (c *commandContext) checkGitLabTokens(ctx context.Context, gitlabCfg config
 					}
 					return
 				}
-				hostChecks[idx] = c.checkGitLabToken(ctx, probe, hostToken, "AO_GITLAB_HOST_TOKENS", allowlistConfigured)
+				hostChecks[idx] = c.checkGitLabToken(ctx, probe, hostToken, "AO_GITLAB_HOST_TOKENS", downgradeDefaultAuthRejection)
 				return
 			}
 			if tokenErr != nil {
 				hostChecks[idx] = doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: probe.name, Message: tokenErr.Error()}
 				return
 			}
-			hostChecks[idx] = c.checkGitLabToken(ctx, probe, token, source, allowlistConfigured)
+			hostChecks[idx] = c.checkGitLabToken(ctx, probe, token, source, downgradeDefaultAuthRejection)
 		}(i, host)
 	}
 	wg.Wait()
@@ -897,20 +897,28 @@ func (c *commandContext) checkGitLabTokens(ctx context.Context, gitlabCfg config
 
 // gitlabDoctorHosts normalizes and de-duplicates the configured allowlist,
 // preserving configuration order so doctor output is stable. The default
-// instance is dropped: it is always allowed and is covered by the default
-// check.
-func gitlabDoctorHosts(allowed []string) []string {
-	hosts := make([]string, 0, len(allowed))
+// instance is dropped from hosts (it is covered by the default check), while
+// includesDotCom reports whether gitlab.com or www.gitlab.com was explicitly
+// listed.
+func gitlabDoctorHosts(allowed []string) (hosts []string, includesDotCom bool) {
+	hosts = make([]string, 0, len(allowed))
 	seen := make(map[string]bool, len(allowed))
 	for _, raw := range allowed {
 		host := scmgitlab.NormalizeHost(raw)
-		if host == "" || seen[host] || scmgitlab.IsGitLabDotCom(host) {
+		if host == "" {
+			continue
+		}
+		if scmgitlab.IsGitLabDotCom(host) {
+			includesDotCom = true
+			continue
+		}
+		if seen[host] {
 			continue
 		}
 		seen[host] = true
 		hosts = append(hosts, host)
 	}
-	return hosts
+	return hosts, includesDotCom
 }
 
 // gitlabDoctorHostTokens re-keys the configured per-host token overrides by
