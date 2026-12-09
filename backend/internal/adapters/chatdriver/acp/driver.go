@@ -50,6 +50,8 @@ type LaunchConfig struct {
 	DisableTools    bool
 	ReadOnly        bool // a review-owned session; see Config.ReadOnly
 	ProviderScopeID string
+	// PromptSuggestions: see ports.ChatStartConfig.PromptSuggestions.
+	PromptSuggestions bool
 	// ProviderConversationID carries the stored native conversation on resume so
 	// a binding can migrate provider-side history into a fresh process home.
 	// Empty on first start.
@@ -621,10 +623,11 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
-		DisableTools:    cfg.DisableTools,
-		ReadOnly:        cfg.ReadOnly,
-		ProviderScopeID: cfg.ProviderScopeID,
-		SkillSessionID:  ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		DisableTools:      cfg.DisableTools,
+		ReadOnly:          cfg.ReadOnly,
+		ProviderScopeID:   cfg.ProviderScopeID,
+		SkillSessionID:    ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		PromptSuggestions: cfg.PromptSuggestions,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, err
@@ -798,6 +801,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// provider-side history has to be reachable from the new process home.
 		ProviderConversationID: cfg.ProviderConversationID,
 		SkillSessionID:         ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		PromptSuggestions:      cfg.PromptSuggestions,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)

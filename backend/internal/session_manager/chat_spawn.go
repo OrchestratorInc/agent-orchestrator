@@ -98,19 +98,6 @@ func (m *Manager) RunBackgroundTask(
 	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, runner.RunBackgroundTask)
 }
 
-// RunPromptSuggestionTask preserves the requested turn's native context when available.
-func (m *Manager) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turnID, systemPrompt, prompt string) (string, error) {
-	runner, ok := m.chat.(interface {
-		RunPromptSuggestionTask(context.Context, domain.SessionID, string, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
-	})
-	if !ok {
-		return m.RunBackgroundTask(ctx, id, systemPrompt, prompt)
-	}
-	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, func(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-		return runner.RunPromptSuggestionTask(ctx, id, turnID, harness, cfg, prompt)
-	})
-}
-
 func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)) (string, error) {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
@@ -299,6 +286,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		ProjectID:               in.cfg.ProjectID,
 		Kind:                    in.cfg.Kind,
 		Harness:                 in.cfg.Harness,
+		CreatedBy:               in.cfg.CreatedBy,
 		DataDir:                 m.dataDir,
 		WorkspacePath:           in.workspace.Path,
 		Env:                     env,

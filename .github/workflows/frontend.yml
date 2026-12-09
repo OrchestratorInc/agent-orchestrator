@@ -215,6 +215,15 @@ jobs:
         run: npm ci
         working-directory: packages/product-ui
 
+      - name: Restore Vitest fsModuleCache
+        id: vitest-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: frontend/node_modules/.vitest-cache
+          key: vitest-fs-cache-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('frontend/package-lock.json', 'packages/product-ui/package-lock.json', 'frontend/vite.renderer.config.ts', 'frontend/vitest.config.ts', 'frontend/tsconfig.json', 'frontend/vite.dev-api.ts', 'frontend/vite.sentry.ts') }}
+          restore-keys: |
+            vitest-fs-cache-${{ runner.os }}-${{ matrix.shard }}-
+
       - name: Prepare pinned agent-browser runtime
         run: npm run browser-runtime:prepare -- --quiet
 
@@ -233,6 +242,13 @@ jobs:
             read -ra related <<< "$VITEST_FILES"
             npx vitest related --run --passWithNoTests --shard=${{ matrix.shard }}/2 "${related[@]}" "${always[@]}"
           fi
+
+      - name: Save Vitest fsModuleCache
+        if: github.event_name == 'push' && steps.vitest-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: frontend/node_modules/.vitest-cache
+          key: ${{ steps.vitest-cache.outputs.cache-primary-key }}
 
   docs:
     if: contains(fromJSON(inputs.lanes), 'docs')
