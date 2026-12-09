@@ -76,6 +76,7 @@ describe("palette registry", () => {
 		}
 		expect(regular).toContain("setting:cli-link");
 		expect(regular).toContain("setting:interface-v2");
+		expect(regular).toContain("setting:pointer-cursor");
 		expect(regular).toContain("setting:open-orchestrator-on-project-click");
 		expect(buildSettingsCommands(t, { developerMode: false, diagnostics: false, windows: true }).map((command) => command.id)).not.toContain("setting:cli-link");
 		// Side chats have no setting: they are always on.

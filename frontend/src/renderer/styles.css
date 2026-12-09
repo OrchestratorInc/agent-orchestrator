@@ -1356,7 +1356,6 @@ button.settings-row-bar {
 	padding: 0;
 	color: var(--color-text-settings-muted);
 	outline: none;
-	cursor: pointer;
 	transition-property: color;
 	transition-duration: var(--duration-fast);
 
@@ -1571,7 +1570,7 @@ button.settings-row-bar {
 	   until pointed at. */
 	&::-webkit-search-cancel-button {
 		opacity: 0.4;
-		cursor: pointer;
+		cursor: default;
 		transition: opacity var(--duration-fast) var(--ease-out);
 	}
 
@@ -1608,7 +1607,6 @@ button.settings-row-bar {
 @utility settings-segment-item {
 	display: inline-flex;
 	height: var(--size-control-form);
-	cursor: default;
 	align-items: center;
 	gap: calc(var(--spacing) * 1.5);
 	border-radius: var(--radius-lg);
@@ -1750,42 +1748,79 @@ textarea,
 	user-select: text;
 }
 
-:is(
+@layer base {
+	body {
+		cursor: default;
+	}
+
+	input,
+	textarea,
+	[contenteditable="true"],
+	[role="alert"],
+	.select-text {
+		cursor: auto;
+	}
+
+	input:disabled,
+	textarea:disabled {
+		cursor: default;
+	}
+
+	:is(
 		button,
-		a[href],
 		summary,
 		select,
 		[role="button"],
+		[role="tab"],
+		[role="switch"],
+		[role="checkbox"],
+		[role="radio"],
+		[role="menuitem"],
+		[role="menuitemcheckbox"],
+		[role="menuitemradio"],
+		[role="option"],
+		[role="combobox"]:not(input, textarea, [contenteditable="true"]),
+		[role="slider"],
 		[data-slot="select-trigger"],
 		[data-slot="select-item"],
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
 		[data-sidebar="menu-sub-button"]
-	):not(:disabled):not([aria-disabled="true"]) {
-	cursor: pointer;
-}
+	) {
+		cursor: default;
+	}
 
-:is(
-	button,
-	select,
-	[role="button"],
-	[data-slot="select-trigger"],
-	[data-slot="select-item"],
-	[data-slot="dropdown-menu-item"],
-	[data-sidebar="menu-button"],
-	[data-sidebar="menu-sub-button"]
-):disabled,
-:is(
-	button,
-	select,
-	[role="button"],
-	[data-slot="select-trigger"],
-	[data-slot="select-item"],
-	[data-slot="dropdown-menu-item"],
-	[data-sidebar="menu-button"],
-	[data-sidebar="menu-sub-button"]
-)[aria-disabled="true"] {
-	cursor: not-allowed;
+	html[data-pointer-cursor="true"] :is(
+		button,
+		summary,
+		select,
+		input[type="checkbox"],
+		input[type="radio"],
+		input[type="range"],
+		[role="button"],
+		[role="tab"],
+		[role="switch"],
+		[role="checkbox"],
+		[role="radio"],
+		[role="menuitem"],
+		[role="menuitemcheckbox"],
+		[role="menuitemradio"],
+		[role="option"],
+		[role="combobox"]:not(input, textarea, [contenteditable="true"]),
+		[role="slider"],
+		[data-slot="select-trigger"],
+		[data-slot="select-item"],
+		[data-slot="dropdown-menu-item"],
+		[data-sidebar="menu-button"],
+		[data-sidebar="menu-sub-button"],
+		[data-pointer-control]
+	):not(:disabled):not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"]) {
+		cursor: pointer;
+	}
+
+	a[href]:not([aria-disabled="true"]) {
+		cursor: pointer;
+	}
 }
 
 .xterm {
@@ -4932,7 +4967,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .workspace-topbar-actions .group\/button:disabled {
 	pointer-events: auto;
-	cursor: not-allowed;
 	opacity: var(--opacity-control-disabled);
 }
 
@@ -5150,7 +5184,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .window-titlebar__toggle:disabled {
-	cursor: not-allowed;
 	opacity: 0.45;
 }
 
@@ -5330,7 +5363,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	font-size: var(--font-size-sm);
 	font-weight: 600;
 	color: var(--fg-passive);
-	cursor: pointer;
 	transition:
 		background var(--duration-fast) var(--ease-out),
 		color var(--duration-fast) var(--ease-out);
@@ -5962,7 +5994,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .reviewer-card__action:disabled {
-	cursor: not-allowed;
 	opacity: 0.45;
 }
 

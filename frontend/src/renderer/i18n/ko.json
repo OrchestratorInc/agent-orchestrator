@@ -3664,6 +3664,8 @@
 	"settings.canvasSaveFailed": "저장하지 못했습니다. 다시 시도하세요.",
 	"settings.newDesktopUi": "인터페이스 v2",
 	"settings.newDesktopUiHint": "더 어두운 가운데 패널, 평평한 탭과 드롭다운, 테두리가 있는 입력창, 즉시 반응하는 호버와 메뉴.",
+	"settings.pointerCursor": "포인터 커서",
+	"settings.pointerCursorHint": "버튼, 탭, 행 위에서 데스크톱 화살표 대신 손가락 커서를 표시합니다.",
 	"settings.prView": "PR 보기",
 	"settings.prViewHint": "풀 리퀘스트를 전용 탭에서 열어 설명, 댓글, 검사, 스택을 확인합니다.",
 	"settings.modularSidebar": "모듈형 사이드바",

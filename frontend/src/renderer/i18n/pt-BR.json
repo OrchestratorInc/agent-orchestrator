@@ -3748,6 +3748,8 @@
 	"settings.canvasSaveFailed": "Não foi possível salvar. Tente novamente.",
 	"settings.newDesktopUi": "Interface v2",
 	"settings.newDesktopUiHint": "Um painel central mais escuro, abas e menus suspensos planos, um compositor com borda, e hovers e menus instantâneos.",
+	"settings.pointerCursor": "Cursor de ponteiro",
+	"settings.pointerCursorHint": "Mostra uma mão sobre botões, abas e linhas em vez da seta da área de trabalho.",
 	"settings.prView": "Visualização de PR",
 	"settings.prViewHint": "Abra um pull request em uma aba própria, com descrição, comentários, verificações e pilha.",
 	"settings.modularSidebar": "Barra lateral modular",

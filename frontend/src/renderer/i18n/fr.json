@@ -3748,6 +3748,8 @@
 	"settings.canvasSaveFailed": "Enregistrement impossible. Réessayez.",
 	"settings.newDesktopUi": "Interface v2",
 	"settings.newDesktopUiHint": "Un panneau central plus sombre, des onglets et menus déroulants plats, un compositeur bordé, et des survols et menus instantanés.",
+	"settings.pointerCursor": "Curseur pointeur",
+	"settings.pointerCursorHint": "Affiche une main sur les boutons, onglets et lignes au lieu de la flèche du bureau.",
 	"settings.prView": "Vue PR",
 	"settings.prViewHint": "Ouvrir une pull request dans son propre onglet, avec sa description, ses commentaires, ses vérifications et sa pile.",
 	"settings.modularSidebar": "Barre latérale modulaire",

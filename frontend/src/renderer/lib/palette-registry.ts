@@ -107,6 +107,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "color-theme", section: "general", label: "settings.colorTheme", keywords: ["colors", "accent", "palette", "scheme"] },
 	{ id: "transparency", section: "general", label: "settings.windowTranslucency", keywords: ["translucency", "vibrancy", "blur"], when: "mac" },
 	{ id: "interface-v2", section: "general", label: "settings.newDesktopUi", keywords: ["interface", "v2", "desktop ui", "layout"] },
+	{ id: "pointer-cursor", section: "general", label: "settings.pointerCursor", keywords: ["cursor", "pointer", "hand", "arrow", "mouse"] },
 	{ id: "project-avatars", section: "general", label: "settings.projectAvatars", keywords: ["repo icons", "project icons", "github avatars"] },
 	{ id: "language", section: "general", label: "settings.language", keywords: ["locale", "translation", "chinese", "japanese", "spanish"] },
 	{ id: "render-math", section: "general", label: "settings.renderMath", keywords: ["latex", "katex", "equations", "formulas", "tex"] },
@@ -171,6 +172,7 @@ export type PalettePreferences = {
 const TOGGLES = {
 	transparency: (on: boolean) => useUiStore.getState().setWindowTranslucency(on),
 	"interface-v2": (on: boolean) => useUiStore.getState().setNewDesktopUi(on),
+	"pointer-cursor": (on: boolean) => useUiStore.getState().setPointerCursor(on),
 	"project-avatars": (on: boolean) => useUiStore.getState().setProjectAvatars(on),
 	"render-math": (on: boolean) => useUiStore.getState().setRenderMath(on),
 	"open-orchestrator-on-project-click": (on: boolean) => {
