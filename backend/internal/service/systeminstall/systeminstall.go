@@ -545,12 +545,6 @@ func (s *Service) SetOnSucceeded(callback func(Target)) {
 	s.onSucceeded = callback
 }
 
-// New returns a Service backed by explicit host-operation ports. The daemon
-// supplies their concrete adapter; core service code never invokes os/exec.
-func New(executables ports.ExecutableFinder, commands ports.CommandRunner) *Service {
-	return NewWithDeps(executables, commands, Deps{})
-}
-
 // NewWithDeps returns a Service with durable harness-job and verification
 // dependencies supplied by the daemon.
 func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunner, deps Deps) *Service {

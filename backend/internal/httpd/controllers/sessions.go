@@ -3250,9 +3250,9 @@ func writeSessionPRError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func discoverPreviewEntry(workspacePath string) (string, bool) {
-	// Use DiscoverWebEntrypoint (index.html variants only), not DiscoverEntry
-	// (which falls back to mostRecentPreviewable — the newest .md/.html in the
-	// workspace). Bare `ao preview` (no args) hits this path, and agent
+	// Use DiscoverWebEntrypoint (index.html variants only), with no fallback to
+	// the newest .md/.html in the workspace. Bare `ao preview` (no args) hits
+	// this path, and agent
 	// harnesses run that automatically on new sessions via the using-ao skill.
 	// With the .md fallback, every new session in a Markdown-rich repo opened
 	// its browser panel to an arbitrary repo doc (e.g. test/cli/README.md)

@@ -27,86 +27,25 @@ func writeEntryFile(t *testing.T, path, contents string, mod time.Time) {
 	}
 }
 
-func TestDiscoverEntryPrefersIndexOverNewerFile(t *testing.T) {
+func TestDiscoverWebEntrypointPrefersIndexOverNewerFile(t *testing.T) {
 	ws := t.TempDir()
 	base := time.Now()
 	writeEntryFile(t, filepath.Join(ws, "index.html"), "<main>app</main>", base)
 	// A newer report must not win against the conventional index.html anchor.
 	writeEntryFile(t, filepath.Join(ws, "report.html"), "<main>report</main>", base.Add(time.Hour))
 
-	entry, ok := DiscoverEntry(ws)
+	entry, ok := DiscoverWebEntrypoint(ws)
 	if !ok {
-		t.Fatal("DiscoverEntry: ok=false, want entry")
+		t.Fatal("DiscoverWebEntrypoint: ok=false, want entry")
 	}
 	if entry.Path != "index.html" {
 		t.Fatalf("entry.Path = %q, want index.html", entry.Path)
 	}
 }
 
-func TestDiscoverEntryFallsBackToMostRecentPreviewable(t *testing.T) {
-	ws := t.TempDir()
-	base := time.Now()
-	writeEntryFile(t, filepath.Join(ws, "old.html"), "<main>old</main>", base)
-	writeEntryFile(t, filepath.Join(ws, "docs", "notes.md"), "# notes", base.Add(30*time.Minute))
-	writeEntryFile(t, filepath.Join(ws, "fresh.html"), "<main>fresh</main>", base.Add(time.Hour))
-
-	entry, ok := DiscoverEntry(ws)
-	if !ok {
-		t.Fatal("DiscoverEntry: ok=false, want fallback entry")
-	}
-	if entry.Path != "fresh.html" {
-		t.Fatalf("entry.Path = %q, want fresh.html", entry.Path)
-	}
-}
-
-func TestDiscoverEntryFallsBackToMarkdown(t *testing.T) {
-	ws := t.TempDir()
-	writeEntryFile(t, filepath.Join(ws, "REPORT.md"), "# report", time.Now())
-
-	entry, ok := DiscoverEntry(ws)
-	if !ok {
-		t.Fatal("DiscoverEntry: ok=false, want markdown fallback")
-	}
-	if entry.Path != "REPORT.md" {
-		t.Fatalf("entry.Path = %q, want REPORT.md", entry.Path)
-	}
-}
-
-func TestDiscoverEntrySkipsHiddenAndNodeModules(t *testing.T) {
-	ws := t.TempDir()
-	base := time.Now()
-	// Newest files live in skipped dirs; the visible one must win.
-	writeEntryFile(t, filepath.Join(ws, "node_modules", "pkg", "index.html"), "x", base.Add(time.Hour))
-	writeEntryFile(t, filepath.Join(ws, ".cache", "cached.html"), "x", base.Add(2*time.Hour))
-	writeEntryFile(t, filepath.Join(ws, "visible.html"), "ok", base)
-
-	entry, ok := DiscoverEntry(ws)
-	if !ok {
-		t.Fatal("DiscoverEntry: ok=false, want visible entry")
-	}
-	if entry.Path != "visible.html" {
-		t.Fatalf("entry.Path = %q, want visible.html", entry.Path)
-	}
-}
-
-func TestDiscoverEntryTieBreaksOnPath(t *testing.T) {
-	ws := t.TempDir()
-	mod := time.Now()
-	writeEntryFile(t, filepath.Join(ws, "b.html"), "b", mod)
-	writeEntryFile(t, filepath.Join(ws, "a.html"), "a", mod)
-
-	entry, ok := DiscoverEntry(ws)
-	if !ok {
-		t.Fatal("DiscoverEntry: ok=false, want tie-break entry")
-	}
-	if entry.Path != "a.html" {
-		t.Fatalf("entry.Path = %q, want a.html (lexical tie-break)", entry.Path)
-	}
-}
-
-func TestDiscoverEntryEmptyWorkspace(t *testing.T) {
-	if _, ok := DiscoverEntry(t.TempDir()); ok {
-		t.Fatal("DiscoverEntry: ok=true for empty workspace, want false")
+func TestDiscoverWebEntrypointEmptyWorkspace(t *testing.T) {
+	if _, ok := DiscoverWebEntrypoint(t.TempDir()); ok {
+		t.Fatal("DiscoverWebEntrypoint: ok=true for empty workspace, want false")
 	}
 }
 

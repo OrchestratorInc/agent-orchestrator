@@ -79,8 +79,8 @@ func Endpoints(in EndpointInputs) []Endpoint {
 }
 
 // LocalEndpoints builds the advertised candidate list from the machine's
-// network interfaces. Unlike AutopickLANIP/AutopickTailscaleIP it keeps every
-// candidate, because the phone races them and a machine on both Wi-Fi and
+// network interfaces. It keeps every candidate rather than picking one, because
+// the phone races them and a machine on both Wi-Fi and
 // Ethernet must advertise both. addrsOf is injected so callers (and tests) can
 // supply the per-interface address lookup.
 func LocalEndpoints(

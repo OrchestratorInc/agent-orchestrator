@@ -246,13 +246,6 @@ type API struct {
 	events        *EventsController
 }
 
-// NewAPI constructs the API surface from its dependencies. cfg carries the
-// per-request timeout so the REST group can apply it without re-reading the
-// environment.
-func NewAPI(cfg config.Config, deps APIDeps) *API {
-	return newAPIWithLogger(cfg, deps, loggerOrDefault(nil))
-}
-
 // newAPIWithLogger carries the daemon logger to controllers that emit service
 // errors, so their logs use the same configured handler as the rest of HTTP.
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {

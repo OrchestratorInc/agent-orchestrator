@@ -142,8 +142,7 @@ func writeIdentity(path string, id Identity) error {
 
 // EnsureLocalIdentity is the production entry point: this machine's identity,
 // bound to its real interfaces, under the given data dir. A thin wrapper over
-// the tested EnsureIdentity/MachineFingerprint pair, in the style of
-// AutopickLANIP.
+// the tested EnsureIdentity/MachineFingerprint pair.
 func EnsureLocalIdentity(dataDir string) (Identity, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
