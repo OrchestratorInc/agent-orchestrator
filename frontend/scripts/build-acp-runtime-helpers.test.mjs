@@ -26,6 +26,7 @@ import {
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
+	patchClaudeSdkSettingsSchemaCache,
 	patchClaudeStaleIdleDebt,
 	patchClaudeSteerSettlement,
 	pruneNodeDistribution,
@@ -1563,6 +1564,33 @@ export const zRequest = z.lazy(() => z.object({
 
 	it("fails the build on an SDK version it was not checked against", () => {
 		expect(() => patchAcpLazySchemas(sdk("1.3.1", "export const zId = z.string();\n"))).toThrow("found 1.3.1");
+	});
+});
+
+describe("patchClaudeSdkSettingsSchemaCache", () => {
+	const cache = "class _D{resetters=[];lazy(e){let t;return this.resetters.push(()=>{t=void 0}),()=>t??=e()}reset(){for(let e of this.resetters)e()}}var AX=new _D;";
+	const source = `${cache}let built=0;const schema=AX.lazy(()=>++built);async function o5(e){return schema()}async function AOt(e){return o5(e)}export{AOt as resolveSettings};export const count=()=>built;`;
+
+	function sdk(version, text) {
+		const sdkDir = temporaryDirectory();
+		writeFileSync(join(sdkDir, "package.json"), JSON.stringify({ version }));
+		writeFileSync(join(sdkDir, "sdk.mjs"), text);
+		return sdkDir;
+	}
+
+	it("drops the SDK's cached schemas after each resolveSettings call", async () => {
+		const sdkDir = sdk("0.3.232", source);
+		expect(patchClaudeSdkSettingsSchemaCache(sdkDir)).toBe(true);
+		expect(patchClaudeSdkSettingsSchemaCache(sdkDir)).toBe(false);
+		const patched = await import(join(sdkDir, "sdk.mjs"));
+		expect(await patched.resolveSettings()).toBe(1);
+		expect(await patched.resolveSettings()).toBe(2);
+		expect(patched.count()).toBe(2);
+	});
+
+	it("fails the build when the SDK no longer matches", () => {
+		expect(() => patchClaudeSdkSettingsSchemaCache(sdk("0.3.232", source.replace("resetters", "resets")))).toThrow("settings schema patch");
+		expect(() => patchClaudeSdkSettingsSchemaCache(sdk("0.3.233", source))).toThrow("found 0.3.233");
 	});
 });
 

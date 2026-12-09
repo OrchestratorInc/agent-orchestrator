@@ -24,6 +24,7 @@ import {
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
+	patchClaudeSdkSettingsSchemaCache,
 	patchClaudeStaleIdleDebt,
 	patchClaudeSteerSettlement,
 	pruneNodeDistribution,
@@ -103,6 +104,7 @@ patchClaudeStaleIdleDebt(claudeAdapter);
 patchClaudeSteerSettlement(claudeAdapter);
 patchClaudeCompactionStatus(claudeAdapter);
 patchAcpLazySchemas(join(outDir, "node_modules", "@agentclientprotocol", "sdk"));
+patchClaudeSdkSettingsSchemaCache(join(outDir, "node_modules", "@anthropic-ai", "claude-agent-sdk"));
 
 // The Claude Agent SDK declares platform-native Claude executables as optional
 // dependencies. --omit=optional excludes them; this removal is defense-in-depth.

@@ -1043,6 +1043,31 @@ export function patchAcpLazySchemas(sdkDir) {
 	return true;
 }
 
+const CLAUDE_AGENT_SDK_VERSION = "0.3.232";
+
+// The Claude Agent SDK builds Claude Code's whole settings schema, about 1,500
+// zod objects and 8 MB of heap, on the first resolveSettings call and keeps it.
+// The adapter resolves settings when a session starts and when a settings file
+// changes, so the SDK's schema cache is dropped after each call. The names are
+// minified, so only the version this was checked against is patched.
+export function patchClaudeSdkSettingsSchemaCache(sdkDir) {
+	const { version } = JSON.parse(readFileSync(join(sdkDir, "package.json"), "utf8"));
+	if (version !== CLAUDE_AGENT_SDK_VERSION) {
+		throw new Error(`AO's settings schema patch was checked against @anthropic-ai/claude-agent-sdk ${CLAUDE_AGENT_SDK_VERSION}, found ${version}`);
+	}
+	const sdkPath = join(sdkDir, "sdk.mjs");
+	const source = readFileSync(sdkPath, "utf8");
+	const patched = "async function AOt(e){try{return await o5(e)}finally{AX.reset()}}";
+	if (source.includes(patched)) return false;
+	const marker = "async function AOt(e){return o5(e)}";
+	const cache = "class _D{resetters=[];lazy(e){let t;return this.resetters.push(()=>{t=void 0}),()=>t??=e()}reset(){for(let e of this.resetters)e()}}var AX=new _D;";
+	if (source.split(marker).length !== 2 || !source.includes(cache) || !source.includes("AOt as resolveSettings")) {
+		throw new Error("@anthropic-ai/claude-agent-sdk no longer matches AO's settings schema patch");
+	}
+	writeFileSync(sdkPath, source.replace(marker, patched));
+	return true;
+}
+
 export function pruneNodeDistribution(nodeRoot) {
 	// The Unix archives expose npm/corepack as bin/ symlinks into lib/. Remove
 	// the entry points before their targets so packagers never see dangling
