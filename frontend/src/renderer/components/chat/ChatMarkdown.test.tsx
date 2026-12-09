@@ -1291,6 +1291,9 @@ describe("ChatMarkdown images", () => {
 		fireEvent.mouseDown(image);
 		fireEvent.mouseUp(dialog);
 		fireEvent.click(dialog);
+		// A press released outside the window gets no mouseup; a later keyboard click still targets its control.
+		fireEvent.mouseDown(dialog);
+		fireEvent.click(image);
 		expect(screen.getByRole("dialog", { name: "diagram" })).toBeInTheDocument();
 
 		await user.click(dialog);

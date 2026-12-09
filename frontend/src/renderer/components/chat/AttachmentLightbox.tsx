@@ -100,8 +100,8 @@ export function AttachmentLightbox({
 					onMouseUp={(event) => {
 						backdropPress.current &&= event.target === event.currentTarget;
 					}}
-					onClick={() => {
-						if (backdropPress.current) onOpenChange(false);
+					onClick={(event) => {
+						if (backdropPress.current && event.target === event.currentTarget) onOpenChange(false);
 						backdropPress.current = false;
 					}}
 					className="fixed inset-0 z-overlay flex flex-col items-center justify-center gap-3 outline-none data-[state=open]:animate-lightbox-in data-[state=closed]:animate-modal-out motion-reduce:animate-none"
