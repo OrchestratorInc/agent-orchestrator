@@ -5,8 +5,8 @@ import type { TFunction } from "i18next";
 import { Check, ChevronLeft, Laptop, Loader2, QrCode, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
 import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
-import { isMacPlatform } from "../lib/platform";
-import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { cn } from "../lib/utils";
+import { AwakeMenuIconItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, qrIsReady, qrValueFor } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey, type MobileDevice } from "./settings/MobileDevicesSection";
 import { PairingQr } from "./settings/PairingQr";
@@ -208,25 +208,13 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 								src={devicesEmptyIphone}
 							/>
 						</div>
-						<DropdownMenuItem
-							className="mt-1 justify-center bg-interactive-hover text-foreground [&_svg]:text-foreground"
-							data-testid="devices-connect"
-							onSelect={startPairing}
-						>
-							<QrCode aria-hidden="true" />
-							{t("devices.connect")}
-						</DropdownMenuItem>
-						<AwakeRow stay={stay} />
+						<ConnectRow className="mt-1" label={t("devices.connect")} onSelect={startPairing} primary stay={stay} />
 					</>
 				) : (
 					<>
 						<DropdownMenuLabel className="text-caption font-medium tracking-normal text-muted-foreground">{label}</DropdownMenuLabel>
 						{listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenConnectPage} t={t} />)}
-						<DropdownMenuItem data-testid="devices-connect" onSelect={startPairing}>
-							<QrCode aria-hidden="true" />
-							{t("devices.connectAnother")}
-						</DropdownMenuItem>
-						<AwakeRow stay={stay} />
+						<ConnectRow label={t("devices.connectAnother")} onSelect={startPairing} stay={stay} />
 					</>
 				)}
 			</DropdownMenuContent>
@@ -234,9 +222,27 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 	);
 }
 
-function AwakeRow({ stay }: { stay: ReturnType<typeof useFooterStayAwake> }) {
-	if (!isMacPlatform()) return null;
-	return <AwakeMenuItem stay={stay} />;
+/** Connect, left aligned, with Stay Awake as an icon toggle at the row's end. */
+function ConnectRow({ className, label, onSelect, primary, stay }: {
+	className?: string;
+	label: string;
+	onSelect: (event: Event) => void;
+	primary?: boolean;
+	stay: ReturnType<typeof useFooterStayAwake>;
+}) {
+	return (
+		<div className={cn("flex gap-1", className)}>
+			<DropdownMenuItem
+				className={cn("min-w-0 flex-1", primary && "bg-interactive-hover text-foreground [&_svg]:text-foreground")}
+				data-testid="devices-connect"
+				onSelect={onSelect}
+			>
+				<QrCode aria-hidden="true" />
+				<span className="truncate">{label}</span>
+			</DropdownMenuItem>
+			<AwakeMenuIconItem stay={stay} />
+		</div>
+	);
 }
 
 function DeviceRow({ device, onSelect, t }: { device: MobileDevice; onSelect: () => void; t: TFunction }) {

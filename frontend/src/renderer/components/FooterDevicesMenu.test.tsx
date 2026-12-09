@@ -30,7 +30,7 @@ vi.mock("./settings/PairingQr", () => ({
 vi.mock("./AwakeControl", () => ({
 	useFooterStayAwake: () => ({}),
 	awakeNeedsAttention: () => false,
-	AwakeMenuItem: () => null,
+	AwakeMenuIconItem: () => <span data-testid="awake-menu-item" />,
 }));
 
 const now = new Date().toISOString();
@@ -90,6 +90,8 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect a device");
 		expect(document.querySelector("img[data-devices-empty]")).not.toBeNull();
 		expect(screen.queryByText("Devices")).toBeNull();
+		// Stay Awake is an icon toggle on Connect's row, not a row of its own.
+		expect(screen.getByTestId("awake-menu-item").parentElement).toBe(screen.getByTestId("devices-connect").parentElement);
 	});
 
 	it("shows the code in the menu and notices the phone that pairs with it", async () => {

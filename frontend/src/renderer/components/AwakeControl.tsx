@@ -6,7 +6,7 @@ import { useStayAwake } from "../hooks/useStayAwake";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { DropdownMenuSwitchItem } from "./ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSwitchItem } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -106,6 +106,58 @@ export function awakeNeedsAttention(stay: StayAwake): boolean {
 export function AwakeMenuItem({ stay }: { stay: StayAwake }) {
 	if (!isMacPlatform()) return null;
 	return <MacAwakeMenuItem stay={stay} />;
+}
+
+/**
+ * Stay Awake as a square icon toggle inside a dropdown row (the Devices menu
+ * puts it beside Connect). On shows the active fill; why it paused or failed
+ * moves into the tooltip. Renders nothing off macOS.
+ */
+export function AwakeMenuIconItem({ stay }: { stay: StayAwake }) {
+	if (!isMacPlatform()) return null;
+	return <MacAwakeMenuIconItem stay={stay} />;
+}
+
+function MacAwakeMenuIconItem({ stay }: { stay: StayAwake }) {
+	const { t } = useTranslation();
+	const descriptionId = useId();
+	const highlighted = stay.starting || (stay.active && !stay.stopping);
+	const description = stay.error
+		? t("awake.toggleFailed", "Couldn’t update Stay Awake. Try again.")
+		: highlighted
+			? t("awake.activeTooltip", "Stay Awake is on. Click to turn off.")
+			: stay.on
+				? awakePauseReason(t, stay) || t("awake.pausedTooltip", "Stay Awake is paused. Click to turn off.")
+				: t("awake.offTooltip", "Stay Awake is off. Click to turn on.");
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<DropdownMenuItem
+					aria-checked={stay.on}
+					aria-describedby={descriptionId}
+					aria-label={t("awake.title", "Stay Awake")}
+					className={cn(
+						"w-8 shrink-0 justify-center px-0",
+						highlighted && "bg-interactive-active text-foreground [&_svg]:text-foreground",
+					)}
+					data-testid="awake-menu-item"
+					disabled={!stay.supported}
+					onSelect={(event) => {
+						event.preventDefault();
+						stay.toggle();
+					}}
+					role="menuitemcheckbox"
+				>
+					<span className="relative grid place-items-center">
+						<Coffee aria-hidden="true" />
+						{awakeNeedsAttention(stay) ? <TriangleAlert className="absolute -right-1 -top-1 size-icon-glyph! fill-background text-error" strokeWidth={2.5} aria-hidden="true" /> : null}
+					</span>
+					<span className="sr-only" id={descriptionId}>{description}</span>
+				</DropdownMenuItem>
+			</TooltipTrigger>
+			<TooltipContent className="max-w-72 whitespace-pre-line" side="top">{description}</TooltipContent>
+		</Tooltip>
+	);
 }
 
 function MacAwakeMenuItem({ stay }: { stay: StayAwake }) {
