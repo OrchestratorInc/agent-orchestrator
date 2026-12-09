@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "./ui/tooltip";
 
 const { navigateMock } = vi.hoisted(() => ({
@@ -27,19 +27,26 @@ vi.mock("./TitlebarNav", () => ({
 
 describe("WindowTitlebar", () => {
   let actionMock: (action: string) => Promise<void>;
+  let windowsTitlebar: typeof import("./WindowTitlebar");
   const platformDescriptor = Object.getOwnPropertyDescriptor(
     navigator,
     "platform",
   );
 
   async function loadWindowTitlebar(platform = "Win32") {
-    vi.resetModules();
     Object.defineProperty(navigator, "platform", {
       configurable: true,
       value: platform,
     });
+    if (platform === "Win32" && windowsTitlebar) return windowsTitlebar;
+    vi.resetModules();
     return import("./WindowTitlebar");
   }
+
+  // Cold Vite transforms belong to setup, not the first interaction's timeout.
+  beforeAll(async () => {
+    windowsTitlebar = await loadWindowTitlebar();
+  }, 60_000);
 
   beforeEach(() => {
     navigateMock.mockReset();

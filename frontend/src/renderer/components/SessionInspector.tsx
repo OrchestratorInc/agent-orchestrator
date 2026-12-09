@@ -2422,6 +2422,7 @@ function ReviewsSection({
 	if (session.cloud) {
 		return (
 			<CloudReviewsSection
+				key={session.id}
 				onOpenReviewFile={onOpenReviewFile}
 				onWorkerMessageSent={onWorkerMessageSent}
 				session={session}
@@ -2753,13 +2754,23 @@ function CloudReviewsSection({
 	// With no reviewer chosen, the worker's agent maps to its default reviewer
 	// the way a local project's does (WORKER_DEFAULT_REVIEWERS).
 	const defaultReviewer = defaultReviewerHarness(session.provider, true);
-	const effectiveReviewerHarness = reviewsQuery.data?.reviewerHarness || session.reviewerHarness || defaultReviewer;
-	const [selectedReviewerHarness, setSelectedReviewerHarness] = useState(effectiveReviewerHarness);
-	useEffect(() => setSelectedReviewerHarness(effectiveReviewerHarness), [effectiveReviewerHarness, session.id]);
-	// The picker's value, as a local session's: empty follows the default reviewer.
-	const cloudReviewerValue = selectedReviewerHarness === defaultReviewer ? "" : selectedReviewerHarness;
-	// An agent picked that waits for Install before it is saved.
-	const reviewerPending = selectedReviewerHarness !== effectiveReviewerHarness;
+	// Review state reports the effective agent, even when no override is saved.
+	// Keep the raw choice: an empty value follows the default, not a particular agent.
+	const sessionReviewerChoice = session.reviewerHarness ?? "";
+	const [{ saved, pending }, setReviewerChoice] = useState<{ saved: string; pending: string | null }>({
+		saved: sessionReviewerChoice,
+		pending: null,
+	});
+	useEffect(() => {
+		// A session refresh acknowledging the last save must not discard a newer pick.
+		setReviewerChoice((current) => current.saved === sessionReviewerChoice
+			? current
+			: { saved: sessionReviewerChoice, pending: null });
+	}, [sessionReviewerChoice]);
+	const reviewerChoice = pending ?? saved;
+	const reviewerPending = pending !== null;
+	const selectedReviewerHarness = reviewerChoice || defaultReviewer;
+	const effectiveReviewerHarness = reviewsQuery.data?.reviewerHarness || saved || defaultReviewer;
 	const [autoReviewEnabled, setAutoReviewEnabled] = useState(session.autoReviewEnabled === true);
 	useEffect(
 		() => setAutoReviewEnabled(session.autoReviewEnabled === true),
@@ -2789,6 +2800,7 @@ function CloudReviewsSection({
 	const applySavedReviewer = async (saved: CloudCpSession, agentChanged: boolean) => {
 		const reviewsKey = ["cloud-session-reviews", baseUrl, orgId, session.id];
 		await queryClient.cancelQueries({ queryKey: reviewsKey });
+		setReviewerChoice({ saved: saved.reviewerHarness ?? "", pending: null });
 		queryClient.setQueryData(reviewsKey, (current: CloudCpSessionReviewState | undefined) =>
 			current
 				? {
@@ -2813,7 +2825,7 @@ function CloudReviewsSection({
 		// saves that agent with it.
 		mutationFn: (config: ReviewerModelConfig) =>
 			client.updateSessionPreferences(orgId, session.id, {
-				...(reviewerPending ? { reviewerHarness: cloudReviewerValue } : {}),
+				...(reviewerPending ? { reviewerHarness: reviewerChoice } : {}),
 				reviewerModel: config.model ?? "",
 				reviewerEffort: config.effort ?? "",
 			}),
@@ -2821,12 +2833,12 @@ function CloudReviewsSection({
 		onSuccess: (data, _config, context) => applySavedReviewer(data.session, context?.savesAgent === true),
 	});
 	const installReviewerHarness = useMutation({
-		mutationFn: (harness: string) => client.installSessionReviewerHarness(orgId, session.id, harness),
-		onSuccess: async (_status, harness) => {
+		mutationFn: (choice: string) => client.installSessionReviewerHarness(orgId, session.id, choice || defaultReviewer),
+		onSuccess: async (_status, choice) => {
 			await queryClient.invalidateQueries({
 				queryKey: ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id],
 			});
-			updateReviewerHarness.mutate(harness);
+			updateReviewerHarness.mutate(choice);
 		},
 	});
 	const updateAutoReview = useMutation({
@@ -2845,15 +2857,13 @@ function CloudReviewsSection({
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 		},
 	});
-	const selectedHarnessStatus = harnessesQuery.data?.harnesses.find(
-		(entry) => entry.harness === selectedReviewerHarness,
-	);
 	// The currently running worker proves its own harness binary exists. Keep
 	// review available while the optional inspection request is still loading
 	// (and for older control planes that do not expose it yet).
-	const selectedHarnessReady =
-		selectedHarnessStatus?.status === "ready" ||
-		(selectedHarnessStatus === undefined && selectedReviewerHarness === session.provider);
+	const harnessReady = (harness: string) => {
+		const status = harnessesQuery.data?.harnesses.find((entry) => entry.harness === harness);
+		return status ? status.status === "ready" : harness === session.provider;
+	};
 	const credentialHarnesses = reviewsQuery.data?.availableReviewerHarnesses ?? [];
 	const selectedCredentialReady =
 		credentialHarnesses.includes(selectedReviewerHarness) ||
@@ -2897,7 +2907,7 @@ function CloudReviewsSection({
 				onKill={() => undefined}
 				onReviewerOverrideChange={() => undefined}
 				cloudReviewerHarnesses={reviewsQuery.data?.availableReviewerHarnesses ?? []}
-				cloudReviewerHarness={cloudReviewerValue}
+				cloudReviewerHarness={reviewerChoice}
 				cloudReviewerDefault={defaultReviewer}
 				// The saved model and effort belong to the saved agent, not one still pending.
 				cloudReviewerModel={reviewerPending ? "" : reviewsQuery.data?.reviewerModel ?? ""}
@@ -2914,15 +2924,14 @@ function CloudReviewsSection({
 						: undefined
 				}
 				cloudHarnessStatuses={harnessesQuery.data?.harnesses ?? []}
-				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady}
+				cloudReviewerReady={harnessReady(selectedReviewerHarness) && selectedCredentialReady}
 				isInstallingCloudHarness={installReviewerHarness.isPending}
-				onCloudInstallHarness={() => installReviewerHarness.mutate(selectedReviewerHarness)}
-				onCloudReviewerHarnessChange={(harness) => {
+				onCloudInstallHarness={() => installReviewerHarness.mutate(reviewerChoice)}
+				onCloudReviewerHarnessChange={(choice) => {
 					// Empty is the default reviewer, saved as empty so it keeps following it.
-					const agent = harness || defaultReviewer;
-					setSelectedReviewerHarness(agent);
-					const status = harnessesQuery.data?.harnesses.find((entry) => entry.harness === agent);
-					if (status?.status === "ready") updateReviewerHarness.mutate(harness);
+					const next = choice === saved ? null : choice;
+					setReviewerChoice({ saved, pending: next });
+					if (next !== null && harnessReady(choice || defaultReviewer)) updateReviewerHarness.mutate(choice);
 				}}
 				onTrigger={() => triggerReview.mutate()}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
