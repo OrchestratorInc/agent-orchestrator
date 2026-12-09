@@ -211,6 +211,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		c.recordSkipUnlessTriggerFailed(id, eval.fingerprint, Decision{
 			Code:        eval.reasonCode,
 			Reason:      humanDecisionReason(eval.reasonCode),
+			IsError:     isDecisionError(eval.reasonCode),
 			EvaluatedAt: c.clock(),
 		})
 		return Result{Reason: eval.reasonCode}, nil
@@ -255,9 +256,17 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 }
 
 // InspectSession returns the most recent diagnostic auto-review decision for a
-// session, re-deriving non-triggering policy reasons if activity, PR,
-// review-run, or configuration facts changed since the last sweep.
+// session. Fresh decisions recorded within sweepInterval are returned directly
+// without hitting the store; stale or missing decisions re-derive policy state.
 func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (Decision, bool, error) {
+	c.mu.RLock()
+	rec, hasRec := c.decisions[id]
+	if hasRec && !rec.decision.EvaluatedAt.IsZero() && c.clock().Sub(rec.decision.EvaluatedAt) <= c.sweepInterval {
+		c.mu.RUnlock()
+		return rec.decision, true, nil
+	}
+	c.mu.RUnlock()
+
 	for attempt := 0; attempt < 3; attempt++ {
 		c.mu.RLock()
 		beforeGen := c.decisions[id].generation
@@ -268,7 +277,16 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 			return Decision{}, false, err
 		}
 		if eval.reasonCode == "session_not_found" {
+			c.deleteDecision(id)
 			return Decision{}, false, nil
+		}
+		if eval.reasonCode == "terminated" {
+			c.deleteDecision(id)
+			return Decision{
+				Code:        "terminated",
+				Reason:      humanDecisionReason("terminated"),
+				EvaluatedAt: c.clock(),
+			}, true, nil
 		}
 
 		c.mu.Lock()
@@ -296,6 +314,7 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 		d := Decision{
 			Code:        code,
 			Reason:      humanDecisionReason(code),
+			IsError:     isDecisionError(code),
 			EvaluatedAt: c.clock(),
 		}
 		c.generation++
@@ -304,6 +323,22 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 		return d, true, nil
 	}
 	return Decision{}, false, nil
+}
+
+func (c *Coordinator) deleteDecision(id domain.SessionID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.decisions, id)
+}
+
+func (c *Coordinator) pruneDecisions(live map[domain.SessionID]struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id := range c.decisions {
+		if _, ok := live[id]; !ok {
+			delete(c.decisions, id)
+		}
+	}
 }
 
 func (c *Coordinator) recordSkipUnlessTriggerFailed(id domain.SessionID, fp string, d Decision) {
@@ -465,9 +500,15 @@ func (c *Coordinator) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	live := make(map[domain.SessionID]struct{}, len(sessions))
 	for _, session := range sessions {
 		if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
+			if reason == "terminated" {
+				c.deleteDecision(session.ID)
+				continue
+			}
 			if session.Kind == domain.KindWorker {
+				live[session.ID] = struct{}{}
 				c.recordDecision(session.ID, nonRunPolicyFingerprint(session, "", domain.ProjectConfig{}, nil), Decision{
 					Code:        reason,
 					Reason:      humanDecisionReason(reason),
@@ -476,10 +517,12 @@ func (c *Coordinator) Sweep(ctx context.Context) error {
 			}
 			continue
 		}
+		live[session.ID] = struct{}{}
 		if _, err := c.EvaluateSession(ctx, session.ID); err != nil {
 			c.logger.Error("auto-review: evaluate session failed", "session_id", session.ID, "err", err)
 		}
 	}
+	c.pruneDecisions(live)
 	return nil
 }
 
@@ -566,6 +609,10 @@ func policyFingerprint(nonRun string, runs []domain.ReviewRun) string {
 		b.WriteString(run.TargetSHA)
 	}
 	return b.String()
+}
+
+func isDecisionError(code string) bool {
+	return code == "missing_reviewer_harness" || code == "trigger_failed" || code == "error"
 }
 
 func humanDecisionReason(code string) string {

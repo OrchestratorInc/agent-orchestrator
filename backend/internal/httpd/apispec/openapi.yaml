@@ -24081,7 +24081,7 @@ components:
           description: Machine-readable auto-review decision code.
           type: string
         evaluatedAt:
-          description: RFC3339 timestamp of the latest auto-review decision.
+          description: RFC3339Nano timestamp of the latest auto-review decision.
           type: string
         isError:
           description: True when the latest evaluation failed to start an automatic
