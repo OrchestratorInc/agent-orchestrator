@@ -111,7 +111,9 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	const [draftLong, onFieldLayout] = useComposerDraftLong(fieldSize.field.minHeight);
 	// A sheet opened over the page (a model, an account) closes it.
 	const pageFocused = useIsFocused();
-	const editor = useComposerEditor({ inputRef: field, pillRef: pill, allowed: pageFocused });
+	// The editor places the field's caret without a selection event, so it says
+	// where: a `/` list read from the old caret came back on a collapse.
+	const editor = useComposerEditor({ inputRef: field, pillRef: pill, allowed: pageFocused, onCursor: skills.onCursor });
 	const latest = useRef({ prompt, onChangePrompt, onSpawn });
 	latest.current = { prompt, onChangePrompt, onSpawn };
 	const showExpand = draftLong && !promptEmpty && !dictating;
@@ -176,7 +178,9 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 					accessibilityLabel="Task prompt"
 					value={prompt}
 					onChangeText={onChangePrompt}
-					onSelectionChange={skills.onSelectionChange}
+					// Hidden under the open editor, the field still reports a caret as the
+					// editor's typing updates its text: the editor's caret is the draft's.
+					onSelectionChange={(event) => { if (!editor.editorOpen.current) skills.onSelectionChange(event); }}
 					onFocus={skills.onFocus}
 					onBlur={skills.onBlur}
 					placeholder={placeholder}
@@ -286,6 +290,7 @@ function useSkillSuggestions({ prompt, onChangePrompt, onLoadSkills, enabled }: 
 	return {
 		panel,
 		onSelectionChange: (event: { nativeEvent: { selection: { start: number } } }) => setCursor(event.nativeEvent.selection.start),
+		onCursor: setCursor,
 		onFocus: () => setFocused(true),
 		onBlur: () => setFocused(false),
 	};

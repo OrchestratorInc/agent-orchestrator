@@ -328,6 +328,32 @@ describe("SpawnComposer", () => {
 			expect(onChangePrompt).toHaveBeenLastCalledWith("/review ");
 		});
 
+		it("reads the caret the full-screen editor hands back, not the one the field last reported", async () => {
+			const prompt = "/re\nTwo\nThree";
+			const props = baseProps({ prompt, onLoadSkills: async () => skills });
+			const root = await render(props);
+			const field = () => root.findByType("TextInput" as never);
+			await act(async () => field().props.onFocus());
+			await act(async () => field().props.onSelectionChange({ nativeEvent: { selection: { start: 3, end: 3 } } }));
+			expect(panel(root).props.kind).toBe("skills");
+
+			await act(async () => field().props.onLayout({ nativeEvent: { layout: { height: 80 } } }));
+			const expand = root.findAll((node) => hostType(node) === "Pressable" && node.props.accessibilityLabel === "Expand editor")[0];
+			await act(async () => expand.props.onPress());
+			await act(async () => field().props.onBlur());
+			const editor = () => root.findAllByType("ComposerEditorHost" as never)[0].props.editor;
+			// The hidden field's caret, while the editor types, is not the draft's.
+			await act(async () => field().props.onSelectionChange({ nativeEvent: { selection: { start: 3, end: 3 } } }));
+			// Typing carries on in the field with the editor's caret, at the end:
+			// placed natively, it reports no selection of its own.
+			await act(async () => editor().focusComposer(prompt.length));
+			await act(async () => field().props.onFocus());
+			expect(panel(root)).toBeUndefined();
+			// Back in the command, it lists the skills again.
+			await act(async () => editor().focusComposer(3));
+			expect(panel(root).props.kind).toBe("skills");
+		});
+
 		it("lists nothing for an @, a / after text, an unknown command, or without skills to offer", async () => {
 			const props = baseProps({ prompt: "", onLoadSkills: async () => skills });
 			const root = await render(props);
