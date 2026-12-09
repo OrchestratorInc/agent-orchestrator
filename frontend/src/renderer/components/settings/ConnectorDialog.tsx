@@ -6,10 +6,9 @@ import { connectorImportQueryKey, connectorKeyFrom, connectorsApi, joinCommandLi
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { CloseButton } from "../ui/close-button";
+
 import {
 	Dialog,
-	DialogClose,
 	DialogContent,
 	DialogTitle,
 	settingsDialogBodyClass,
@@ -110,10 +109,7 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 	return (
 		<Dialog open onOpenChange={(open) => { if (!open && !save.isPending) onClose(); }}>
 			<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "w-[min(520px,calc(100vw-24px))]")} data-connector-dialog aria-describedby={undefined}>
-				<DialogClose asChild>
-					<CloseButton floating aria-label={t("confirm.close")} />
-				</DialogClose>
-				<div className={cn(settingsDialogHeaderClass, "border-b-0 pb-0 pr-12")}>
+				<div className={cn(settingsDialogHeaderClass, "border-b-0 pb-0")}>
 					<DialogTitle className="settings-dialog-title text-base">
 						{connector ? t("settings.connectors.dialog.editTitle", { name: connector.name }) : t("settings.connectors.dialog.addTitle")}
 					</DialogTitle>

@@ -3229,7 +3229,7 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 @keyframes modal-in {
 	from {
 		opacity: 0;
-		scale: 0.95;
+		scale: 0.98;
 	}
 	to {
 		opacity: 1;
@@ -9161,6 +9161,18 @@ html[data-new-desktop-ui] [role="menu"] > [role="separator"] {
  * option panel has a 1px edge and 4px of padding, so the gap is 5px and the
  * panel takes 10 + 5 = 15px. Cmd+K's rows sit 7px in (a 1px edge and a 6px
  * margin), so its panel takes 17px. */
+/* A segmented choice in a menu: the track is as wide as a row and takes the
+ * row's corner; its segments sit 3px in and take that corner less 3px. */
+:root {
+	--radius-menu-track: var(--radius-md);
+	--radius-menu-segment: calc(var(--radius-menu-track) - 3px);
+}
+
+html[data-new-desktop-ui] {
+	--radius-menu-track: var(--radius-overlay-row);
+	--radius-menu-segment: calc(var(--radius-menu-track) - 3px);
+}
+
 html[data-new-desktop-ui] {
 	--radius-overlay-row: var(--radius-control);
 	--radius-overlay: calc(var(--radius-overlay-row) + 5px);
@@ -9542,11 +9554,13 @@ html[data-new-desktop-ui] .cursor-chat-composer [data-context-meter] > svg {
 	height: 16px;
 }
 
-/* Dialogs. One frame for every modal: the shared settings frame and the bare
- * base frame alike. A 14px corner, the menus' 5% hairline edge, the menus'
- * lift in translucent dark, and one modal shadow for elevation. The ✕ and the
- * footer's buttons sit 12px in and keep the app's control corner, like every
- * other button. Cmd+K and the glass New task dialog keep their own surfaces. */
+/* Dialogs. Every modal is DialogContent (ui/dialog.tsx), which draws one
+ * frame from these tokens: a 14px corner, the menus' 5% hairline edge, the
+ * menus' lift in translucent dark, and one modal shadow for elevation. The ✕
+ * and the footer's buttons sit 12px in and keep the app's control corner, like
+ * every other button. The glass New task dialog and the attachment viewer are
+ * DialogContent surfaces, not separate frames; Cmd+K is the command palette
+ * (ui/command.tsx), not a dialog. */
 html[data-new-desktop-ui] {
 	--dialog-inset: 12px;
 	--radius-dialog: 14px;
@@ -9568,22 +9582,27 @@ html[data-new-desktop-ui]:not([data-theme="light"]) {
 	--color-scrim: oklch(0 0 0 / 40%);
 }
 
-html[data-new-desktop-ui] [data-slot="dialog-content"]:not(:has(> [data-slot="command"]), .overlay-glass) {
-	border-radius: var(--radius-dialog);
-	border-color: var(--color-border-settings-dialog);
-	box-shadow: var(--shadow-settings-dialog);
-}
-
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="dialog-content"]:not(.overlay-glass) {
+/* The frame itself is DialogContent's (ui/dialog.tsx), drawn from the tokens
+ * above; in translucent dark it takes the menus' lift. */
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-dialog-surface="frame"] {
 	--popover: var(--ao-float-fill);
 	--color-bg-elevated: var(--ao-float-fill);
 }
 
-/* A dialog opens like a menu: scale 0.96 to 1, opaque throughout. The scrim
- * appears at once, and both leave at once. */
+/* A dialog opens from 0.98 to 1, opaque throughout: a larger surface than a
+ * menu, so a smaller step. The scrim appears at once, and both leave at once. */
+@keyframes new-ui-dialog-in {
+	from {
+		scale: 0.98;
+	}
+	to {
+		scale: 1;
+	}
+}
+
 @media (prefers-reduced-motion: no-preference) {
-	html[data-new-desktop-ui] [data-slot="dialog-content"][data-state="open"]:not(:has(> [data-slot="command"])) {
-		animation: new-ui-menu-in var(--duration-normal) var(--ease-out);
+	html[data-new-desktop-ui] [data-slot="dialog-content"][data-state="open"]:not(:has(> [data-slot="command"]), [data-dialog-surface="bare"]) {
+		animation: new-ui-dialog-in var(--duration-normal) var(--ease-out);
 	}
 }
 
@@ -9609,15 +9628,15 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] > [data-dialog-x]:hover {
 	color: var(--foreground);
 }
 
-/* Titles are the 15px dialog title; descriptions 13px on a 20px line. */
-html[data-new-desktop-ui] [data-slot="dialog-content"] [data-slot="dialog-title"] {
+/* Titles are the 16px dialog title; descriptions 13px on a 20px line. */
+html[data-new-desktop-ui] :is([data-dialog-surface="frame"], [data-dialog-surface="glass"]) [data-slot="dialog-title"] {
 	font-size: var(--font-size-subtitle);
 	line-height: 20px;
 	font-weight: var(--font-weight-semibold);
 	letter-spacing: -0.005em;
 }
 
-html[data-new-desktop-ui] [data-slot="dialog-content"] [data-slot="dialog-description"] {
+html[data-new-desktop-ui] :is([data-dialog-surface="frame"], [data-dialog-surface="glass"]) [data-slot="dialog-description"] {
 	font-size: var(--font-size-base);
 	line-height: 20px;
 }

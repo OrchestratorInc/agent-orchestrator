@@ -30,6 +30,8 @@ export function useChatEffort({ snapshot, models, options, disabled, onSettings,
 			const value = picked.current;
 			picked.current = undefined;
 			if (!row || value === undefined || row.choices.find((choice) => choice.selected)?.value === value) return;
+			// A level from a row the model has since replaced would switch the model back.
+			if (!row.choices.some((choice) => choice.value === value)) return;
 			const write = turnSettingWrite(snapshot.settings, row, value);
 			void (write.kind === "option" ? onOption(write.id, write.value) : onSettings(write.settings)).catch(() => {});
 		};
