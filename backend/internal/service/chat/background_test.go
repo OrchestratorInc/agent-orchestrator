@@ -15,11 +15,21 @@ import (
 type backgroundTestConversation struct {
 	*terminatingConversation
 	interaction ports.ChatEventKind
+	// reply, when set, is the turn's events before its completion.
+	reply []ports.ChatEvent
 }
 
 func (c *backgroundTestConversation) StartDeferredTurn(providerTurnID string) error {
 	if c.interaction != "" {
 		c.emit(ports.ChatEvent{Kind: c.interaction, ProviderTurnID: providerTurnID})
+		return nil
+	}
+	if c.reply != nil {
+		for _, event := range c.reply {
+			event.ProviderTurnID = providerTurnID
+			c.emit(event)
+		}
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurnID, TurnState: domain.TurnStateCompleted})
 		return nil
 	}
 	c.emit(
@@ -67,6 +77,28 @@ func TestRunBackgroundTaskUsesNativeDriverAndTerminatesIt(t *testing.T) {
 	}
 	if !conversation.terminated.Load() {
 		t.Fatal("background provider was not terminated")
+	}
+}
+
+// An ACP agent's earlier message can reopen and complete after its answer.
+func TestRunBackgroundTaskAnswersWithTheMessageStartedLast(t *testing.T) {
+	conversation := &backgroundTestConversation{
+		terminatingConversation: &terminatingConversation{fakeConversation: newFakeConversation()},
+		reply: []ports.ChatEvent{
+			{Kind: ports.ChatEventMessageDelta, ProviderItemID: "a", Delta: "Working."},
+			{Kind: ports.ChatEventMessageCompleted, ProviderItemID: "a", Text: "Working."},
+			{Kind: ports.ChatEventMessageDelta, ProviderItemID: "z", Delta: "Fix renderer"},
+			{Kind: ports.ChatEventMessageCompleted, ProviderItemID: "z", Text: "Fix renderer"},
+			{Kind: ports.ChatEventMessageDelta, ProviderItemID: "a", Delta: " Still."},
+			{Kind: ports.ChatEventMessageCompleted, ProviderItemID: "a", Text: "Working. Still."},
+		},
+	}
+	service := chatsvc.New(chatsvc.Options{
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conversation}}, NewID: func() string { return "task" },
+	})
+	title, err := service.RunBackgroundTask(context.Background(), domain.HarnessClaudeCode, ports.ChatStartConfig{}, "Fix the renderer")
+	if err != nil || title != "Fix renderer" {
+		t.Fatalf("RunBackgroundTask = %q, %v; want the message started last", title, err)
 	}
 }
 

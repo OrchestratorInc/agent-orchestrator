@@ -339,7 +339,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const headingAvatars = useProjectAvatars(avatarProjects);
 	const actionsHeading = currentProject ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
-			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
+			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
 				<ProjectIcon avatarUrl={headingAvatars.get(projectAvatarKey(currentProject))} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
 			</span>
 			<span className="truncate">{currentProject.name}</span>
@@ -348,7 +348,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// The session's own sidebar mark: spinner, alert, PR state or read dot.
 	const sessionHeading = currentSession ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
-			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
+			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
 				<SessionStatusDot indicator={getSessionRowIndicator(currentSession)} session={currentSession} />
 			</span>
 			<span className="truncate">{currentSession.title}</span>
@@ -578,7 +578,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			id: "session-switch-interface",
 			group: "current",
 			title: menu.switchTarget === "chat" ? t("agentSwitch.switchToChat") : t("agentSwitch.switchToTerminal"),
-			icon: <RoundedInterfaceIcon className="size-icon-base" target={menu.switchTarget} />,
+			icon: <RoundedInterfaceIcon className="size-icon-md" target={menu.switchTarget} />,
 			keywords: ["tui", "terminal", "chat", "interface", "ui", "mode"],
 			disabled: action.disabled,
 			...(action.reason ? { disabledReason: action.reason } : {}),
@@ -1428,7 +1428,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			size="icon-xs"
 			variant="quiet"
 		>
-			<ArrowLeft className="size-icon-base" aria-hidden="true" />
+			<ArrowLeft className="size-icon-md" aria-hidden="true" />
 		</Button>
 	);
 
@@ -1488,7 +1488,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 							}}
 							leading={backButton}
 							trailing={searching
-								? <Loader2 className="size-icon-md shrink-0 animate-spin text-muted-foreground" role="status" aria-label={t("command.searching")} />
+								? <Loader2 className="size-icon-sm shrink-0 animate-spin text-muted-foreground" role="status" aria-label={t("command.searching")} />
 								: null}
 							placeholder={
 								view.mode === "session-actions" || view.mode === "project-actions" || view.mode === "menu-submenu" || view.mode === "choices" || view.mode === "go-to"
@@ -1549,7 +1549,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 								role="alert"
 								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control leading-5 wrap-break-word text-destructive"
 							>
-								<CircleAlert className="mt-0.75 size-icon-md shrink-0" aria-hidden="true" />
+								<CircleAlert className="mt-0.75 size-icon-sm shrink-0" aria-hidden="true" />
 								<span className="min-w-0">{notices.join(" ")}</span>
 							</div>
 						)}
@@ -1732,7 +1732,7 @@ function PaletteRow({
 			onSelect={onSelect}
 			className={item.snippet ? "items-start" : undefined}
 		>
-			<span className={cn("flex size-icon-base shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
+			<span className={cn("flex size-icon-md shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
 				{item.status ? (
 					<span className={cn("size-2 rounded-full", item.status.className, item.status.breathe && "animate-status-pulse")} />
 				) : item.icon ? (
@@ -1756,7 +1756,7 @@ function PaletteRow({
 					{/* The other machine's name, drawn as the sidebar draws it beside a
 					    remote project: it may shorten, but a long title never hides it. */}
 					{item.machine ? (
-						<Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink-0 justify-start self-center px-1.5 text-2xs" data-slot="command-item-machine">
+						<Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink-0 justify-start self-center px-1.5 text-caption" data-slot="command-item-machine">
 							<span className="truncate">{item.machine}</span>
 						</Badge>
 					) : null}
@@ -1764,20 +1764,20 @@ function PaletteRow({
 						pathSubtitle ? (
 							// Right-to-left layout puts the ellipsis at the start of a long
 							// path; <bdi> keeps the path itself reading left to right.
-							<span dir="rtl" className="min-w-0 truncate text-left text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">
+							<span dir="rtl" className="min-w-0 truncate text-left text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">
 								<bdi>{item.subtitle}</bdi>
 							</span>
 						) : (
-							<span className="min-w-0 truncate text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.subtitle}</span>
+							<span className="min-w-0 truncate text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.subtitle}</span>
 						)
 					) : null}
 				</span>
 				{item.snippet ? <HighlightedSnippet snippet={item.snippet} /> : null}
 			</span>
 			{pending ? (
-				<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
+				<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 			) : item.disabled && item.disabledReason ? (
-				<span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.disabledReason}</span>
+				<span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.disabledReason}</span>
 			) : item.toggled !== undefined ? (
 				// Shows the state only; the row itself is what flips it.
 				<span className="flex shrink-0 items-center">
@@ -1785,15 +1785,15 @@ function PaletteRow({
 					<Switch checked={item.toggled} tabIndex={-1} aria-hidden="true" className="pointer-events-none" />
 				</span>
 			) : item.checked ? (
-				<Check className="size-icon-md" aria-label={t("command.on")} />
+				<Check className="size-icon-sm" aria-label={t("command.on")} />
 			) : keys ? (
 				<CommandShortcut keys={keys} />
 			) : item.state && !opensPicker ? (
-				<span className="shrink-0 text-caption tabular-nums text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.state}</span>
+				<span className="shrink-0 text-caption tabular-nums text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.state}</span>
 			) : opensPicker ? (
-				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">
+				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">
 					{item.state}
-					<ChevronRight className="size-icon-md" aria-hidden="true" />
+					<ChevronRight className="size-icon-sm" aria-hidden="true" />
 				</span>
 			) : null}
 		</CommandItem>
@@ -1857,7 +1857,7 @@ function HighlightedSnippet({ snippet }: { snippet: NonNullable<CommandItemModel
 	}
 	if (cursor < snippet.text.length) parts.push({ text: snippet.text.slice(cursor), hit: false });
 	return (
-		<span className={cn("truncate text-caption leading-body text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75", snippet.code && "font-mono")}>
+		<span className={cn("truncate text-caption leading-body text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground", snippet.code && "font-mono")}>
 			{parts.map((part, index) => part.hit
 				? <span key={index} className="font-medium text-foreground">{part.text}</span>
 				: <span key={index}>{part.text}</span>)}

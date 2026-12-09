@@ -405,7 +405,7 @@ export function FileContentPane({
 		};
 		return <div ref={selectionPane} data-selection-toolbar-scope="" className="flex min-h-0 flex-1 flex-col overflow-auto">
 			<div data-selection-toolbar-header="" className="sticky top-0 z-20 flex min-h-9 items-center gap-2 border-b border-border bg-background px-3 py-1 text-xs" title={path}>
-				<WorkspaceEntryIcon className="size-icon-base" kind="file" name={path.split("/").pop() ?? path} />
+				<WorkspaceEntryIcon className="size-icon-md" kind="file" name={path.split("/").pop() ?? path} />
 				<span className="truncate">{path}</span>
 			</div>
 			<ReadOnlyFileView annotationRange={annotationRange} annotationReady={annotationReady} source={source} commitSha={commitSha} annotation={{ ...annotation, begin: () => {} }} detail={preview} sessionId={sessionId} hostId={hostId} scope={scope} onContentReady={onContentReady} revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined} onRevealLineConsumed={onInitialLineConsumed} />
@@ -615,7 +615,7 @@ export function FileContentPane({
 	const compactTabs = toolbarHost !== undefined ? (toolbarHost && headerActions ? createPortal(headerActions, toolbarHost) : null) : (
 		<div data-selection-toolbar-header="" className="sticky top-0 z-20 flex min-h-9 items-center gap-2 border-b border-border bg-background px-3 py-1">
 			<nav aria-label={t("files.filePath")} className="flex min-w-0 flex-1 items-center gap-1.5" title={detail.path}>
-				<WorkspaceEntryIcon className="size-icon-base" kind="file" name={fileName} />
+				<WorkspaceEntryIcon className="size-icon-md" kind="file" name={fileName} />
 				<span className="flex min-w-0 items-center text-xs">
 					{pathSegments.slice(0, -1).map((segment, index) => (
 						<span className="flex min-w-0 shrink items-center text-muted-foreground" key={`${index}:${segment}`}>

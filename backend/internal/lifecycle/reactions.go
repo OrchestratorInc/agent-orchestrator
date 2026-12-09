@@ -118,6 +118,11 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	if err := m.ReconcileSessionOutputType(ctx, id); err != nil {
 		slog.Default().Warn("lifecycle: reconcile session output type", "session", id, "err", err)
 	}
+	if !o.Merged && !o.Closed {
+		m.mu.Lock()
+		delete(m.teardownAdmitted, id)
+		m.mu.Unlock()
+	}
 	// A PR reaching a terminal state (merged or closed) no longer ends the
 	// session on its own: a session may own several PRs. Terminate only when no
 	// open PR remains and at least one of them merged. The observer persists the

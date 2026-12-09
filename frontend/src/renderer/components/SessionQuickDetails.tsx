@@ -28,8 +28,9 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
-import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { prChecksBreakdownLabel, prAwaitingChecks, prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
+import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
+import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
@@ -70,6 +71,7 @@ export const QUICK_DETAILS_INSET_PX = 10;
 /** Total horizontal width reserved on wide windows (card + right inset + left breathing gap). */
 export const QUICK_DETAILS_RESERVE_PX = QUICK_DETAILS_WIDTH_PX + QUICK_DETAILS_INSET_PX * 2;
 
+const NO_PR_SUMMARIES: readonly SessionPRSummary[] = [];
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
 const numberFormat = new Intl.NumberFormat();
 
@@ -214,6 +216,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		hostId,
 	);
 	const prSummary = (url: string) => scmSummary.data?.prs.find((summary) => samePRUrl(summary.url, url));
+	// Re-renders when a PR with no checks reported stops counting as starting them.
+	usePRNoChecksClock(scmSummary.data?.prs ?? NO_PR_SUMMARIES);
 
 
 	const deliverables = sessionDeliverables(session);
@@ -265,7 +269,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							type="button"
 						>
 							<span className="inline-flex size-icon-sm shrink-0 items-center justify-center">
-								<GitBranch aria-hidden="true" className="size-3 shrink-0" />
+								<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
 							</span>
 							<span className="min-w-0 truncate">{branchTopic(branch)}</span>
 						</button>
@@ -304,7 +308,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					onClick={() => jumpTo("files")}
 					type="button"
 				>
-					<span className="flex min-w-0 items-center gap-2 text-foreground/85 group-hover:text-foreground">
+					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
 						<FileDiff aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{t("quickDetails.changes")}</span>
 						{diff.files > 0 && (diff.additions > 0 || diff.deletions > 0) ? (
@@ -339,7 +343,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					onClick={() => jumpTo("canvas")}
 					type="button"
 				>
-					<span className="flex min-w-0 items-center gap-2 text-foreground/85 group-hover:text-foreground">
+					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
 						<Frame aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{t("quickDetails.design")}</span>
 					</span>
@@ -357,7 +361,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						{visiblePrs.map((pr) => {
 							const PrIcon = prIcons[pr.state].icon;
 							const summary = prSummary(pr.url);
-							const status = prQuickStatus(pr, summary?.ci.checks, summary?.ci.state);
+							const status = prQuickStatus(pr, summary?.ci.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
 							const number = t("pr.others.short", { number: pr.number });
 							const fullTitle = summary?.title?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
@@ -366,7 +370,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							// someone who already answered.
 							const submitted = new Set((summary?.review?.reviews ?? []).map((review) => review.reviewerId));
 							const reviewers = submitted.size > 0 ? prReviewers(summary!).filter((reviewer) => submitted.has(reviewer.login)) : [];
-							const checksMeta = status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label;
+							const checksMeta = status.checks
+								? <QuickChecksMeta checks={status.checks} label={status.label} />
+								: status.starting
+									// The empty ring the count's ring fills from, so the row does not jump when the first check arrives.
+									? <span className="inline-flex items-center gap-1" data-checks-state="starting"><span aria-hidden="true" className="inline-flex size-3 shrink-0"><QuickChecksRing fraction={0} /></span>{status.label}</span>
+									: status.label;
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}
@@ -616,7 +625,7 @@ function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus[
 		return (
 			<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
 				<span aria-hidden="true" className="inline-flex size-3 shrink-0">
-					{breakdown.running > 0 ? <QuickChecksRing fraction={total > 0 ? finished / total : 0} /> : <CircleX aria-hidden="true" className="size-3" />}
+					{breakdown.running > 0 ? <QuickChecksRing fraction={total > 0 ? finished / total : 0} /> : <CircleX aria-hidden="true" className="size-icon-xs" />}
 				</span>
 				<span aria-hidden="true" className="whitespace-nowrap tabular-nums">{t("pr.checks.count.failed", { count })}</span>
 				{breakdown.running > 0 ? (
@@ -628,7 +637,7 @@ function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus[
 			</span>
 		);
 	}
-	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-3" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
+	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
 	const fade = "transition-opacity duration-150 ease-out motion-reduce:transition-none";
 	return (
 		<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
@@ -761,7 +770,7 @@ function QuickRow({
 			className={cn(
 				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 				"items-center",
-				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground/85 hover:text-foreground",
+				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground hover:text-foreground",
 			)}
 			data-muted={muted ? "true" : undefined}
 			data-quick-details-row=""
@@ -778,7 +787,7 @@ function QuickRow({
 						<span className="session-title min-w-0" ref={marquee.boxRef}>
 							<span className="session-title-track" ref={marquee.textRef}>{label}</span>
 						</span>
-						{labelDetail ? <span className="shrink-0 text-muted-foreground group-hover:text-foreground/85">{labelDetail}</span> : null}
+						{labelDetail ? <span className="shrink-0 text-muted-foreground group-hover:text-foreground">{labelDetail}</span> : null}
 					</span>
 					<span className="col-span-2 flex min-h-4 min-w-0 items-center justify-between gap-2 text-xs" data-quick-row-meta="">
 						{meta ? <span className={cn("min-w-0", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : <span />}
@@ -1031,7 +1040,7 @@ export function SessionQuickDetailsTrigger({
 					type="button"
 					variant="quiet"
 				>
-					<Settings2 aria-hidden="true" className="size-icon-md" />
+					<Settings2 aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent side="bottom">

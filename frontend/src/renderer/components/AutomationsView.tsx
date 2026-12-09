@@ -326,7 +326,7 @@ export function AutomationsView() {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<CalendarClock className="size-icon-md" aria-hidden="true" />}>{t("automations.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<CalendarClock className="size-icon-sm" aria-hidden="true" />}>{t("automations.title")}</PageTopbarTitle>} />
 			<main className="@container/automations relative flex min-h-0 flex-1 overflow-hidden">
 			{/* A narrow window shows the list or the open details, never both squeezed. */}
 			<ScrollArea.Root type="hover" scrollHideDelay={500} className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", selected && "@max-3xl/automations:hidden")}>
@@ -345,7 +345,7 @@ export function AutomationsView() {
 					) : null}
 					{!query.isLoading && !query.error && !hasAutomations ? (
 						<div className="mt-6 flex flex-col items-center gap-3 border-t border-border pt-12 pb-8 text-center">
-							<Clock aria-hidden="true" className="size-5 text-passive" />
+							<Clock aria-hidden="true" className="size-icon-lg text-passive" />
 							<p className="text-control text-muted-foreground">{t("automations.empty.title")}</p>
 							<Button type="button" size="sm" variant="secondary" onClick={() => openCreate()}>{t("automations.new")}</Button>
 						</div>
@@ -1473,7 +1473,7 @@ function AutomationFormDialog({
 					<div className="flex min-h-0 flex-col gap-4 p-6 md:overflow-y-auto">
 						{Object.keys(validationErrors).length > 0 ? (
 							<div role="alert" className={cn(onboardingAlertErrorClass, "flex items-start gap-2")}>
-								<TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+								<TriangleAlert className="mt-0.5 size-icon-md shrink-0" aria-hidden="true" />
 								<span>{t("automations.validation.summary")}</span>
 							</div>
 						) : null}
@@ -1540,7 +1540,7 @@ function AutomationFormDialog({
 								showCaret={false}
 								renderTrigger={(selected, placeholder) => (
 									<span className="inline-flex min-w-0 items-center gap-1.5">
-										<ProjectMark projectId={selected?.value} cloud={isCloud} className="size-3.5 text-muted-foreground" />
+										<ProjectMark projectId={selected?.value} cloud={isCloud} className="size-icon-sm text-muted-foreground" />
 										<span className="min-w-0 truncate">{selected?.label ?? placeholder}</span>
 									</span>
 								)}

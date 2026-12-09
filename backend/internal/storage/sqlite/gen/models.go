@@ -498,6 +498,7 @@ type ConversationTurn struct {
 	ArtifactsJson         string
 	ReleasedAfterSequence sql.NullInt64
 	ReleasedRank          sql.NullInt64
+	ProviderSwitchJson    string
 }
 
 type DeletedSessionAccountUsage struct {

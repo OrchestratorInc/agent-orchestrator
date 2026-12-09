@@ -259,6 +259,9 @@ type Manager struct {
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
+	deferredWG           sync.WaitGroup
+	deferredRetryDelay   time.Duration
+	teardownAdmitted     map[domain.SessionID]bool
 	// reviewThreads is late-bound because the SCM observer itself depends on
 	// this lifecycle reducer. Nil relays review feedback from the stored threads.
 	reviewThreads reviewThreadReader
@@ -487,10 +490,11 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		return currentLaunch == "" || f.LaunchID == currentLaunch
 	}
 	var (
-		finalizer           sessionUsageFinalizer
-		terminationLaunch   string
-		terminationRevision int64
-		shouldTerminate     bool
+		finalizer             sessionUsageFinalizer
+		terminationLaunch     string
+		terminationRevision   int64
+		shouldTerminate       bool
+		exitedWithMergePolicy bool
 	)
 	if err := m.mutate(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
 		if cur.IsTerminated || !matchesLaunch(cur) {
@@ -504,6 +508,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			next := cur
 			next.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: timeOr(f.ObservedAt, now)}
 			delete(m.flights, id)
+			exitedWithMergePolicy = cur.TerminateOnPRMerge && m.completionTerminator != nil
 			return next, true
 		}
 		// AO destroyed this launch's terminal on purpose and kept the session
@@ -522,8 +527,16 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		terminationRevision = cur.Revision
 		shouldTerminate = true
 		return cur, false
-	}); err != nil || !shouldTerminate {
+	}); err != nil {
 		return err
+	}
+	if exitedWithMergePolicy {
+		if done, err := m.sessionComplete(ctx, id); err != nil || done {
+			m.scheduleDeferredMerge(ctx, id)
+		}
+	}
+	if !shouldTerminate {
+		return nil
 	}
 
 	finalizeSessionUsage(ctx, id, terminationLaunch, terminationRevision, finalizer)
@@ -963,6 +976,10 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	if m.teardownAdmitted[id] && s.Valid && s.State == domain.ActivityActive {
+		m.mu.Unlock()
+		return nil
+	}
 	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
@@ -1206,6 +1223,9 @@ retryProjection:
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
 	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
 		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
+	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
+		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited) &&
+		!next.IsTerminated && next.TerminateOnPRMerge && m.completionTerminator != nil
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1236,7 +1256,82 @@ retryProjection:
 	}
 	m.emitNotification(ctx, intent)
 	m.resolveNotifications(ctx, resolutions...)
+	if quiescedWithMergePolicy {
+		if done, err := m.sessionComplete(ctx, id); err != nil || done {
+			m.scheduleDeferredMerge(ctx, id)
+		}
+	}
 	return nil
+}
+
+func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID) {
+	m.deferredWG.Add(1)
+	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id)
+}
+
+func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID) (admitted, retry bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.teardownAdmitted[id] {
+		return false, false
+	}
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return false, true
+	}
+	if !ok || rec.IsTerminated || !rec.TerminateOnPRMerge {
+		return false, false
+	}
+	if rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
+		return false, false
+	}
+	if m.sessionMutationInProgress(id) {
+		return false, true
+	}
+	done, err := m.sessionComplete(ctx, id)
+	if err != nil {
+		return false, true
+	}
+	if !done {
+		return false, false
+	}
+	if m.teardownAdmitted == nil {
+		m.teardownAdmitted = map[domain.SessionID]bool{}
+	}
+	m.teardownAdmitted[id] = true
+	return true, false
+}
+
+func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID) {
+	defer m.deferredWG.Done()
+	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	admitted, retry := m.admitDeferredMergeTeardown(checkCtx, id)
+	if !admitted && retry {
+		delay := m.deferredRetryDelay
+		if delay <= 0 {
+			delay = time.Second
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-checkCtx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		admitted, _ = m.admitDeferredMergeTeardown(checkCtx, id)
+	}
+	if !admitted {
+		return
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.teardownAdmitted, id)
+		m.mu.Unlock()
+	}()
+	if err := m.terminateCompletedSession(checkCtx, id); err != nil {
+		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)
+	}
 }
 
 // toolFlight tracks one session's in-flight tool executions and the pending

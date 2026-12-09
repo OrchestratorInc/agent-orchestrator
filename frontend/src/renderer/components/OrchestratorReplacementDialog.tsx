@@ -73,7 +73,7 @@ export function OrchestratorReplacementDialog({
 					<div className={settingsDialogHeaderClass}>
 						<div className="flex items-start gap-3">
 							<div className="grid size-8 shrink-0 place-items-center rounded-md border border-border bg-muted text-warning">
-								<AlertTriangle className="size-icon-base" aria-hidden="true" />
+								<AlertTriangle className="size-icon-md" aria-hidden="true" />
 							</div>
 							<div className="min-w-0 flex-1">
 								<Dialog.Title className="settings-dialog-title">{t("orchestratorReplacement.title")}</Dialog.Title>
@@ -120,7 +120,7 @@ export function OrchestratorReplacementDialog({
 							aria-disabled={pending}
 							onClick={() => !pending && projectId && onRetry(projectId)}
 						>
-							<RotateCw className="size-3.5" aria-hidden="true" />
+							<RotateCw className="size-icon-sm" aria-hidden="true" />
 							{t("orchestratorReplacement.retry")}
 						</Button>
 					</div>

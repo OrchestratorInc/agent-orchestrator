@@ -99,3 +99,51 @@ func TestFinishedCommandReportsThePRsItCreated(t *testing.T) {
 		})
 	}
 }
+
+func TestFinishedCommandRequestsPRRefresh(t *testing.T) {
+	mergeDetail := []byte(`{"command":"gh pr merge 10655 --squash --admin --delete-branch"}`)
+	command := func(kind ports.ChatEventKind, status domain.ActivityStatus, detail []byte) ports.ChatEvent {
+		return ports.ChatEvent{Kind: kind, ProviderEventID: "e1", ProviderItemID: "item-1",
+			ActivityKind: domain.ActivityKindCommand, ActivityStatus: status, Detail: detail}
+	}
+	done := ports.ChatEventActivityCompleted
+	for _, tc := range []struct {
+		name    string
+		event   ports.ChatEvent
+		history bool
+		want    bool
+	}{
+		{name: "completed merge", event: command(done, domain.ActivityStatusCompleted, mergeDetail), want: true},
+		{name: "failed worktree merge", event: command(done, domain.ActivityStatusFailed, mergeDetail), want: true},
+		{name: "cancelled merge", event: command(done, domain.ActivityStatusCancelled, mergeDetail), want: false},
+		{name: "still running", event: command(ports.ChatEventActivityStarted, domain.ActivityStatusRunning, mergeDetail), want: false},
+		{name: "read-only command", event: command(done, domain.ActivityStatusCompleted, []byte(`{"command":"gh pr view 10655"}`)), want: false},
+		{name: "replayed history", event: command(done, domain.ActivityStatusCompleted, mergeDetail), history: true, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			c := &Controller{
+				sessionID: "ao-1", store: projectingStore{},
+				newID: func() string { return "id" }, now: time.Now,
+				prChanged: func(id domain.SessionID) {
+					if id != "ao-1" {
+						t.Errorf("reported for session %q", id)
+					}
+					called = true
+				},
+			}
+			var err error
+			if tc.history {
+				err = c.projectNativeHistory(context.Background(), []ports.ChatEvent{tc.event})
+			} else {
+				err = c.apply(context.Background(), tc.event)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if called != tc.want {
+				t.Fatalf("prChanged called = %v, want %v", called, tc.want)
+			}
+		})
+	}
+}

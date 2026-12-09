@@ -367,11 +367,11 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 							aria-pressed={wrap}
 							aria-label="Wrap long lines"
 							title="Wrap long lines"
-							className="[&_svg]:size-3.5"
+							className="[&_svg]:size-icon-sm"
 						>
 							<WrapText aria-hidden="true" />
 						</Button>
-						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" />
+						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" />
 					</div>
 				}
 			/>
@@ -410,7 +410,7 @@ const StreamCode = memo(function StreamCode({ text }: { text: string }) {
 const StreamCopy = memo(function StreamCopy() {
 	const ref = useRef<HTMLSpanElement>(null);
 	const code = () => ref.current?.closest('[data-markdown="code-block"]')?.querySelector("pre code")?.textContent?.replace(/\n$/, "") ?? "";
-	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" /></span>;
+	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" /></span>;
 });
 
 const STREAM_ISLANDS: ReactiveIslands = {
@@ -602,13 +602,13 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 		<span
 			aria-hidden="true"
 			data-link-favicon=""
-			className="me-1 inline-flex size-3.5 select-none align-[-0.15em] text-muted-foreground"
+			className="me-1 inline-flex size-icon-sm select-none align-[-0.15em] text-muted-foreground"
 		>
 			<LinkFavicon
 				faviconUrl={favicons?.faviconUrl}
 				faviconDarkUrl={favicons?.faviconDarkUrl}
 				pending={cachedState === undefined && loadable}
-				className="size-3.5 shrink-0"
+				className="size-icon-sm shrink-0"
 			/>
 		</span>
 	);
@@ -956,7 +956,7 @@ function NamedPathChip({ named, children, className, ...props }: ComponentPropsW
 	return (
 		<span {...props} data-named-path={named.kind} className={cn("mx-0.5 rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground", className)}>
 			{named.kind === "dir" ? (
-				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-3.5 align-[-2px]" />
+				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-icon-sm align-[-2px]" />
 			) : (
 				<ChatFileIcon path={named.iconPath} className="mr-[5px] align-[-2px]" />
 			)}

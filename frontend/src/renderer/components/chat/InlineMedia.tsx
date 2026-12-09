@@ -129,11 +129,11 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					{t("files.retry")}
 				</Button>
 				<MediaAction label={t("chat.media.save")} disabled={saving} onClick={save}>
-					<Download aria-hidden="true" className="size-3.5" />
+					<Download aria-hidden="true" className="size-icon-sm" />
 				</MediaAction>
 				{!remote ? (
 					<MediaAction label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
-						<FilePlus aria-hidden="true" className="size-3.5" />
+						<FilePlus aria-hidden="true" className="size-icon-sm" />
 					</MediaAction>
 				) : null}
 			</div>
@@ -143,15 +143,15 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	const actionBar = (
 		<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-0.5 rounded-md border border-border/60 bg-background/85 p-0.5 opacity-0 shadow-xs backdrop-blur-xs transition-opacity duration-fast group-hover/media:opacity-100 group-focus-within/media:opacity-100 motion-reduce:transition-none">
 			<MediaAction label={t("chat.media.save")} disabled={saving} onClick={save}>
-				<Download aria-hidden="true" className="size-3.5" />
+				<Download aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
 			{!remote ? (
 				<MediaAction label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
-					<FilePlus aria-hidden="true" className="size-3.5" />
+					<FilePlus aria-hidden="true" className="size-icon-sm" />
 				</MediaAction>
 			) : null}
 			<MediaAction label={t("chat.media.expand")} onClick={() => setExpanded(true)}>
-				<Maximize2 aria-hidden="true" className="size-3.5" />
+				<Maximize2 aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
 		</div>
 	);

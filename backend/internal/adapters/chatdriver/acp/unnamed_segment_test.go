@@ -261,22 +261,27 @@ func TestACPExplicitMessageIDPreservedAndUnseenToolUpdateSealsUnnamed(t *testing
 		return e.Kind == ports.ChatEventTurnCompleted && e.ProviderTurnID == turn
 	})
 
+	// The named message ends at the tool call and reopens after it, so count items, not completions.
 	byText := map[string]string{}
-	var completed []ports.ChatEvent
+	finalText := map[string]string{}
+	var items []string
 	for _, e := range seen {
 		if e.Kind == ports.ChatEventMessageCompleted {
-			completed = append(completed, e)
+			if _, ok := finalText[e.ProviderItemID]; !ok {
+				items = append(items, e.ProviderItemID)
+			}
+			finalText[e.ProviderItemID] = e.Text
 			byText[e.Text] = e.ProviderItemID
 		}
 	}
-	if len(completed) != 3 {
-		t.Fatalf("expected 3 completed messages, got %d: %+v", len(completed), completed)
+	if len(items) != 3 {
+		t.Fatalf("expected 3 completed messages, got %d: %+v", len(items), finalText)
 	}
 	if byText["Before unseen tool."] == "" || byText["After unseen tool."] == "" || byText["Before unseen tool."] == byText["After unseen tool."] {
 		t.Fatalf("expected distinct IDs around unseen tool update, got %+v", byText)
 	}
-	if byText["Explicit reply."] != "provider-msg-42" {
-		t.Fatalf("expected explicit MessageId 'provider-msg-42', got %q", byText["Explicit reply."])
+	if finalText["provider-msg-42"] != "Explicit reply." {
+		t.Fatalf("expected explicit MessageId 'provider-msg-42' to complete with \"Explicit reply.\", got %+v", finalText)
 	}
 }
 

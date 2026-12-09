@@ -53,7 +53,9 @@ const (
 	// stay unacknowledged and the next poll retries it. It only cuts work that
 	// honors cancellation; a wake or a teardown runs on its own budget. Merged
 	// and closed PRs are exempt.
-	DefaultLifecycleTimeout = 30 * time.Second
+	DefaultLifecycleTimeout         = 30 * time.Second
+	defaultSessionRefreshTimeout    = 30 * time.Second
+	defaultSessionRefreshRetryDelay = 2 * time.Second
 )
 
 // identityKey builds the cache key for a per-provider, per-host identity.
@@ -107,6 +109,15 @@ type Lifecycle interface {
 
 type credentialChecker interface {
 	SCMCredentialsAvailable(ctx context.Context) (bool, error)
+}
+
+type sessionGetter interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+type sessionLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
 // rateLimitedError is the optional capability of a provider error that carries
@@ -267,6 +278,8 @@ type Observer struct {
 	// provider's calls should be skipped. Set when a provider returns a
 	// rate-limit error so the observer applies a cooldown instead of polling
 	// every 30s
+	// rateLimitMu guards rateLimitUntil across Poll and fast session refreshes.
+	rateLimitMu    sync.Mutex
 	rateLimitUntil map[string]time.Time
 	// Cache holds bounded in-memory provider ETags and review poll timestamps.
 	Cache ObserverCache
@@ -275,20 +288,24 @@ type Observer struct {
 	renames map[string]string
 	// branchStates refreshes local branch facts on each tick.
 	branchStates BranchStateReconciler
-	// forceMu guards forcedReviews.
+	// forceMu guards forcedReviews, pendingLifecycle, runCtx, stopped, refreshInFlight, refreshPending, and refreshWake.
 	forceMu sync.Mutex
 	// forcedReviews holds PR URLs whose metadata and review threads the next
 	// poll fetches regardless of guards and review cadence. Each request is
 	// consumed by exactly one poll, whatever its outcome.
-	forcedReviews map[string]bool
-	// forcedSessions holds sessions whose open PRs the next poll fetches
-	// regardless of guards. Guarded by forceMu.
-	forcedSessions map[domain.SessionID]bool
-	// sessionRefreshArmed is true while a debounce timer is pending. Guarded by
-	// forceMu.
-	sessionRefreshArmed bool
-	// sessionRefreshDebounce coalesces a burst of session refresh requests.
-	sessionRefreshDebounce time.Duration
+	forcedReviews            map[string]bool
+	pendingLifecycle         map[string]bool
+	runCtx                   context.Context
+	stopped                  bool
+	refreshInFlight          map[domain.SessionID]bool
+	refreshPending           map[domain.SessionID]bool
+	refreshWake              map[domain.SessionID]chan struct{}
+	refreshWG                sync.WaitGroup
+	sessionRefreshTimeout    time.Duration
+	sessionRefreshRetryDelay time.Duration
+	onRetryWait              func()
+	sessionLocksMu           sync.Mutex
+	sessionLocks             map[domain.SessionID]*sessionLock
 	// trigger wakes the poll loop for a forced refresh.
 	trigger chan struct{}
 	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
@@ -298,7 +315,29 @@ type Observer struct {
 // New constructs an Observer with default cadence/cache settings for zero
 // values in cfg.
 func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Observer {
-	o := &Observer{provider: provider, store: store, lifecycle: lifecycle, tick: cfg.Tick, reviewInterval: cfg.ReviewInterval, clock: cfg.Clock, logger: cfg.Logger, scopedIdentityResolver: cfg.ScopedIdentityResolver, Cache: newCache(cfg.CacheMax), rateLimitUntil: map[string]time.Time{}, branchStates: cfg.BranchStates, lifecycleTimeout: DefaultLifecycleTimeout, forcedReviews: map[string]bool{}, forcedSessions: map[domain.SessionID]bool{}, sessionRefreshDebounce: 500 * time.Millisecond, trigger: make(chan struct{}, 1)}
+	o := &Observer{
+		provider:                 provider,
+		store:                    store,
+		lifecycle:                lifecycle,
+		tick:                     cfg.Tick,
+		reviewInterval:           cfg.ReviewInterval,
+		clock:                    cfg.Clock,
+		logger:                   cfg.Logger,
+		scopedIdentityResolver:   cfg.ScopedIdentityResolver,
+		Cache:                    newCache(cfg.CacheMax),
+		rateLimitUntil:           map[string]time.Time{},
+		branchStates:             cfg.BranchStates,
+		lifecycleTimeout:         DefaultLifecycleTimeout,
+		forcedReviews:            map[string]bool{},
+		pendingLifecycle:         map[string]bool{},
+		refreshInFlight:          map[domain.SessionID]bool{},
+		refreshPending:           map[domain.SessionID]bool{},
+		refreshWake:              map[domain.SessionID]chan struct{}{},
+		sessionRefreshTimeout:    defaultSessionRefreshTimeout,
+		sessionRefreshRetryDelay: defaultSessionRefreshRetryDelay,
+		sessionLocks:             map[domain.SessionID]*sessionLock{},
+		trigger:                  make(chan struct{}, 1),
+	}
 	if o.tick <= 0 {
 		o.tick = DefaultTickInterval
 	}
@@ -325,6 +364,10 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 // verdict is retried by Poll when subjects become available, while a successful
 // verdict is cached.
 func (o *Observer) Start(ctx context.Context) <-chan struct{} {
+	o.forceMu.Lock()
+	o.runCtx = ctx
+	o.stopped = false
+	o.forceMu.Unlock()
 	var credentialGate sync.Once
 	poll := func(ctx context.Context) error {
 		credentialGate.Do(func() {
@@ -334,7 +377,17 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 		})
 		return o.Poll(ctx)
 	}
-	return observe.StartTriggeredPollLoop(ctx, o.tick, o.trigger, poll, o.logger, "scm observer")
+	pollDone := observe.StartTriggeredPollLoop(ctx, o.tick, o.trigger, poll, o.logger, "scm observer")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-pollDone
+		o.forceMu.Lock()
+		o.stopped = true
+		o.forceMu.Unlock()
+		o.refreshWG.Wait()
+	}()
+	return done
 }
 
 type subject struct {
@@ -414,39 +467,487 @@ func (o *Observer) ReviewThreads(ctx context.Context, obs ports.SCMObservation) 
 	return review, err
 }
 
-// RequestSessionRefresh asks the poll loop to re-fetch sessionID's open PRs
-// after a short debounce, for a local signal that they probably just changed
-// on the provider (the agent ran `gh pr merge`). It does not wait; the regular
-// cadence remains the fallback.
+// RequestSessionRefresh immediately re-fetches sessionID's non-merged PRs in
+// the background without waiting on the global poll loop or its guards, for a
+// local signal that a command probably changed them (for example `gh pr merge`).
 func (o *Observer) RequestSessionRefresh(sessionID domain.SessionID) {
 	if sessionID == "" {
 		return
 	}
 	o.forceMu.Lock()
-	defer o.forceMu.Unlock()
-	o.forcedSessions[sessionID] = true
-	if o.sessionRefreshArmed {
+	if o.stopped {
+		o.forceMu.Unlock()
 		return
 	}
-	o.sessionRefreshArmed = true
-	time.AfterFunc(o.sessionRefreshDebounce, func() {
-		o.forceMu.Lock()
-		o.sessionRefreshArmed = false
-		o.forceMu.Unlock()
-		select {
-		case o.trigger <- struct{}{}:
-		default:
+	if o.refreshInFlight == nil {
+		o.refreshInFlight = map[domain.SessionID]bool{}
+	}
+	if o.refreshPending == nil {
+		o.refreshPending = map[domain.SessionID]bool{}
+	}
+	if o.refreshWake == nil {
+		o.refreshWake = map[domain.SessionID]chan struct{}{}
+	}
+	if o.refreshInFlight[sessionID] {
+		o.refreshPending[sessionID] = true
+		if wake := o.refreshWake[sessionID]; wake != nil {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
 		}
-	})
+		o.forceMu.Unlock()
+		return
+	}
+	wake := make(chan struct{}, 1)
+	o.refreshInFlight[sessionID] = true
+	o.refreshWake[sessionID] = wake
+	o.refreshWG.Add(1)
+	o.forceMu.Unlock()
+	go o.refreshSessionLoop(sessionID, wake)
 }
 
-// takeForcedSessions returns and clears the pending forced sessions.
-func (o *Observer) takeForcedSessions() map[domain.SessionID]bool {
+func (o *Observer) refreshParentContext() context.Context {
+	o.forceMu.Lock()
+	ctx := o.runCtx
+	o.forceMu.Unlock()
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+func (o *Observer) refreshSessionLoop(sessionID domain.SessionID, wake chan struct{}) {
+	defer o.refreshWG.Done()
+	exitedCleanly := false
+	defer func() {
+		if !exitedCleanly {
+			o.forceMu.Lock()
+			delete(o.refreshInFlight, sessionID)
+			delete(o.refreshPending, sessionID)
+			delete(o.refreshWake, sessionID)
+			o.forceMu.Unlock()
+		}
+	}()
+	defer sentryobs.RecoverBackground()
+	for {
+		parent := o.refreshParentContext()
+		if parent.Err() == nil {
+			o.refreshSessionWithRetry(parent, sessionID, wake)
+		}
+		o.forceMu.Lock()
+		if o.stopped || !o.refreshPending[sessionID] {
+			delete(o.refreshInFlight, sessionID)
+			delete(o.refreshPending, sessionID)
+			delete(o.refreshWake, sessionID)
+			exitedCleanly = true
+			o.forceMu.Unlock()
+			return
+		}
+		delete(o.refreshPending, sessionID)
+		select {
+		case <-wake:
+		default:
+		}
+		o.forceMu.Unlock()
+	}
+}
+
+func (o *Observer) refreshSessionWithRetry(parent context.Context, sessionID domain.SessionID, wake <-chan struct{}) {
+	timeout := o.sessionRefreshTimeout
+	if timeout <= 0 {
+		timeout = defaultSessionRefreshTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	stateChanged, failed, retry := o.refreshSessionOnce(parent, ctx, sessionID)
+	if !retry || (stateChanged && !failed) || o.sessionRefreshRetryDelay <= 0 {
+		return
+	}
+	o.forceMu.Lock()
+	pending := o.refreshPending[sessionID] || o.stopped
+	o.forceMu.Unlock()
+	if pending {
+		return
+	}
+	timer := time.NewTimer(o.sessionRefreshRetryDelay)
+	defer timer.Stop()
+	if o.onRetryWait != nil {
+		o.onRetryWait()
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-wake:
+		return
+	case <-timer.C:
+	}
+	o.refreshSessionOnce(parent, ctx, sessionID)
+}
+
+func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID domain.SessionID) (stateChanged, failed, retry bool) {
+	sess, ok, err := o.loadSession(ctx, sessionID)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			o.logger.Debug("scm observer: load session for fast refresh failed", "session", sessionID, "err", err)
+		}
+		return false, false, false
+	}
+	if !ok || sess.IsTerminated {
+		return false, false, false
+	}
+	prs, err := o.store.ListPRsBySession(ctx, sessionID)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			o.logger.Debug("scm observer: list session PRs for fast refresh failed", "session", sessionID, "err", err)
+		}
+		return false, false, false
+	}
+	tracked := make([]domain.PullRequest, 0, len(prs))
+	for _, pr := range prs {
+		if pr.Number > 0 && (!pr.Merged || o.hasPendingLifecycle(pr)) {
+			tracked = append(tracked, pr)
+		}
+	}
+	if len(tracked) == 0 {
+		return false, false, false
+	}
+	refs := make([]ports.SCMPRRef, 0, len(tracked))
+	subjects := make([]*subject, 0, len(tracked))
+	branch := strings.TrimSpace(sess.Metadata.Branch)
+	for _, pr := range tracked {
+		repo, ok := o.repoForSessionPR(ctx, sess, pr)
+		if !ok {
+			continue
+		}
+		subj := &subject{
+			session: sess,
+			repo:    repo,
+			branch:  branch,
+			known:   pr,
+			hasPR:   true,
+		}
+		refs = append(refs, o.trackedPRRef(ctx, subj))
+		subjects = append(subjects, subj)
+	}
+	if len(refs) == 0 {
+		return false, false, false
+	}
+	now := o.clock().UTC()
+	lifecycleCtx, cancelLifecycle := context.WithTimeout(ctx, o.lifecycleTimeout)
+	defer cancelLifecycle()
+	type fetchedObservation struct {
+		subj *subject
+		obs  ports.SCMObservation
+	}
+	var fetched []fetchedObservation
+	for start := 0; start < len(refs); start += BatchSize {
+		if ctx.Err() != nil {
+			return false, false, false
+		}
+		end := min(start+BatchSize, len(refs))
+		activeRefs := make([]ports.SCMPRRef, 0, end-start)
+		activeSubjects := make([]*subject, 0, end-start)
+		for i := start; i < end; i++ {
+			if o.inRateLimitCooldown(now, refs[i].Repo.Provider) {
+				continue
+			}
+			activeRefs = append(activeRefs, refs[i])
+			activeSubjects = append(activeSubjects, subjects[i])
+		}
+		if len(activeRefs) == 0 {
+			continue
+		}
+		started := time.Now()
+		batch, err := o.provider.FetchPullRequests(ctx, activeRefs)
+		o.logProviderRequest("refresh_session_pull_requests", repoNames(activeRefs), started, err)
+		if err != nil {
+			if cooldown, rl := rateLimitCooldown(now, err); rl {
+				for _, ref := range activeRefs {
+					o.setRateLimitCooldown(now, ref.Repo.Provider, cooldown)
+				}
+				o.logger.Warn("scm observer: fast session PR refresh rate-limited; entering cooldown", "session", sessionID, "cooldown", cooldown, "err", err)
+				continue
+			}
+			if !errors.Is(err, context.Canceled) {
+				o.logger.Debug("scm observer: fast session PR refresh failed", "session", sessionID, "err", err)
+			}
+			if !errors.Is(err, ports.ErrSCMNotFound) && !errors.Is(err, context.Canceled) {
+				failed = true
+				retry = true
+			}
+			continue
+		}
+		for i, subj := range activeSubjects {
+			if ctx.Err() != nil {
+				return false, false, false
+			}
+			if i >= len(batch) || !batch[i].Fetched {
+				if i < len(batch) && batch[i].Error != nil {
+					fetchErr := batch[i].Error
+					providerKey := firstNonEmpty(batch[i].Provider, activeRefs[i].Repo.Provider)
+					if cooldown, rl := rateLimitCooldown(now, fetchErr); rl {
+						o.setRateLimitCooldown(now, providerKey, cooldown)
+						o.logger.Warn("scm observer: fast session PR refresh rate-limited (per-observation); entering cooldown", "provider", providerKey, "cooldown", cooldown, "err", fetchErr)
+					} else if !errors.Is(fetchErr, ports.ErrSCMNotFound) {
+						failed = true
+						retry = true
+					}
+				}
+				continue
+			}
+			obs := batch[i]
+			obs.ObservedAt = now
+			if !obs.PR.Merged && !obs.PR.Closed {
+				o.enrichFailureLogs(ctx, &obs, subj.known)
+			}
+			fetched = append(fetched, fetchedObservation{subj: subj, obs: obs})
+		}
+	}
+	// Persist non-terminal updates (such as a reopened sibling PR) before
+	// terminal merges so sessionComplete sees the full batch state.
+	for _, terminalPass := range []bool{false, true} {
+		for _, item := range fetched {
+			isTerminal := item.obs.PR.Merged || item.obs.PR.Closed
+			if isTerminal != terminalPass {
+				continue
+			}
+			if ctx.Err() != nil {
+				return stateChanged, failed, false
+			}
+			outcome := o.applyObservation(parentCtx, ctx, lifecycleCtx, item.subj, item.obs, ports.ReviewWritePreserve, persistenceOptions{
+				preserveLocalCIHash: item.obs.CI.Partial,
+			}, now)
+			switch outcome {
+			case dispatchApplied:
+				if item.obs.PR.Merged != item.subj.known.Merged || item.obs.PR.Closed != item.subj.known.Closed || item.obs.PR.Draft != item.subj.known.Draft {
+					stateChanged = true
+				}
+			case dispatchFailed:
+				failed = true
+				retry = true
+			case dispatchUnchanged:
+				if !item.obs.PR.Merged {
+					retry = true
+				}
+			}
+		}
+	}
+	return stateChanged, failed, retry
+}
+
+func (o *Observer) loadSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if getter, ok := o.store.(sessionGetter); ok {
+		return getter.GetSession(ctx, id)
+	}
+	sessions, err := o.store.ListAllSessions(ctx)
+	if err != nil {
+		return domain.SessionRecord{}, false, err
+	}
+	for _, sess := range sessions {
+		if sess.ID == id {
+			return sess, true, nil
+		}
+	}
+	return domain.SessionRecord{}, false, nil
+}
+
+func (o *Observer) repoForSessionPR(ctx context.Context, sess domain.SessionRecord, pr domain.PullRequest) (ports.SCMRepo, bool) {
+	if pr.Provider != "" && pr.Host != "" && pr.Repo != "" {
+		if idx := strings.LastIndex(pr.Repo, "/"); idx > 0 && idx < len(pr.Repo)-1 {
+			return ports.SCMRepo{
+				Provider: pr.Provider,
+				Host:     pr.Host,
+				Owner:    pr.Repo[:idx],
+				Name:     pr.Repo[idx+1:],
+				Repo:     pr.Repo,
+			}, true
+		}
+	}
+	if sess.ProjectID == "" {
+		return ports.SCMRepo{}, false
+	}
+	proj, ok, err := o.store.GetProject(ctx, string(sess.ProjectID))
+	if err != nil || !ok {
+		return ports.SCMRepo{}, false
+	}
+	var repos []ports.SCMRepo
+	if repo, ok := o.provider.ParseRepository(proj.RepoOriginURL); ok {
+		repos = append(repos, repo)
+	}
+	if proj.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		if children, err := o.store.ListWorkspaceRepos(ctx, proj.ID); err == nil {
+			for _, child := range children {
+				if repo, ok := o.provider.ParseRepository(child.RepoOriginURL); ok {
+					repos = append(repos, repo)
+				}
+			}
+		}
+	}
+	return repoForTrackedPR(pr, repos)
+}
+
+func (o *Observer) lockSession(id domain.SessionID) func() {
+	o.sessionLocksMu.Lock()
+	if o.sessionLocks == nil {
+		o.sessionLocks = map[domain.SessionID]*sessionLock{}
+	}
+	entry := o.sessionLocks[id]
+	if entry == nil {
+		entry = &sessionLock{}
+		o.sessionLocks[id] = entry
+	}
+	entry.refs++
+	o.sessionLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		o.sessionLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(o.sessionLocks, id)
+		}
+		o.sessionLocksMu.Unlock()
+	}
+}
+
+func (o *Observer) latestLocalPR(ctx context.Context, subj *subject) (domain.PullRequest, error) {
+	prs, err := o.store.ListPRsBySession(ctx, subj.session.ID)
+	if err != nil {
+		return domain.PullRequest{}, err
+	}
+	for _, pr := range prs {
+		if sameTrackedPR(pr, subj.known) {
+			return pr, nil
+		}
+	}
+	return subj.known, nil
+}
+
+func sameTrackedPR(a, b domain.PullRequest) bool {
+	if a.ProviderID != "" && b.ProviderID != "" {
+		return a.ProviderID == b.ProviderID &&
+			(a.Provider == "" || b.Provider == "" || strings.EqualFold(a.Provider, b.Provider)) &&
+			(a.Host == "" || b.Host == "" || strings.EqualFold(a.Host, b.Host))
+	}
+	if a.URL != "" && b.URL != "" && (a.URL == b.URL || a.HTMLURL == b.URL) {
+		return true
+	}
+	if a.HTMLURL != "" && b.HTMLURL != "" && (a.HTMLURL == b.HTMLURL || a.URL == b.HTMLURL) {
+		return true
+	}
+	return a.Number > 0 && a.Number == b.Number && strings.EqualFold(a.Repo, b.Repo)
+}
+
+func (o *Observer) markPendingLifecycle(prURL string) {
+	prURL = strings.TrimSpace(prURL)
+	if prURL == "" {
+		return
+	}
+	o.forceMu.Lock()
+	if o.pendingLifecycle == nil {
+		o.pendingLifecycle = map[string]bool{}
+	}
+	o.pendingLifecycle[prURL] = true
+	o.forceMu.Unlock()
+}
+
+func (o *Observer) clearPendingLifecycle(urls ...string) {
+	o.forceMu.Lock()
+	for _, u := range urls {
+		if u = strings.TrimSpace(u); u != "" {
+			delete(o.pendingLifecycle, u)
+		}
+	}
+	o.forceMu.Unlock()
+}
+
+func (o *Observer) hasPendingLifecycle(pr domain.PullRequest) bool {
 	o.forceMu.Lock()
 	defer o.forceMu.Unlock()
-	forced := o.forcedSessions
-	o.forcedSessions = map[domain.SessionID]bool{}
-	return forced
+	return o.pendingLifecycle[pr.URL] || (pr.HTMLURL != "" && o.pendingLifecycle[pr.HTMLURL])
+}
+
+func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Context, subj *subject, obs ports.SCMObservation, reviewMode ports.ReviewWriteMode, opts persistenceOptions, now time.Time) dispatchOutcome {
+	unlock := o.lockSession(subj.session.ID)
+	defer unlock()
+
+	// Nil out transient per-observation failure metadata before persistence.
+	obs.Error = nil
+	local, err := o.latestLocalPR(writeCtx, subj)
+	if err != nil {
+		o.logger.Warn("scm observer: reload local PR before apply failed", "session", subj.session.ID, "pr", subj.known.URL, "err", err)
+		return dispatchFailed
+	}
+	// Never let a stale pre-merge or older non-merged observation roll back local state.
+	if local.Merged && !obs.PR.Merged {
+		return dispatchUnchanged
+	}
+	if !obs.PR.Merged && !local.UpdatedAtProvider.IsZero() && !obs.PR.UpdatedAtProvider.IsZero() &&
+		obs.PR.UpdatedAtProvider.Before(local.UpdatedAtProvider) {
+		return dispatchUnchanged
+	}
+	prepared := o.prepareForPersistence(obs, local, opts, now)
+	if !prepared.Changed.Metadata && !prepared.Changed.CI && !prepared.Changed.Review {
+		if prepared.PR.Details != nil {
+			pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
+			if err := o.store.WriteSCMObservation(writeCtx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+				o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
+				return dispatchIncomplete
+			}
+		}
+		o.clearPendingLifecycle(local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
+		return dispatchUnchanged
+	}
+	finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
+	pr, checks, reviews, threads, comments := finalPR, finalChecks, finalReviews, finalThreads, finalComments
+	if o.lifecycle != nil {
+		pendingOpts := opts
+		if prepared.Changed.Metadata {
+			pendingOpts.preserveLocalMetadataHash = true
+		}
+		if prepared.Changed.CI {
+			pendingOpts.preserveLocalCIHash = true
+		}
+		if prepared.Changed.Review {
+			pendingOpts.preserveLocalReviewHash = true
+		}
+		pr, checks, reviews, threads, comments = domainFromObservation(subj.session.ID, subj.session, prepared, local, pendingOpts, now)
+	}
+	if err := o.store.WriteSCMObservation(writeCtx, pr, checks, reviews, threads, comments, reviewMode); err != nil {
+		o.logger.Error("scm observer: DB write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
+		sentryobs.CaptureBackground(writeCtx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
+		return dispatchFailed
+	}
+	if o.lifecycle != nil {
+		reactionCtx := parentCtx
+		ackCtx := writeCtx
+		terminal := prepared.PR.Merged || prepared.PR.Closed
+		if terminal {
+			ackCtx = parentCtx
+		} else {
+			reactionCtx = lifecycleCtx
+		}
+		if err := o.lifecycle.ApplySCMObservation(reactionCtx, subj.session.ID, prepared); err != nil {
+			if terminal {
+				o.markPendingLifecycle(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL))
+			}
+			o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
+			sentryobs.CaptureBackground(writeCtx, err, "scm", "scm_persist", map[string]string{"reason": "notify"})
+			return dispatchFailed
+		}
+		if err := o.store.WriteSCMObservation(ackCtx, finalPR, finalChecks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			if terminal {
+				o.markPendingLifecycle(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL))
+			}
+			o.logger.Error("scm observer: DB lifecycle acknowledgement failed", "session", subj.session.ID, "pr", finalPR.URL, "err", err)
+			sentryobs.CaptureBackground(ackCtx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
+			return dispatchFailed
+		}
+	}
+	o.clearPendingLifecycle(finalPR.URL, local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
+	return dispatchApplied
 }
 
 // takeForcedReviews returns and clears the pending forced refreshes.
@@ -486,7 +987,6 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		o.logger.Debug("scm observer: poll completed", attrs...)
 	}()
 	now := o.clock().UTC()
-	forcedSessions := o.takeForcedSessions()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -528,7 +1028,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		return err
 	}
 	forced := o.takeForcedReviews()
-	selection := o.selectRefreshCandidates(ctx, subjects, repoGuards, listedPRs, forced, forcedSessions, markRepoRefreshFailed, now)
+	selection := o.selectRefreshCandidates(ctx, subjects, repoGuards, listedPRs, forced, markRepoRefreshFailed, now)
 	// Item 2 — terminal-state reconciliation for GitHub: tracked open PRs
 	// not in the current state=open listing may have transitioned to
 	// merged/closed. Run a reconciliation pass that issues a full detail
@@ -656,13 +1156,6 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 
 	apply := func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome {
 		obs := observations[key]
-		// Nil out transient per-observation failure metadata before persistence.
-		// obs.Error is routing-only metadata (review Item 7): it carries a
-		// provider failure for cooldown/refresh-incomplete routing above, and
-		// must never reach the storage layer or lifecycle so durable state is
-		// not corrupted by transient failures (cross-cutting rule, finding 1).
-		obs.Error = nil
-		local := subj.known
 		reviewMode := reviewModes[key]
 		opts := persistenceOptions{
 			reviewFetched:               reviewMode != ports.ReviewWritePreserve,
@@ -671,69 +1164,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			preserveLocalReviewHash:     reviewStale[key],
 			preserveLocalReviewDecision: reviewStale[key],
 		}
-		prepared := o.prepareForPersistence(obs, local, opts, now)
-		if !prepared.Changed.Metadata && !prepared.Changed.CI && !prepared.Changed.Review {
-			// Details are left out of the hashes, and a provider reads them only
-			// when none are stored or the PR's updatedAt moved, so details here
-			// with no other change are ones the store lacks (a PR stored before
-			// details existed, or by a path that writes none). Store them; there
-			// is nothing new for lifecycle.
-			// Details still owed (a failed read or write) keep the refresh
-			// incomplete, so the repository cursor waits and they are retried.
-			if prepared.PR.Details != nil {
-				pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
-				if err := o.store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
-					o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
-					return dispatchIncomplete
-				}
-			}
-			return dispatchUnchanged
-		}
-		finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
-		pr, checks, reviews, threads, comments := finalPR, finalChecks, finalReviews, finalThreads, finalComments
-		// Lifecycle is allowed to run only after the observed facts are durable,
-		// but semantic hashes are the observer's acknowledgement cursor. Keep
-		// changed hashes at their local values until lifecycle succeeds; if the
-		// daemon restarts after a lifecycle failure, the stale hashes force the
-		// same observation to be fetched and delivered again.
-		if o.lifecycle != nil {
-			pendingOpts := opts
-			if prepared.Changed.Metadata {
-				pendingOpts.preserveLocalMetadataHash = true
-			}
-			if prepared.Changed.CI {
-				pendingOpts.preserveLocalCIHash = true
-			}
-			if prepared.Changed.Review {
-				pendingOpts.preserveLocalReviewHash = true
-			}
-			pr, checks, reviews, threads, comments = domainFromObservation(subj.session.ID, subj.session, prepared, local, pendingOpts, now)
-		}
-		if err := o.store.WriteSCMObservation(ctx, pr, checks, reviews, threads, comments, reviewMode); err != nil {
-			o.logger.Error("scm observer: DB write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
-			sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
-			return dispatchFailed
-		}
-		if o.lifecycle != nil {
-			// A merged or closed PR is not selected again after a failed
-			// reaction, so its one reaction (teardown, final notifications)
-			// runs unbounded. An open PR is retried on the next poll.
-			reactionCtx := ctx
-			if !prepared.PR.Merged && !prepared.PR.Closed {
-				reactionCtx = lifecycleCtx
-			}
-			if err := o.lifecycle.ApplySCMObservation(reactionCtx, subj.session.ID, prepared); err != nil {
-				o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
-				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "notify"})
-				return dispatchFailed
-			}
-			if err := o.store.WriteSCMObservation(ctx, finalPR, finalChecks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
-				o.logger.Error("scm observer: DB lifecycle acknowledgement failed", "session", subj.session.ID, "pr", finalPR.URL, "err", err)
-				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
-				return dispatchFailed
-			}
-		}
-		return dispatchApplied
+		return o.applyObservation(ctx, ctx, lifecycleCtx, subj, obs, reviewMode, opts, now)
 	}
 	keys := dispatchOrder(observations, selection.subjectsByPR)
 	outcomes := o.dispatchObservations(ctx, keys, selection.subjectsByPR, apply)
@@ -986,7 +1417,7 @@ func (o *Observer) addTrackedSubjects(ctx context.Context, out map[string]*subje
 	if err != nil {
 		return err
 	}
-	for _, pr := range trackedPRsForSession(sess, prs) {
+	for _, pr := range o.sessionTrackedPRs(sess, prs) {
 		prRepo, ok := repoForTrackedPR(pr, repos)
 		if !ok {
 			o.logger.Warn("scm observer: tracked PR repo no longer belongs to session", "session", sess.ID, "pr", pr.URL, "repo", pr.Repo)
@@ -1141,6 +1572,9 @@ func repoForTrackedPR(pr domain.PullRequest, repos []ports.SCMRepo) (ports.SCMRe
 		}
 		return ports.SCMRepo{}, false
 	}
+	if len(repos) == 0 {
+		return ports.SCMRepo{}, false
+	}
 	if len(repos) == 1 {
 		return repos[0], true
 	}
@@ -1169,6 +1603,19 @@ func openTrackedPRs(prs []domain.PullRequest) []domain.PullRequest {
 	out := make([]domain.PullRequest, 0, len(prs))
 	for _, pr := range prs {
 		if pr.Number > 0 && !pr.Merged && !pr.Closed {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+func (o *Observer) sessionTrackedPRs(sess domain.SessionRecord, prs []domain.PullRequest) []domain.PullRequest {
+	if sess.TerminateOnPRMerge {
+		return trackedPRsForSession(sess, prs)
+	}
+	out := make([]domain.PullRequest, 0, len(prs))
+	for _, pr := range prs {
+		if pr.Number > 0 && ((!pr.Merged && !pr.Closed) || o.hasPendingLifecycle(pr)) {
 			out = append(out, pr)
 		}
 	}
@@ -1581,7 +2028,7 @@ func (o *Observer) trackedPRRef(ctx context.Context, s *subject) ports.SCMPRRef 
 	return ref
 }
 
-func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[string]*subject, guards map[string]repoGuardState, listedPRs, forced map[string]bool, forcedSessions map[domain.SessionID]bool, markRepoFailed func(ports.SCMRepo), now time.Time) refreshSelection {
+func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[string]*subject, guards map[string]repoGuardState, listedPRs, forced map[string]bool, markRepoFailed func(ports.SCMRepo), now time.Time) refreshSelection {
 	selection := refreshSelection{
 		subjectsByPR:  map[string]*subject{},
 		commitETags:   map[string]pendingCacheString{},
@@ -1593,9 +2040,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 		key := keyForTrackedPR(s.known, s.repo)
 		selection.subjectsByPR[key] = s
-		// A forced session's terminal PRs stay terminal; only open ones can move.
-		candidate := missingLocalState(s.known) || forcedFor(forced, s.known) ||
-			(forcedSessions[s.session.ID] && !s.known.Merged && !s.known.Closed)
+		candidate := missingLocalState(s.known) || forcedFor(forced, s.known) || o.hasPendingLifecycle(s.known)
 		repoCursor := o.Cache.LastSyncCursor[prKey(s.repo, 0)]
 		hasCursor := !repoCursor.IsZero()
 		g := guards[prKey(s.repo, 0)]
@@ -1611,10 +2056,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 				candidate = true
 			}
 		}
-		// A poll forced by a session's local signal must not wait on one serial
-		// guard request per other tracked PR; the next regular tick checks them.
-		deferChecksGuard := len(forcedSessions) > 0 && !forcedSessions[s.session.ID]
-		if s.known.HeadSHA != "" && !deferChecksGuard {
+		if s.known.HeadSHA != "" {
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]
 			started := time.Now()
@@ -2588,6 +3030,8 @@ func cacheDelete[V any](m map[string]V, order *[]string, key string) {
 // rate-limit cooldown. Provider key is the SCMRepo.Provider
 // value (e.g. "gitlab", "github").
 func (o *Observer) inRateLimitCooldown(now time.Time, providerKey string) bool {
+	o.rateLimitMu.Lock()
+	defer o.rateLimitMu.Unlock()
 	if o.rateLimitUntil == nil {
 		return false
 	}
@@ -2598,15 +3042,19 @@ func (o *Observer) inRateLimitCooldown(now time.Time, providerKey string) bool {
 	if now.Before(until) {
 		return true
 	}
-	// Cooldown expired — clear the entry so it doesn't grow unboundedly.
 	delete(o.rateLimitUntil, providerKey)
 	return false
 }
 
-// setRateLimitCooldown records that providerKey should be skipped until now+d.
 func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d time.Duration) {
+	o.rateLimitMu.Lock()
+	defer o.rateLimitMu.Unlock()
 	if o.rateLimitUntil == nil {
 		o.rateLimitUntil = map[string]time.Time{}
 	}
-	o.rateLimitUntil[providerKey] = now.Add(d)
+	until := now.Add(d)
+	if existing, ok := o.rateLimitUntil[providerKey]; ok && existing.After(until) {
+		return
+	}
+	o.rateLimitUntil[providerKey] = until
 }

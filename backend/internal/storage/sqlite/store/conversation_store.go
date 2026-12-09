@@ -1491,6 +1491,13 @@ func (s *Store) appendUserMessage(
 		} else if err := q.InsertReviewConversationTurn(ctx, gen.InsertReviewConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, HandledByReviewID: nullableString(reviewID), ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: now}); err != nil {
 			return errors.Errorf("insert reviewer turn: %w", err)
 		}
+		if msg.ProviderSwitchJSON != "" {
+			if err := q.SetQueuedConversationTurnProviderSwitch(ctx, gen.SetQueuedConversationTurnProviderSwitchParams{
+				ProviderSwitchJson: msg.ProviderSwitchJSON, ID: turnID, ConversationID: conversationID,
+			}); err != nil {
+				return errors.Errorf("record turn provider switch: %w", err)
+			}
+		}
 		if retryOfTurnID != "" && !autoResume {
 			if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
 				ID: retryOfTurnID, ConversationID: conversationID,
@@ -2914,7 +2921,20 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		ProviderSwitchJSON:  row.ProviderSwitchJson,
 	}, nil
+}
+
+// ClearQueuedTurnProviderSwitch drops the switch a queued message waited for, once it has run.
+func (s *Store) ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.SetQueuedConversationTurnProviderSwitch(ctx, gen.SetQueuedConversationTurnProviderSwitchParams{
+		ID: turnID, ConversationID: conversationID,
+	}); err != nil {
+		return errors.Errorf("clear provider switch of queued turn %s: %w", turnID, err)
+	}
+	return nil
 }
 
 // ConversationQueueHeld reports whether a usage limit that has not reset holds the conversation's queue.
@@ -2992,7 +3012,7 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 			TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 			Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
-			SenderDisplayName: row.SenderDisplayName,
+			SenderDisplayName: row.SenderDisplayName, ProviderSwitchJSON: row.ProviderSwitchJson,
 		})
 	}
 	return batch, nil
@@ -3014,6 +3034,10 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 			rows = rows[:limit]
 		}
 		for _, row := range rows {
+			// A message sent to another agent, and those behind it, wait for that switch.
+			if row.ProviderSwitchJson != "" {
+				break
+			}
 			changed, err := q.ReserveQueuedConversationTurnForPromotion(ctx, gen.ReserveQueuedConversationTurnForPromotionParams{
 				PromotionStartedAt: sql.NullTime{Time: now, Valid: true}, ID: row.ID, ConversationID: conversationID,
 			})
@@ -5329,6 +5353,7 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		ErrorMessage:       row.ErrorMessage,
 		FailureCode:        domain.ConversationFailureCode(row.FailureCode),
 		RequestedAt:        row.RequestedAt,
+		ProviderSwitchJSON: row.ProviderSwitchJson,
 	}
 	if row.RetryOfTurnID.Valid {
 		turn.RetryOfTurnID = row.RetryOfTurnID.String

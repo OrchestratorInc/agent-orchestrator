@@ -1,5 +1,6 @@
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import * as telemetry from "../lib/telemetry";
+import { toastMessageKey } from "../lib/toast-message-key";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
@@ -1562,7 +1563,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return { globalToast: toast, globalToasts: [...globalToasts, toast], globalToastSequence: nonce };
 		});
 		// Every error toast in the app passes through here, so this one line counts them all.
-		if (get().globalToast?.tone === "error") uiUsage.errorShown("toast", "toast");
+		// It is named by the catalog key of its title, never by what it says.
+		if (get().globalToast?.tone === "error") uiUsage.errorShown("toast", "toast", undefined, undefined, toastMessageKey(title));
 	},
 	dismissGlobalToast: (nonce) =>
 		set((state) => ({
