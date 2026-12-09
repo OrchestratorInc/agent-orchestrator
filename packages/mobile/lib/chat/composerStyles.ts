@@ -28,6 +28,14 @@ export const COMPOSER_LINE_HEIGHT = type.subheadline.lineHeight;
 export const COMPOSER_FIELD_PADDING = space.md * 2;
 /** Where the field's text stops growing with the reader's text size, as body copy does. */
 export const COMPOSER_FONT_SCALE_CAP = fontScaleCap.body;
+/**
+ * iOS scrolls a field's padding with its text, so a scrolled draft showed a
+ * line cut through along the field's top. There the padding is a frame's
+ * around the field (`fieldFrame`), and the field, whole lines tall at its cap,
+ * scrolls inside its own edges (`framedInput`, at `useComposerFieldSize`'s
+ * `input` heights).
+ */
+export const COMPOSER_FIELD_FRAMED = Platform.OS === "ios";
 
 /**
  * The field's and its row's heights at the reader's text size. They are
@@ -36,12 +44,15 @@ export const COMPOSER_FONT_SCALE_CAP = fontScaleCap.body;
  * They grow with the text up to its cap. `fontScale` is the system's own, for
  * what has to be rebuilt when it changes.
  *
- * With `followWindow` (the chat composer's) the cap also follows the window: a
+ * With `followWindow` (the chat's and New task's composers) the cap also follows the window: a
  * phone gives a long prompt about nine lines before the field scrolls, a short
  * window keeps the six-line floor. It is a whole number of lines, so a scrolled
  * draft shows no half line, given a field that keeps its padding off the
- * scrolling text (ChatComposer's framed field on iOS). Without it the cap is
- * the six-line floor.
+ * scrolling text (the framed field on iOS, see COMPOSER_FIELD_FRAMED). Without
+ * it the cap is the six-line floor.
+ *
+ * `field` is the field's place with its padding; `input` is the text field's
+ * own heights, without the padding where a frame holds it.
  */
 export function useComposerFieldSize({ followWindow = false }: { followWindow?: boolean } = {}) {
 	const { fontScale, height } = useWindowDimensions();
@@ -50,9 +61,11 @@ export function useComposerFieldSize({ followWindow = false }: { followWindow?: 
 	return useMemo(() => {
 		const floor = Math.round(COMPOSER_FIELD_MAX_HEIGHT * scale);
 		const fieldMax = followWindow ? snapFieldToLines(Math.max(floor, composerFieldMaxHeight(windowHeight)), COMPOSER_FIELD_PADDING, COMPOSER_LINE_HEIGHT * scale) : floor;
+		const field = { minHeight: Math.round(COMPOSER_FIELD_HEIGHT * scale), maxHeight: fieldMax };
 		return {
 			fontScale,
-			field: { minHeight: Math.round(COMPOSER_FIELD_HEIGHT * scale), maxHeight: fieldMax },
+			field,
+			input: COMPOSER_FIELD_FRAMED ? { minHeight: field.minHeight - COMPOSER_FIELD_PADDING, maxHeight: field.maxHeight - COMPOSER_FIELD_PADDING } : field,
 			row: { maxHeight: followWindow ? fieldMax + Math.round((COMPOSER_MAX_HEIGHT - COMPOSER_FIELD_MAX_HEIGHT) * scale) : Math.round(COMPOSER_MAX_HEIGHT * scale) },
 		};
 	}, [followWindow, fontScale, windowHeight, scale]);
@@ -106,6 +119,11 @@ export const composerStyleRules = (t: Theme) => StyleSheet.create({
 	// the row. A row of its own keeps the field's `flex: 1` on the horizontal axis,
 	// so the field still sets its own height.
 	inputSlot: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-end" },
+	// The field's slot in the row, holding its padding on iOS (COMPOSER_FIELD_FRAMED).
+	// A row, as the slot around it is, so the field's `flex: 1` keeps to the
+	// width and the field still sets its own height.
+	fieldFrame: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-end", paddingVertical: COMPOSER_FIELD_FRAMED ? COMPOSER_FIELD_PADDING / 2 : 0 },
+	framedInput: COMPOSER_FIELD_FRAMED ? { paddingTop: 0, paddingBottom: 0 } : {},
 	// Clipped so the Android ripple keeps to the circle.
 	send: { width: touchTarget, height: touchTarget, borderRadius: radius.pill, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
 	stop: { width: touchTarget, height: touchTarget, borderRadius: radius.pill, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },

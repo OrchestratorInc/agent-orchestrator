@@ -2949,7 +2949,7 @@ function CloudReviewsSection({
 }
 
 /** The reviewer agents AO Cloud can run. */
-const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor"] as const;
+const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor", "agy"] as const;
 
 /**
  * Cloud's reviewer agents in the readiness shape the reviewer picker ranks:
