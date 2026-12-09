@@ -2,9 +2,10 @@ package persistenthost
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrCommandUsage distinguishes invalid arguments from runtime failures.

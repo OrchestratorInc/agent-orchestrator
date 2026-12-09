@@ -2033,6 +2033,9 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {
 		return errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
 	}
+	if errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) {
+		return errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
+	}
 	return err
 }
 
