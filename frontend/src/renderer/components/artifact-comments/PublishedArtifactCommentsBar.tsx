@@ -1,25 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, LoaderCircle } from "@/components/app-icons";
+import { Check, ChevronDown, LoaderCircle, X } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import type { ArtifactCommentThread } from "../../../shared/artifact-comments";
 import { artifactCommentAnchorText } from "./anchor-label";
 import { useAuthorName, type Viewer } from "./ArtifactCommentsPanel";
+import { viewSentCommentsInChat } from "./LocalArtifactComments";
 import { unsentArtifactCommentThreads, useArtifactCommentSendStore, useSendArtifactCommentThreads, type ArtifactCommentsSendTarget } from "./send-to-agent";
 import type { ArtifactCommentsState } from "./useArtifactComments";
 
 type Status = "idle" | "sending" | "sent" | "error";
 
 /**
- * A published file's comments not yet sent to its agent, floating at the
- * bottom of the view as an unpublished file's are: how many there are, a list
- * to look over and choose from (anyone's comments), and one button that sends
- * the chosen threads as one message. The owner's only, and hidden while there
- * is nothing to send.
+ * A published file's comments not yet sent to its agent, in the same bar an
+ * unpublished file's sit in: how many there are, a numbered list to look over
+ * (anyone's comments, each with who left it) and leave some out of, and one
+ * button that sends the rest as one message. The owner's only, and hidden
+ * while there is nothing to send.
  */
 export function PublishedArtifactCommentsBar({ comments, onShow, raised = false, target }: {
 	comments: ArtifactCommentsState;
@@ -47,7 +48,7 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 	useEffect(() => () => {
 		if (sentTimer.current !== null) window.clearTimeout(sentTimer.current);
 	}, []);
-	const count = unsent.length;
+	const count = chosen.length;
 	useEffect(() => {
 		if (count === 0 && open) setOpen(false);
 	}, [count, open]);
@@ -77,12 +78,7 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 			setStatus("idle");
 		}, 5000);
 	};
-	const toggle = (id: string, include: boolean) => setExcluded((current) => {
-		const next = new Set(current);
-		if (include) next.delete(id);
-		else next.add(id);
-		return next;
-	});
+	const skip = (id: string) => setExcluded((current) => new Set([...current, id]));
 
 	return (
 		<div className={cn("pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3", raised ? "bottom-20" : "bottom-4")} data-testid="published-artifact-comments-bar">
@@ -93,6 +89,10 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 							<span className="flex min-w-0 items-center gap-1.5 py-1 pr-2 text-muted-foreground" role="status">
 								<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
 								<span className="truncate">{t("artifactComments.local.sentCount", { count: sentCount })}</span>
+								<span aria-hidden="true" className="text-passive">·</span>
+								<Pressable className="shrink-0 font-medium text-foreground hover:underline" onClick={viewSentCommentsInChat}>
+									{t("artifactComments.local.viewInChat")}
+								</Pressable>
 							</span>
 						) : (
 							<>
@@ -100,7 +100,7 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 									{status === "error" ? <span className="text-error">{error}</span> : (
 										<>
 											<span className="font-medium text-foreground">{t("artifactComments.local.count", { count: chosen.length })}</span>{" "}
-											<span className="text-muted-foreground">{t("artifactComments.bulk.notSent", { count: chosen.length })}</span>
+											<span className="text-muted-foreground">{t("artifactComments.local.onThisFile")}</span>
 										</>
 									)}
 								</span>
@@ -119,19 +119,15 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 					</div>
 				</PopoverAnchor>
 				<PopoverContent align="center" className="w-[min(24rem,calc(100vw-2rem))] p-1" side="top">
-					<ul className="board-scrollbar flex max-h-[min(20rem,50vh)] flex-col overflow-y-auto" aria-label={t("artifactComments.bulk.listLabel")}>
-						{unsent.map((thread) => {
+					<ol className="board-scrollbar flex max-h-[min(20rem,50vh)] flex-col overflow-y-auto" aria-label={t("artifactComments.local.listLabel")}>
+						{chosen.map((thread, index) => {
 							const first = thread.comments.find((comment) => !comment.deleted) ?? thread.comments[0]!;
 							const replies = thread.comments.filter((comment) => !comment.deleted).length - 1;
-							const included = !excluded.has(thread.id);
+							const where = artifactCommentAnchorText(t, thread.anchor);
+							const about = [authorName(first, viewer), where, replies > 0 ? t("artifactComments.replies", { count: replies }) : null].filter(Boolean).join(" · ");
 							return (
-								<li className="flex min-w-0 gap-2.5 rounded-md px-2 py-1.5 hover:bg-interactive-hover" key={thread.id}>
-									<Checkbox
-										aria-label={t("artifactComments.bulk.include")}
-										checked={included}
-										className="mt-0.5"
-										onCheckedChange={(value) => toggle(thread.id, value === true)}
-									/>
+								<li className="group/comment relative flex min-w-0 gap-2.5 rounded-md px-2 py-1.5 hover:bg-interactive-hover" key={thread.id}>
+									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
 									<Pressable
 										className="min-w-0 flex-1 text-left"
 										onClick={() => {
@@ -139,17 +135,21 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 											onShow(thread);
 										}}
 									>
-										<span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-											<span className="shrink-0 font-medium text-foreground">{authorName(first, viewer)}</span>
-											<span className="min-w-0 flex-1 truncate">{artifactCommentAnchorText(t, thread.anchor) ?? ""}</span>
-											{replies > 0 ? <span className="shrink-0">{t("artifactComments.replies", { count: replies })}</span> : null}
-										</span>
-										<span className="line-clamp-3 whitespace-pre-wrap break-words text-xs text-foreground">{first.body}</span>
+										<span className="block min-w-0 truncate text-caption text-muted-foreground">{about}</span>
+										<span className="block whitespace-pre-wrap break-words text-xs text-foreground">{first.body}</span>
 									</Pressable>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Button aria-label={t("artifactComments.bulk.skip")} className="shrink-0 opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100" onClick={() => skip(thread.id)} size="icon-xs" type="button" variant="quiet">
+												<X aria-hidden="true" className="size-icon-xs" />
+											</Button>
+										</TooltipTrigger>
+										<TooltipContent side="left">{t("artifactComments.bulk.skip")}</TooltipContent>
+									</Tooltip>
 								</li>
 							);
 						})}
-					</ul>
+					</ol>
 				</PopoverContent>
 			</Popover>
 		</div>

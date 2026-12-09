@@ -247,7 +247,7 @@ describe("ArtifactCommentsWorkspace", () => {
 		port.close();
 	});
 
-	it("bulk sends the chosen unsent threads, anyone's, in one message and marks each sent", async () => {
+	it("bulk sends the unsent threads, anyone's, less those left out, in one message and marks each sent", async () => {
 		const second = thread({ id: "t2", anchor: { path: "body>main:1>p:2", tag: "p", textHash: "0123456789abcdef", excerpt: "Staging first." }, comments: [
 			{ id: "c3", threadId: "t2", clientId: "k3", author: sam, body: "Mention the bucket name.", createdAt: "2026-11-23T08:30:00Z", editedAt: null, deleted: false },
 		] });
@@ -259,13 +259,15 @@ describe("ArtifactCommentsWorkspace", () => {
 		mocks.send.mockResolvedValue(undefined);
 		const { port } = await ready(client);
 		const bar = await screen.findByTestId("published-artifact-comments-bar");
-		expect(within(bar).getByRole("status")).toHaveTextContent("3 comments not sent to the agent");
+		expect(within(bar).getByRole("status")).toHaveTextContent("3 comments on this file");
 		await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
-		const list = await screen.findByRole("list", { name: "Comments not sent to the agent" });
-		const boxes = within(list).getAllByRole("checkbox", { name: "Include in send" });
-		expect(boxes).toHaveLength(3);
-		await userEvent.click(boxes[2]!);
-		expect(within(bar).getByRole("status")).toHaveTextContent("2 comments not sent to the agent");
+		const list = await screen.findByRole("list", { name: "Comments not sent yet" });
+		const rows = within(list).getAllByRole("listitem");
+		expect(rows).toHaveLength(3);
+		expect(rows[2]).toHaveTextContent(/^3Aditi/);
+		await userEvent.click(within(rows[2]!).getByRole("button", { name: "Don't send" }));
+		expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+		expect(within(bar).getByRole("status")).toHaveTextContent("2 comments on this file");
 		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
 
 		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledTimes(2));
@@ -291,7 +293,7 @@ describe("ArtifactCommentsWorkspace", () => {
 		const bar = await screen.findByTestId("published-artifact-comments-bar");
 		for (const [id, text] of [["t2", "Title is too long"], ["t1", "Can we say"]] as const) {
 			await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
-			const list = await screen.findByRole("list", { name: "Comments not sent to the agent" });
+			const list = await screen.findByRole("list", { name: "Comments not sent yet" });
 			const row = within(list).getAllByRole("listitem").find((item) => item.textContent?.includes(text))!;
 			await userEvent.click(within(row).getByText(new RegExp(text)));
 			const popover = await screen.findByRole("complementary", { name: "Comments" });
