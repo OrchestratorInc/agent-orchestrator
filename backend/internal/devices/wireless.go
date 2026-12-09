@@ -47,13 +47,15 @@ type WirelessPairing struct {
 // Developer options takes a while the first time), and then to connect once
 // paired. While adb sees no phone, every pairingWitnessEvery polls the system
 // is asked whether it does; seeing it pairingBlockedAfter times means adb is
-// cut off from the network. Variables for tests.
+// cut off from the network. adb failing to look pairingLookFailsAfter polls in
+// a row ends the pairing with its error. Variables for tests.
 var (
-	pairingScanWindow    = 10 * time.Minute
-	pairingConnectWindow = 30 * time.Second
-	pairingPollEvery     = time.Second
-	pairingWitnessEvery  = 3
-	pairingBlockedAfter  = 3
+	pairingScanWindow     = 10 * time.Minute
+	pairingConnectWindow  = 30 * time.Second
+	pairingPollEvery      = time.Second
+	pairingWitnessEvery   = 3
+	pairingBlockedAfter   = 3
+	pairingLookFailsAfter = 5
 )
 
 // localNetworkBlocked is what to do when macOS keeps adb off the network: an
@@ -99,10 +101,12 @@ func (s *Service) StartWirelessPairing(ctx context.Context) (WirelessPairing, er
 		s.pairing.cancel()
 	}
 	s.pairing = run
+	// Copied before the run starts writing it.
+	started := run.pairing
 	s.background.Add(1)
 	s.mu.Unlock()
 	go s.pair(runCtx, pairer, run)
-	return run.pairing, nil
+	return started, nil
 }
 
 // WirelessPairingStatus returns how the pairing with this id is going.
@@ -153,10 +157,19 @@ func (s *Service) pair(ctx context.Context, pairer ports.DeviceWirelessPairer, r
 	scanBy := time.After(pairingScanWindow)
 	witness, _ := s.cfg.Provider.(ports.DevicePairingWitness)
 	var addr string
-	for polls, sightings := 1, 0; addr == ""; polls++ {
+	for polls, sightings, lookFails := 1, 0, 0; addr == ""; polls++ {
 		services, err := pairer.PairingServices(ctx)
-		if err == nil {
-			addr = services[run.name]
+		switch {
+		case err == nil:
+			addr, lookFails = services[run.name], 0
+		case ctx.Err() == nil:
+			// One failure can be adb restarting; several in a row is adb broken,
+			// not a phone that never scanned.
+			lookFails++
+			if lookFails >= pairingLookFailsAfter {
+				set(PairingFailed, "Could not look for the phone: "+err.Error(), nil)
+				return
+			}
 		}
 		if addr != "" {
 			break
