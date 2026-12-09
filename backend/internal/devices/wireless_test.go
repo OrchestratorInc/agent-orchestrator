@@ -22,6 +22,8 @@ type pairingProvider struct {
 	scanned func(polls int) bool
 	polls   int
 	pairErr error
+	// lookErr, when set, is what adb mdns services fails with.
+	lookErr error
 	// connects, when set, puts the phone on the list once paired.
 	connects bool
 	name     string
@@ -33,6 +35,9 @@ func (p *pairingProvider) PairingServices(context.Context) (map[string]string, e
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.polls++
+	if p.lookErr != nil {
+		return nil, p.lookErr
+	}
 	if p.name == "" || !p.scanned(p.polls) {
 		return map[string]string{"someone-else": "192.168.29.9:1"}, nil
 	}
@@ -173,6 +178,18 @@ func TestWirelessPairingCancelAndReplace(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("pairing goroutines did not stop")
+	}
+}
+
+// adb failing to look for phones again and again ends the pairing with its
+// error, rather than letting the code expire as if nobody scanned it.
+func TestWirelessPairingSaysWhenAdbCannotLook(t *testing.T) {
+	fastPairing(t, time.Minute, time.Minute)
+	p := &pairingProvider{fakeProvider: phoneFleet(), scanned: func(int) bool { return true }, lookErr: errors.New("adb: mdns is not running")}
+	svc, pairing := startPairing(t, p)
+	got := waitPairing(t, svc, pairing.ID, PairingFailed)
+	if !strings.Contains(got.Message, "mdns is not running") {
+		t.Fatalf("pairing = %+v, want it failed with adb's error", got)
 	}
 }
 
