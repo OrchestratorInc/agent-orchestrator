@@ -638,6 +638,16 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
+	it("keeps a pinned detailed row's pin after its activity", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const pinned = { ...session, isPinned: true, status: "needs_input" as const };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
+
+		// The activity says what it needs, and the pin still shows the row is pinned.
+		const row = screen.getByRole("button", { name: "Open fix login" });
+		expect(row.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
+	});
+
 	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		const activeProject: WorkspaceSummary = {
