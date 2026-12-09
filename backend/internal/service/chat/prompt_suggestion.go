@@ -3,12 +3,12 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -160,7 +160,7 @@ func (s *Service) promptSuggestionSnapshot(ctx context.Context, id domain.Sessio
 			rows, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 		}
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("load prompt suggestion context: %w", err)
+			return Snapshot{}, errors.Errorf("load prompt suggestion context: %w", err)
 		}
 		if before == 0 {
 			if rows.Conversation.ActiveBranchID != conversation.ActiveBranchID {

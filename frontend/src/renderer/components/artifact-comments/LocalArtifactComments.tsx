@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, MessageSquare, Send, Trash2, X } from "@/components/app-icons";
+import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, Send, Trash2, X } from "@/components/app-icons";
 import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
 import { formatArtifactCommentTime } from "../../../shared/artifact-comments";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
@@ -13,6 +13,8 @@ import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { PICKED_ELEMENT_PREFIX } from "../ArtifactSelectionAsk";
+import { ArtifactCommentsCountButton } from "./ArtifactCommentsCountButton";
+import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
 
 const HIGHLIGHT_NAME = "artifact-comment-pending";
 
@@ -140,24 +142,45 @@ export function LocalCommentCard({ comment, number, onClose, onRemove, onSend }:
 			<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3">
 				<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{t("artifactComments.title")}</span>
 				<Button aria-label={t("common.close")} onClick={onClose} size="icon-xs" type="button" variant="quiet">
-					<X aria-hidden="true" className="size-3.5" />
+					<X aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</div>
 			<div className="board-scrollbar flex min-h-0 flex-col gap-1 overflow-y-auto px-3 py-2.5">
 				<div className="flex min-h-6 min-w-0 items-center gap-2">
-					<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums">{number}</span>
+					<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums">{number}</span>
 					<span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{where ?? t("artifactComments.local.notSent")}</span>
 					<CommentAction disabled={busy} label={t("artifactComments.sendToAgent")} onClick={() => void send()}>
-						{busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Send aria-hidden="true" className="size-3.5" />}
+						{busy ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Send aria-hidden="true" className="size-icon-sm" />}
 					</CommentAction>
 					<CommentAction label={t("artifactComments.local.remove")} onClick={onRemove}>
-						<Trash2 aria-hidden="true" className="size-3.5" />
+						<Trash2 aria-hidden="true" className="size-icon-sm" />
 					</CommentAction>
 				</div>
 				<p className="whitespace-pre-wrap break-words text-sm leading-5 text-foreground">{comment.feedback}</p>
 				{failed ? <p className="text-xs text-error" role="alert">{t("artifactComments.sendError")}</p> : null}
 			</div>
 		</div>
+	);
+}
+
+export function ShownLocalCommentCard({ comment, number, queue }: {
+	comment: PendingArtifactComment;
+	number: number;
+	queue: ArtifactCommentQueue;
+}) {
+	const setShown = useArtifactCommentsStore((state) => state.setShown);
+	const close = () => setShown(null);
+	return (
+		<LocalCommentCard
+			comment={comment}
+			number={number}
+			onClose={close}
+			onRemove={() => {
+				queue.remove(comment.id);
+				close();
+			}}
+			onSend={() => queue.sendOne(comment.id)}
+		/>
 	);
 }
 
@@ -192,7 +215,6 @@ const SHOWN_GAP = 6;
 /** The popover of the comment shown on the rendered page: under its text, or above it without room, following it as the page scrolls. */
 function ShownCommentPopover({ comment, number, queue, range }: { comment: PendingArtifactComment; number: number; queue: ArtifactCommentQueue; range: Range }) {
 	const cardRef = useRef<HTMLDivElement>(null);
-	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	useDismissShown(cardRef, true);
 	useLayoutEffect(() => {
 		const card = cardRef.current;
@@ -213,21 +235,12 @@ function ShownCommentPopover({ comment, number, queue, range }: { comment: Pendi
 	}, [range]);
 	return createPortal(
 		<div
-			className="fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+			className={`fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`}
 			data-artifact-comment-ui=""
 			ref={cardRef}
 			style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
 		>
-			<LocalCommentCard
-				comment={comment}
-				number={number}
-				onClose={() => setShown(null)}
-				onRemove={() => {
-					queue.remove(comment.id);
-					setShown(null);
-				}}
-				onSend={() => queue.sendOne(comment.id)}
-			/>
+			<ShownLocalCommentCard comment={comment} number={number} queue={queue} />
 		</div>,
 		document.body,
 	);
@@ -296,7 +309,7 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
 			{pins.map((pin) => (
 				<Pressable
-					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums"
+					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums"
 					key={pin.id}
 					onClick={() => setShown({ key: queueKey, id: pin.id })}
 					style={{ top: pin.top }}
@@ -407,19 +420,10 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 		<div className={cn("pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3", zoomable ? "bottom-14" : "bottom-4")} data-artifact-comment-ui="" data-testid="artifact-comments-bar">
 			{unanchored ? (
 				<div
-					className="pointer-events-auto absolute bottom-full left-1/2 mb-2 flex max-h-[50vh] w-80 max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+					className={`pointer-events-auto absolute bottom-full left-1/2 mb-2 flex max-h-[50vh] w-80 max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`}
 					ref={unanchoredRef}
 				>
-					<LocalCommentCard
-						comment={unanchored}
-						number={unanchoredIndex + 1}
-						onClose={() => setShown(null)}
-						onRemove={() => {
-							remove(unanchored.id);
-							setShown(null);
-						}}
-						onSend={() => queue.sendOne(unanchored.id)}
-					/>
+					<ShownLocalCommentCard comment={unanchored} number={unanchoredIndex + 1} queue={queue} />
 				</div>
 			) : null}
 			<Popover open={open && count > 0} onOpenChange={(next) => setReviewOpen(next ? key : null)}>
@@ -429,7 +433,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 							<span className="flex min-w-0 items-center gap-1.5 py-1 pr-2 text-muted-foreground" role="status">
 								<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
 								<span className="truncate">{t("artifactComments.local.sentCount", { count: sentCount })}</span>
-								<span aria-hidden="true" className="text-muted-foreground/50">·</span>
+								<span aria-hidden="true" className="text-passive">·</span>
 								<Pressable className="shrink-0 font-medium text-foreground hover:underline" onClick={viewSentCommentsInChat}>
 									{t("artifactComments.local.viewInChat")}
 								</Pressable>
@@ -447,7 +451,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 								{count > 0 ? (
 									<Button aria-expanded={open} className="px-2" onClick={() => setReviewOpen(open ? null : key)} size="sm" type="button" variant="quiet">
 										{t("artifactComments.local.review")}
-										<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform duration-normal motion-reduce:transition-none", open && "rotate-180")} />
+										<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform duration-normal motion-reduce:transition-none", open && "rotate-180")} />
 									</Button>
 								) : null}
 								<Button className="px-2.5" disabled={sending || count === 0} onClick={() => void sendAll()} size="sm" type="button" variant="primary">
@@ -462,13 +466,13 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 					<ol className="board-scrollbar flex max-h-[min(20rem,50vh)] flex-col overflow-y-auto" aria-label={t("artifactComments.local.listLabel")}>
 						{comments.map((comment, index) => (
 							<li className="group/comment relative flex min-w-0 gap-2.5 rounded-md px-2 py-1.5 hover:bg-interactive-hover" key={comment.id}>
-								<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
+								<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
 								<Pressable className="min-w-0 flex-1 text-left" onClick={() => show(comment)}>
 									<span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
 										<span className="min-w-0 flex-1 truncate">{placeLabel(comment.place) ?? ""}</span>
 										{offScreen[comment.id] ? (
 											<span className="flex shrink-0 items-center gap-0.5 text-passive">
-												{offScreen[comment.id] === "above" ? <ArrowUp aria-hidden="true" className="size-3" /> : <ArrowDown aria-hidden="true" className="size-3" />}
+												{offScreen[comment.id] === "above" ? <ArrowUp aria-hidden="true" className="size-icon-xs" /> : <ArrowDown aria-hidden="true" className="size-icon-xs" />}
 												{t(offScreen[comment.id] === "above" ? "artifactComments.local.above" : "artifactComments.local.below")}
 											</span>
 										) : null}
@@ -478,7 +482,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 								<Tooltip>
 									<TooltipTrigger asChild>
 										<Button aria-label={t("artifactComments.local.remove")} className="shrink-0 opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100" onClick={() => remove(comment.id)} size="icon-xs" type="button" variant="quiet">
-											<X aria-hidden="true" className="size-3" />
+											<X aria-hidden="true" className="size-icon-xs" />
 										</Button>
 									</TooltipTrigger>
 									<TooltipContent side="left">{t("artifactComments.local.remove")}</TooltipContent>
@@ -506,30 +510,13 @@ export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) 
 	const setPicking = useArtifactCommentsStore((state) => state.setPicking);
 	const label = t(picking ? "artifactComments.local.pickOff" : "artifactComments.local.pickOn");
 	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Button
-					aria-label={count > 0 ? `${label} · ${t("artifactComments.local.buttonCount", { count })}` : label}
-					aria-pressed={picking}
-					className={cn("relative", picking && "bg-(--color-accent-weak) text-foreground")}
-					onClick={() => setPicking(picking ? null : queueKey)}
-					size="icon-sm"
-					type="button"
-					variant="quiet"
-				>
-					<MessageSquare aria-hidden="true" className="size-icon-sm" />
-					{count > 0 ? (
-						<span
-							aria-hidden="true"
-							className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-logo-accent px-1 text-center text-micro leading-3.5 font-medium text-logo-accent-foreground tabular-nums"
-							data-testid="local-artifact-comments-count"
-						>
-							{count}
-						</span>
-					) : null}
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{label}</TooltipContent>
-		</Tooltip>
+		<ArtifactCommentsCountButton
+			count={count}
+			countTestId="local-artifact-comments-count"
+			label={count > 0 ? `${label} · ${t("artifactComments.local.buttonCount", { count })}` : label}
+			onToggle={() => setPicking(picking ? null : queueKey)}
+			pressed={picking}
+			tooltip={label}
+		/>
 	);
 }

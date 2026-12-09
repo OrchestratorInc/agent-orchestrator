@@ -135,7 +135,7 @@ export function BrowserPasswordsSection() {
 				grouped
 				action={
 					<Button disabled={!bridge || !available || keyLost} onClick={() => setEditing("new")} size="sm" type="button" variant="quiet">
-						<Plus aria-hidden="true" className="size-icon-base" />
+						<Plus aria-hidden="true" className="size-icon-md" />
 						{t("settings.passwords.add")}
 					</Button>
 				}
@@ -149,13 +149,13 @@ export function BrowserPasswordsSection() {
 					<SettingsRow
 						role="alert"
 						data-testid="vault-key-lost"
-						leading={<Lock aria-hidden="true" className="size-icon-lg text-status-needs-you" />}
+						leading={<Lock aria-hidden="true" className="size-icon-md text-status-needs-you" />}
 						label={t("settings.passwords.keyLostTitle")}
 						description={t("settings.passwords.keyLost")}
 					>
 						<div className="flex shrink-0 items-center gap-1">
 							<Button onClick={() => void refresh()} size="sm" type="button" variant="quiet">
-								<RefreshCw aria-hidden="true" className="size-icon-base" />
+								<RefreshCw aria-hidden="true" className="size-icon-md" />
 								{t("settings.passwords.retry")}
 							</Button>
 							<Button onClick={() => setResetting(true)} size="sm" type="button" variant="destructive-ghost">
@@ -192,7 +192,7 @@ export function BrowserPasswordsSection() {
 								type="button"
 								variant="quiet"
 							>
-								<Pencil aria-hidden="true" className="size-icon-base" />
+								<Pencil aria-hidden="true" className="size-icon-md" />
 							</Button>
 							<Button
 								aria-label={t("settings.passwords.delete", { label: item.label })}
@@ -202,7 +202,7 @@ export function BrowserPasswordsSection() {
 								type="button"
 								variant="quiet"
 							>
-								<Trash2 aria-hidden="true" className="size-icon-base" />
+								<Trash2 aria-hidden="true" className="size-icon-md" />
 							</Button>
 						</SettingsRow>
 					))
@@ -214,7 +214,7 @@ export function BrowserPasswordsSection() {
 				grouped
 				action={
 					<Button disabled={!bridge} onClick={() => void refresh()} size="sm" type="button" variant="quiet">
-						<RefreshCw aria-hidden="true" className="size-icon-base" />
+						<RefreshCw aria-hidden="true" className="size-icon-md" />
 						{t("settings.passwords.refresh")}
 					</Button>
 				}

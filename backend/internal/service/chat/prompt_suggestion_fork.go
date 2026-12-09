@@ -2,10 +2,10 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -136,7 +136,7 @@ func (s *Service) RunPromptSuggestionTask(ctx context.Context, id domain.Session
 	}()
 	conversation, err = forker.ForkIntoHost(taskCtx, side.SourceProviderID, anchor, cfg)
 	if err != nil {
-		return "", fmt.Errorf("fork background %s suggestion: %w", harness, err)
+		return "", errors.Errorf("fork background %s suggestion: %w", harness, err)
 	}
 	if conversation == nil {
 		return "", errors.New("suggestion fork returned no conversation")

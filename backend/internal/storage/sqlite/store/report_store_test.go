@@ -10,12 +10,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestReportStorePersistsOutputsAndDeadlinesAcrossRestart(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := sqlite.Open(dir)
+	s, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestReportStorePersistsOutputsAndDeadlinesAcrossRestart(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = sqlite.Open(dir)
+	s, err = sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestReportStoreClaimAcknowledgeAndTokenFence(t *testing.T) {
 func TestReportStoreRequeuesInterruptedClaimOnRestartAndFencesOldToken(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := sqlite.Open(dir)
+	s, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestReportStoreRequeuesInterruptedClaimOnRestartAndFencesOldToken(t *testin
 		t.Fatal(err)
 	}
 
-	s, err = sqlite.Open(dir)
+	s, err = sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func TestReportStoreDurableBatchIdentityExcludesLaterReportsOnRetry(t *testing.T
 func TestReportStoreInterruptLimitSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := sqlite.Open(dir)
+	s, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestReportStoreInterruptLimitSurvivesRestart(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = sqlite.Open(dir)
+	s, err = sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,7 @@ func TestReportStoreDeferredBatchYieldsScheduleToOtherProjects(t *testing.T) {
 
 func TestReportStoreListsPendingReportsOfDoneProjects(t *testing.T) {
 	ctx := context.Background()
-	s, err := sqlite.Open(t.TempDir())
+	s, err := sqlitetest.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +373,7 @@ func TestReportStoreFailBatchTransitionsToTerminalFailed(t *testing.T) {
 func TestReportRetryBudgetSurvivesCoordinatorAndStoreRestart(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := sqlite.Open(dir)
+	s, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +428,7 @@ func TestReportRetryBudgetSurvivesCoordinatorAndStoreRestart(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = sqlite.Open(dir)
+	s, err = sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

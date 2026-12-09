@@ -62,9 +62,9 @@ forgetOnCloudAccountChange(() => {
 	agentRequests.clear();
 });
 
-/** A worker's answer belongs to that worker: a restart can bring another CLI. */
-export function sessionCatalogKey(orgId: string, sessionId: string, workerEpoch: number | undefined): string {
-	return `${orgId}/${sessionId}/${workerEpoch ?? 0}`;
+/** A worker's answer belongs to that worker and its agent: a restart can bring another CLI, and a switch another agent. */
+export function sessionCatalogKey(orgId: string, sessionId: string, workerEpoch: number | undefined, harness: string): string {
+	return `${orgId}/${sessionId}/${workerEpoch ?? 0}/${harness}`;
 }
 
 export function cachedSessionCatalog(key: string): CloudChatModels | undefined {

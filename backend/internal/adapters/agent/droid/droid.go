@@ -51,6 +51,12 @@ func New() *Plugin {
 
 var _ adapters.Adapter = (*Plugin)(nil)
 var _ ports.Agent = (*Plugin)(nil)
+var _ ports.TurnAnimatingTerminal = (*Plugin)(nil)
+
+// AnimatesTerminalDuringTurns reports that Droid's TUI keeps its working
+// spinner and elapsed timer moving for the whole turn, so the activity observer
+// may read a still screen with no command running as a stalled turn.
+func (p *Plugin) AnimatesTerminalDuringTurns() bool { return true }
 
 // Manifest returns the adapter's static self-description.
 func (p *Plugin) Manifest() adapters.Manifest {

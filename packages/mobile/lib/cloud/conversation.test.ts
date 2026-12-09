@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { groupConversationByTurn } from "../chat/timelineModel";
-import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, runningCloudTurnId } from "./conversation";
+import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -351,5 +351,27 @@ describe("the model a cloud session runs", () => {
 		expect(cloudSessionModel({ ...base, model: "opus" })).toBe("opus");
 		expect(cloudSessionModel({ ...base, model: " " })).toBeUndefined();
 		expect(cloudSessionModel(base)).toBeUndefined();
+	});
+});
+
+describe("prompt authors in a shared session", () => {
+	it("names a prompt someone else sent, never the reader's own", () => {
+		expect(promptAuthorName({ authorUserId: "ann", authorName: " Ann " }, "me")).toBe("Ann");
+		expect(promptAuthorName({ authorUserId: "me", authorName: "Me" }, "me")).toBeUndefined();
+		expect(promptAuthorName({ authorUserId: "ann", authorName: "Ann" }, undefined)).toBeUndefined();
+		expect(promptAuthorName({ authorUserId: "ann", authorName: "" }, "me")).toBeUndefined();
+		expect(promptAuthorName({ text: "hi" }, "me")).toBeUndefined();
+	});
+
+	it("puts the name on the prompt's message", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Theirs", authorUserId: "ann", authorName: "Ann" }),
+			event("chat.turn_completed", { turnId: "t1" }),
+			event("chat.user_message", { turnId: "t2", text: "Mine", authorUserId: "me", authorName: "Me" }),
+		];
+		const snapshot = cloudConversationSnapshot(session(), events, { viewerUserId: "me" });
+		const prompts = snapshot.items.flatMap((item) => item.kind === "message" && item.role === "user" ? [[item.text, item.authorName]] : []);
+		expect(prompts).toEqual([["Theirs", "Ann"], ["Mine", undefined]]);
 	});
 });

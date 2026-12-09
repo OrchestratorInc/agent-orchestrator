@@ -119,6 +119,11 @@ type acpRelay struct {
 	// command (keepsTurn) is still running. See providerFrame.
 	heldResult    *acpHeldResult
 	openToolCalls map[string]struct{}
+
+	// clientState and clientStateSession are what a controller asked the host
+	// to keep and the session it is for; see ACPState.ClientState.
+	clientState        json.RawMessage
+	clientStateSession string
 }
 
 // acpHeldResult is a prompt answer the relay settles the turn with later.
@@ -155,7 +160,29 @@ func (r *acpRelay) snapshot() *ACPState {
 	if r.availableCommandsSession != "" && r.availableCommandsSession == state.SessionID {
 		state.AvailableCommands = append(json.RawMessage(nil), r.availableCommands...)
 	}
+	state.KeepsClientState = true
+	if r.clientStateSession != "" && r.clientStateSession == state.SessionID {
+		state.ClientState = append(json.RawMessage(nil), r.clientState...)
+	}
 	return &state
+}
+
+// maxACPClientStateBytes bounds what one controller may ask the host to keep.
+const maxACPClientStateBytes = 4 << 20
+
+// keepClientState keeps the state an ACPClientStateMethod notification
+// carries. Each replaces the last; one past the bound clears it.
+func (r *acpRelay) keepClientState(params json.RawMessage) {
+	var request struct {
+		SessionID string          `json:"sessionId"`
+		State     json.RawMessage `json:"state"`
+	}
+	if json.Unmarshal(params, &request) != nil || request.SessionID == "" || len(request.State) > maxACPClientStateBytes {
+		r.clientState, r.clientStateSession = nil, ""
+		return
+	}
+	r.clientState = append(json.RawMessage(nil), request.State...)
+	r.clientStateSession = request.SessionID
 }
 
 // captureSessionUpdate keeps the latest available_commands_update and, during
@@ -175,6 +202,11 @@ func (r *acpRelay) captureSessionUpdate(method string, params json.RawMessage) {
 		} `json:"update"`
 	}
 	if json.Unmarshal(params, &notification) != nil {
+		return
+	}
+	if r.state.SessionID != "" && notification.SessionID != r.state.SessionID {
+		// A loaded child session's catalog and tool calls are not the
+		// conversation's.
 		return
 	}
 	update := notification.Update
@@ -297,6 +329,10 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 	}
 	if method == ACPInteractionCommandMethod {
 		return r.acceptInteractionCommand(ctx, envelope)
+	}
+	if method == ACPClientStateMethod {
+		r.keepClientState(envelope["params"])
+		return acpClientFrames{}, nil
 	}
 	if method == "$/cancel_request" {
 		return acpClientFrames{provider: r.clientCancellation(envelope, frame, generation)}, nil
@@ -792,6 +828,9 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 		r.state.InitialPermissions = params.Meta[ACPInitialPermissionsMetaKey]
 		r.state.InitializeResult = append(json.RawMessage(nil), result...)
 	case "session/new", "session/load", "session/resume", "session/fork":
+		if isChildSessionLoad(request.params) {
+			return
+		}
 		var response struct {
 			SessionID string `json:"sessionId"`
 		}
@@ -846,6 +885,19 @@ func keepsTurn(params json.RawMessage) bool {
 	}
 	keeps, _ := prompt.Meta[ACPSteerKeepsTurnMetaKey].(bool)
 	return keeps
+}
+
+// isChildSessionLoad reports whether session/load params carry
+// ACPChildSessionMetaKey.
+func isChildSessionLoad(params json.RawMessage) bool {
+	var load struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	if json.Unmarshal(params, &load) != nil {
+		return false
+	}
+	child, _ := load.Meta[ACPChildSessionMetaKey].(bool)
+	return child
 }
 
 // isSteerPrompt reports whether session/prompt params carry ACPSteerPromptMetaKey.

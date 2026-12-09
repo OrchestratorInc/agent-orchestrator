@@ -45,7 +45,7 @@ func TestTerminalLoginExclusionSurvivesDaemonRestart(t *testing.T) {
 	}
 	// Reopen the actual database and rebuild both services, keeping only the
 	// runtime and app-run identity as Electron does across a daemon restart.
-	reopened, err := sqlite.Open(dataDir)
+	reopened, err := sqlite.OpenPreMigrated(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,9 +111,6 @@ func TestTerminalLoginExclusionSurvivesDaemonRestart(t *testing.T) {
 
 func TestManagedAccountLoginDoesNotExcludeMainAuthentication(t *testing.T) {
 	for _, provider := range domain.AgentAccountProviders {
-		if !provider.MultiAccount() {
-			continue
-		}
 		for _, flow := range []string{"add", "sign-in-again"} {
 			for _, action := range []string{"inline", "terminal", "logout"} {
 				t.Run(string(provider)+"/"+flow+"/"+action, func(t *testing.T) {

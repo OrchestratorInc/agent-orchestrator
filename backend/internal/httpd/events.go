@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 
@@ -177,7 +178,7 @@ func parseEventsAfter(r *http.Request) (int64, error) {
 	}
 	seq, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || seq < 0 {
-		return 0, fmt.Errorf("invalid after: %q", raw)
+		return 0, errors.Errorf("invalid after: %q", raw)
 	}
 	return seq, nil
 }

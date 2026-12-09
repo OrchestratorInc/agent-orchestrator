@@ -18,7 +18,6 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // Spawn starts argv on a real PTY via creack/pty, sized rows×cols from birth
@@ -29,8 +28,7 @@ import (
 // exec.Cmd.Env semantics). ctx cancellation closes the PTY through the same
 // graceful detach path as an explicit client close. Windows uses a ConPTY path
 // (see spawn_windows.go).
-func Spawn(ctx context.Context, argv, env []string, rows, cols uint16) (_ ports.Stream, err error) {
-	defer func() { err = atPlace(errid.RuntimePtyexecSpawnCauses, err) }()
+func Spawn(ctx context.Context, argv, env []string, rows, cols uint16) (ports.Stream, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("ptyexec: empty attach command")
 	}
@@ -42,6 +40,7 @@ func Spawn(ctx context.Context, argv, env []string, rows, cols uint16) (_ ports.
 		cmd.Env = env
 	}
 	var f *os.File
+	var err error
 	if rows > 0 && cols > 0 {
 		f, err = pty.StartWithSize(cmd, &pty.Winsize{Rows: rows, Cols: cols})
 	} else {

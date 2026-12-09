@@ -9,9 +9,12 @@ function cssVar(name: string): string {
 /** xterm palettes harmonized to tokens.css (--color-term-* / semantic colors). */
 export function buildTerminalThemes(translucent = false): { dark: ITheme; light: ITheme } {
 	const namedThemeActive = typeof document !== "undefined" && Boolean(document.documentElement.dataset.styleTheme);
-	const terminalBg = namedThemeActive
+	// Opaque dark Interface v2 paints the centre panel, where terminals sit, a
+	// step darker than the frame (styles.css, --ao-opaque-center); the terminal
+	// takes that plate. Elsewhere it is the palette's or the default plate.
+	const terminalBg = cssVar("--ao-opaque-center") || (namedThemeActive
 		? cssVar("--background")
-		: cssVar("--color-bg-terminal-opaque") || cssVar("--color-bg-terminal");
+		: cssVar("--color-bg-terminal-opaque") || cssVar("--color-bg-terminal"));
 	const terminalForeground = namedThemeActive ? cssVar("--foreground") : cssVar("--color-text-terminal");
 	const terminalCursor = namedThemeActive ? cssVar("--primary") : cssVar("--color-working");
 	// Only the canvas becomes transparent; text colors and the block cursor's

@@ -37,6 +37,7 @@ type agentAccountsResponse struct {
 type sessionAgentAccounts struct {
 	Claude string `json:"claude,omitempty"`
 	Codex  string `json:"codex,omitempty"`
+	Agy    string `json:"agy,omitempty"`
 }
 
 type switchSessionAccountRequest struct {
@@ -263,7 +264,7 @@ func newAccountShowCommand(ctx *commandContext) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			out := cmd.OutOrStdout()
-			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\n", dash(res.Claude), dash(res.Codex))
+			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\nagy: %s\n", dash(res.Claude), dash(res.Codex), dash(res.Agy))
 			return err
 		},
 	}
