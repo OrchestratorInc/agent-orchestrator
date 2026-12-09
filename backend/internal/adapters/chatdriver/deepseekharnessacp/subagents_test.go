@@ -617,3 +617,33 @@ func TestReaderMakesRoomForNewChildrenOnceEarlierOnesSettle(t *testing.T) {
 		`call-1 end completed "Done again."`,
 	)
 }
+
+// Children that all settled before one read, as on a reattach, are each
+// reported: those reported first make room for the rest in the same read.
+func TestReaderReportsMoreChildrenThanItReadsAtOnceInOneRead(t *testing.T) {
+	home := t.TempDir()
+	parent := newDSHLog(t, home, parentSession, nil)
+	parent.prompt("Go.")
+	for i := range maxChildren + 1 {
+		id, name := fmt.Sprintf("22222222-2222-4222-8222-%012d", i), fmt.Sprintf("agent-%d", i)
+		parent.launch(fmt.Sprintf("call-%d", i), "subagent", name, id)
+		child := newDSHLog(t, home, id, childHeader())
+		child.runStart(1)
+		child.runWork(1, "Done.")
+		child.runEnd(1, "completed")
+		parent.settled(id, name, "completed", "finished.", "Its closing message:", "Done.")
+	}
+	r := openReader(home)
+	ended := map[string]bool{}
+	for _, line := range read(t, r) {
+		if launch, found := strings.CutSuffix(line, ` end completed "Done."`); found {
+			ended[launch] = true
+		}
+	}
+	if len(ended) != maxChildren+1 {
+		t.Fatalf("%d of %d children reported", len(ended), maxChildren+1)
+	}
+	if r.Busy() {
+		t.Fatal("every child has reported, so none is busy")
+	}
+}

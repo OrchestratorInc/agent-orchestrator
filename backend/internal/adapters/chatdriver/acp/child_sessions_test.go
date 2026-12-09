@@ -905,3 +905,34 @@ func TestChildSessionReportedChildrenMakeRoomForNewLaunches(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A child that streams while its own launch is being looked up takes the place
+// that lookup holds, so it is filed even with every other place taken.
+func TestChildSessionStreamingDuringItsLookupTakesTheLookupsPlace(t *testing.T) {
+	records := newChildSessionRecords()
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	conv.mu.Lock()
+	s := conv.childStateLocked()
+	for i := range maxChildSessions - 1 {
+		s.run[fmt.Sprintf("working-%d", i)] = "1"
+	}
+	conv.mu.Unlock()
+	// Recorded with its launch, but not yet listed among the parent's children,
+	// so the lookup is still under way when the child streams.
+	records.mu.Lock()
+	records.launches["late"] = [2]string{childTestParent, "call-late"}
+	records.mu.Unlock()
+	childSessionUpdate(t, agent, childTestParent, invokeSubagentCall("call-late", acpsdk.ToolCallStatusCompleted))
+	childSessionEvents(t, conv)
+	childSessionUpdate(t, agent, "late", childRead("call-read"))
+	step := conv.childItemID("late", "call-read")
+	for _, event := range childSessionEvents(t, conv) {
+		if event.ProviderItemID == step {
+			if parent := childDetail(t, event)["parentProviderItemId"]; parent != conv.providerItemID("call-late") {
+				t.Fatalf("the child's step files under %v", parent)
+			}
+			return
+		}
+	}
+	t.Fatal("the child's step was dropped")
+}

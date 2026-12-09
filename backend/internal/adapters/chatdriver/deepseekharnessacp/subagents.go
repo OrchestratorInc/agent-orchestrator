@@ -172,10 +172,10 @@ func (r *recordReader) current(child *childLog) bool {
 
 func (r *recordReader) Busy() bool {
 	for _, child := range r.order {
-		if child.launch == "" || child.parked {
+		if child.launch == "" {
 			continue
 		}
-		if (r.current(child) && !child.gone) || len(child.ends) > 0 {
+		if (!child.parked && r.current(child) && !child.gone) || len(child.ends) > 0 {
 			return true
 		}
 	}
@@ -212,25 +212,43 @@ func (r *recordReader) Read(ctx context.Context) ([]acpdriver.RecordedUpdate, er
 		}
 	}
 	var out []acpdriver.RecordedUpdate
-	for _, child := range r.order {
-		if child.launch == "" || child.parked {
-			continue
-		}
-		if !child.gone {
-			err := r.readChild(ctx, child, &out)
-			if err != nil {
-				if ctx.Err() != nil {
-					return out, err
-				}
-				// A child log that cannot be followed leaves its launch without
-				// its steps; the rest are unaffected.
-				child.gone = true
-				child.runOpen = false
+	// Children reported in this read make room for ones parked with work left.
+	for pass := r.order; len(pass) > 0; pass = r.admitParked() {
+		for _, child := range pass {
+			if child.launch == "" || child.parked {
+				continue
 			}
+			if !child.gone {
+				err := r.readChild(ctx, child, &out)
+				if err != nil {
+					if ctx.Err() != nil {
+						return out, err
+					}
+					// A child log that cannot be followed leaves its launch without
+					// its steps; the rest are unaffected.
+					child.gone = true
+					child.runOpen = false
+				}
+			}
+			r.releaseEnds(child, &out)
 		}
-		r.releaseEnds(child, &out)
 	}
 	return out, nil
+}
+
+// admitParked follows the parked children that have work left, as far as
+// there is room, and returns them.
+func (r *recordReader) admitParked() []*childLog {
+	var admitted []*childLog
+	for _, child := range r.order {
+		if child.parked && (!child.settled || len(child.ends) > 0) {
+			r.follow(child)
+			if !child.parked {
+				admitted = append(admitted, child)
+			}
+		}
+	}
+	return admitted
 }
 
 // startTurn moves the turn's start to a new prompt. What was waiting from the
