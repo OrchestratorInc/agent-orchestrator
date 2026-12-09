@@ -253,6 +253,11 @@ const TREE_ROW_HIT_CLASS = "before:absolute before:inset-y-0 before:right-full b
 // (`--nav-row-reach` in styles.css) reaches 3px above and below them, so the
 // gap still belongs to one row or the next.
 const DETAILED_ROW_REACH_CLASS = "[--nav-row-reach:3px]";
+// That rule reaches out from the session row's own box, but the row opens from
+// its button: the button reaches as far, so a click in the gap opens the row
+// it lights.
+const SESSION_BUTTON_REACH_CLASS =
+	"pointer-fine:after:absolute pointer-fine:after:inset-x-0 pointer-fine:after:inset-y-[calc(-1*var(--nav-row-reach,1px))] pointer-fine:after:content-['']";
 
 // Sessions/Projects section chrome: quieter 12px muted header so primary nav
 // and session rows carry the visual contrast.
@@ -4593,6 +4598,7 @@ const SessionRow = memo(function SessionRow({
 								// Detailed rows stack the title over a second line, centred: the
 								// second line's box fits its smaller type, so both lines get even room.
 								detailed ? "h-12 items-center py-0" : "h-8 items-center py-0",
+								SESSION_BUTTON_REACH_CLASS,
 								// In the tree the pill starts after the arm, so the dot keeps the
 								// reference's 8px inset from the pill's edge.
 								// The compact mark's own box pads it 6px; 4px more keeps it off the
