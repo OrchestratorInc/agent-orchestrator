@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
@@ -296,6 +295,8 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	}
 	if sink.nativeID != "" {
 		s.state.NativeID = sink.nativeID
+	} else if runErr == nil && sink.failure == "" && sink.mintedID != "" {
+		s.state.NativeID = sink.mintedID
 	}
 	saveErr := a.save(s)
 	s.mu.Unlock()
@@ -324,9 +325,8 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if err != nil {
 		return err
 	}
-	if invocation.NativeID != "" {
-		sink.NativeSession(invocation.NativeID)
-	}
+	// A minted id is only adopted after the turn succeeds; a failed first turn may never create it.
+	sink.mintedID = invocation.NativeID
 	cmd := aoprocess.CommandContext(ctx, a.cfg.Provider, invocation.Args...)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = turn.Cwd
@@ -338,11 +338,15 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if err != nil {
 		return err
 	}
-	started := time.Now()
+	var before any
+	if a.cfg.Recipe.Snapshot != nil {
+		before = a.cfg.Recipe.Snapshot(turn)
+	}
 	if err := cmd.Start(); err != nil {
 		return errors.Errorf("start %s: %w", filepath.Base(a.cfg.Provider), err)
 	}
 	parseErr := Parse(stdout, a.cfg.Recipe.Format, sink)
+	_, _ = io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -358,7 +362,7 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 		return errors.Errorf("%s exited with an error: %s", filepath.Base(a.cfg.Provider), lastLines(detail, 20))
 	}
 	if sink.nativeID == "" && a.cfg.Recipe.Discover != nil && waitErr == nil {
-		if id := a.cfg.Recipe.Discover(turn, started); id != "" {
+		if id := a.cfg.Recipe.Discover(turn, before); id != "" {
 			sink.NativeSession(id)
 		}
 	}
@@ -465,6 +469,7 @@ type notifySink struct {
 	sessionID acpsdk.SessionId
 	reply     strings.Builder
 	nativeID  string
+	mintedID  string
 	failure   string
 }
 

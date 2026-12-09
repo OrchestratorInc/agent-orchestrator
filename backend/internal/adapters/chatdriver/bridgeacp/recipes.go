@@ -1,11 +1,10 @@
 package bridgeacp
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -37,7 +36,7 @@ type Invocation struct {
 	Args []string
 	// Env is merged over the session environment.
 	Env map[string]string
-	// NativeID, when set, is the id the provider will use for this session before it prints anything (the bridge minted it and passed it in).
+	// NativeID is an id the bridge minted for the provider; it is kept only once a turn succeeds.
 	NativeID string
 }
 
@@ -47,8 +46,10 @@ type Recipe struct {
 	Format  Format
 	// Build returns the argv after the provider binary for one turn.
 	Build func(Turn) (Invocation, error)
-	// Discover finds the provider session id after a turn, for CLIs that never print it.
-	Discover func(turn Turn, started time.Time) string
+	// Snapshot records provider state before a turn so Discover can tell what the turn wrote.
+	Snapshot func(Turn) any
+	// Discover finds the provider session id after a successful turn, for CLIs that never print it.
+	Discover func(turn Turn, before any) string
 }
 
 // Recipes lists every harness the bridge serves.
@@ -125,7 +126,7 @@ var crushRecipe = Recipe{
 		args = appendModel(args, t.Model)
 		return Invocation{Args: append(args, "--", t.Prompt)}, nil
 	},
-	Discover: func(Turn, time.Time) string { return "crush-private-data-dir" },
+	Discover: func(Turn, any) string { return "crush-private-data-dir" },
 }
 
 // Continue: `cn -p --format json` prints one JSON document.
@@ -143,44 +144,80 @@ var continueRecipe = Recipe{
 		args = appendModel(args, t.Model)
 		return Invocation{Args: append(args, "--", t.Prompt)}, nil
 	},
-	Discover: func(t Turn, started time.Time) string {
-		home := strings.TrimSpace(t.Env["CONTINUE_GLOBAL_DIR"])
-		if home == "" {
-			if userHome, err := os.UserHomeDir(); err == nil {
-				home = filepath.Join(userHome, ".continue")
-			}
-		}
-		return newestSessionFile(filepath.Join(home, "sessions"), started)
+	Snapshot: func(t Turn) any { return sessionFileNames(continueSessionDir(t)) },
+	Discover: func(t Turn, before any) string {
+		seen, _ := before.(map[string]bool)
+		return newContinueSession(continueSessionDir(t), seen, t.Cwd)
 	},
 }
 
-// newestSessionFile returns the id of the newest <id>.json written at or after started, or "" when the turn wrote none.
-func newestSessionFile(dir string, started time.Time) string {
+func continueSessionDir(t Turn) string {
+	home := strings.TrimSpace(t.Env["CONTINUE_GLOBAL_DIR"])
+	if home == "" {
+		if userHome, err := os.UserHomeDir(); err == nil {
+			home = filepath.Join(userHome, ".continue")
+		}
+	}
+	return filepath.Join(home, "sessions")
+}
+
+func sessionFileNames(dir string) map[string]bool {
+	names := map[string]bool{}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return names
+	}
+	for _, entry := range entries {
+		names[entry.Name()] = true
+	}
+	return names
+}
+
+// newContinueSession returns the one session this turn created in cwd, or "" when none or several qualify.
+func newContinueSession(dir string, before map[string]bool, cwd string) string {
+	if before == nil || strings.TrimSpace(cwd) == "" {
+		return ""
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return ""
 	}
-	type candidate struct {
-		id   string
-		when time.Time
-	}
-	var found []candidate
+	match := ""
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".json") || name == "sessions.json" {
+		if entry.IsDir() || before[name] || !strings.HasSuffix(name, ".json") || name == "sessions.json" {
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil || info.ModTime().Before(started.Add(-time.Second)) {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
 			continue
 		}
-		found = append(found, candidate{id: strings.TrimSuffix(name, ".json"), when: info.ModTime()})
+		var session struct {
+			SessionID          string `json:"sessionId"`
+			WorkspaceDirectory string `json:"workspaceDirectory"`
+		}
+		if json.Unmarshal(data, &session) != nil || session.SessionID != strings.TrimSuffix(name, ".json") ||
+			!samePath(session.WorkspaceDirectory, cwd) {
+			continue
+		}
+		if match != "" {
+			return ""
+		}
+		match = session.SessionID
 	}
-	if len(found) == 0 {
-		return ""
+	return match
+}
+
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
 	}
-	sort.Slice(found, func(i, j int) bool { return found[i].when.After(found[j].when) })
-	return found[0].id
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA == nil && errB == nil {
+		return ra == rb
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 // Aider has no session id.
@@ -203,7 +240,7 @@ var aiderRecipe = Recipe{
 		args = appendModel(args, t.Model)
 		return Invocation{Args: append(args, "--message", t.Prompt)}, nil
 	},
-	Discover: func(Turn, time.Time) string { return "aider-chat-history" },
+	Discover: func(Turn, any) string { return "aider-chat-history" },
 }
 
 // memcode: `memcode run --protocol stream-json` streams JSON events and resumes by session id.
