@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestResolveACPProviderUsesSelectedProfile(t *testing.T) {
@@ -79,6 +81,53 @@ func TestResolveACPProviderHonorsAmbientOverride(t *testing.T) {
 	provider, err := ResolveACPProvider(t.Context(), "", nil)
 	if err != nil || provider != "openrouter" {
 		t.Fatalf("provider=%q, error=%v, want explicit openrouter", provider, err)
+	}
+}
+
+func TestResolveACPSelectionReturnsSavedModel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "providers.json")
+	content := `{"lastUsedProvider":"moonshot","providers":{"moonshot":{"settings":{"provider":"moonshot","model":" kimi-k3 "}},"anthropic":{"settings":{"provider":"anthropic","model":"claude-x"}}}}`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		explicit string
+		want     ACPSelection
+	}{
+		{want: ACPSelection{Provider: "moonshot", Model: "kimi-k3"}},
+		{explicit: "anthropic", want: ACPSelection{Provider: "anthropic", Model: "claude-x"}},
+		{explicit: "openrouter", want: ACPSelection{Provider: "openrouter"}},
+	} {
+		got, err := ResolveACPSelection(t.Context(), "", map[string]string{"CLINE_PROVIDER": tt.explicit, "CLINE_PROVIDER_SETTINGS_PATH": path})
+		if err != nil || got != tt.want {
+			t.Fatalf("explicit %q: selection = %+v, error=%v, want %+v", tt.explicit, got, err, tt.want)
+		}
+	}
+}
+
+func TestCheckACPCredential(t *testing.T) {
+	t.Setenv("CLINE_API_KEY", "")
+	for _, tt := range []struct {
+		provider string
+		env      map[string]string
+		wantErr  bool
+	}{
+		{provider: ""},
+		{provider: "cline"},
+		{provider: "cline-pass"},
+		{provider: "openai-codex"},
+		{provider: "moonshot", wantErr: true},
+		{provider: "moonshot", env: map[string]string{"CLINE_API_KEY": "  "}, wantErr: true},
+		{provider: "moonshot", env: map[string]string{"CLINE_API_KEY": "sk-user"}},
+	} {
+		err := CheckACPCredential(tt.provider, tt.env)
+		if tt.wantErr != errors.Is(err, ports.ErrChatAuthRequired) || (!tt.wantErr && err != nil) {
+			t.Fatalf("provider %q env %v: error = %v, wantErr=%v", tt.provider, tt.env, err, tt.wantErr)
+		}
+	}
+	t.Setenv("CLINE_API_KEY", "sk-daemon")
+	if err := CheckACPCredential("moonshot", nil); err != nil {
+		t.Fatalf("daemon CLINE_API_KEY: error = %v, want nil", err)
 	}
 }
 

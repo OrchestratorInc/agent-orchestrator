@@ -16,7 +16,7 @@ agent plugin. AO never downloads, packages, or substitutes the provider CLI.
 | --- | --- | --- | --- | --- |
 | Auggie | `auggie --acp` | `--model` at launch and `session/set_model` | ACP requests; `accept-edits`/`bypass` auto-resolve | session-private `--rules` file |
 | Autohand | `autohand-acp` | session-advertised model options | `AUTOHAND_PERMISSION_MODE=external`; `accept-edits`/`auto`/`bypass` auto-resolve | not injectable |
-| Cline | `cline --acp` | `CLINE_MODEL`/`CLINE_PROVIDER` env and `session/set_config_option` | `--auto-approve true` for `auto`/`bypass`; `accept-edits` auto-resolves edit tools | not injectable (ACP ignores `--system`) |
+| Cline | `cline --acp` | `CLINE_MODEL`/`CLINE_PROVIDER` env (saved model forwarded) and `session/set_config_option` | `--auto-approve true` for `auto`/`bypass`; `accept-edits` auto-resolves edit tools | not injectable (ACP ignores `--system`) |
 | Goose | `goose acp` | session-advertised model options | `GOOSE_MODE` env (`approve`/`smart_approve`/`auto`) | not injectable |
 | Kilo Code | `kilocode acp` | `session/set_config_option` (`model`, `effort`) | `KILO_CONFIG_CONTENT` permission map | `KILO_CONFIG_CONTENT` generated primary agent |
 | Kiro | `kiro-cli acp --agent ao` | `session/set_model` | ACP requests; `accept-edits`/`auto`/`bypass` auto-resolve | workspace-local `ao` custom agent |
@@ -53,6 +53,25 @@ Cline continues to manage credentials. With no saved selection, Cline's native
 fallback applies. Invalid or stale saved selections produce an actionable error.
 Cline locks its provider picker when `CLINE_PROVIDER` is set; change the saved
 provider with `cline auth` and start a new Chat to use another provider.
+ACP also ignores the model saved for the provider, so AO forwards it as
+`CLINE_MODEL` unless the Chat has its own model choice or `CLINE_MODEL` is set.
+
+Cline ACP authenticates only through Cline's own sign-ins (Cline account,
+ClinePass, ChatGPT subscription) or `CLINE_API_KEY`. It ignores the API key
+saved in `providers.json` for any other provider (bring-your-own-key providers
+such as Anthropic, OpenRouter, MiniMax, or Moonshot) and would instead send
+`CLINE_API_KEY` or a restored sign-in token to that provider. AO therefore
+refuses a Cline Chat whose selected provider is not a sign-in provider unless
+`CLINE_API_KEY` is set in Orchestrator's environment, with `CHAT_AUTH_REQUIRED`.
+Set `CLINE_API_KEY` to that provider's key, switch to a sign-in provider with
+`cline auth`, or run Cline as a terminal session, which reads saved keys
+normally. AO does not read or forward the saved key. Agent readiness reports the
+profile's credential for both session types and reads the same profile as the
+launch.
+
+Default and accept-edits launch Cline identically, as do auto and
+bypass-permissions, so switching within either pair applies on the next turn.
+Switching between the pairs changes `--auto-approve` and needs a new Chat.
 If a Cline turn completes normally without any visible response or activity,
 AO shows a notice suggesting that you check the selected provider's credits and
 sign-in. It does not treat an empty response as proof that authentication failed.
@@ -74,7 +93,8 @@ sign-in. It does not treat an empty response as proof that authentication failed
   (Auggie, Autohand, Kiro, Vibe) apply a mid-session change on the next tool
   call and ship no such validator. Goose compares the launched `GOOSE_MODE`
   rather than the AO mode, so switching between `auto` and `bypass` -- which
-  launch identically -- does not demand a restart.
+  launch identically -- does not demand a restart. Cline likewise compares its
+  launched `--auto-approve` value.
 
 ### Verification status
 
@@ -88,7 +108,7 @@ run, which confirms the launch shape without confirming session behavior.
 | --- | --- | --- |
 | Auggie | 0.18.1 | `auggie --acp` handshake: `loadSession: true`. `session/new` returns "Auggie does not currently support authenticating over ACP", so the driver `Probe` is the auth gate. |
 | Autohand | adapter 0.2.1 | `autohand-acp` handshake: `loadSession: true`, session capabilities `list`/`resume`/`fork`. `AUTOHAND_PERMISSION_MODE` is present in the published adapter. `session/new` requires `autohand login`. |
-| Cline | 3.0.62 | `cline --acp` handshake: `loadSession: true`. `--help` confirms `--acp` and `--auto-approve <boolean>`; `CLINE_MODEL` is present in the shipped binary. `session/new` requires login. |
+| Cline | 3.0.62 | `cline --acp` handshake: `loadSession: true`. `--help` confirms `--acp` and `--auto-approve <boolean>`; `CLINE_MODEL` is present in the shipped binary. `session/new` requires login. 3.0.76: `session/new` refuses a bring-your-own-key provider without a sign-in or `CLINE_API_KEY`, and the ACP config uses `CLINE_API_KEY` (else the sign-in token) as the selected provider's key; with `CLINE_API_KEY` set, MiniMax and Moonshot turns, approvals, and `session/load` resume completed. |
 | Kilo Code | 7.7.5 | `kilo acp --help` plus a full `session/new`: the session advertises selects `model`, `effort`, and `mode`, and `KILO_CONFIG_CONTENT` is present in the shipped binary. AO maps `model` and `effort`; `mode` is Kilo's agent mode, not an approval mode. `default_agent` was probed directly and is honored only for a primary agent -- see below. |
 | Kiro | not installed | `kiro-cli acp` is documented with `--agent <name>` only; no launch-time trust or model flag is published for the `acp` subcommand, so permissions stay on ACP requests. |
 | Goose | 1.51.0 | `goose acp` handshake: `loadSession: true`. `--help` lists exactly `--with-builtin` and `--enable-scheduler`, confirming no model or system-prompt flag; `GOOSE_MODE` and `smart_approve` are present in the shipped binary. `session/new` requires `GOOSE_PROVIDER`. |
