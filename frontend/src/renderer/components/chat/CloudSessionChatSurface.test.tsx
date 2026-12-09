@@ -1747,6 +1747,21 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "claude-code"] }));
 	});
 
+	it("asks an AGY worker for its chat models and invalidates the AGY catalog when accountListed is true", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, models: [
+			{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: true },
+		] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledWith("org-1", session.id, expect.any(Object)));
+		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
+	});
+
 	it("leaves the Cloud model lists alone when the session's list is the CLI's built-in one", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [{ id: "gpt-6.1-sol", displayName: "GPT-6.1-Sol", default: true }] });
