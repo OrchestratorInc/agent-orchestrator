@@ -29,7 +29,7 @@ export type ArtifactCardSelection = {
 	onToggle: () => void;
 };
 
-export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, selection, className, openedAt, sharedPreview = false }: {
+export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, panelVisible = true, selection, className, openedAt, sharedPreview = false }: {
 	row: ArtifactRow;
 	className?: string;
 	/** When someone else's link was last opened here, shown instead of its last change (Recently opened). */
@@ -40,6 +40,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 	onPreview: () => void;
 	actions: ReactNode;
 	previewLive?: boolean;
+	panelVisible?: boolean;
 	selection?: ArtifactCardSelection;
 }) {
 	const { t } = useTranslation();
@@ -52,11 +53,12 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					? <SharedArtifactThumbnail previewLive={previewLive} row={row} />
 					: row.shared
 					// Someone else's link has no copy here to draw a preview from.
-					? <span className="flex size-full items-center justify-center bg-[var(--solid-muted,var(--muted))] text-muted-foreground"><File aria-hidden="true" className="size-6" /></span>
-					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} previewLive={previewLive} />}
+					? <span className="flex size-full items-center justify-center bg-[var(--solid-muted,var(--muted))] text-muted-foreground"><File aria-hidden="true" className="size-icon-display" /></span>
+					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} panelVisible={panelVisible} row={row} previewLive={previewLive} />}
 			</span>
 			<Pressable
-				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "cursor-not-allowed hover:bg-transparent")}
+				aria-disabled={Boolean(selection?.disabledReason) || undefined}
+				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "hover:bg-transparent")}
 				data-telemetry-id={selection ? undefined : "artifacts.open"}
 				onClick={selection ? toggle : onPreview}
 				title={selection?.disabledReason ?? `${row.sessionTitle} · ${row.path}`}

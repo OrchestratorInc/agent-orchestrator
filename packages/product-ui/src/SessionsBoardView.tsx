@@ -210,7 +210,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 			data-testid="board-column"
 			data-column={column.column}
 		>
-			<div className="flex h-12 shrink-0 items-center gap-2.5 px-4">
+			<div className="flex h-12 shrink-0 items-center gap-2.5 px-4" data-telemetry-zone="board.column_header">
 				<span
 					data-testid="board-column-swatch"
 					className="size-[var(--size-swatch)] rounded-full"
@@ -221,7 +221,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 				</span>
 				<span className="ml-auto tabular-nums text-xs leading-none text-passive">{ordered.length}</span>
 			</div>
-			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3">
+			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3" data-telemetry-zone="board.column_body">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
 						<Fragment key={session.id}>{renderSessionCard(session)}</Fragment>
@@ -450,6 +450,7 @@ export function SessionCardView({
 	return (
 		<div
 			onClick={interactive ? onOpen : undefined}
+			data-pointer-control={interactive ? "" : undefined}
 			data-telemetry-id={interactive ? "board.card" : undefined}
 			role={interactive || still ? undefined : "listitem"}
 			className={cn(
@@ -462,9 +463,8 @@ export function SessionCardView({
 						: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-fast ease-out",
 				!still && ((session.plainSurface ? undefined : badge.cardClassName) ?? "border-border bg-surface"),
 				interactive &&
-					(listSelection
-						? "cursor-pointer"
-						: "cursor-pointer hover:bg-interactive-hover focus-within:bg-interactive-hover active:scale-[0.99] has-[button:active]:scale-100 has-[a:active]:scale-100"),
+					!listSelection &&
+					"hover:bg-interactive-hover focus-within:bg-interactive-hover active:scale-[0.99] has-[button:active]:scale-100 has-[a:active]:scale-100",
 				needsAttention &&
 					(still
 						? "bg-[color-mix(in_srgb,var(--color-status-needs-you)_10%,var(--popover))]"

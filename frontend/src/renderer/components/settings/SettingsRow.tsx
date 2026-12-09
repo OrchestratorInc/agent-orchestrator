@@ -20,7 +20,7 @@ function SettingsRowLabel({
 	) : null;
 	if (description === undefined) {
 		return (
-			<div className="flex min-w-0 flex-1 items-center gap-(--size-settings-row-icon-gap)">
+			<div className="flex min-w-0 flex-1 items-center gap-(--size-settings-row-icon-gap)" data-telemetry-zone="settings.row_label">
 				{lead}
 				{Icon ? <Icon className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" /> : null}
 				<span className="min-w-0 truncate text-sm leading-5 text-settings-label">{label}</span>
@@ -28,7 +28,7 @@ function SettingsRowLabel({
 		);
 	}
 	return (
-		<div className="flex min-w-0 flex-1 items-start gap-(--size-settings-row-icon-gap)">
+		<div className="flex min-w-0 flex-1 items-start gap-(--size-settings-row-icon-gap)" data-telemetry-zone="settings.row_label">
 			{lead}
 			{Icon ? <Icon className="mt-[2.5px] size-icon-md shrink-0 text-settings-muted" aria-hidden="true" /> : null}
 			{/* flex-1: the column takes the width up to the control, so a full-width
@@ -78,6 +78,7 @@ export function SettingsRow({
 }) {
 	return (
 		<div
+			data-telemetry-zone="settings.row"
 			{...rowProps}
 			className={cn(
 				"settings-row-bar",

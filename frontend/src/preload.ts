@@ -88,6 +88,7 @@ import {
 } from "./shared/cloud-share";
 import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
 import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./main/cloud-folder-push";
+import type { CloudSigninsPrepared, CloudSigninsSaved } from "./main/cloud-browser-signins";
 export type { PushFolderInput, PushFolderPreview, PushFolderResult };
 import type {
 	CloudCpProxyRequestInit,
@@ -563,7 +564,7 @@ const api = {
 			ipcRenderer.invoke("theme:persist-terminal", scheme) as Promise<void>,
 		// The shell goes transparent over a live native browser page, so whatever
 		// shows through its unpainted gutters is the native window background.
-		setWindowBackground: (color: string) => ipcRenderer.invoke("theme:set-window-background", color) as Promise<void>,
+		setWindowBackground: (color: string, captionSymbolColor?: string) => ipcRenderer.invoke("theme:set-window-background", color, captionSymbolColor) as Promise<void>,
 		// macOS only: swap the painted window background for native vibrancy so
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
@@ -1233,6 +1234,13 @@ const api = {
 		// the secret-looking files it leaves out, or why it cannot go.
 		previewFolderUpload: (input: { folder: string }) =>
 			ipcRenderer.invoke("cloud:previewFolderUpload", input) as Promise<PushFolderPreview>,
+		prepareBrowserSignins: (input: { sourceId: string; profileIds: string[] }) =>
+			ipcRenderer.invoke("cloudSignins:prepare", input) as Promise<CloudSigninsPrepared>,
+		sendBrowserSignins: (input: { token: string; sites: string[]; orgId: string; projectId: string }) =>
+			ipcRenderer.invoke("cloudSignins:send", input) as Promise<CloudSigninsSaved>,
+		discardBrowserSignins: () => ipcRenderer.invoke("cloudSignins:discard") as Promise<void>,
+		clearBrowserSignins: (input: { orgId: string; projectId: string }) =>
+			ipcRenderer.invoke("cloudSignins:clear", input) as Promise<CloudSigninsSaved>,
 		// The context a sign-in that just completed added (CloudSignInContext),
 		// with its account, taken once; null when there is none.
 		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,
