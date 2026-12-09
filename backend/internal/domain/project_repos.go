@@ -85,9 +85,10 @@ type OwnedRootChange struct {
 	// PriorLayout is recorded on the project's sessions that have none yet,
 	// so they keep restoring the way they were made.
 	PriorLayout SessionWorkspaceLayout
-	// Config, when not nil, replaces the project's config: setup that ran in
-	// the old root moves onto its repo row.
-	Config *ProjectConfig
+	// SetupRepo, when set, names the repo in Repos that the old root became.
+	// The setup and default branch that ran in the old root move from the
+	// project's config, as stored when the change is written, onto that repo.
+	SetupRepo string
 	// Repos, when not nil, replaces the project's whole repo list.
 	Repos []WorkspaceRepoRecord
 }
@@ -103,4 +104,17 @@ func (p ProjectRecord) SetupSteps(repos []WorkspaceRepoRecord) []string {
 		steps = append(steps, repo.Setup.PostCreate...)
 	}
 	return steps
+}
+
+// WithoutRootSetup splits off the setup and default branch that run in a
+// project's own root, for moving onto the repo that root becomes. It returns
+// the config without them; every other field stays.
+func (c ProjectConfig) WithoutRootSetup() (ProjectConfig, WorkspaceRepoSetup, string) {
+	setup := WorkspaceRepoSetup{Symlinks: c.Symlinks, PostCreate: c.PostCreate, PreRemove: c.PreRemove}
+	branch := strings.TrimSpace(c.DefaultBranch)
+	if branch == DefaultBranchAuto {
+		branch = ""
+	}
+	c.DefaultBranch, c.Symlinks, c.PostCreate, c.PreRemove = "", nil, nil, nil
+	return c, setup, branch
 }

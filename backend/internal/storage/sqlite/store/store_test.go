@@ -3074,3 +3074,38 @@ func TestSessionWorktreeKeepsItsRecordedSource(t *testing.T) {
 		t.Fatalf("rows = %+v, %v; want the recorded source kept", rows, err)
 	}
 }
+
+// Moving a project onto an owned root takes the root's setup from the config
+// stored when the change is written, so an edit made while the root was being
+// built is neither lost nor left behind.
+func TestOwnProjectRootMovesTheCurrentSetup(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.UpsertWorkspaceProject(ctx, domain.ProjectRecord{ID: "ao", Path: "/code/ao", Kind: domain.ProjectKindWorkspace, RegisteredAt: now,
+		Config: domain.ProjectConfig{PostCreate: []string{"npm ci"}, DefaultBranch: "main"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SetProjectInstructions(ctx, "ao", ptrString("be brief"), nil); err != nil {
+		t.Fatal(err)
+	}
+	repos := []domain.WorkspaceRepoRecord{
+		{ProjectID: "ao", Name: "ao", RelativePath: "ao", SourcePath: "/code/ao", RegisteredAt: now, Origin: domain.WorkspaceRepoOriginAdded},
+	}
+	if err := s.OwnProjectRoot(ctx, domain.OwnedRootChange{ProjectID: "ao", Path: "/data/projects/ao", PriorLayout: domain.SessionWorkspaceLayoutNested, SetupRepo: "ao", Repos: repos}); err != nil {
+		t.Fatalf("own root: %v", err)
+	}
+	got, _, err := s.GetProject(ctx, "ao")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config.AgentRules != "be brief" || len(got.Config.PostCreate) != 0 || got.Config.DefaultBranch != "" {
+		t.Fatalf("config = %+v, want the rules kept and the root setup moved off", got.Config)
+	}
+	rows, err := s.ListWorkspaceRepos(ctx, "ao")
+	if err != nil || len(rows) != 1 || len(rows[0].Setup.PostCreate) != 1 || rows[0].DefaultBranch != "main" {
+		t.Fatalf("repos = %+v, %v; want the root's setup and branch on its repo", rows, err)
+	}
+}
+
+func ptrString(s string) *string { return &s }
