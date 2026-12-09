@@ -89,9 +89,6 @@ func (s *Store) CreateAutomationSession(ctx context.Context, rec domain.SessionR
 // sessionWorkspaceLayout reads the project's kind in the inserting transaction,
 // so a session records the shape its project had when the row was written.
 func sessionWorkspaceLayout(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionWorkspaceLayout, error) {
-	if rec.BotID != "" {
-		return "", nil
-	}
 	if rec.ProjectID == "" {
 		return domain.SessionWorkspaceLayoutScratch, nil
 	}
@@ -119,19 +116,6 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return domain.SessionRecord{}, false, errors.Errorf("find session for automation run %s: %w", *rec.AutomationRunID, err)
-		}
-	}
-
-	if rec.BotRepoID != "" {
-		owner, err := q.GetBotRepoOwner(ctx, rec.BotRepoID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
-		}
-		if err != nil {
-			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
-		}
-		if owner != rec.BotID {
-			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
 		}
 	}
 
@@ -1388,8 +1372,6 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ClientRequestCommitted:    row.ClientRequestCommitted,
 		ProjectID:                 projectIDValue(row.ProjectID),
 		AutomationRunID:           row.AutomationRunID,
-		BotID:                     idValue(row.BotID),
-		BotRepoID:                 idValue(row.BotRepoID),
 		ParentSessionID:           idValue(row.ParentSessionID),
 		OwnerID:                   row.OwnerID,
 		OwnerName:                 row.OwnerName,
@@ -1599,8 +1581,6 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ProvisionError:                   rec.ProvisionError,
 		IsTaskPreparation:                rec.IsTaskPreparation,
 		AutomationRunID:                  rec.AutomationRunID,
-		BotID:                            optionalID(rec.BotID),
-		BotRepoID:                        optionalID(rec.BotRepoID),
 		ParentSessionID:                  optionalID(rec.ParentSessionID),
 		WorkspaceLayout:                  string(rec.WorkspaceLayout),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,

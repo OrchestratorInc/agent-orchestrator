@@ -1,4 +1,3 @@
-import { isBotSession } from "./bots";
 import {
 	attentionZone,
 	isOrchestratorSession,
@@ -132,7 +131,7 @@ function listedSessions(
 	workspace: WorkspaceSummary,
 	sessionOrders: SidebarOrderInput["sessionOrders"],
 ): WorkspaceSession[] {
-	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session));
+	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true);
 	// The published order is what the group shows now, so splitting it by each
 	// session's current pin reproduces that list exactly.
 	return orderGroupSessions(visible, splitGroupOrder(sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], visible));

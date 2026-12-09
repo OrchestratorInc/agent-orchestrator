@@ -38,8 +38,6 @@ type AppSettings struct {
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
 	Canvas bool
-	// BotsExperience shows the bot UI in the app. Off by default.
-	BotsExperience bool
 	// OrchestratorMode is which interface the app shows.
 	OrchestratorMode domain.OrchestratorMode
 	// SessionRetentionDays is how long an archived session is kept before the
@@ -69,7 +67,6 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		CommitAttribution:    row.CommitAttribution,
 		SkillSharing:         row.SkillSharing,
 		Canvas:               row.Canvas,
-		BotsExperience:       row.BotsExperience,
 		OrchestratorMode:     domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
@@ -151,19 +148,6 @@ func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) erro
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
 		return errors.Errorf("set canvas: %w", err)
-	}
-	return nil
-}
-
-// SetBotsExperience persists whether the app shows the bot UI.
-func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.SetBotsExperience(ctx, gen.SetBotsExperienceParams{
-		BotsExperience: enabled,
-		UpdatedAt:      now,
-	}); err != nil {
-		return errors.Errorf("set bots experience: %w", err)
 	}
 	return nil
 }

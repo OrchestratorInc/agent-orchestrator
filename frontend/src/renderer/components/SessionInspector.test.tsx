@@ -8700,8 +8700,8 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-launcher-item-browser")).toHaveTextContent("Browser");
   });
 
-  it("leaves Archive out of a standalone bot's Summary, where it would end the bot", () => {
-    const home = session([], { kind: undefined, botHome: true, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad", status: "idle" });
+  it("leaves Archive out of the Summary on an orchestrator's page, where it would end the orchestrator", () => {
+    const home = session([], { kind: undefined, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad", status: "idle" });
     renderWithQuery(
       <SessionInspector orchestrator session={home} summaryTab={{ label: "Juno", icon: <span />, lead: <div data-testid="bot-details" /> }} />,
     );

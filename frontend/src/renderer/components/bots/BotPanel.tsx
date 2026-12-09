@@ -143,7 +143,6 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 				))}
 				<li>
 					<BotRepoAdder
-						orchestrator={bot.orchestrator}
 						disabled={ops.savingRepos || adding.settingUp}
 						existingPaths={bot.repos.map((repo) => repo.path)}
 						onAdd={adding.add}

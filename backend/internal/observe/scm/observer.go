@@ -1352,15 +1352,13 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 		if branch == "" {
 			continue
 		}
-		if sess.ProjectID == "" && sess.BotID != "" {
-			botRepos, err := o.botSCMSessionRepos(ctx, sess, branch)
+		if sess.ProjectID == "" {
+			// A standalone session has no project repo to discover new PRs in,
+			// but PRs it already tracks (a preserved bot worker's, say) keep
+			// refreshing from the repo each one records.
+			repos, err := o.trackedPRRepos(ctx, sess)
 			if err != nil {
 				return nil, nil, err
-			}
-			sessionRepos = append(sessionRepos, botRepos...)
-			repos := make([]ports.SCMRepo, 0, len(botRepos))
-			for _, sr := range botRepos {
-				repos = append(repos, sr.repo)
 			}
 			if err := o.addTrackedSubjects(ctx, out, sess, branch, repos); err != nil {
 				return nil, nil, err
@@ -1440,52 +1438,23 @@ func (o *Observer) addTrackedSubjects(ctx context.Context, out map[string]*subje
 	return nil
 }
 
-// botRepoStore is the optional bot read boundary. A store without bot
-// persistence has no bot sessions to observe.
-type botRepoStore interface {
-	ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.BotRepo, error)
-	ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error)
-}
-
-// botSCMSessionRepos are the repos a bot's worker opens PRs in: the bot repos
-// it was started on, each with its clone's other remotes, so its PRs are
-// found by branch and refreshed like a project worker's. A bot session has
-// no project; its repos come from the bot.
-func (o *Observer) botSCMSessionRepos(ctx context.Context, sess domain.SessionRecord, branch string) ([]sessionRepo, error) {
-	bots, ok := o.store.(botRepoStore)
-	if !ok || sess.Kind == domain.KindBot {
-		return nil, nil
-	}
-	used, err := bots.ListSessionBotRepoIDs(ctx, sess.ID)
-	if err != nil || len(used) == 0 {
-		return nil, err
-	}
-	all, err := bots.ListBotRepos(ctx, sess.BotID)
+// trackedPRRepos are the repos of the PRs a session tracks that record their
+// own provider, host and repo.
+func (o *Observer) trackedPRRepos(ctx context.Context, sess domain.SessionRecord) ([]ports.SCMRepo, error) {
+	prs, err := o.store.ListPRsBySession(ctx, sess.ID)
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[domain.BotRepoID]domain.BotRepo, len(all))
-	for _, repo := range all {
-		byID[repo.ID] = repo
-	}
-	var checkouts [][]ports.SCMRepo
-	for _, id := range used {
-		repo, ok := byID[id]
-		if !ok {
+	var repos []ports.SCMRepo
+	for _, pr := range trackedPRsForSession(sess, prs) {
+		if pr.Provider == "" || pr.Host == "" || pr.Repo == "" {
 			continue
 		}
-		originURL := strings.TrimSpace(repo.OriginURL)
-		if originURL == "" && repo.Path != "" {
-			originURL = resolveGitOriginURL(repo.Path)
+		if repo, ok := repoForTrackedPR(pr, nil); ok {
+			repos = append(repos, repo)
 		}
-		origin, ok := o.provider.ParseRepository(originURL)
-		if !ok {
-			o.logger.Debug("scm observer: bot repo has no supported SCM origin", "bot", sess.BotID, "repo", repo.Name)
-			continue
-		}
-		checkouts = append(checkouts, o.resolveScanRepos(ctx, domain.ProjectRecord{Path: repo.Path}, origin))
 	}
-	return checkoutSessionRepos(sess, branch, false, checkouts...), nil
+	return repos, nil
 }
 
 // The stored origin remains usable when the checkout is temporarily unavailable.

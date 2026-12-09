@@ -2,7 +2,6 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot } from "../../hooks/useBots";
 import type { BotSetupRecord } from "../../lib/bot-setup";
 
 const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
@@ -12,13 +11,7 @@ const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
 	state: { bots: [] as unknown[], workspaces: [] as unknown[] },
 }));
 
-vi.mock("../../hooks/useBots", async (importOriginal) => ({
-	botRepoInputs: (await importOriginal<typeof import("../../hooks/useBots")>()).botRepoInputs,
-	useBots: () => ({ data: state.bots }),
-	useReplaceBotRepos: () => ({ mutateAsync: replaceRepos, isPending: false }),
-	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
-	useBotSessions: () => ({ data: [] }),
-}));
+
 vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
 	checkRepo,
@@ -47,10 +40,11 @@ vi.mock("./BotRepoSetup", () => ({
 
 import { TooltipProvider } from "../ui/tooltip";
 import { BubbleReplies } from "../chat/ChatTimelineItems";
-import { StandaloneBotOpsProvider } from "./bot-ops";
+import type { BotView } from "./bot-ops";
+import { TestBotOps } from "./bot-ops.test-utils";
 import { BotSetup, BotSetupReady } from "./BotSetup";
 
-const bot: Bot = {
+const bot: BotView & Record<string, unknown> = {
 	id: "b1",
 	name: "Bot 2",
 	color: "blue",
@@ -65,10 +59,10 @@ const bot: Bot = {
 const usedRepo = (path: string, name: string, addedAt: string) => ({ id: path, name, path, addedAt, setup: {} });
 
 let latest: BotSetupRecord = {};
-function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; withBot?: Bot }) {
+function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; withBot?: BotView }) {
 	const [record, setRecord] = useState<BotSetupRecord>(initial);
 	latest = record;
-	return <TooltipProvider><StandaloneBotOpsProvider bot={withBot}><BotSetup bot={withBot} record={record} onRecord={setRecord} /></StandaloneBotOpsProvider></TooltipProvider>;
+	return <TooltipProvider><TestBotOps bot={withBot} saveRepos={replaceRepos} recentRepos={(state.bots as BotView[]).flatMap((other) => other.repos)}><BotSetup bot={withBot} record={record} onRecord={setRecord} /></TestBotOps></TooltipProvider>;
 }
 
 const REPOS_QUESTION = "Which repos should I coordinate?";

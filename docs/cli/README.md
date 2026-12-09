@@ -643,10 +643,7 @@ the report. Re-running skips rows that already exist.
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
 | `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
 | `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
-| `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
-| `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]...` | `POST /api/v1/bots`; starts the bot's home session, whose folder gets a `REPOS.md` listing the bot's repos. Every bot works as an orchestrator |
-| `ao bot objective <bot> [--set "<text>" \| --default]` | Prints the bot's objective (the default one when none is set); `--set`/`--default` call `PUT /api/v1/bots/{botId}/objective`. The home session reads it from `OBJECTIVE.md`, rewritten at once. A bot's own sessions may change it only when the user allows it in the bot's settings (else 403 `BOT_OBJECTIVE_LOCKED`) |
-| `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
+| `ao project repo ls/add/rm <project>` | `GET/POST /api/v1/projects/{id}/repos`, `DELETE /api/v1/projects/{id}/repos/{name}`; adding to a project whose folder is the user's repo first moves it onto a root Orchestrator owns |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
 | `ao connector connect/test/disconnect` | `POST /api/v1/connectors/{id}/connect`, `/connect/finish`, `/test`, `/disconnect` |
 | `ao connector import`               | `GET/POST /api/v1/connectors/import`          |

@@ -80,8 +80,6 @@ type APIDeps struct {
 	SessionImport  controllers.SessionImportService
 	Directories    controllers.DirectoryBrowserService
 	ShellTerminals controllers.ShellTerminalService
-	Bots           controllers.BotService
-	BotFolders     controllers.BotFolderService
 	RepoSetup      controllers.RepoSetupService
 	Connectors     controllers.ConnectorService
 	// Conversations is nil until a Chat driver is wired; the controller then
@@ -220,8 +218,6 @@ type API struct {
 	sessionMoves  *controllers.SessionMovesController
 	fs            *controllers.FSController
 	shellTerms    *controllers.ShellTerminalsController
-	bots          *controllers.BotsController
-	botFolders    *controllers.BotFoldersController
 	repoSetup     *controllers.RepoSetupController
 	connectors    *controllers.ConnectorsController
 	conversations *controllers.ConversationsController
@@ -309,8 +305,6 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves, HostID: deps.HostID},
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
-		bots:          &controllers.BotsController{Svc: deps.Bots},
-		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		repoSetup:     &controllers.RepoSetupController{Svc: deps.RepoSetup},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents},
@@ -425,7 +419,6 @@ func (a *API) Register(root chi.Router) {
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
 						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" ||
 						// Setting up a repo pushes the whole folder to GitHub.
-						pattern == "/api/v1/bots/repos/apply" || pattern == "/api/v1/bots/repos/apply/stream" ||
 						pattern == "/api/v1/repo-setup/apply" || pattern == "/api/v1/repo-setup/apply/stream" {
 						clone.ServeHTTP(w, req)
 						return
@@ -531,8 +524,6 @@ func (a *API) Register(root chi.Router) {
 			a.sessionMoves.Register(r)
 			a.fs.Register(r)
 			a.shellTerms.Register(r)
-			a.bots.Register(r)
-			a.botFolders.Register(r)
 			a.repoSetup.Register(r)
 			a.connectors.Register(r)
 			a.conversations.Register(r)

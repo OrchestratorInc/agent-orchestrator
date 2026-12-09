@@ -52,7 +52,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 							session={home}
 							hostId={hostId}
 							itemFilter={botChatItems}
-							welcomeHeading={bot.objective || (bot.orchestrator ? t("orchestratorView.pageTitle") : t("bots.page.title"))}
+							welcomeHeading={bot.objective || t("orchestratorView.pageTitle")}
 							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />}
 							welcomePrompts={false}
 							composerTray={<BotRepoTray bot={bot} />}
