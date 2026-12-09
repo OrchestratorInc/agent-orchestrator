@@ -1465,8 +1465,12 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	}
 	lease.AgentControl = control
 	replaced := hadPrevious && deviceKey(previous.Device) != key
-	if replaced {
+	if hadPrevious && previous.Device.ID != booted.ID {
+		// Another device, or the same phone over another connection (USB to
+		// Wi-Fi): streams opened over the old one must close.
 		s.stopWatchLocked(sl)
+	}
+	if replaced {
 		s.holdReleaseLocked(deviceKey(previous.Device))
 		if previous.Suspended && s.suspending[deviceKey(previous.Device)] == nil {
 			// Asleep, so off already: nothing to park.

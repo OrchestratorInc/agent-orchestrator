@@ -88,16 +88,24 @@ func (p *Provider) SystemSeesPairing(ctx context.Context, name string) bool {
 	return browsed(string(out), name)
 }
 
-// browsed reads `dns-sd -B` for a service with this name being added:
-// timestamp, "Add", flags, interface, domain, type, then the name.
+// browsed reads `dns-sd -B` for a service with this name still offered once
+// all of it is read: timestamp, "Add" or "Rmv", flags, interface, domain,
+// type, then the name. One removed again was not seen.
 func browsed(out, name string) bool {
+	offered := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) > 6 && fields[1] == "Add" && strings.Join(fields[6:], " ") == name {
-			return true
+		if len(fields) <= 6 || strings.Join(fields[6:], " ") != name {
+			continue
+		}
+		switch fields[1] {
+		case "Add":
+			offered[fields[3]] = true
+		case "Rmv":
+			delete(offered, fields[3])
 		}
 	}
-	return false
+	return len(offered) > 0
 }
 
 // wirelessSerial reports whether an adb serial is a phone connected over

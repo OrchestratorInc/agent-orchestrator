@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -218,6 +219,43 @@ func TestAPhoneOnUSBAndWiFiIsOnePhone(t *testing.T) {
 	}
 	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "69101XEA33V537"}); apiCode(err) != "DEVICE_IN_USE" {
 		t.Fatalf("open over USB err = %v, want DEVICE_IN_USE", err)
+	}
+}
+
+// Moving a held phone from USB to Wi-Fi closes the streams opened over USB.
+func TestSwitchingAPhonesConnectionClosesItsStreams(t *testing.T) {
+	p := phoneFleet()
+	p.addDevice(pixelOverWiFi)
+	svc, _ := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, watch, err := svc.HubTarget(ctx, "s-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: pixelOverWiFi.ID})
+	if err != nil || lease.Device.ID != pixelOverWiFi.ID {
+		t.Fatalf("open over Wi-Fi = %+v, %v", lease.Device, err)
+	}
+	select {
+	case <-watch.Done():
+	default:
+		t.Fatal("the stream opened over USB is still open")
+	}
+}
+
+// Pairing needs device support on: off, it says so rather than pair a phone
+// it could not list.
+func TestWirelessPairingNeedsDeviceSupportOn(t *testing.T) {
+	p := &pairingProvider{fakeProvider: phoneFleet(), scanned: func(int) bool { return true }}
+	svc := pairingService(t, p)
+	if err := os.Remove(markerPath(svc.cfg.DataDir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartWirelessPairing(context.Background()); apiCode(err) != "DEVICES_DISABLED" {
+		t.Fatalf("err = %v, want DEVICES_DISABLED", err)
 	}
 }
 
