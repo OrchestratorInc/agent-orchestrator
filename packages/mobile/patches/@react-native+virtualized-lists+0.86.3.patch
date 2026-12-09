@@ -1,5 +1,5 @@
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-index 0fa5b419f5..0cc1568293 100644
+index 0fa5b419f5..2856bbeade 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
 @@ -59,6 +59,11 @@ export type CellMetricProps = {
@@ -101,6 +101,41 @@ index 0fa5b419f5..0cc1568293 100644
    }
  
    /**
+@@ -169,21 +245,20 @@ export default class ListMetricsAggregator {
+     } else {
+       let offset;
+ 
+-      const highestMeasuredCellIndex = this.getHighestMeasuredCellIndex();
+-      if (highestMeasuredCellIndex < index) {
+-        // If any of the cells before this one have been laid out already, we
+-        // should use that information in the estimations.
+-        // This is important because if the list has a header, the initial cell
+-        // will have a larger offset that we should take into account here.
+-        const highestMeasuredCellFrame = this.getCellMetrics(
+-          highestMeasuredCellIndex,
+-          props,
+-        );
+-        if (highestMeasuredCellFrame) {
++      // Count on from the nearest cell before this one that has been laid
++      // out, not only past the highest: a spacer runs from its first cell's
++      // estimate to its last cell's end, so an estimate behind the cell
++      // above it (the average times the index, with a long row above)
++      // stretched the spacer, pushed the cells after it down past where
++      // their metrics say, and the window left the screen empty there.
++      for (let before = index - 1; before >= 0; before--) {
++        const frame = this.getCellMetrics(before, props);
++        if (frame) {
+           offset =
+-            highestMeasuredCellFrame.offset +
+-            highestMeasuredCellFrame.length +
+-            this._averageCellLength * (index - highestMeasuredCellIndex - 1);
++            frame.offset +
++            frame.length +
++            this._averageCellLength * (index - before - 1);
++          break;
+         }
+       }
+ 
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
 index 2264507c3a..f1a0a652d5 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
