@@ -2918,7 +2918,7 @@ func (m *Manager) destroySpawnWorkspace(ctx context.Context, ws ports.WorkspaceI
 		m.logger.Warn("spawn rollback: workspace ownership changed; preserving workspace", "sessionID", ws.SessionID, "error", err)
 		return false
 	}
-	if err := m.runPreRemove(ws.ProjectID, ws.Path); err != nil {
+	if err := m.runPreRemove(domain.SessionRecord{ID: ws.SessionID, ProjectID: ws.ProjectID}, ws.Path); err != nil {
 		m.logger.Warn("spawn rollback: workspace cleanup failed; preserving workspace", "sessionID", ws.SessionID, "error", err)
 		return false
 	}
@@ -3655,7 +3655,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 				return KillResult{CleanupPending: true}, nil
 			}
 		}
-		if err := m.runPreRemove(rec.ProjectID, ws.Path); err != nil {
+		if err := m.runPreRemove(rec, ws.Path); err != nil {
 			return KillResult{}, err
 		}
 		// Give workspace removal its own budget after untimed user commands.
@@ -3803,7 +3803,7 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 	if err := m.recordTermination(ctx, rec.ID, true); err != nil {
 		return err
 	}
-	m.runReplacementPreRemove(rec.ID, rec.ProjectID, ws.Path)
+	m.runReplacementPreRemove(rec, ws.Path)
 	ctx, cancelWorkspace := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancelWorkspace()
 	if err := m.workspace.ForceDestroy(ctx, ws); err != nil {
@@ -3881,7 +3881,7 @@ func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec 
 	if err := m.recordTermination(ctx, rec.ID, false); err != nil {
 		return err
 	}
-	m.runReplacementPreRemove(rec.ID, rec.ProjectID, rec.Metadata.WorkspacePath)
+	m.runReplacementPreRemove(rec, rec.Metadata.WorkspacePath)
 	ctx, cancelWorkspace := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancelWorkspace()
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -5826,7 +5826,7 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 		m.restoreForkStartingFiles(ctx, project, rec, ws.Path)
 	}
 	if err := m.runOwedSetup(rec.ID, recreated, func() error {
-		return m.provisionWorkspaceWith(ctx, project, rec.ID, ws.Path, attributionRecorded, "")
+		return m.provisionWorkspaceWith(ctx, m.sessionSetupView(ctx, project, rec), rec.ID, ws.Path, attributionRecorded, "")
 	}); err != nil {
 		m.logger.Error("restore-all: setup recreated workspace failed", "sessionID", rec.ID, "error", err)
 		captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
@@ -5926,7 +5926,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 			m.restoreForkStartingFiles(ctx, project, rec, ws.Path)
 		}
 		if err := m.runOwedSetup(rec.ID, recreated, func() error {
-			return m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path)
+			return m.provisionRecreatedWorkspace(ctx, m.sessionSetupView(ctx, project, rec), rec.ID, ws.Path)
 		}); err != nil {
 			return ports.WorkspaceInfo{}, errors.Errorf("setup recreated workspace: %w", err)
 		}
@@ -5963,7 +5963,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		return ports.WorkspaceInfo{}, errors.Errorf("restore attachments: %w", err)
 	}
 	if err := m.runOwedSetup(rec.ID, recreated, func() error {
-		return m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path)
+		return m.provisionRecreatedWorkspace(ctx, m.sessionSetupView(ctx, project, rec), rec.ID, ws.Path)
 	}); err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("setup recreated workspace: %w", err)
 	}
@@ -7191,7 +7191,7 @@ func (m *Manager) cleanupOne(ctx context.Context, rec domain.SessionRecord, ws p
 		m.logger.Warn("cleanup: attachment preservation failed", "sessionID", rec.ID, "error", err)
 		return ports.WorkspaceReclaimRemoved, refusedAttachmentsFailed
 	}
-	if err := m.runPreRemove(rec.ProjectID, ws.Path); err != nil {
+	if err := m.runPreRemove(rec, ws.Path); err != nil {
 		m.logger.Warn("cleanup: workspace script failed; preserving workspace", "sessionID", rec.ID, "error", err)
 		return ports.WorkspaceReclaimRemoved, cleanupRefusalFor(err)
 	}
@@ -8445,7 +8445,7 @@ func (m *Manager) provisionWorkspaceRepos(ctx context.Context, project domain.Pr
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
 		return nil
 	}
-	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	repos, err := m.workspaceReposFor(ctx, project)
 	if err != nil {
 		return errors.Errorf("list workspace repos for setup: %w", err)
 	}

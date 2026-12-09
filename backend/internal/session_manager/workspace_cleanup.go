@@ -56,21 +56,21 @@ func (e *stepTimeoutError) Unwrap() error { return e.cause }
 
 // runPreRemove is called only for permanent AO-owned workspace retirement,
 // after the session's processes have stopped and before worktree removal.
-func (m *Manager) runPreRemove(projectID domain.ProjectID, workspacePath string) error {
+func (m *Manager) runPreRemove(rec domain.SessionRecord, workspacePath string) error {
 	// Cleanup belongs to the daemon, not the request or its teardown deadline.
 	// It has no execution timer, but shutdown must still stop it.
-	return m.runPreRemoveContext(m.backgroundContext, projectID, workspacePath)
+	return m.runPreRemoveContext(m.backgroundContext, rec, workspacePath)
 }
 
 // runReplacementPreRemove runs cleanup for a forced orchestrator retirement.
 // Replacement holds the project's orchestrator lock and must release the
 // branch, so a slow or failing script is logged instead of blocking or
 // vetoing the forced removal.
-func (m *Manager) runReplacementPreRemove(id domain.SessionID, projectID domain.ProjectID, workspacePath string) {
+func (m *Manager) runReplacementPreRemove(rec domain.SessionRecord, workspacePath string) {
 	ctx, cancel := context.WithTimeout(m.backgroundContext, replacementCleanupBudget)
 	defer cancel()
-	if err := m.runPreRemoveContext(ctx, projectID, workspacePath); err != nil {
-		m.logger.Warn("retire replacement: workspace cleanup failed; removing workspace anyway", "sessionID", id, "error", err)
+	if err := m.runPreRemoveContext(ctx, rec, workspacePath); err != nil {
+		m.logger.Warn("retire replacement: workspace cleanup failed; removing workspace anyway", "sessionID", rec.ID, "error", err)
 	}
 }
 
@@ -91,14 +91,19 @@ func ReplacementCleanupBudget(project domain.ProjectRecord) time.Duration {
 	return 0
 }
 
-func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.ProjectID, workspacePath string) error {
+// runPreRemoveContext runs cleanup for the project as the session knows it:
+// a session made before its project changed shape cleans up the way it was
+// made (see loadSessionProject and sessionSetupView).
+func (m *Manager) runPreRemoveContext(ctx context.Context, rec domain.SessionRecord, workspacePath string) error {
 	if workspacePath == "" {
 		return nil
 	}
-	project, err := m.loadProject(ctx, projectID)
+	projectID := rec.ProjectID
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
+	project = m.sessionSetupView(ctx, project, rec)
 	if project.Kind.WithDefault() == domain.ProjectKindScratch {
 		return nil
 	}
@@ -163,7 +168,7 @@ func (m *Manager) reposWithCleanup(ctx context.Context, project domain.ProjectRe
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
 		return nil, nil
 	}
-	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	repos, err := m.workspaceReposFor(ctx, project)
 	if err != nil {
 		return nil, errors.Errorf("list repos for cleanup: %w", err)
 	}

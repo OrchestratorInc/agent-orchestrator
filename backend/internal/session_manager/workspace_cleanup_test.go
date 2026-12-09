@@ -221,7 +221,7 @@ func TestCleanupFiltersReservedProjectEnvironment(t *testing.T) {
 	project := st.projects["mer"]
 	project.Config.Env = map[string]string{"AO_TEST_RESERVED": "spoof", "AO_WORKTREE_PATH": "spoof", "PROJECT_VALUE": "project"}
 	st.projects["mer"] = project
-	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err != nil {
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(rec.Metadata.WorkspacePath, "env-check"))
@@ -369,11 +369,11 @@ func TestCleanupStepUsesItsOwnTimeLimit(t *testing.T) {
 		slow = "ping -n 3 127.0.0.1 > NUL"
 	}
 	m, _, _, rec := newCleanupFixture(t, slow)
-	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err != nil {
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err != nil {
 		t.Fatalf("a step without a limit must run to its end: %v", err)
 	}
 	m, _, _, rec = newCleanupFixture(t, "# ao-timeout: 1m\n"+slow)
-	err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath)
+	err := m.runPreRemove(rec, rec.Metadata.WorkspacePath)
 	if !errors.Is(err, ErrCleanupScript) || err.Error() != "cleanup step 1 failed: timed out after 1 minute" {
 		t.Fatalf("err = %v, want the step timed out", err)
 	}
@@ -390,7 +390,7 @@ func TestCleanupStepSucceedingAtItsDeadlineIsNotATimeout(t *testing.T) {
 		return nil
 	}
 	m, _, _, rec := newCleanupFixture(t, "# ao-timeout: 1m\necho done")
-	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err != nil {
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err != nil {
 		t.Fatalf("a step that succeeded at its deadline must not fail: %v", err)
 	}
 }
@@ -462,7 +462,7 @@ func TestRepoCleanupRefusesAFolderLinkingOutOfTheWorkspace(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(rec.Metadata.WorkspacePath, "api")); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err == nil {
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err == nil {
 		t.Fatal("cleanup ran through a repo folder linking out of the workspace")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "cleaned")); !os.IsNotExist(err) {
@@ -475,7 +475,7 @@ func TestRepoCleanupRefusesAFolderLinkingOutOfTheWorkspace(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(rec.Metadata.WorkspacePath, "api"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err != nil {
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err != nil {
 		t.Fatalf("repo cleanup: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, "api", "cleaned")); err != nil {
@@ -492,7 +492,96 @@ func TestRepoCleanupFailsWhenItsStepsCannotBeRead(t *testing.T) {
 	project.Config.PreRemove = nil
 	st.projects["mer"] = project
 	st.workspaceRepoErr = errors.New("database is locked")
-	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err == nil {
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err == nil {
 		t.Fatal("cleanup succeeded without reading the repos' steps")
+	}
+}
+
+// convertedCleanupFixture is a project that moved onto an owned root after
+// rec was made from oldRoot: the old root's cleanup now sits on its repo row.
+func convertedCleanupFixture(t *testing.T, layout domain.SessionWorkspaceLayout, repos []domain.WorkspaceRepoRecord, oldRoot string) (*Manager, domain.SessionRecord) {
+	t.Helper()
+	m, st, _, rec := newCleanupFixture(t, "echo unused")
+	project := st.projects["mer"]
+	project.Path = filepath.Join(m.dataDir, "projects", "mer")
+	project.Kind = domain.ProjectKindWorkspace
+	project.RootManaged = true
+	project.Config.PreRemove = nil
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = repos
+	rec.WorkspaceLayout = layout
+	rec.Metadata.WorkspaceRepoPath = oldRoot
+	st.sessions[rec.ID] = rec
+	return m, rec
+}
+
+// A single-repo session made before its project moved onto an owned root runs
+// the cleanup that moved onto its repo, at its own checkout's root.
+func TestCleanupRunsAMovedHookForAnOldSingleRepoSession(t *testing.T) {
+	oldRoot := t.TempDir()
+	m, rec := convertedCleanupFixture(t, domain.SessionWorkspaceLayoutSingle, []domain.WorkspaceRepoRecord{
+		{Name: "mer", RelativePath: "mer", SourcePath: oldRoot, Origin: domain.WorkspaceRepoOriginAdded, Setup: domain.WorkspaceRepoSetup{PreRemove: []string{"echo moved > moved-marker"}}},
+	}, oldRoot)
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err != nil {
+		t.Fatalf("runPreRemove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, "moved-marker")); err != nil {
+		t.Fatalf("moved cleanup did not run at the checkout root: %v", err)
+	}
+}
+
+// A nested session made before the move runs the old root's cleanup at its
+// root and each child's where the session has it; a repo added after the move
+// is not the session's.
+func TestCleanupRunsMovedHooksForAnOldNestedSession(t *testing.T) {
+	oldRoot := t.TempDir()
+	m, rec := convertedCleanupFixture(t, domain.SessionWorkspaceLayoutNested, []domain.WorkspaceRepoRecord{
+		{Name: "ws", RelativePath: "ws", SourcePath: oldRoot, Origin: domain.WorkspaceRepoOriginAdded, Setup: domain.WorkspaceRepoSetup{PreRemove: []string{"echo root > root-marker"}}},
+		{Name: "api", RelativePath: "ws/api", SourcePath: filepath.Join(oldRoot, "api"), Origin: domain.WorkspaceRepoOriginScan, Setup: domain.WorkspaceRepoSetup{PreRemove: []string{"echo api > api-marker"}}},
+		{Name: "late", RelativePath: "late", SourcePath: t.TempDir(), Origin: domain.WorkspaceRepoOriginAdded, Setup: domain.WorkspaceRepoSetup{PreRemove: []string{"echo late > late-marker"}}},
+	}, oldRoot)
+	for _, dir := range []string{"api", "late"} {
+		if err := os.MkdirAll(filepath.Join(rec.Metadata.WorkspacePath, dir), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err != nil {
+		t.Fatalf("runPreRemove: %v", err)
+	}
+	for _, marker := range []string{"root-marker", filepath.Join("api", "api-marker")} {
+		if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, marker)); err != nil {
+			t.Fatalf("%s missing: %v", marker, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, "late", "late-marker")); err == nil {
+		t.Fatal("cleanup ran for a repo added after the session")
+	}
+}
+
+// Restoring a nested session made before the move replays setup where the
+// session has its checkouts: the old root's at the root, a child's in its
+// folder one level up from its new relative path.
+func TestRestoreSetupUsesAnOldNestedSessionsLayout(t *testing.T) {
+	oldRoot := t.TempDir()
+	m, rec := convertedCleanupFixture(t, domain.SessionWorkspaceLayoutNested, []domain.WorkspaceRepoRecord{
+		{Name: "ws", RelativePath: "ws", SourcePath: oldRoot, Origin: domain.WorkspaceRepoOriginAdded, Setup: domain.WorkspaceRepoSetup{PostCreate: []string{"echo root > root-setup"}}},
+		{Name: "api", RelativePath: "ws/api", SourcePath: filepath.Join(oldRoot, "api"), Origin: domain.WorkspaceRepoOriginScan, Setup: domain.WorkspaceRepoSetup{PostCreate: []string{"echo api > api-setup"}}},
+	}, oldRoot)
+	if err := os.MkdirAll(filepath.Join(rec.Metadata.WorkspacePath, "api"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	project, err := m.loadSessionProject(context.Background(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := m.sessionSetupView(context.Background(), project, rec)
+	if view.Path != oldRoot || len(view.Config.PostCreate) != 1 {
+		t.Fatalf("view = %+v, want the old root with its setup", view)
+	}
+	if err := m.provisionWorkspaceRepos(context.Background(), view, rec.Metadata.WorkspacePath, nil); err != nil {
+		t.Fatalf("provisionWorkspaceRepos: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, "api", "api-setup")); err != nil {
+		t.Fatalf("child setup did not run in its old folder: %v", err)
 	}
 }

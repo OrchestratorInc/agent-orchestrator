@@ -10,10 +10,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// WriteProjectFiles rewrites REPOS.md in every live session folder of a
-// project whose root Orchestrator owns, so running agents see repo changes
-// without a restart. The owned root ignores the file, so no checkout turns
-// dirty.
+// WriteProjectFiles rewrites REPOS.md in every live session folder checked out
+// from a project's owned root, so running agents see repo changes without a
+// restart. The owned root ignores the file, so no checkout turns dirty. A
+// session made before the project moved onto its owned root is checked out
+// from the old root, which may track a REPOS.md of its own, so it is skipped.
 func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.ProjectID) error {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
@@ -33,12 +34,19 @@ func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.Projec
 	}
 	text := []byte(domain.ProjectReposFileText(projectNameForFiles(project), repos))
 	for _, rec := range recs {
-		if rec.IsTerminated || rec.WorkspaceLayout == domain.SessionWorkspaceLayoutSingle || rec.Metadata.WorkspacePath == "" {
+		if rec.IsTerminated || rec.WorkspaceLayout == domain.SessionWorkspaceLayoutSingle || rec.Metadata.WorkspacePath == "" ||
+			!checkedOutFrom(rec, project.Path) {
 			continue
 		}
 		m.writeReposFile(rec.Metadata.WorkspacePath, text)
 	}
 	return nil
+}
+
+// checkedOutFrom reports a session whose root checkout came from root.
+func checkedOutFrom(rec domain.SessionRecord, root string) bool {
+	source := rec.Metadata.WorkspaceRepoPath
+	return source != "" && root != "" && filepath.Clean(source) == filepath.Clean(root)
 }
 
 // writeSessionReposFile writes REPOS.md into a new session's root checkout.
@@ -103,6 +111,66 @@ func (m *Manager) loadSessionProject(ctx context.Context, rec domain.SessionReco
 		view.Path = rec.Metadata.WorkspaceRepoPath
 	}
 	return view, nil
+}
+
+// sessionSetupView is the project as a nested session made before its project
+// moved onto an owned root knows it, for replaying setup and cleanup. Moving
+// put the old root's setup on a new repo row and moved its children one level
+// down; this view puts the old root back as the project path with its setup,
+// and workspaceReposFor returns the children where the session has them. Any
+// other session gets project unchanged.
+func (m *Manager) sessionSetupView(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) domain.ProjectRecord {
+	source := filepath.Clean(rec.Metadata.WorkspaceRepoPath)
+	if rec.WorkspaceLayout != domain.SessionWorkspaceLayoutNested || !project.RootManaged ||
+		project.Kind.WithDefault() != domain.ProjectKindWorkspace || rec.Metadata.WorkspaceRepoPath == "" ||
+		source == filepath.Clean(project.Path) {
+		return project
+	}
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		return project
+	}
+	for _, repo := range repos {
+		if strings.Contains(filepath.ToSlash(repo.RelativePath), "/") || filepath.Clean(repo.SourcePathUnder(project.Path)) != source {
+			continue
+		}
+		view := project
+		view.Path = source
+		view.RootManaged = false
+		view.Config.DefaultBranch = repo.DefaultBranch
+		view.Config.Symlinks = repo.Setup.Symlinks
+		view.Config.PostCreate = repo.Setup.PostCreate
+		view.Config.PreRemove = repo.Setup.PreRemove
+		return view
+	}
+	return project
+}
+
+// workspaceReposFor lists a workspace project's repos where a session of
+// project has them. For a sessionSetupView (its path is one repo's source),
+// that repo is the session root and the repos under it sit one level up;
+// repos outside it came later and the session has no checkout of them.
+func (m *Manager) workspaceReposFor(ctx context.Context, project domain.ProjectRecord) ([]domain.WorkspaceRepoRecord, error) {
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil || project.RootManaged {
+		return repos, err
+	}
+	root := filepath.Clean(project.Path)
+	for _, repo := range repos {
+		rel := filepath.ToSlash(repo.RelativePath)
+		if repo.Origin != domain.WorkspaceRepoOriginAdded || strings.Contains(rel, "/") || filepath.Clean(repo.SourcePath) != root {
+			continue
+		}
+		var under []domain.WorkspaceRepoRecord
+		for _, child := range repos {
+			if rest, ok := strings.CutPrefix(filepath.ToSlash(child.RelativePath), rel+"/"); ok {
+				child.RelativePath = rest
+				under = append(under, child)
+			}
+		}
+		return under, nil
+	}
+	return repos, nil
 }
 
 // OwnedRootRepairer recreates a project's owned root when it is missing on
