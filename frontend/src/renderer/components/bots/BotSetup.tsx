@@ -27,6 +27,9 @@ import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
 import { type BotView, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
+import { type CloudRepoSources, cloudRepoAccount, useCloudRepoSources } from "./CloudRepoSources";
+import { GitHubIcon } from "../GitHubIcon";
+import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 /** A question, open or answered, as a card in the bot's message. */
@@ -400,10 +403,39 @@ export function BotSetupReady({ bot }: { bot: BotView }) {
  * save to the bot through the API and are never sent to it as messages. The
  * last answer marks the setup done; the chat stays as it is.
  */
-export function BotSetup({ bot, record, onRecord }: {
+export function BotSetup(props: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
+}) {
+	const ops = useBotOps();
+	return ops.repoKind === "github" ? <CloudBotSetup {...props} /> : <BotSetupBody {...props} />;
+}
+
+/**
+ * A cloud orchestrator's setup: the same question, its repos the GitHub
+ * repositories its organization grants, or folders that join as one.
+ */
+function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void }) {
+	const ops = useBotOps();
+	// The question's own picker takes each repo a folder becomes.
+	const addRepoRef = useRef<(url: string) => void>(() => undefined);
+	const sources = useCloudRepoSources({
+		cloudOrgId: ops.cloudOrgId,
+		enabled: true,
+		existing: props.bot.repos.map((repo) => repo.path),
+		onRepo: (url) => addRepoRef.current(url),
+	});
+	return <BotSetupBody {...props} sources={sources} addRepoRef={addRepoRef} />;
+}
+
+function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
+	bot: BotView;
+	record: BotSetupRecord;
+	onRecord: (record: BotSetupRecord) => void;
+	/** A cloud orchestrator's repo sources; absent for a local one. */
+	sources?: CloudRepoSources;
+	addRepoRef?: { current: (url: string) => void };
 }) {
 	const { t } = useTranslation();
 	const bubble = useContext(BubbleReplies);
@@ -428,9 +460,16 @@ export function BotSetup({ bot, record, onRecord }: {
 			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
 		[workspaces],
 	);
-	const candidates = useMemo(() => botRepoCandidates(ops.recentRepos, projects), [ops.recentRepos, projects]);
+	// A cloud orchestrator's repos are GitHub repositories (keyed by URL): the
+	// ones the organization's GitHub App grants, or folders that join as one.
+	const cloud = Boolean(sources);
 	// Repos picked before Continue; it starts from the bot's own.
 	const [picked, setPicked] = useState<string[]>(() => bot.repos.map((repo) => repo.path));
+	const localCandidates = useMemo(() => botRepoCandidates(ops.recentRepos, projects), [ops.recentRepos, projects]);
+	const candidates = useMemo(
+		() => (sources ? sources.granted.map((repo) => ({ path: repo.url, name: repo.fullName, lastUsed: false })) : localCandidates),
+		[localCandidates, sources],
+	);
 	const [added, setAdded] = useState<{ path: string; name: string }[]>([]);
 	useEffect(() => setError(undefined), [step]);
 
@@ -467,7 +506,8 @@ export function BotSetup({ bot, record, onRecord }: {
 	};
 	// Checks a folder as it is picked, so one that can't join says so on its row at once.
 	const checkPicked = (path: string) => {
-		if (bot.repos.some((repo) => repo.path === path)) return;
+		// A GitHub repository needs no folder check; the control plane checks it as it joins.
+		if (cloud || bot.repos.some((repo) => repo.path === path)) return;
 		const id = (checkIds.current[path] ?? 0) + 1;
 		checkIds.current[path] = id;
 		const current = () => checkIds.current[path] === id;
@@ -489,6 +529,10 @@ export function BotSetup({ bot, record, onRecord }: {
 	};
 	// A folder joins only once it's a Git repo on a remote: check the new ones first.
 	const continueRepos = async (paths: string[]) => {
+		if (cloud) {
+			await setRepos(paths);
+			return;
+		}
 		setError(undefined);
 		setChecking(true);
 		let pending: BotRepoToSetUp[];
@@ -516,12 +560,20 @@ export function BotSetup({ bot, record, onRecord }: {
 		setPicked((current) => (current.includes(path) ? current : [...current, path]));
 		checkPicked(path);
 	};
+	if (addRepoRef) addRepoRef.current = addRepo;
 	const togglePicked = (path: string) => {
 		const on = !picked.includes(path);
 		setPicked((current) => (on ? [...current, path] : current.filter((item) => item !== path)));
 		if (on) checkPicked(path);
 	};
-	const pickedBlocked = picked.some((path) => blocked[path]);
+	// Every repo of a cloud orchestrator comes through one GitHub account: the first picked one's.
+	const cloudAccount = cloud ? cloudRepoAccount(picked) : undefined;
+	const otherAccount = (path: string) => {
+		const fullName = gitHubFullNameFromRemote(path);
+		return Boolean(cloudAccount && fullName && repositoryOwner(fullName).toLowerCase() !== cloudAccount);
+	};
+	const blockedOf = (path: string) => blocked[path] ?? (otherAccount(path) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined);
+	const pickedBlocked = picked.some((path) => blockedOf(path));
 	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
 
 	let choices: Choice[] = [];
@@ -541,10 +593,21 @@ export function BotSetup({ bot, record, onRecord }: {
 			title: repo.path,
 			badge: repo.lastUsed ? t("bots.setup.lastUsed") : undefined,
 			checked: picked.includes(repo.path),
-			warning: picked.includes(repo.path) ? blocked[repo.path] : undefined,
+			warning: picked.includes(repo.path) ? blockedOf(repo.path) : undefined,
 			onChoose: () => togglePicked(repo.path),
 		}));
-		footerStart = (
+		footerStart = sources ? (
+			<>
+				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy || sources.busy} onClick={sources.openFolder}>
+					<FolderOpen aria-hidden="true" />
+					{t("bots.repos.openFolder")}
+				</Button>
+				<Button variant={sources.connected ? "quiet" : "secondary"} size="sm" className={sources.connected ? "text-muted-foreground" : undefined} disabled={busy || sources.connecting} onClick={sources.connect}>
+					<GitHubIcon className="size-icon-sm" />
+					{sources.connected ? t("projectBots.cloudRepos.giveAccessMore") : t("projectBots.cloudRepos.connectGitHub")}
+				</Button>
+			</>
+		) : (
 			<>
 				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => adding.openFolder()}>
 					<FolderOpen aria-hidden="true" />
@@ -600,7 +663,7 @@ export function BotSetup({ bot, record, onRecord }: {
 				/>
 			) : null}
 			</div>
-			{adding.elements}
+			{sources ? sources.element : adding.elements}
 		</div>
 	);
 }

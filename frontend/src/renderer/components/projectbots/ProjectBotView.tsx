@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useEnsureChatOrchestrator, useProjectRepos, useSetProjectBot, type EnsureChatResult, type ProjectBotIdentity } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, useEnsureChatOrchestrator, useProjectRepos, useSetProjectBot, type EnsureChatResult, type ProjectBotIdentity } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -11,12 +11,21 @@ import type { WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice } from "../bots/BotChatSurface";
 import { BotIdentityContent } from "../bots/BotIdentityContent";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
+import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 
-/** The project as this window knows it, from the local or the host's project list. */
+/** Where a project's orchestrator lives: its host's daemon, this machine's, or Orchestrator Cloud. */
+export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | "cloudOrgId"> | undefined, hostId?: string): OrchestratorTarget {
+	return workspace?.kind === "cloud" && workspace.cloudOrgId ? { cloudOrgId: workspace.cloudOrgId } : { hostId };
+}
+
+/**
+ * The project as this window knows it, from the host's project list, or this
+ * machine's with the cloud projects in it.
+ */
 export function useProjectWorkspace(projectId: string, hostId?: string): { workspace?: WorkspaceSummary; loading: boolean } {
-	const local = useWorkspaceQuery({ enabled: !hostId, includeCloud: false });
+	const local = useWorkspaceQuery({ enabled: !hostId });
 	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) });
 	const list = hostId ? remote.data : local.data;
 	return {
@@ -30,9 +39,9 @@ export function useProjectWorkspace(projectId: string, hostId?: string): { works
  * name (the project's by default), in the same pop-up that makes a bot. Save
  * and closing it both mark it set up; the switch to Chat runs behind it.
  */
-function SetUpOrchestratorDialog({ bot, projectId, hostId }: { bot: ProjectBotIdentity; projectId: string; hostId?: string }) {
+function SetUpOrchestratorDialog({ bot, projectId, target }: { bot: ProjectBotIdentity; projectId: string; target: OrchestratorTarget }) {
 	const { t } = useTranslation();
-	const setBot = useSetProjectBot(projectId, hostId);
+	const setBot = useSetProjectBot(projectId, target);
 	const initial = parseBotLook(bot.color);
 	const [name, setName] = useState(bot.name);
 	const [color, setColor] = useState<BotColor>(isBotColor(initial.color) ? initial.color : "blue");
@@ -99,7 +108,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const host = hostId ? hosts.find((item) => item.hostId === hostId) : undefined;
 	const offline = Boolean(hostId) && host?.status !== "connected";
 	const bot = workspace?.bot;
-	const ensure = useEnsureChatOrchestrator(projectId, hostId, Boolean(bot) && !offline);
+	const target = orchestratorTargetOf(workspace, hostId);
+	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline);
 	const homeId = ensure.data?.state === "ready" ? ensure.data.session?.id ?? "" : "";
 	// Another window can restart or switch the orchestrator after ready; ask
 	// again once the one this view is bound to stops being a live Chat session.
@@ -122,7 +132,9 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 
 	if (!workspace) return loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
-		// A host whose daemon predates V2 lists its projects without a bot.
+		// A control plane without orchestrators, or a host whose daemon predates
+		// V2, lists its projects without a bot.
+		if (target.cloudOrgId) return <BotNotice alert>{t("projectBots.cloudTooOld")}</BotNotice>;
 		return <BotNotice alert>{t("projectBots.hostTooOld", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
 	}
 	if (offline) return <BotNotice alert>{t("projectBots.hostOffline", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
@@ -136,11 +148,11 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 	return (
 		<>
-			{bot.setUp ? null : <SetUpOrchestratorDialog bot={bot} projectId={projectId} hostId={hostId} />}
+			{bot.setUp ? null : <SetUpOrchestratorDialog bot={bot} projectId={projectId} target={target} />}
 			<ProjectOrchestrator
 				workspace={workspace}
 				bot={bot}
-				hostId={hostId}
+				target={target}
 				hostLabel={host?.label}
 				homeId={homeId}
 				noHome={noHome}
@@ -151,24 +163,30 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, hostId, hostLabel, homeId, noHome, panelOpen, onPanelOpenChange }: {
+function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
 	bot: ProjectBotIdentity;
-	hostId?: string;
+	target: OrchestratorTarget;
 	hostLabel?: string;
 	homeId: string;
 	noHome: React.ReactNode;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
-	const ops = useProjectBotOps(workspace, hostId, homeId || undefined);
-	const repos = useProjectRepos(workspace.id, hostId).data ?? [];
+	const { t } = useTranslation();
+	const ops = useProjectBotOps(workspace, target, homeId || undefined);
+	const repos = useProjectRepos(workspace.id, target).data ?? [];
 	return (
 		<BotOpsProvider ops={ops}>
 			<BotChatSurface
 				bot={projectBotView(workspace, bot, repos, homeId || undefined)}
-				hostId={hostId}
-				headerBadge={hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
+				hostId={target.hostId}
+				headerBadge={target.cloudOrgId ? (
+					<span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">
+						<CloudMark />
+						{t("projectBots.cloudBadge")}
+					</span>
+				) : hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
 				noHome={noHome}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}

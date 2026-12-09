@@ -22,6 +22,27 @@ describe("CloudClient", () => {
     await client.updateProjectSettings("org/1", "project/1", { config: { worker: null, orchestrator: null } });
     expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"config":{"worker":null,"orchestrator":null}}');
   });
+  it("creates orchestrators and changes their identity, repositories and chat", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" }, repositories: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.createOrchestrator("org/1", { name: "Nova", color: "violet" }, { idempotencyKey: "key-1" });
+    await client.updateProjectBot("org/1", "project/1", { objective: "Ship it", setUp: true });
+    await client.listProjectRepositories("org/1", "project/1");
+    await client.addProjectRepository("org/1", "project/1", { githubRepositoryId: "42" });
+    await client.removeProjectRepository("org/1", "project/1", "api/v2");
+    await client.ensureChatOrchestrator("org/1", "project/1", { harness: "codex" });
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
+    expect(calls).toEqual([
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/orchestrators"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/bot"],
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["DELETE", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos/api%2Fv2"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator/ensure-chat"],
+    ]);
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe("key-1");
+    expect(fetchMock.mock.calls[3]?.[1]?.body).toBe('{"githubRepositoryId":"42"}');
+  });
   it("loads the authenticated account and organization memberships", async () => {
     const account = {
       user: {

@@ -2314,6 +2314,185 @@ paths:
                     $ref: "#/components/schemas/Project"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/orchestrators:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: createOrchestrator
+      tags: [Projects]
+      description: >-
+        Create an Orchestrator V2 orchestrator: a project with no repository
+        yet (standalone, its repositoryUrl a placeholder), private to the
+        caller (privateOrchestrator) and with its look and name already set
+        (bot). Only its owner lists it, is a member of it and starts sessions
+        in it; anyone else reaches it only through a share. Repositories are
+        added afterwards with POST .../repos. No session starts here: the
+        orchestrator starts on POST .../orchestrator/ensure-chat. Offered when
+        offering.features lists orchestrators. A name another orchestrator of
+        the organization has, ignoring case, is refused with 409 and error
+        code orchestrator_name_taken. name, color and objective set the
+        identity; config may not carry bot (nor source, layout, repos or the
+        legacy coder.extraRepos), so there is one source for it and the
+        project starts with no repository (422 validation_error otherwise).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrchestratorInput"
+      responses:
+        "201":
+          description: Orchestrator project created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/bot:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    patch:
+      operationId: updateProjectBot
+      tags: [Projects]
+      description: >-
+        Change how Orchestrator V2 shows the project's orchestrator: its name,
+        look, objective and whether its first-open setup is done. Omitted or
+        null fields are kept; an empty name goes back to the project's name.
+        The objective is added to the orchestrator's instructions, so only the
+        owner of a private orchestrator or an organization owner or admin may
+        change it (403 admin_required). A name another orchestrator of the
+        organization has, ignoring case, is refused with 409 and error code
+        orchestrator_name_taken. Not offered for a standalone agent (404).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectBotInput"
+      responses:
+        "200":
+          description: The project with its orchestrator's identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectRepositories
+      x-ao-key-level: read
+      tags: [Projects]
+      description: >-
+        Every repository the project's sessions check out, its main one first,
+        as one list. Empty for a project with no repository.
+      responses:
+        "200":
+          description: The project's repositories.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRepositoryList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: addProjectRepository
+      tags: [Projects]
+      description: >-
+        Add one repository the organization's GitHub App grants. The first
+        repository a project without one gains becomes its main repository
+        (the project is laid out as a workspace from then on); later ones are
+        additional repositories. Every repository must be granted through the
+        same GitHub App installation as the main one (422
+        repository_installation_mismatch). Repositories decide what every
+        session checks out, so only the owner of a private orchestrator or an
+        organization owner or admin may add one (403 admin_required). A
+        repository already in the project is refused with 409
+        repository_already_added; one past the limit with 422
+        validation_error; one the organization does not grant with 404.
+        Sessions already running keep their checkouts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddProjectRepositoryInput"
+      responses:
+        "200":
+          description: The project and its repositories after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRepositoryChange"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos/{name}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: name
+        in: path
+        required: true
+        description: The repository's folder name, as listed.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    delete:
+      operationId: removeProjectRepository
+      tags: [Projects]
+      description: >-
+        Remove one repository. Removing the main repository makes the next one
+        main; removing the last leaves the project with no repository, as a
+        new orchestrator starts. Same permission as adding one. Sessions
+        already running keep their checkouts.
+      responses:
+        "200":
+          description: The project and its repositories after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRepositoryChange"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator/ensure-chat:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: ensureChatOrchestrator
+      tags: [Projects, Sessions]
+      description: >-
+        Bring the project's orchestrator to Chat, as Orchestrator V2 does when
+        it opens a project: start one in Chat when none runs, switch a
+        terminal one to Chat through its interface transition, or answer the
+        one already in Chat. Asking again while a switch runs joins it
+        (switching). harness and model choose the agent only when a new
+        orchestrator starts and the project names none (config.orchestrator).
+        An agent with no Chat interface answers failed with reasonCode
+        chat_unsupported. Not offered for a standalone agent (404).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnsureChatOrchestratorInput"
+      responses:
+        "200":
+          description: Where the orchestrator is.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnsureChatOrchestratorResult"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/scratch:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -10844,11 +11023,13 @@ components:
           $ref: "#/components/schemas/ProjectTrackerIntake"
         source:
           type: string
-          description: '"standalone" for a project created without a repository; "scratch" for one whose repository AO created.'
+          description: '"standalone" for a project created without a repository; "scratch" for one whose repository AO created; "orchestrator" for one created with POST .../orchestrators.'
         layout:
           $ref: "#/components/schemas/ProjectLayout"
         defaultComputeConnectionId:
           $ref: "#/components/schemas/ProjectDefaultComputeConnectionId"
+        bot:
+          $ref: "#/components/schemas/ProjectBotConfig"
     ProjectLayout:
       type: string
       enum: [workspace]
@@ -11959,6 +12140,176 @@ components:
         present:
           type: boolean
           description: False for an additional repository that could not be cloned.
+    ProjectBotIdentity:
+      type: object
+      additionalProperties: false
+      description: >-
+        How Orchestrator V2 shows the project's orchestrator. name is the
+        project's displayName until one is set (nameSet); color is a palette
+        token, optionally ".character".
+      required: [name, color, setUp, nameSet]
+      properties:
+        name:
+          type: string
+        color:
+          type: string
+        objective:
+          type: string
+        setUp:
+          type: boolean
+          description: Whether its first-open setup (look and name) is done.
+        nameSet:
+          type: boolean
+    ProjectBotConfig:
+      type: object
+      additionalProperties: false
+      description: >-
+        The stored part of ProjectBotIdentity. Written with PATCH .../bot, and
+        at creation from POST .../orchestrators' name, color and objective;
+        never through a project's config on create or a settings PATCH.
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        color:
+          type: string
+          maxLength: 64
+        objective:
+          type: string
+          maxLength: 16384
+        setUp:
+          type: boolean
+    CreateOrchestratorInput:
+      type: object
+      additionalProperties: false
+      required: [name, color]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        color:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[a-z]+(\.[a-z]+)?$'
+        objective:
+          type: string
+          maxLength: 16384
+        config:
+          description: >-
+            Other project settings, as a repository project's create takes
+            them (agents, rules, Setup). The orchestrator's identity is name,
+            color and objective above only, and it starts with no repository:
+            a config carrying bot, source, layout, repos or the legacy
+            coder.extraRepos is refused with 422 validation_error. Add
+            repositories with POST .../repos.
+          allOf:
+            - $ref: "#/components/schemas/ProjectConfig"
+            - not:
+                anyOf:
+                  - required: [bot]
+                  - required: [source]
+                  - required: [layout]
+                  - required: [repos]
+                  - properties:
+                      coder:
+                        required: [extraRepos]
+                    required: [coder]
+    UpdateProjectBotInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: [string, "null"]
+          maxLength: 64
+        color:
+          type: [string, "null"]
+          maxLength: 64
+          pattern: '^[a-z]+(\.[a-z]+)?$'
+        objective:
+          type: [string, "null"]
+          maxLength: 16384
+        setUp:
+          type: [boolean, "null"]
+    ProjectRepositoryEntry:
+      type: object
+      additionalProperties: false
+      required: [name, url, main]
+      properties:
+        name:
+          type: string
+          description: The folder it is checked out in, unique in the project.
+        url:
+          type: string
+          format: uri
+        fullName:
+          type: string
+          description: GitHub owner/name.
+        githubRepositoryId:
+          type: string
+          pattern: "^[1-9][0-9]*$"
+        main:
+          type: boolean
+          description: The repository the project's GitHub access goes through.
+    ProjectRepositoryList:
+      type: object
+      additionalProperties: false
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectRepositoryEntry"
+    ProjectRepositoryChange:
+      type: object
+      additionalProperties: false
+      required: [project, repositories]
+      properties:
+        project:
+          $ref: "#/components/schemas/Project"
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectRepositoryEntry"
+    AddProjectRepositoryInput:
+      type: object
+      additionalProperties: false
+      required: [githubRepositoryId]
+      properties:
+        githubRepositoryId:
+          type: string
+          pattern: "^[1-9][0-9]*$"
+          description: A repository the organization's GitHub App grants (GET .../github/repositories).
+    EnsureChatOrchestratorInput:
+      type: object
+      additionalProperties: false
+      properties:
+        harness:
+          type: string
+        model:
+          type: string
+    EnsureChatOrchestratorResult:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [ready, switching, waiting, failed]
+          description: >-
+            ready: session is the orchestrator, in Chat. switching: its
+            interface transition (transitionId) is under way; ask again.
+            waiting: it is starting; ask again. failed: see reason.
+        session:
+          $ref: "#/components/schemas/Session"
+        transitionId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        reasonCode:
+          type: string
     ProjectResponse:
       type: object
       additionalProperties: false
@@ -11996,6 +12347,13 @@ components:
           description: >-
             True for a standalone agent's project: its owner's one worker
             session, with no orchestrator. Only its owner lists it.
+        privateOrchestrator:
+          type: boolean
+          description: >-
+            True for an orchestrator created with POST .../orchestrators: its
+            owner's own, listed and worked in only by them. Absent otherwise.
+        bot:
+          $ref: "#/components/schemas/ProjectBotIdentity"
         canEditSandbox:
           type: boolean
           description: >-
