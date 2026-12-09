@@ -25,7 +25,8 @@ import { agentLabel } from "../../lib/agent-options";
 const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
 
 /** Antigravity's launch, as its ACP driver names it. */
-LAUNCH_TOOLS.add("invoke_subagent");
+const AGY_LAUNCH_TOOL = "invoke_subagent";
+LAUNCH_TOOLS.add(AGY_LAUNCH_TOOL);
 
 /** The child's report back to its caller; its payload is the report, not a step. */
 const HANDBACK_TOOL = "SubagentHandback";
@@ -184,8 +185,14 @@ export function readSubagent(
 	const runAfterReport = lastRun !== undefined && (handback === undefined || allSteps.indexOf(lastRun) > allSteps.indexOf(handback));
 	// A step the child itself took after its latest report means it is on another
 	// turn, which will end in a report of its own. A nested child's steps say nothing
-	// about this one: it can keep working after its parent reported.
-	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
+	// about this one: it can keep working after its parent reported. Nor does what an
+	// Antigravity child said once it had reported ("Done; reported back"): its driver
+	// opens a run for any new work, so a message it finished starts none.
+	const closingMessage = (step: ConversationActivity) =>
+		launch.detail?.providerToolName === AGY_LAUNCH_TOOL && isChildMessage(step) && step.status === "completed";
+	const sinceReport = handback === undefined
+		? []
+		: allSteps.slice(allSteps.indexOf(handback) + 1).filter((step) => addressed(step) && !closingMessage(step));
 	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
 	// A background launch settles as soon as the child starts. The OpenCode, Codex,
