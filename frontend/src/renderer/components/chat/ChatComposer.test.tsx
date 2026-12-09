@@ -110,7 +110,7 @@ const png = (name = "shot.png") =>
 	new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 const textFile = (name = "notes.txt") => new File(["hello"], name, { type: "text/plain" });
 
-beforeEach(() => useUiStore.setState({ chatSendKeyMode: "enter" }));
+beforeEach(() => useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" }));
 
 describe("send key preference", () => {
 	it("inserts a newline on Enter in the Cmd/Ctrl+Enter mode", async () => {
@@ -2061,6 +2061,44 @@ describe("steering", () => {
 		await userEvent.keyboard("{Enter}");
 
 		await waitFor(() => expect(onSend).toHaveBeenCalledWith("wait your turn"));
+		expect(onSteer).not.toHaveBeenCalled();
+	});
+
+	it("steers on bare Enter and queues on Cmd/Ctrl+Enter when steer is the default", async () => {
+		useUiStore.getState().setChatFollowUpMode("steer");
+		const { onSend, onSteer, field } = renderSteerable();
+
+		await typeInComposer(field, "adjust course");
+		expect(screen.getByRole("button", { name: "Steer message" })).toBeEnabled();
+		await userEvent.keyboard("{Enter}");
+
+		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("adjust course"));
+		expect(onSend).not.toHaveBeenCalled();
+
+		await typeInComposer(field, "handle next");
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith("handle next"));
+		expect(onSteer).toHaveBeenCalledTimes(1);
+	});
+
+	it("steers on Cmd/Ctrl+Enter in newline mode when steer is the default", async () => {
+		useUiStore.setState({ chatSendKeyMode: "mod-enter", chatFollowUpMode: "steer" });
+		const { onSend, onSteer, field } = renderSteerable();
+
+		await typeInComposer(field, "redirect now");
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+
+		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("redirect now"));
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("flips the explicit Cloud action to Queue when steer is the default", async () => {
+		useUiStore.getState().setChatFollowUpMode("steer");
+		const { onSend, onSteer, field } = renderSteerable({ showSteerButton: true });
+		await typeInComposer(field, "run afterwards");
+		await userEvent.click(screen.getByRole("button", { name: "Queue for next turn" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith("run afterwards"));
 		expect(onSteer).not.toHaveBeenCalled();
 	});
 
