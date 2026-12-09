@@ -1,4 +1,4 @@
-package bot
+package reposetup
 
 import (
 	"context"
@@ -14,11 +14,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 )
 
-// A folder the user picks for a bot is not always a git repo. These helpers
-// turn an empty folder, or one with files, into a repo a bot can add, with
-// `main` as its default branch and one initial commit, and optionally give it
-// a remote. They are the bot's own copy: the project flow's repository setup
-// is not called, so neither path depends on the other.
+// Package reposetup turns a folder the user picks into a repo Orchestrator
+// can add to a project: an empty folder, or one with files, becomes a repo
+// with `main` as its default branch and one initial commit, and can get a new
+// GitHub repository as its origin.
 
 // FolderKind is what a picked folder is, for adding it to a bot.
 type FolderKind string
@@ -141,63 +140,61 @@ var gitignoreHints = []struct {
 	{"Thumbs.db", "Thumbs.db"},
 }
 
-// InspectFolder says what a picked folder is and what making it a bot repo
+// Service turns a picked folder into a repo Orchestrator can add: it says what
+// the folder needs (CheckRepo), previews a fix (PlanRepoSetup) and runs it
+// (ApplyRepoSetup), and offers the lower-level folder steps those use.
+type Service struct {
+	git folderGit
+	// onRemoteSet hears each folder that got a new origin remote, so callers
+	// that hold that folder can re-read it.
+	onRemoteSet func(ctx context.Context, path string)
+}
+
+// Deps configures a Service.
+type Deps struct {
+	// GH runs the gh CLI in a folder when a GitHub remote is created. Nil
+	// runs the real gh.
+	GH func(ctx context.Context, dir string, args ...string) (string, error)
+	// OnRemoteSet, when set, is called after SetRemote gives a folder an
+	// origin.
+	OnRemoteSet func(ctx context.Context, path string)
+}
+
+// New returns a Service.
+func New(deps Deps) *Service {
+	gh := deps.GH
+	if gh == nil {
+		gh = ghOutput
+	}
+	return &Service{git: folderGit{gh: gh}, onRemoteSet: deps.OnRemoteSet}
+}
+
+// InspectFolder says what a picked folder is and what making it a repo
 // would take. It never changes the folder.
 func (s *Service) InspectFolder(ctx context.Context, path string) (FolderFacts, error) {
 	return s.git.inspectFolder(ctx, path)
 }
 
-// InitFolder makes a picked folder a repo a bot can add: `git init` with
-// `main` as its default branch, then one initial commit. An empty folder gets
-// an empty commit. A folder with files needs Confirm, commits every file in
-// it, and gets a .gitignore only when the request carries one. A failure
-// removes what it made, so the folder is as it was.
+// InitFolder makes a picked folder a repo: `git init` with `main` as its
+// default branch, then one initial commit. An empty folder gets an empty
+// commit. A folder with files needs Confirm, commits every file in it, and
+// gets a .gitignore only when the request carries one. A failure removes what
+// it made, so the folder is as it was.
 func (s *Service) InitFolder(ctx context.Context, in InitFolderInput) (FolderFacts, error) {
 	return s.git.initFolder(ctx, in, false)
 }
 
 // SetRemote gives a repo an origin remote, by URL or by creating a GitHub
-// repository. A remote is optional: without one, a bot's sessions branch and
-// commit locally. Bot repos at that path pick up the new origin.
+// repository.
 func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (FolderFacts, error) {
 	facts, err := s.git.setRemote(ctx, in)
 	if err != nil {
 		return FolderFacts{}, err
 	}
-	s.refreshOrigins(ctx, facts.Path)
+	if s.onRemoteSet != nil {
+		s.onRemoteSet(ctx, facts.Path)
+	}
 	return facts, nil
-}
-
-// refreshOrigins re-reads the repo at path for every bot that has it, so a
-// remote added after the repo joined a bot is the repo's identity from then
-// on. A failure is only logged: the next repo change reads it again.
-func (s *Service) refreshOrigins(ctx context.Context, path string) {
-	bots, err := s.List(ctx)
-	if err != nil {
-		s.logger.Warn("bot remote: list bots", "error", err)
-		return
-	}
-	for _, bot := range bots {
-		repos, err := s.store.ListBotRepos(ctx, bot.ID)
-		if err != nil {
-			s.logger.Warn("bot remote: list repos", "bot", bot.ID, "error", err)
-			continue
-		}
-		changed := false
-		inputs := make([]RepoInput, 0, len(repos))
-		for _, repo := range repos {
-			inputs = append(inputs, RepoInput{Name: repo.Name, Path: repo.Path, Setup: repo.Setup})
-			if samePath(repo.Path, path) {
-				changed = true
-			}
-		}
-		if !changed {
-			continue
-		}
-		if _, err := s.ReplaceRepos(ctx, bot.ID, inputs); err != nil {
-			s.logger.Warn("bot remote: refresh repos", "bot", bot.ID, "error", err)
-		}
-	}
 }
 
 // folderGit runs the git and gh commands the folder helpers need. Tests swap

@@ -3781,6 +3781,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repo-setup/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a setup option for a folder (Git, first commit, GitHub repository, push), then check it again */
+        post: operations["applyRepoSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repo-setup/apply/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a setup option for a folder, streaming each step as a server-sent event; the last event carries the result or the error */
+        post: operations["applyRepoSetupStream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repo-setup/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say whether a picked folder can be added to a project as a repo, and if not what it lacks and how to fix it */
+        post: operations["checkRepoSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repo-setup/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview a setup option for a folder: the repository and the first commit; changes nothing */
+        post: operations["planRepoSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reports": {
         parameters: {
             query?: never;
@@ -8481,55 +8549,11 @@ export interface components {
             repoRoot?: string;
             suggestedGitignore?: string;
         };
-        BotRepoCheck: {
-            gaps?: components["schemas"]["BotRepoGap"][];
-            name: string;
-            owners?: string[];
-            path: string;
-            ready: boolean;
-        };
         BotRepoCheckEnvelope: {
-            check: components["schemas"]["BotRepoCheck"];
-        };
-        BotRepoFileGroup: {
-            dir: boolean;
-            files: number;
-            name: string;
-            secret?: boolean;
-        };
-        BotRepoGap: {
-            /** @enum {string} */
-            id: "not_git" | "no_remote";
-            options: components["schemas"]["BotRepoOption"][];
-        };
-        BotRepoInputField: {
-            choices?: string[];
-            default?: string;
-            id: string;
-            /** @enum {string} */
-            kind: "owner" | "text" | "choice";
-        };
-        BotRepoOption: {
-            /** @enum {string} */
-            id: "create_github" | "pick_other";
-            inputs?: components["schemas"]["BotRepoInputField"][];
-            recommended?: boolean;
-        };
-        BotRepoPlan: {
-            gitignore?: string;
-            included: components["schemas"]["BotRepoFileGroup"][];
-            /** Format: int64 */
-            includedBytes: number;
-            includedFiles: number;
-            leftOut: components["schemas"]["BotRepoFileGroup"][];
-            newCommit: boolean;
-            private: boolean;
-            repository: string;
-            secrets: string[];
-            steps: string[];
+            check: components["schemas"]["ReposetupRepoCheck"];
         };
         BotRepoPlanEnvelope: {
-            plan: components["schemas"]["BotRepoPlan"];
+            plan: components["schemas"]["ReposetupRepoPlan"];
         };
         BotRepoRequest: {
             /** @description The repo's folder name in each of the bot's sessions, and how REPOS.md names it. Empty derives it from the folder name. */
@@ -8557,38 +8581,12 @@ export interface components {
             symlinks?: string[];
         };
         BotRepoSetupEnvelope: {
-            result: components["schemas"]["BotRepoSetupResult"];
-        };
-        BotRepoSetupInput: {
-            gitignore?: null | boolean;
-            name?: string;
-            option: string;
-            owner?: string;
-            path: string;
-            private?: null | boolean;
-            pushSecrets?: boolean;
-        };
-        BotRepoSetupProgress: {
-            /** @enum {string} */
-            state: "running" | "done";
-            /** @enum {string} */
-            step: "git_init" | "gitignore" | "first_commit" | "github_created" | "pushed";
-        };
-        BotRepoSetupResult: {
-            check: components["schemas"]["BotRepoCheck"];
-            repository?: string;
-            steps: components["schemas"]["BotRepoSetupStep"][];
-            url?: string;
-        };
-        BotRepoSetupStep: {
-            detail?: string;
-            /** @enum {string} */
-            id: "git_init" | "gitignore" | "first_commit" | "github_created" | "pushed";
+            result: components["schemas"]["ReposetupRepoSetupResult"];
         };
         BotRepoSetupStreamEvent: {
             error?: components["schemas"]["APIError"];
-            progress?: components["schemas"]["BotRepoSetupProgress"];
-            result?: components["schemas"]["BotRepoSetupResult"];
+            progress?: components["schemas"]["ReposetupRepoSetupProgress"];
+            result?: components["schemas"]["ReposetupRepoSetupResult"];
         };
         BotResponse: {
             color: string;
@@ -9795,6 +9793,23 @@ export interface components {
         };
         ControllersReplaceAgentAccountAPIKeyRequest: {
             apiKey: string;
+        };
+        ControllersRepoCheckEnvelope: {
+            check: components["schemas"]["ReposetupRepoCheck"];
+        };
+        ControllersRepoPlanEnvelope: {
+            plan: components["schemas"]["ReposetupRepoPlan"];
+        };
+        ControllersRepoSetupEnvelope: {
+            result: components["schemas"]["ReposetupRepoSetupResult"];
+        };
+        ControllersRepoSetupPathRequest: {
+            path: string;
+        };
+        ControllersRepoSetupStreamEvent: {
+            error?: components["schemas"]["APIError"];
+            progress?: components["schemas"]["ReposetupRepoSetupProgress"];
+            result?: components["schemas"]["ReposetupRepoSetupResult"];
         };
         ControllersRequestRereviewRequest: {
             /** @description Tracked pull request URL. Required when the session has multiple PRs. */
@@ -11926,6 +11941,76 @@ export interface components {
             repeatCount: number;
             sessionId: string;
             state?: string;
+        };
+        ReposetupRepoCheck: {
+            gaps?: components["schemas"]["ReposetupRepoGap"][];
+            name: string;
+            owners?: string[];
+            path: string;
+            ready: boolean;
+        };
+        ReposetupRepoFileGroup: {
+            dir: boolean;
+            files: number;
+            name: string;
+            secret?: boolean;
+        };
+        ReposetupRepoGap: {
+            /** @enum {string} */
+            id: "not_git" | "no_remote";
+            options: components["schemas"]["ReposetupRepoOption"][];
+        };
+        ReposetupRepoInputField: {
+            choices?: string[];
+            default?: string;
+            id: string;
+            /** @enum {string} */
+            kind: "owner" | "text" | "choice";
+        };
+        ReposetupRepoOption: {
+            /** @enum {string} */
+            id: "create_github" | "pick_other";
+            inputs?: components["schemas"]["ReposetupRepoInputField"][];
+            recommended?: boolean;
+        };
+        ReposetupRepoPlan: {
+            gitignore?: string;
+            included: components["schemas"]["ReposetupRepoFileGroup"][];
+            /** Format: int64 */
+            includedBytes: number;
+            includedFiles: number;
+            leftOut: components["schemas"]["ReposetupRepoFileGroup"][];
+            newCommit: boolean;
+            private: boolean;
+            repository: string;
+            secrets: string[];
+            steps: string[];
+        };
+        ReposetupRepoSetupInput: {
+            gitignore?: null | boolean;
+            name?: string;
+            option: string;
+            owner?: string;
+            path: string;
+            private?: null | boolean;
+            pushSecrets?: boolean;
+        };
+        ReposetupRepoSetupProgress: {
+            /** @enum {string} */
+            state: "running" | "done";
+            /** @enum {string} */
+            step: "git_init" | "gitignore" | "first_commit" | "github_created" | "pushed";
+        };
+        ReposetupRepoSetupResult: {
+            check: components["schemas"]["ReposetupRepoCheck"];
+            repository?: string;
+            steps: components["schemas"]["ReposetupRepoSetupStep"][];
+            url?: string;
+        };
+        ReposetupRepoSetupStep: {
+            detail?: string;
+            /** @enum {string} */
+            id: "git_init" | "gitignore" | "first_commit" | "github_created" | "pushed";
         };
         ResolveCanvasCommentsRequest: {
             ids: string[];
@@ -20456,7 +20541,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BotRepoSetupInput"];
+                "application/json": components["schemas"]["ReposetupRepoSetupInput"];
             };
         };
         responses: {
@@ -20525,7 +20610,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BotRepoSetupInput"];
+                "application/json": components["schemas"]["ReposetupRepoSetupInput"];
             };
         };
         responses: {
@@ -20636,7 +20721,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BotRepoSetupInput"];
+                "application/json": components["schemas"]["ReposetupRepoSetupInput"];
             };
         };
         responses: {
@@ -27745,6 +27830,255 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    applyRepoSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReposetupRepoSetupInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersRepoSetupEnvelope"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    applyRepoSetupStream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReposetupRepoSetupInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["ControllersRepoSetupStreamEvent"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    checkRepoSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersRepoSetupPathRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersRepoCheckEnvelope"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    planRepoSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReposetupRepoSetupInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersRepoPlanEnvelope"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

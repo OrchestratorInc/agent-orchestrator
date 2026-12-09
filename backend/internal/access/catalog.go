@@ -103,6 +103,10 @@ var catalog = []Action{
 	onProject("project.get", LevelRead, http.MethodGet, ""),
 
 	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),
+	machine("repo-setup.check", LevelOperate, http.MethodPost, "/api/v1/repo-setup/check"),
+	machine("repo-setup.plan", LevelOperate, http.MethodPost, "/api/v1/repo-setup/plan"),
+	machine("repo-setup.apply", LevelManage, http.MethodPost, "/api/v1/repo-setup/apply"),
+	machine("repo-setup.apply-stream", LevelManage, http.MethodPost, "/api/v1/repo-setup/apply/stream"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
 	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
