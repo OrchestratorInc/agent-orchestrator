@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup, invalidateArtifactFrame, invalidateArtifactFrameByName } from "../lib/artifact-frame-cache";
+import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup, invalidateArtifactFrame } from "../lib/artifact-frame-cache";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -119,21 +119,18 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 	const uncachedFrameName = `ao-cloud-frame-${useId()}`;
 	const frameNameRef = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		const prefix = source === "cloud" && !isThumbnail ? artifactFilesPrefix(url) : undefined;
+		const prefix = source === "cloud" ? artifactFilesPrefix(url) : undefined;
 		if (!prefix) return;
 		const currentPath = artifactPathUnder(prefix, url);
 		return aoBridge.cloudArtifact.onFrameNavigated((navigation) => {
-			if (navigation.frameName && navigation.frameName !== frameNameRef.current) {
-				invalidateArtifactFrameByName(navigation.frameName);
-				return;
-			}
+			if (navigation.frameName && navigation.frameName !== frameNameRef.current) return;
 			const path = artifactPathUnder(prefix, navigation.url);
 			if (path === undefined) return;
 			const refusedNav = navigation.status === 401 || navigation.status === 403;
 			const navigatedAway = Boolean(path && path !== currentPath);
 			if (cacheKey && (refusedNav || navigatedAway)) invalidateArtifactFrame(cacheKey);
 			if (refusedNav) onAccessRefused?.();
-			if (path) onNavigate?.(path);
+			if (!isThumbnail && path) onNavigate?.(path);
 		});
 	}, [url, source, isThumbnail, cacheKey, onAccessRefused, onNavigate]);
 	const status = useQuery({
@@ -189,7 +186,7 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 			allow={thumbnail ? undefined : "clipboard-write *"}
 			className={thumbnail ? "absolute left-0 top-0 origin-top-left border-0 bg-white" : "block h-full w-full border-0 bg-white"}
 			name={uncachedFrameName}
-			ref={thumbnail ? undefined : (node) => { frameNameRef.current = node?.name || undefined; }}
+			ref={(node) => { frameNameRef.current = node?.name || undefined; }}
 			style={thumbnail
 				? { width: 1000, height: thumbnail.height ?? 625, transform: `scale(${thumbnail.width / 1000})` }
 				: zoom !== 1 ? { width: `${100 / zoom}%`, height: `${100 / zoom}%`, transform: `scale(${zoom})`, transformOrigin: "0 0" } : undefined}

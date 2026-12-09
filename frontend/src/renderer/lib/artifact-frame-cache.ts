@@ -1,3 +1,5 @@
+import { aoBridge } from "./bridge";
+
 type AtomicMoveElement = Element & {
 	moveBefore?: (node: Node, child: Node | null) => void;
 };
@@ -36,6 +38,25 @@ const entryByFrame = new WeakMap<HTMLIFrameElement, FrameEntry>();
 const pendingMoves = new Map<Element, FrameEntry>();
 let parkingDock: HTMLDivElement | null = null;
 let nextFrameId = 0;
+let stopParkedNavWatch: (() => void) | null = null;
+
+function syncParkedNavWatch(): void {
+	let hasParked = false;
+	for (const entry of entries.values()) {
+		if (!entry.active) {
+			hasParked = true;
+			break;
+		}
+	}
+	if (hasParked && !stopParkedNavWatch) {
+		stopParkedNavWatch = aoBridge.cloudArtifact.onFrameNavigated((navigation) => {
+			if (navigation.frameName) invalidateArtifactFrameByName(navigation.frameName);
+		});
+	} else if (!hasParked && stopParkedNavWatch) {
+		stopParkedNavWatch();
+		stopParkedNavWatch = null;
+	}
+}
 
 function supportsAtomicMove(parent: Element): boolean {
 	return typeof (parent as AtomicMoveElement).moveBefore === "function";
@@ -89,6 +110,7 @@ function dropEntry(entry: FrameEntry): void {
 	entry.frame.remove();
 	entry.holder?.remove();
 	entry.holder = null;
+	syncParkedNavWatch();
 }
 
 function evictExcessParked(): void {
@@ -126,6 +148,7 @@ function parkEntry(entry: FrameEntry): void {
 		entries.delete(entry.key);
 		entries.set(entry.key, entry);
 		evictExcessParked();
+		syncParkedNavWatch();
 		return;
 	}
 	const rect = entry.frame.getBoundingClientRect();
@@ -139,6 +162,7 @@ function parkEntry(entry: FrameEntry): void {
 	entries.delete(entry.key);
 	entries.set(entry.key, entry);
 	evictExcessParked();
+	syncParkedNavWatch();
 }
 
 export function evictArtifactFrameGroup(group: string, keepKey?: string): void {
@@ -190,6 +214,7 @@ export function acquireArtifactFrame(slot: Element, spec: ArtifactFrameSpec): Ac
 			// Defer moveBefore until a portal ancestor connects slot to the document.
 			pendingMoves.set(slot, existing);
 		}
+		syncParkedNavWatch();
 		return {
 			frame: existing.frame,
 			reused: true,
@@ -242,6 +267,8 @@ export function clearArtifactFrameCache(): void {
 	for (const entry of [...entries.values()]) {
 		dropEntry(entry);
 	}
+	stopParkedNavWatch?.();
+	stopParkedNavWatch = null;
 	parkingDock?.remove();
 	parkingDock = null;
 }
