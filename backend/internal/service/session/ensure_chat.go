@@ -83,7 +83,7 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 	if len(existing) == 0 {
 		// The orchestrator keeps its conversation: an ended one comes back
 		// before a new one starts.
-		restored, ok := s.restoreEndedOrchestrator(ctx, projectID)
+		restored, ok := s.restoreEndedOrchestrator(ctx, project, "", true)
 		if !ok {
 			return s.startChatOrchestrator(ctx, project, nil)
 		}
@@ -137,23 +137,32 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 }
 
 // restoreEndedOrchestrator brings back the project's most recently ended
-// orchestrator, with its conversation, when its agent can run in Chat here.
-// It reports false when there is none or it cannot come back, so a new
+// orchestrator, with its conversation, so a project keeps its orchestrator's
+// conversation across a stop. It does so only when that orchestrator is what
+// a new one would be: on the project's saved agent and, when mode is set, in
+// that mode; with needChat, only on an agent that can run in Chat here. It
+// reports false when there is none or it cannot come back, so a new
 // orchestrator starts instead.
-func (s *Service) restoreEndedOrchestrator(ctx context.Context, projectID domain.ProjectID) (domain.Session, bool) {
+func (s *Service) restoreEndedOrchestrator(ctx context.Context, project domain.ProjectRecord, mode domain.SessionMode, needChat bool) (domain.Session, bool) {
 	ended := false
-	sessions, err := s.List(ctx, ListFilter{ProjectID: projectID, Active: &ended, OrchestratorOnly: true})
+	sessions, err := s.List(ctx, ListFilter{ProjectID: domain.ProjectID(project.ID), Active: &ended, OrchestratorOnly: true})
 	if err != nil || len(sessions) == 0 {
 		return domain.Session{}, false
 	}
 	last := newestSession(sessions)
-	if !s.canRunInChat(ctx, last.Harness) {
+	if saved := project.Config.Orchestrator.Harness; saved != "" && last.Harness != saved {
+		return domain.Session{}, false
+	}
+	if mode != "" && domain.NormalizeSessionMode(last.Mode) != domain.NormalizeSessionMode(mode) {
+		return domain.Session{}, false
+	}
+	if needChat && !s.canRunInChat(ctx, last.Harness) {
 		return domain.Session{}, false
 	}
 	outcome, err := s.Restore(ctx, last.ID)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("ensure-chat: restore the ended orchestrator", "project", projectID, "session", last.ID, "err", err)
+			s.logger.Warn("restore the ended orchestrator", "project", project.ID, "session", last.ID, "err", err)
 		}
 		return domain.Session{}, false
 	}
