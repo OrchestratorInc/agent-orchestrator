@@ -118,7 +118,7 @@ export function SubagentTeam({
 						<AgentAvatar
 							key={agent.launch.id}
 							decorative
-							provider={harness ?? "claude-code"}
+							provider={agent.harness ?? harness ?? "claude-code"}
 							// The next mark covers the last 6px (-space-x-1.5); 2px more is the gap.
 							className={index < stacked.length - 1 ? "[mask-image:linear-gradient(to_right,#000_calc(100%-8px),transparent_calc(100%-8px))]" : undefined}
 						/>
@@ -265,7 +265,7 @@ export function SubagentRowButton({
 			// of the chat; keyboard focus still shows a fill.
 			className="activity-summary-button group/agent flex w-full min-w-0 select-none items-center gap-2 py-1.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover"
 		>
-			<SubagentAvatar harness={harness} state={agent.state} centered />
+			<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} centered />
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="flex min-w-0 items-baseline gap-2">
 					<span className="min-w-0 truncate text-xs font-medium text-foreground group-hover/agent:text-foreground">
