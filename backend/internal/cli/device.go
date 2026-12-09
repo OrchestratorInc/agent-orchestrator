@@ -36,6 +36,9 @@ type deviceSummaryDTO struct {
 	// Physical is a phone connected to this machine, not a simulator or
 	// emulator.
 	Physical bool `json:"physical,omitempty"`
+	// Problem is why a connected phone cannot be used right now
+	// (unauthorized, offline, disconnected).
+	Problem string `json:"problem,omitempty"`
 }
 
 type deviceLeaseDTO struct {
@@ -370,7 +373,10 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 	}
 	for _, d := range s.Devices {
 		state := "off"
-		if d.Booted {
+		switch {
+		case d.Problem != "":
+			state = d.Problem
+		case d.Booted:
 			state = "booted"
 		}
 		l, ok := held[d.ID]
