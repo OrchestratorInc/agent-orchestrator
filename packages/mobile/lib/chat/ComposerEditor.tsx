@@ -10,6 +10,7 @@ import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
+import { withSteadyTiming } from "../steadyTiming";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -254,8 +255,9 @@ export function ComposerEditor({
 		if (closing.current || (send && !canSend)) return;
 		closing.current = true;
 		haptics.tap();
-		// Typing carries on in the composer: hand it the keyboard now, so the
-		// keyboard stays up while the card shrinks into the pill. Android's back
+		// Typing carries on in the composer: hand it the keyboard once the card has
+		// landed (at the tap, the handover stalled the shrink's first frames on iOS),
+		// the card's field holding it till then. Android's back
 		// key hides the keyboard but leaves the field focused: that is not typing.
 		// Nor is the back key that collapses the card: it reaches the card once
 		// the keyboard is down, though the keyboard can still read as up when the
@@ -265,17 +267,20 @@ export function ComposerEditor({
 		// goes down, and the composer's field, clearing for the send, keeps no caret.
 		const typing = !send && !back && (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
 		if (send) onSend();
-		if (typing) focusComposer(cursor.current);
-		drawn.value = withTiming(0, { duration: reduceMotion ? 0 : CONTENT_OUT_MS });
+		drawn.value = withSteadyTiming(0, { duration: reduceMotion ? 0 : CONTENT_OUT_MS });
+		const landed = () => {
+			if (typing) focusComposer(cursor.current);
+			onDismissed();
+		};
 		const shrink = (frame: ComposerFrame | null) => {
 			if (page) holdPill(frame, page);
-			veil.value = withTiming(0, { duration: reduceMotion ? 0 : CLOSE_MS });
-			morph.value = withTiming(0, { duration: reduceMotion ? 0 : CLOSE_MS, easing: MORPH_EASING }, (finished) => {
-				if (finished) scheduleOnRN(onDismissed);
+			veil.value = withSteadyTiming(0, { duration: reduceMotion ? 0 : CLOSE_MS });
+			morph.value = withSteadyTiming(0, { duration: reduceMotion ? 0 : CLOSE_MS, easing: MORPH_EASING }, (finished) => {
+				"worklet";
+				if (finished) scheduleOnRN(landed);
 			});
 		};
-		// A frame for the composer to take the edited draft, and the keyboard,
-		// before its pill is measured.
+		// A frame for the composer to take the edited draft before its pill is measured.
 		requestAnimationFrame(() => { void measureOrigin().then(shrink, () => shrink(null)); });
 	};
 
