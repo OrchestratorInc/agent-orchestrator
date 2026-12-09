@@ -249,7 +249,7 @@ export function FooterDevicesMenu({
 							) : (
 								<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
 							)}
-							<span className="sr-only" role="status">{listFailed ? null : codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
+							<span className="sr-only" role="status">{listFailed ? t("devices.loadFailed") : codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
 						</div>
 						</div>
 						{/* No separator: the copy and the row under it sit where the empty

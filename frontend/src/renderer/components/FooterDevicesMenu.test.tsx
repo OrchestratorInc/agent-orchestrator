@@ -198,7 +198,9 @@ describe("FooterDevicesMenu", () => {
 		const retry = await screen.findByTestId("devices-list-retry");
 		// A menu row, so arrow keys reach it.
 		expect(retry).toHaveAttribute("role", "menuitem");
-		expect(screen.getByText("Couldn't load your devices")).toBeInTheDocument();
+		// Shown under the square, and announced: the status region says it too.
+		expect(screen.getAllByText("Couldn't load your devices")).toHaveLength(2);
+		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
 		expect(screen.queryByTestId("pairing-qr")).toBeNull();
 
 		mocks.devices.mockResolvedValue([]);
