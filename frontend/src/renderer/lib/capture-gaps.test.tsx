@@ -10,6 +10,7 @@ import { clientForHost } from "./host-clients";
 import { apiErrorException } from "./api-error-exception";
 import { RouteErrorCapture, reportRouteError } from "../components/RouteErrorCapture";
 import { captureRendererException } from "./telemetry";
+import * as telemetry from "./telemetry";
 import type { RendererTelemetryCaptureInput } from "../../shared/telemetry-policy";
 
 const capture = vi.hoisted(() => vi.fn<(input: RendererTelemetryCaptureInput) => Promise<boolean>>(async () => true));
@@ -97,11 +98,15 @@ it("does not report intentional router redirects or not-found results", async ()
 	expect(capture).not.toHaveBeenCalled();
 });
 
-it("does not report benign query cancellations through the route error path", async () => {
+it("does not report benign query cancellations through the route error path", () => {
+	// reportRouteError invokes captureRendererException synchronously when the
+	// guard is absent, while the telemetry path itself awaits initTelemetry
+	// before forwarding — so a settled-wait assertion could race ahead of a
+	// delayed report. Spying on the synchronous call site has no race.
+	const captureException = vi.spyOn(telemetry, "captureRendererException");
 	reportRouteError(new CancelledError());
 	reportRouteError(new DOMException("cancelled", "AbortError"));
-	await Promise.resolve();
-	expect(capture).not.toHaveBeenCalled();
+	expect(captureException).not.toHaveBeenCalled();
 });
 
 
