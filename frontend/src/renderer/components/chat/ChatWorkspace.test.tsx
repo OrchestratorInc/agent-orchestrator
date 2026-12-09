@@ -3354,9 +3354,11 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	// The agent's process holding the question is gone; the next start closes it.
-	// Its tool row stays, so the question is still readable.
+	// Its tool row stays, so the question is still readable. Alone, the row is not
+	// folded into a "Ran N tool calls" group with the work before it.
 	it.each(["stopped", "hibernated"] as const)("does not dock a question asked between turns once the agent is %s", async (state) => {
 		const snapshot = questionBetweenTurns();
+		snapshot.items = snapshot.items.filter((item) => item.id !== "ci-check");
 		snapshot.controller = { state };
 		render(<ChatWorkspace snapshot={snapshot} onResolveInput={vi.fn()} />);
 
