@@ -263,6 +263,24 @@ func TestDeviceStatusSaysWhenDeveloperModeIsOff(t *testing.T) {
 	}
 }
 
+// A phone that cannot be used says why instead of reading as switched off.
+func TestDeviceStatusSaysWhyAPhoneCannotBeUsed(t *testing.T) {
+	var status deviceStatusDTO
+	raw := `{"available":true,"enabled":true,"state":"ready","platforms":[],"leases":[],"devices":[
+{"id":"69101XEA33V537","name":"Google Pixel 10a","platform":"android","booted":false,"physical":true,"problem":"unauthorized"},
+{"id":"Pixel_9","name":"Pixel_9","platform":"android","booted":false}]}`
+	if err := json.Unmarshal([]byte(raw), &status); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := writeDeviceStatus(&out, status, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Google Pixel 10a  [unauthorized]") || !strings.Contains(out.String(), "Pixel_9  [off]") {
+		t.Fatalf("status output:\n%s", out.String())
+	}
+}
+
 // --platform picks which of the session's devices a command means: the read
 // and the release both name it.
 func TestDeviceClose_NamesThePlatform(t *testing.T) {

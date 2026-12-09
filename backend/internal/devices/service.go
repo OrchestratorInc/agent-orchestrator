@@ -147,6 +147,8 @@ type Service struct {
 	listEpoch uint64
 	// relisting is set while an aged list is being refreshed behind a read.
 	relisting bool
+	// phoneList is whether Android last listed cleanly (see phonesListed).
+	phoneList phoneListing
 	// booting holds the devices (by deviceKey) an Open is booting. The
 	// simulator reports booted as soon as it starts, but its stream is only
 	// ready when the boot returns; a viewer that connected in between got a
@@ -1187,8 +1189,19 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		// waits for its user to plug it back in or allow debugging.
 		current, ok := s.listedDevice(ctx, existing.Device)
 		if !ok {
+			// Missing from the list: unplugged only if Android listed cleanly
+			// without it. A failed listing says nothing, and the lease stays.
+			listed, err := s.listPlatform(ctx, ports.DevicePlatformAndroid)
+			if err != nil {
+				return Lease{}, apierr.Unavailable("DEVICE_LIST_FAILED", err.Error())
+			}
 			current = existing.Device
 			current.Booted, current.Problem = false, ports.DeviceProblemDisconnected
+			for _, d := range listed {
+				if d.ID == existing.Device.ID {
+					current = d
+				}
+			}
 		}
 		if current.Problem != "" || !current.Booted {
 			return Lease{}, phoneNotReady(current)
@@ -1908,7 +1921,12 @@ func (s *Service) liveLease(ctx context.Context, l Lease) Lease {
 		// a frozen stream. Missing with no list to look in says nothing.
 		l.Device.Problem = listed.Problem
 		if !found && haveList {
-			l.Device.Booted, l.Device.Problem = false, ports.DeviceProblemDisconnected
+			// Off the list: unplugged once Android is known to list cleanly;
+			// until then it reads as connecting.
+			l.Device.Booted = false
+			if ok, known := s.phonesListed(); known && ok {
+				l.Device.Problem = ports.DeviceProblemDisconnected
+			}
 		}
 	}
 	if found {
@@ -1986,6 +2004,41 @@ func (s *Service) lookUpListed(ctx context.Context, device ports.DeviceInfo, age
 		}
 	}
 	return ports.DeviceInfo{}, false, aged, devices != nil
+}
+
+// phoneListing is whether Android's own listing last succeeded, and when.
+type phoneListing struct {
+	ok, checking bool
+	at           time.Time
+}
+
+// phonesListed reports whether Android last listed cleanly, so a phone missing
+// from the device list is really unplugged rather than unseen (adb failing
+// while simulators still list). Viewers never wait on the device tools: an
+// answer older than liveListTTL is refreshed behind them, and known is false
+// until the first one. A provider without per-platform listing answers in List.
+func (s *Service) phonesListed() (ok, known bool) {
+	lister, per := s.cfg.Provider.(ports.DevicePlatformLister)
+	if !per {
+		return true, true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := s.phoneList
+	if !last.checking && (last.at.IsZero() || s.cfg.Now().Sub(last.at) >= liveListTTL) {
+		s.phoneList.checking = true
+		s.background.Add(1)
+		go func() {
+			defer s.background.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), relistTimeout)
+			defer cancel()
+			_, err := lister.ListPlatform(ctx, ports.DevicePlatformAndroid)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.phoneList = phoneListing{ok: err == nil, at: s.cfg.Now()}
+		}()
+	}
+	return last.ok, !last.at.IsZero()
 }
 
 // relistBehind refreshes the aged device list in the background, one refresh
