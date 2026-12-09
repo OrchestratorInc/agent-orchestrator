@@ -1216,11 +1216,11 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 }
 
 // ListFailedLatestTurns returns, for each of the given sessions whose latest
-// Chat turn failed, that turn's error ("" when the provider gave none) and the
-// resume AO scheduled for it. Sessions whose latest turn did not fail are
-// absent from the result.
-func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error) {
-	out := make(map[domain.SessionID]domain.LatestTurnFailure)
+// Chat turn failed or that has a usage-limit resume scheduled, that turn's
+// error ("" when the provider gave none) and the earliest scheduled resume.
+// Other sessions are absent from the result.
+func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := make(map[domain.SessionID]domain.LatestTurnFacts)
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -1233,11 +1233,14 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 		return nil, errors.Errorf("list failed latest turns: %w", err)
 	}
 	for _, row := range rows {
-		failure := domain.LatestTurnFailure{Error: row.ErrorMessage}
-		if row.UsageLimitAutoResume != 0 && row.UsageLimitResetsAt.Valid {
-			failure.UsageLimitResumesAt = row.UsageLimitResetsAt.Time.UTC()
+		facts := domain.LatestTurnFacts{Failed: row.LatestFailed != 0}
+		if facts.Failed {
+			facts.Error = row.ErrorMessage
 		}
-		out[domain.SessionID(row.SessionID)] = failure
+		if row.UsageLimitResetsAt.Valid {
+			facts.UsageLimitResumesAt = row.UsageLimitResetsAt.Time.UTC()
+		}
+		out[domain.SessionID(row.SessionID)] = facts
 	}
 	return out, nil
 }
@@ -4218,6 +4221,20 @@ func (s *Store) AutoResumeTurns(ctx context.Context) ([]domain.ConversationTurn,
 		turns = append(turns, turnToDomain(row))
 	}
 	return turns, nil
+}
+
+// ArmUsageLimitedTurn schedules a turn that just failed on a usage limit to
+// resume at resetsAt. Inside a provider event's projection it commits with the
+// failure, so a crash after the settle cannot lose the schedule.
+func (s *Store) ArmUsageLimitedTurn(ctx context.Context, conversationID, turnID string, resetsAt time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
+		ID: turnID, ConversationID: conversationID, ResetsAt: timeToNullTime(resetsAt), Enabled: 1,
+	}); err != nil {
+		return errors.Errorf("arm usage-limited turn %s: %w", turnID, err)
+	}
+	return nil
 }
 
 // DisarmSessionAutoResume cancels every resume scheduled for the session's prompts.

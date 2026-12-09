@@ -17,12 +17,15 @@ type ConversationUsageLimit struct {
 	ResumeError string     `json:"resumeError,omitempty"`
 }
 
-// LatestTurnFailure is a session's latest Chat turn when it failed.
-type LatestTurnFailure struct {
-	// Error is the provider's error; "" when it gave none.
-	Error string
-	// UsageLimitResumesAt is when AO resumes the turn a usage limit refused;
-	// zero when no resume is scheduled.
+// LatestTurnFacts is what a session's card reads from its Chat turns: whether
+// the latest one failed, and any usage-limit resume scheduled.
+type LatestTurnFacts struct {
+	// Failed reports that the latest turn failed; Error is the provider's
+	// error then, "" when it gave none.
+	Failed bool
+	Error  string
+	// UsageLimitResumesAt is when AO resumes a prompt a usage limit refused,
+	// whatever turn is latest; zero when no resume is scheduled.
 	UsageLimitResumesAt time.Time
 }
 

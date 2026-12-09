@@ -248,11 +248,11 @@ type failedTurnStore struct {
 	failed map[domain.SessionID]string
 }
 
-func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error) {
-	out := map[domain.SessionID]domain.LatestTurnFailure{}
+func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := map[domain.SessionID]domain.LatestTurnFacts{}
 	for _, id := range ids {
 		if message, ok := f.failed[id]; ok {
-			out[id] = domain.LatestTurnFailure{Error: message}
+			out[id] = domain.LatestTurnFacts{Failed: true, Error: message}
 		}
 	}
 	return out, nil
@@ -4420,11 +4420,29 @@ func TestResumeAgentMapsManagerModeToServiceView(t *testing.T) {
 type disarmingStore struct {
 	*fakeStore
 	disarmed []domain.SessionID
+	err      error
 }
 
 func (s *disarmingStore) DisarmSessionAutoResume(_ context.Context, id domain.SessionID) error {
+	if s.err != nil {
+		return s.err
+	}
 	s.disarmed = append(s.disarmed, id)
 	return nil
+}
+
+// A stop that cannot cancel the scheduled usage-limit resume fails before it
+// stops the agent, so sending it again cancels it.
+func TestExitAgentFailsWhenItCannotCancelTheScheduledResume(t *testing.T) {
+	st := &disarmingStore{fakeStore: newFakeStore(), err: errors.New("database is locked")}
+	fc := &fakeCommander{restoreResult: sessionmanager.RestoreResult{Session: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"}}}
+	svc := &Service{manager: fc, store: st}
+	if _, err := svc.ExitAgent(context.Background(), "mer-1"); err == nil {
+		t.Fatal("ExitAgent succeeded without cancelling the scheduled resume")
+	}
+	if len(fc.exited) != 0 {
+		t.Fatalf("exit calls = %v, want the agent left running", fc.exited)
+	}
 }
 
 func TestExitAgentPreservesSessionAndMapsExitedReadModel(t *testing.T) {

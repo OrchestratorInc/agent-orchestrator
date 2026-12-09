@@ -1798,11 +1798,18 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message,
-       conversation_turns.usage_limit_auto_resume,
-       conversation_turns.usage_limit_resets_at
+       CAST(COALESCE(conversation_turns.state = 'failed', 0) AS INTEGER) AS latest_failed,
+       CAST(COALESCE(conversation_turns.error_message, '') AS TEXT) AS error_message,
+       armed.usage_limit_resets_at
 FROM session_conversation
-JOIN conversation_turns ON conversation_turns.id = (
+LEFT JOIN conversation_turns AS armed ON armed.id = (
+    SELECT scheduled.id FROM conversation_turns AS scheduled
+    WHERE scheduled.conversation_id = session_conversation.conversation_id
+      AND scheduled.usage_limit_auto_resume = 1
+    ORDER BY scheduled.usage_limit_resets_at, scheduled.id
+    LIMIT 1
+)
+LEFT JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
     JOIN active_path AS path
       ON path.conversation_id = latest.conversation_id AND path.branch_id = latest.branch_id
@@ -1824,21 +1831,24 @@ JOIN conversation_turns ON conversation_turns.id = (
     ORDER BY latest.requested_at DESC, latest.rowid DESC
     LIMIT 1
 )
-WHERE conversation_turns.state = 'failed'
+WHERE conversation_turns.state = 'failed' OR armed.id IS NOT NULL
 `
 
 type ListFailedLatestTurnsRow struct {
-	SessionID            string
-	ErrorMessage         string
-	UsageLimitAutoResume int64
-	UsageLimitResetsAt   sql.NullTime
+	SessionID          string
+	LatestFailed       int64
+	ErrorMessage       string
+	UsageLimitResetsAt sql.NullTime
 }
 
 // Sessions in the batch whose latest Chat turn failed, with the provider's
-// error. The conversation is the one SelectConversationBySession picks, and the
-// latest turn is SelectLatestConversationTurn's: on the active branch lineage,
-// not rolled back or promoted. A withdrawn queued turn never counts, so any
-// newer real turn (completed, working, queued) clears the failure.
+// error, or that have a usage-limit resume scheduled. The conversation is the
+// one SelectConversationBySession picks, and the latest turn is
+// SelectLatestConversationTurn's: on the active branch lineage, not rolled back
+// or promoted. A withdrawn queued turn never counts, so any newer real turn
+// (completed, working, queued) clears the failure. A scheduled resume is read
+// whatever the latest turn is: a message queued behind the limited prompt
+// waits for that resume.
 func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{}) ([]ListFailedLatestTurnsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFailedLatestTurns, jsonEach)
 	if err != nil {
@@ -1850,8 +1860,8 @@ func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{
 		var i ListFailedLatestTurnsRow
 		if err := rows.Scan(
 			&i.SessionID,
+			&i.LatestFailed,
 			&i.ErrorMessage,
-			&i.UsageLimitAutoResume,
 			&i.UsageLimitResetsAt,
 		); err != nil {
 			return nil, err

@@ -225,3 +225,129 @@ func TestUsageLimitStillLimitedResumeIsPostponedThenLeft(t *testing.T) {
 		t.Fatalf("agent starts = %d, want 3", starts)
 	}
 }
+
+// A switch that fails before it takes over the refused request leaves the
+// request's scheduled resume in place.
+func TestUsageLimitFailedSwitchKeepsTheScheduledResume(t *testing.T) {
+	h, _, _ := newEditHarness(t, false, ports.ChatCapabilityImages)
+	ctx := context.Background()
+	limited := failUsageLimitedTurn(t, h, timedUsageLimit)
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.AgentHarness("not-an-agent"), ResumeTurnID: limited.ID, IdempotencyKey: "switch"}
+	message := ports.ChatUserMessage{Text: "Carry on.", Origin: domain.MessageOriginHuman, ClientMessageID: "resume"}
+	if _, switched, err := switchAndSend(ctx, h, testSession, request, message); err == nil || switched {
+		t.Fatalf("switch to an unknown agent = switched %v, %v; want a refusal", switched, err)
+	}
+	if after, err := h.st.TurnByID(ctx, limited.ID); err != nil || !after.UsageLimit.AutoResume {
+		t.Fatalf("source = %+v, %v, want its resume still scheduled", after.UsageLimit, err)
+	}
+}
+
+// The one-time pass reports a failed read instead of reading it as a prompt
+// that cannot resume.
+func TestUsageLimitArmingPassReportsAFailedRead(t *testing.T) {
+	h, wrapped := newUsageLimitReadHarness(t)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.st.DisarmSessionAutoResume(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	wrapped.failPrompt.Store(true)
+	if err := h.svc.ArmUsageLimitedTurns(ctx); !errors.Is(err, errUsageLimitTemporaryRead) {
+		t.Fatalf("pass = %v, want the failed read", err)
+	}
+	if after, err := h.st.TurnByID(ctx, source.ID); err != nil || after.UsageLimit.AutoResume {
+		t.Fatalf("source = %+v, %v, want it unscheduled", after.UsageLimit, err)
+	}
+}
+
+// A person's Stop that lands while the resume checks the prompt keeps the
+// exited agent down.
+func TestUsageLimitStopDuringTheResumeKeepsTheAgentDown(t *testing.T) {
+	h, wrapped := newUsageLimitReadHarness(t)
+	ctx := context.Background()
+	failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error {
+		starts++
+		return nil
+	})
+	wrapped.afterLatest = func() {
+		if err := h.st.DisarmSessionAutoResume(ctx, testSession); err != nil {
+			t.Error(err)
+		}
+	}
+	h.advance(time.Minute)
+	if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if starts != 0 {
+		t.Fatalf("agent starts = %d, want none after a person's Stop", starts)
+	}
+}
+
+// Importing a provider's history replays a long-past limit: it schedules nothing.
+func TestUsageLimitImportedHistoryIsNotScheduled(t *testing.T) {
+	st := openStore(t)
+	now := time.Date(2026, 8, 5, 10, 0, 0, 0, time.UTC)
+	conv := &nativeHistoryConversation{fakeConversation: newFakeConversation(), events: []ports.ChatEvent{
+		{Kind: ports.ChatEventTurnStarted, ProviderEventID: "history-start", ProviderTurnID: "native-turn-1"},
+		{Kind: ports.ChatEventUserMessageCompleted, ProviderEventID: "history-user", ProviderTurnID: "native-turn-1",
+			ProviderItemID: "history-item-1", Text: "finish this task"},
+		{Kind: ports.ChatEventTurnCompleted, ProviderEventID: "history-complete", ProviderTurnID: "native-turn-1",
+			TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit), UsageLimitResetsAt: now.Add(time.Hour)},
+	}}
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}}, NewID: uuid.NewString, Now: func() time.Time { return now },
+	})
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
+	ctrl, err := svc.Start(context.Background(), chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1", HistoryMode: ports.ChatHistoryRequired,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := st.LoadConversationSnapshot(context.Background(), ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].UsageLimit == nil || snapshot.Turns[0].UsageLimit.AutoResume {
+		t.Fatalf("imported turns = %+v, want one limited turn, unscheduled", snapshot.Turns)
+	}
+}
+
+// A message queued behind the limited prompt waits for its resume, so the card
+// still reads the scheduled resume.
+func TestUsageLimitResumeTimeSurvivesAQueuedMessage(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "finish this task", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "and then this", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("message behind the running turn = %+v, %v, want queued", queued, err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	source := settledFailedTurn(t, h, running.ID)
+	if !source.UsageLimit.AutoResume {
+		t.Fatalf("limited prompt = %+v, want scheduled", source.UsageLimit)
+	}
+	facts, err := h.st.ListFailedLatestTurns(ctx, []domain.SessionID{testSession})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := facts[testSession]; got.Failed || !got.UsageLimitResumesAt.Equal(*source.UsageLimit.ResetsAt) {
+		t.Fatalf("card facts = %+v, want the scheduled resume behind the queued message", got)
+	}
+}
