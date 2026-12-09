@@ -2633,7 +2633,8 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
-		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
+		// A message someone sends wakes a chat agent that is not running.
+		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, WakeIfExited: true})
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
@@ -2657,6 +2658,11 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
 	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	if queued, ok := c.Svc.(interface {
+		MessageQueued(context.Context, domain.SessionID) bool
+	}); ok && queued.MessageQueued(r.Context(), sessionID(r)) {
+		response.Status = MessageQueuedStatus
+	}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
