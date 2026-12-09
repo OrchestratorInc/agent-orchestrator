@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -66,6 +67,37 @@ func TestListIncludesConnectedAndroidPhones(t *testing.T) {
 	}
 	if _, ok := byID["0123456789"]; ok || len(all) != 4 {
 		t.Fatalf("list = %+v, want the emulator and three phones, not one in recovery", all)
+	}
+}
+
+// adb failing leaves phones that are not ready yet out of the list: Android
+// counts as failed to list, so nothing reads a missing phone as gone. A
+// machine without adb just has no phones.
+func TestListSaysWhenAdbCannotListPhones(t *testing.T) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"simulators":[],"emulators":[{"id":"69101XEA33V537","name":"Google Pixel 10a","platform":"android","booted":true,"physical":true}]}`)
+	}))
+	t.Cleanup(hub.Close)
+	for name, adbErr := range map[string]error{"adb failing": errors.New("adb: daemon not running"), "no adb": &exec.Error{Name: "adb", Err: exec.ErrNotFound}} {
+		p := New(Config{DataDir: t.TempDir()})
+		p.hub = &hubProcess{origin: hub.URL, token: "tok", done: make(chan struct{})}
+		p.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			switch {
+			case len(args) > 0 && args[0] == "simctl":
+				return []byte(`{"devices":{}}`), nil
+			case len(args) > 0 && args[0] == "devices":
+				return nil, adbErr
+			}
+			return nil, nil
+		}
+		all, err := p.List(context.Background())
+		if err != nil || len(all) != 1 {
+			t.Fatalf("%s: List = %+v, %v; want the ready phone", name, all, err)
+		}
+		_, err = p.ListPlatform(context.Background(), ports.DevicePlatformAndroid)
+		if failed := err != nil; failed != (name == "adb failing") {
+			t.Errorf("%s: ListPlatform(android) err = %v", name, err)
+		}
 	}
 }
 
