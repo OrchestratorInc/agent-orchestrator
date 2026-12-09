@@ -111,10 +111,16 @@ func (m *Manager) judgeAgainstBase(ctx context.Context, pr domain.PullRequest, a
 			return baseOwn, domain.BaseFailure{}
 		}
 		failure.BaseHead = run.head
-		prTests := m.runFailures(ctx, reader, pr, check.Details)
+		prTests, read := m.runFailures(ctx, reader, pr, check.Details)
+		if !read {
+			return baseOwn, domain.BaseFailure{}
+		}
 		var baseTests []string
 		if run.Failed {
-			baseTests = m.runFailures(ctx, reader, pr, run.RunID)
+			baseTests, read = m.runFailures(ctx, reader, pr, run.RunID)
+			if !read {
+				return baseOwn, domain.BaseFailure{}
+			}
 			if len(prTests) > 0 && len(baseTests) > 0 && !subsetOf(prTests, baseTests) {
 				return baseOwn, domain.BaseFailure{}
 			}
@@ -295,8 +301,11 @@ func (m *Manager) sameFailures(ctx context.Context, reader baseCheckReader, pr d
 		if !found || !other.Failed {
 			return domain.BaseFailure{}, false
 		}
-		prTests := m.runFailures(ctx, reader, pr, check.Details)
-		otherTests := m.runFailures(ctx, reader, pr, other.RunID)
+		prTests, read := m.runFailures(ctx, reader, pr, check.Details)
+		otherTests, readOther := m.runFailures(ctx, reader, pr, other.RunID)
+		if !read || !readOther {
+			return domain.BaseFailure{}, false
+		}
 		if len(prTests) > 0 && len(otherTests) > 0 && !subsetOf(prTests, otherTests) {
 			return domain.BaseFailure{}, false
 		}
@@ -335,20 +344,22 @@ func subsetOf(items, of []string) bool {
 }
 
 // runFailures reads the tests a finished run names as failing, once per run.
-func (m *Manager) runFailures(ctx context.Context, reader baseCheckReader, pr domain.PullRequest, runID string) []string {
+// False when they could not be read: the run may name a failure the other
+// does not, so nothing is judged inherited from it.
+func (m *Manager) runFailures(ctx context.Context, reader baseCheckReader, pr domain.PullRequest, runID string) ([]string, bool) {
 	if strings.TrimSpace(runID) == "" {
-		return nil
+		return nil, true
 	}
 	key := pr.Host + "\x00" + pr.Repo + "\x00" + runID
 	m.base.mu.Lock()
 	tests, ok := m.base.runs[key]
 	m.base.mu.Unlock()
 	if ok {
-		return tests
+		return tests, true
 	}
 	tests, err := reader.CheckRunFailures(ctx, prObservation(pr), runID)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	m.base.mu.Lock()
 	if m.base.runs == nil {
@@ -356,7 +367,7 @@ func (m *Manager) runFailures(ctx context.Context, reader baseCheckReader, pr do
 	}
 	m.base.runs[key] = tests
 	m.base.mu.Unlock()
-	return tests
+	return tests, true
 }
 
 // baseFixedKey is the one-time notice that a base passes a check again.

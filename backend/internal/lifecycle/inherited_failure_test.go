@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,8 @@ type fakeBaseReader struct {
 	history []string
 	commits map[string]ports.SCMBranchCheckSet
 	runs    map[string][]string
+	// unreadable lists runs whose failures cannot be read.
+	unreadable map[string]bool
 }
 
 func (f *fakeBaseReader) BranchHistory(context.Context, ports.SCMObservation, string, int) ([]string, error) {
@@ -37,6 +40,9 @@ func (f *fakeBaseReader) CommitChecks(_ context.Context, _ ports.SCMObservation,
 }
 
 func (f *fakeBaseReader) CheckRunFailures(_ context.Context, _ ports.SCMObservation, runID string) ([]string, error) {
+	if f.unreadable[runID] {
+		return nil, errors.New("annotations unreadable")
+	}
 	return f.runs[runID], nil
 }
 
@@ -121,6 +127,18 @@ func TestSweepPRFollowUpsStillFollowsUpAFailureTheBaseDoesNotHave(t *testing.T) 
 
 // Every rerun or rebase onto a still-broken base used to nudge the agent again
 // (54 times on #11211). A failure the base has too sends nothing.
+// A run whose failing tests cannot be read (say a later annotation page
+// failed) may fail a test the base does not: the failure stays the PR's, and
+// its agent is reminded as usual.
+func TestSweepPRFollowUpsKeepsAFailureWhoseTestsCannotBeRead(t *testing.T) {
+	f, reader, _ := inheritedFixture(t)
+	reader.unreadable = map[string]bool{"run-pr": true}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "CI is failing") {
+		t.Fatalf("msgs = %v, want the CI reminder for a failure not shown to be the base's", f.msg.msgs)
+	}
+}
+
 func TestCIReactionLeavesAFailureTheBaseBranchHasToo(t *testing.T) {
 	f, reader, _ := inheritedFixture(t)
 	observe := func(run string) {
