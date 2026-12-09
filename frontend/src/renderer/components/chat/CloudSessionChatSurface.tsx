@@ -2123,18 +2123,18 @@ export function CloudSessionChatSurface({
 		});
 		return () => { active = false; };
 	}, [client, cloud?.orgId, ready, session.id]);
+	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
+		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	useEffect(() => {
 		const native = modelsQuery.data;
-		if (!modelsQuery.isFetchedAfterMount || !native) return;
+		if (!modelsQuery.isFetchedAfterMount || !native || awaitingAgyCatalog) return;
 		const chosenSince = native.selectionVersionAtFetch !== manualSelectionRef.current.version;
 		catalogSyncRef.current = { key: settingsKey, version: manualSelectionRef.current.version };
 		const current = settingsRef.current.key === settingsKey ? settingsRef.current.settings : readSettings();
 		// A model picked from the local list before the catalog arrived is kept
 		// only if this worker can run it; otherwise the worker's own model applies.
 		const catalog = native.models ?? [];
-		const accountCatalog = queryClient.getQueryData<{ models?: { id: string }[] }>(
-			["cloud-agent-models", baseUrl, userId, cloud?.orgId ?? "", session.provider],
-		)?.models ?? [];
+		const accountCatalog = catalogQuery.data?.models ?? [];
 		const runnable = !current.model || catalog.length === 0 ||
 			catalog.some((model) => model.id === current.model) ||
 			(session.provider === "agy" && !native.accountListed && accountCatalog.some((model) => model.id === current.model));
@@ -2161,7 +2161,7 @@ export function CloudSessionChatSurface({
 		// The native model and effort are saved; the approval mode stays the one
 		// the user picked in this session, if any.
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode }); } catch { /* keep the mounted choice */ }
-	}, [modelsQuery.dataUpdatedAt, settingsKey]);
+	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, modelsQuery.dataUpdatedAt, settingsKey]);
 	// A waking session's worker connects in these events, polled every second,
 	// before the sessions list's slower poll says so: refresh the session then,
 	// so Chat stops waiting for a worker that is already back.
