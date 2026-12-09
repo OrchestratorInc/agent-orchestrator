@@ -4,7 +4,6 @@ package conpty
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/creack/pty"
 )
@@ -51,7 +52,7 @@ func newConPTY(cwd, shellCmd string, shellArgs []string, cols, rows uint16) (pty
 		Rows: rows,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("linux pty: start command: %w", err)
+		return nil, errors.Errorf("linux pty: start command: %w", err)
 	}
 
 	leaderPID := 0
@@ -94,7 +95,7 @@ func (c *linuxPTYConn) Write(b []byte) (int, error) { return c.pty.Write(b) }
 
 func (c *linuxPTYConn) Resize(cols, rows int) error {
 	if cols <= 0 || rows <= 0 || cols > math.MaxUint16 || rows > math.MaxUint16 {
-		return fmt.Errorf("linux pty: invalid size %dx%d", cols, rows)
+		return errors.Errorf("linux pty: invalid size %dx%d", cols, rows)
 	}
 	return pty.Setsize(c.pty, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 }
