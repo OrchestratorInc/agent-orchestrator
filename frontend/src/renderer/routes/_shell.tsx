@@ -87,6 +87,7 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
+import { applyPointerCursor } from "../lib/pointer-cursor";
 import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
 import { handleModifierLinkClick } from "../lib/external-link-policy";
@@ -422,6 +423,7 @@ function ShellLayout() {
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
 	const newDesktopUi = useUiStore(newDesktopUiEnabled);
+	const pointerCursor = useUiStore((state) => state.pointerCursor);
 	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
 	// show, so the shell's frame changes in the same commit as the page inside it.
 	// The resolved location lands a commit later, which painted a session's tabs
@@ -1418,6 +1420,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(() => {
 		applyNewDesktopUi(newDesktopUi);
 	}, [newDesktopUi]);
+	useEffect(() => {
+		applyPointerCursor(pointerCursor);
+	}, [pointerCursor]);
 
 	useFollowSystemTheme();
 

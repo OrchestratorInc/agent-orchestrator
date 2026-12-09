@@ -450,6 +450,7 @@ export function SessionCardView({
 	return (
 		<div
 			onClick={interactive ? onOpen : undefined}
+			data-pointer-control={interactive ? "" : undefined}
 			data-telemetry-id={interactive ? "board.card" : undefined}
 			role={interactive || still ? undefined : "listitem"}
 			className={cn(
@@ -462,9 +463,8 @@ export function SessionCardView({
 						: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-fast ease-out",
 				!still && ((session.plainSurface ? undefined : badge.cardClassName) ?? "border-border bg-surface"),
 				interactive &&
-					(listSelection
-						? "cursor-pointer"
-						: "cursor-pointer hover:bg-interactive-hover focus-within:bg-interactive-hover active:scale-[0.99] has-[button:active]:scale-100 has-[a:active]:scale-100"),
+					!listSelection &&
+					"hover:bg-interactive-hover focus-within:bg-interactive-hover active:scale-[0.99] has-[button:active]:scale-100 has-[a:active]:scale-100",
 				needsAttention &&
 					(still
 						? "bg-[color-mix(in_srgb,var(--color-status-needs-you)_10%,var(--popover))]"
