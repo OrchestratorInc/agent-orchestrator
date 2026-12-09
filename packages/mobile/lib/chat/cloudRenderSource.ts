@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { cloudRenderTarget, type CloudRenderTarget } from "./renderFrameModel";
+import { cloudRenderTarget, isKnownCloudRenderPath, type CloudRenderTarget } from "./renderFrameModel";
 
 /**
  * Resolves a cloud session's render to the absolute URL its page loads from
@@ -11,6 +11,16 @@ export type CloudRenderAccess = (target: CloudRenderTarget) => Promise<string>;
 const CloudRenderAccessContext = createContext<CloudRenderAccess | undefined>(undefined);
 
 export const CloudRenderAccessProvider = CloudRenderAccessContext.Provider;
+
+const CloudChatContext = createContext(false);
+
+/** Marks a cloud session's chat, the only one whose rows may name a cloud render. */
+export const CloudChatScope = CloudChatContext.Provider;
+
+/** Whether this is a cloud session's chat. */
+export function useCloudChat(): boolean {
+	return useContext(CloudChatContext);
+}
 
 /** A cloud render's page URL once known, or failed when this phone cannot get one. */
 export type CloudRenderUrl = { url?: string; failed: boolean };
@@ -26,7 +36,8 @@ export function useCloudRenderUrl(path: string, attempt = 0): CloudRenderUrl | u
 	const [result, setResult] = useState<{ key: string; url?: string; failed: boolean }>();
 	useEffect(() => {
 		if (!target) return;
-		if (!access) {
+		// Only a page a cloud session's own conversation named is asked of Cloud.
+		if (!access || !isKnownCloudRenderPath(path)) {
 			setResult({ key, failed: true });
 			return;
 		}
@@ -36,7 +47,7 @@ export function useCloudRenderUrl(path: string, attempt = 0): CloudRenderUrl | u
 			() => { if (live) setResult({ key, failed: true }); },
 		);
 		return () => { live = false; };
-	}, [access, target, key]);
+	}, [access, target, key, path]);
 	if (!target) return undefined;
 	return result?.key === key ? { url: result.url, failed: result.failed } : { failed: false };
 }

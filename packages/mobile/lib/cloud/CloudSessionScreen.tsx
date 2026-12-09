@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
+import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
@@ -926,6 +927,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
+							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
 								loadingOlder={conversation.loadingOlder}
@@ -948,6 +950,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
+							</CloudChatScope>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
 					</ChatLinkProvider>

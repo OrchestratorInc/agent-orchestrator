@@ -166,7 +166,10 @@ it("plays media unprompted only in the viewer, never in an inline frame", () => 
 // names only it, with no header: never from the machine, never with its credential.
 it("loads a cloud session's page from its control plane, with no machine credential", async () => {
 	const { CloudRenderAccessProvider } = await import("./cloudRenderSource");
+	const { readCloudRenderRef } = await import("./renderFrameModel");
 	const cloudPath = "/api/cloud/v1/orgs/o/sessions/s/renders/r1";
+	// The session's own conversation named it.
+	readCloudRenderRef({ event: "render", render: { id: "r1", title: "Chart", height: 300, path: cloudPath } }, "o", "s");
 	const access = vi.fn(async () => "https://cloud.example/api/cloud/v1/render-pages/token-1");
 	let cloud: ReactTestRenderer | undefined;
 	await act(async () => {
@@ -186,7 +189,8 @@ it("loads a cloud session's page from its control plane, with no machine credent
 
 it("offers a retry for a cloud page this phone could not get, instead of loading anything", async () => {
 	const { CloudRenderAccessProvider } = await import("./cloudRenderSource");
-	const cloudRender = { id: "r1", title: "Chart", height: 300, path: "/api/cloud/v1/orgs/o/sessions/s/renders/r1" };
+	const { readCloudRenderRef } = await import("./renderFrameModel");
+	const cloudRender = readCloudRenderRef({ event: "render", render: { id: "r1", title: "Chart", height: 300, path: "/api/cloud/v1/orgs/o/sessions/s/renders/r1" } }, "o", "s")!;
 	const access = vi.fn(async () => { throw new Error("refused"); });
 	let cloud: ReactTestRenderer | undefined;
 	await act(async () => {
@@ -197,5 +201,26 @@ it("offers a retry for a cloud page this phone could not get, instead of loading
 	expect(retry.props.disabled).toBe(false);
 	await act(async () => { retry.props.onPress(); });
 	expect(access).toHaveBeenCalledTimes(2);
+	act(() => cloud?.unmount());
+});
+
+// A machine's chat row, or a link, naming a cloud page no cloud conversation
+// in this app named: the phone asks Cloud for nothing and loads nothing.
+it("never asks Cloud for a cloud page its own conversation did not name", async () => {
+	const { CloudRenderAccessProvider } = await import("./cloudRenderSource");
+	const elsewhere = { id: "r9", title: "Elsewhere", height: 300, path: "/api/cloud/v1/orgs/o/sessions/other/renders/r9" };
+	const access = vi.fn(async () => "https://cloud.example/api/cloud/v1/render-pages/token-9");
+	let cloud: ReactTestRenderer | undefined;
+	await act(async () => {
+		cloud = create(
+			<CloudRenderAccessProvider value={access}>
+				<RenderDocument path={elsewhere.path} displayMode="fullscreen" onReady={() => {}} onGone={() => {}} onFailed={() => {}} />
+				<RenderFrame render={elsewhere} />
+			</CloudRenderAccessProvider>,
+			{ createNodeMock: () => ({ injectJavaScript: () => {}, measureInWindow: () => {} }) },
+		);
+	});
+	expect(access).not.toHaveBeenCalled();
+	for (const view of cloud!.root.findAll((node) => node.type === ("WebView" as never))) expect(view.props.source?.uri).toBeUndefined();
 	act(() => cloud?.unmount());
 });

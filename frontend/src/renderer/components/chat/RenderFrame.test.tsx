@@ -17,15 +17,34 @@ import { ChatImageSourceProvider } from "./chat-image-source";
 // this stand in for the signed-in Cloud client, the others use the real hook.
 // cloudCp.fetch stands in for the main-process transport a cloud render's
 // page and source are fetched through.
-const cloudCp = vi.hoisted(() => ({
-	override: undefined as undefined | (() => unknown),
-	fetch: undefined as undefined | typeof fetch,
-}));
+// cloudCp.update() stands in for Cloud's status or settings changing, which
+// redraws every user of useCloudCp.
+const cloudCp = vi.hoisted(() => {
+	let version = 0;
+	const listeners = new Set<() => void>();
+	return {
+		override: undefined as undefined | (() => unknown),
+		fetch: undefined as undefined | typeof fetch,
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		version: () => version,
+		update: () => {
+			version++;
+			for (const listener of listeners) listener();
+		},
+	};
+});
 vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudCp")>();
+	const { useSyncExternalStore } = await import("react");
 	return {
 		...actual,
-		useCloudCp: (enabled?: boolean) => (cloudCp.override ? cloudCp.override() : actual.useCloudCp(enabled)),
+		useCloudCp: (enabled?: boolean) => {
+			useSyncExternalStore(cloudCp.subscribe, cloudCp.version);
+			return cloudCp.override ? cloudCp.override() : actual.useCloudCp(enabled);
+		},
 		cloudCpFetch: ((input, init) => (cloudCp.fetch ?? actual.cloudCpFetch)(input, init)) as typeof fetch,
 	};
 });
@@ -685,6 +704,60 @@ describe("cloud render activity", () => {
 		await act(() => vi.advanceTimersByTimeAsync(30_000));
 		await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
 		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-2"));
+	});
+
+	it("keeps a shown page in place when its path expires and renewing it fails", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const access = vi.fn()
+				.mockResolvedValueOnce({ url: "/api/cloud/v1/render-pages/token-1", expiresAt: new Date(Date.now() + 600_000).toISOString() })
+				.mockRejectedValue(new Error("offline"));
+			renderCloud(access);
+			await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+			act(() => {
+				frame().dispatchEvent(new Event("load"));
+			});
+			await act(() => vi.advanceTimersByTimeAsync(11 * 60_000));
+			expect(access.mock.calls.length).toBeGreaterThan(1);
+			// The row redrawn after expiry keeps the page too.
+			act(() => cloudCp.update());
+			// The loaded page needs no path any more: no placeholder, no error in its place.
+			expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+			expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+			expect(screen.queryByText(/didn't open this page/)).toBeNull();
+		} finally {
+			logged.mockRestore();
+		}
+	});
+
+	it("renews by the wall clock when the window comes back from a sleep its timers slept through", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const { access } = renderCloud(grants(600_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		act(() => {
+			frame().dispatchEvent(new Event("load"));
+		});
+		// The clock moves past expiry; no timer fires.
+		vi.setSystemTime(Date.now() + 11 * 60_000);
+		act(() => {
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+		await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+		expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+		expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+	});
+
+	it("frames a path whose expiry this computer's clock, running ahead, already reads as past", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		// The control plane's clock is 15 minutes behind: its 10-minute grant ends 5 minutes ago here.
+		const { access } = renderCloud(vi.fn(async () => ({
+			url: "/api/cloud/v1/render-pages/token-1", expiresAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+		})));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
+		// Taken as the grant's 10 minutes from when it was asked for: no renewal yet.
+		expect(access).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not ask again on reconnect, so the inline frame's src stays", async () => {

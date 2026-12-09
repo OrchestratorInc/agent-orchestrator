@@ -249,12 +249,26 @@ function useRemoteRenderUrl(path: string | undefined): string | null | undefined
 
 /** How long before a cloud render's access path expires it is asked for again. */
 const CLOUD_RENDER_ACCESS_MARGIN_MS = 2 * 60_000;
-/** The shortest wait between renewals, should the control plane grant a very short path. */
-const CLOUD_RENDER_MIN_RENEW_MS = 30_000;
-/** A path closer than this to expiring is not framed: the page might not load in time. */
+/** How often a mounted row checks, by the wall clock, whether its path needs renewing. */
+const CLOUD_RENDER_RENEW_CHECK_MS = 30_000;
+/** A path closer than this to expiring is not framed first: the page might not load in time. */
 const CLOUD_RENDER_MIN_LIFE_MS = 10_000;
+/** How long the control plane grants an access path for. */
+const CLOUD_RENDER_ACCESS_TTL_MS = 10 * 60_000;
 
+/** A granted access path, and when it expires by this computer's clock. */
 type CloudRenderAccess = { url: string; expiresAt: number };
+
+/**
+ * When a path granted to a request sent at sentAt expires by this computer's
+ * clock. The grant's lifetime is measured against the send time, so a clock
+ * that runs ahead or behind the control plane's still sees it live; a lifetime
+ * no grant has (already over, or longer than granted) is taken as the TTL.
+ */
+function cloudRenderAccessExpiry(serverExpiresAt: string, sentAt: number): number {
+	const lifetime = Date.parse(serverExpiresAt) - sentAt;
+	return sentAt + (lifetime > 0 && lifetime <= CLOUD_RENDER_ACCESS_TTL_MS ? lifetime : CLOUD_RENDER_ACCESS_TTL_MS);
+}
 
 /** How long a cloud render's access path is used before it is asked for again. */
 function cloudRenderAccessFreshFor(access: CloudRenderAccess | undefined, now = Date.now()): number {
@@ -265,9 +279,11 @@ function cloudRenderAccessFreshFor(access: CloudRenderAccess | undefined, now = 
  * A cloud session's render on its control plane, through a short-lived path
  * that names only this page (createSessionRenderAccess), so a frame needs no
  * bearer header and a page that reads its own URL learns nothing it could
- * not already read. The path is renewed before it expires while the row is
- * mounted, and on demand (fresh) when it has gone stale, so Expand, Open,
- * Save and View source never use a dead one.
+ * not already read. While the row is mounted the path is renewed before it
+ * expires, checked by the wall clock (a sleeping computer's timers stop, its
+ * clock does not) every half minute and whenever the window comes back, and
+ * on demand (fresh) when it has gone stale, so Expand, Open, Save and View
+ * source never use a dead one.
  */
 function useCloudRenderUrl(path: string): CloudRenderUrl {
 	const target = cloudRenderTarget(path);
@@ -275,8 +291,9 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
 	const queryClient = useQueryClient();
 	const queryKey = ["cloud-render-access", baseUrl, target?.orgId, target?.sessionId, target?.renderId];
 	const queryFn = async ({ signal }: { signal?: AbortSignal }): Promise<CloudRenderAccess> => {
+		const sentAt = Date.now();
 		const access = await client.createSessionRenderAccess(target!.orgId, target!.sessionId, target!.renderId, { signal });
-		return { url: `${baseUrl.replace(/\/+$/, "")}${access.url}`, expiresAt: Date.parse(access.expiresAt) };
+		return { url: `${baseUrl.replace(/\/+$/, "")}${access.url}`, expiresAt: cloudRenderAccessExpiry(access.expiresAt, sentAt) };
 	};
 	const staleTime = (current: { state: { data?: CloudRenderAccess } }) => cloudRenderAccessFreshFor(current.state.data);
 	const query = useQuery<CloudRenderAccess>({
@@ -284,20 +301,41 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
 		enabled: target !== undefined && ready,
 		// A frame mounted later gets a path that has not expired.
 		staleTime,
-		// Renewed before it expires, even while the window is in the background.
-		refetchInterval: (current) =>
-			current.state.data ? Math.max(CLOUD_RENDER_MIN_RENEW_MS, cloudRenderAccessFreshFor(current.state.data)) : false,
-		refetchIntervalInBackground: true,
-		// The inline frame keeps the URL it loaded; these would only swap it.
+		// Renewal is the effect below's, by the wall clock; a loaded frame keeps
+		// the page it loaded whatever these would fetch.
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
 		retry: 1,
 		queryFn,
 	});
+	const { refetch } = query;
+	const hasAccess = query.data !== undefined;
+	useEffect(() => {
+		if (!hasAccess) return;
+		const renewIfStale = () => {
+			const state = queryClient.getQueryState<CloudRenderAccess>(queryKey);
+			if (state?.fetchStatus === "idle" && cloudRenderAccessFreshFor(state.data) === 0) void refetch();
+		};
+		const onVisible = () => {
+			if (document.visibilityState === "visible") renewIfStale();
+		};
+		const timer = setInterval(renewIfStale, CLOUD_RENDER_RENEW_CHECK_MS);
+		window.addEventListener("focus", renewIfStale);
+		window.addEventListener("online", renewIfStale);
+		document.addEventListener("visibilitychange", onVisible);
+		return () => {
+			clearInterval(timer);
+			window.removeEventListener("focus", renewIfStale);
+			window.removeEventListener("online", renewIfStale);
+			document.removeEventListener("visibilitychange", onVisible);
+		};
+		// queryKey is rebuilt each render; these name it.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [hasAccess, refetch, queryClient, baseUrl, target?.orgId, target?.sessionId, target?.renderId]);
 	const fresh = async (): Promise<string> => (await queryClient.fetchQuery({ queryKey, queryFn, staleTime })).url;
 	// A path a remounted row finds in the cache may have expired: it is not
-	// framed (a loaded frame keeps the page it loaded), and the stale query asks
-	// for a new one on mount.
+	// framed first, and the stale query asks for a new one on mount. A row
+	// already showing its page keeps it (RenderFrameView).
 	const usable = query.data && query.data.expiresAt - Date.now() > CLOUD_RENDER_MIN_LIFE_MS ? query.data : undefined;
 	const state: CloudRenderUrl["state"] = usable
 		? "ready"
@@ -393,9 +431,15 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 	const { t } = useTranslation();
 	const remoteHost = useChatRemoteHost();
 	const remoteUrl = useRemoteRenderUrl(cloudRender ? undefined : render.path);
+	// A cloud row's latest live path. Once it has had one, it keeps showing its
+	// page whatever happens to the access after (expiry, a failed renewal, a
+	// sleep): the loaded page needs no path any more, and actions get a fresh one.
+	const [cloudUrl, setCloudUrl] = useState<string>();
+	if (cloudRender?.url && cloudRender.url !== cloudUrl) setCloudUrl(cloudRender.url);
+	const cloudShown = cloudUrl !== undefined;
 	const page: FramePage = {
 		title: render.title, path: render.path, height: render.height, heights: render.heights, fileName: renderFileName(render.title),
-		remoteUrl: (cloudRender ? cloudRender.url : remoteUrl) ?? undefined,
+		remoteUrl: (cloudRender ? cloudUrl : remoteUrl) ?? undefined,
 	};
 	const [expanded, setExpanded] = useState(false);
 	const [wrapContent, setWrapContent] = useState(false);
@@ -417,14 +461,14 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 		);
 	}
 	if (remoteHost && !remoteUrl) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
-	if (cloudRender?.state === "signedOut") {
+	if (cloudRender && !cloudShown && cloudRender.state === "signedOut") {
 		return (
 			<p className="text-xs text-muted-foreground">
 				{page.title} · {t("chat.render.cloudUnavailable")}
 			</p>
 		);
 	}
-	if (cloudRender?.state === "error") {
+	if (cloudRender && !cloudShown && cloudRender.state === "error") {
 		return (
 			<p className="flex items-center gap-1 text-xs text-muted-foreground">
 				<span className="min-w-0 truncate">
@@ -436,7 +480,7 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 			</p>
 		);
 	}
-	if (cloudRender && !cloudRender.url) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
+	if (cloudRender && !cloudShown) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
 	// The page's URL for an action taken now: a cloud render's is renewed if it has gone stale.
 	const currentUrl = (): Promise<string> => (cloudRender ? cloudRender.fresh() : Promise.resolve(renderUrl(page)));
 	const fetcher = cloudRender ? cloudCpFetch : undefined;

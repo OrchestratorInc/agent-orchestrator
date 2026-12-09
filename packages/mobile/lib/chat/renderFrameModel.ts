@@ -16,9 +16,26 @@ const RENDER_PATH = /^\/api\/v1\/sessions\/[^/]+\/renders\/[^/]+$/;
 const CLOUD_RENDER_PATH = /^\/api\/cloud\/v1\/orgs\/([^/]+)\/sessions\/([^/]+)\/renders\/([^/]+)$/;
 const MAX_MEASURED_WIDTHS = 16;
 
-/** A path to one of a session's rendered pages, the only thing the frame and viewer load. */
+/** A path to one of a machine session's rendered pages. */
 export function isRenderPath(path: string): boolean {
-	return RENDER_PATH.test(path) || CLOUD_RENDER_PATH.test(path);
+	return RENDER_PATH.test(path);
+}
+
+/**
+ * Cloud render paths a cloud session's own conversation named
+ * (readCloudRenderRef). Only these are ever asked of Cloud or loaded: a
+ * machine's chat row or a link naming a cloud page is not.
+ */
+const knownCloudRenders = new Set<string>();
+
+/** Whether a cloud session's conversation in this app named this render path. */
+export function isKnownCloudRenderPath(path: string): boolean {
+	return knownCloudRenders.has(path);
+}
+
+/** A path the frame and viewer may load: a machine's render, or a cloud render its own conversation named. */
+export function isLoadableRenderPath(path: string): boolean {
+	return isRenderPath(path) || isKnownCloudRenderPath(path);
 }
 
 /** The cloud session and render a control-plane render path names. */
@@ -42,17 +59,24 @@ export function cloudRenderTarget(path: string): CloudRenderTarget | undefined {
  * machine's route, is never loaded. Mirrors the desktop's readCloudRenderRef.
  */
 export function readCloudRenderRef(detail: ActivityDetail | undefined, orgId: string, sessionId: string): RenderRef | undefined {
-	const ref = readRenderRef(detail);
+	const ref = readRenderRef(detail, "cloud");
 	const target = ref ? cloudRenderTarget(ref.path) : undefined;
-	return ref && target && target.orgId === orgId && target.sessionId === sessionId && target.renderId === ref.id ? ref : undefined;
+	if (!ref || !target || target.orgId !== orgId || target.sessionId !== sessionId || target.renderId !== ref.id) return undefined;
+	knownCloudRenders.add(ref.path);
+	return ref;
 }
 
 export function clampRenderHeight(height: number): number {
 	return Math.min(RENDER_MAX_HEIGHT, Math.max(RENDER_MIN_HEIGHT, Math.round(height)));
 }
 
-/** The page a `render` activity points at, or undefined for anything malformed. */
-export function readRenderRef(detail: ActivityDetail | undefined): RenderRef | undefined {
+/**
+ * The page a `render` activity points at, or undefined for anything malformed.
+ * A machine's route by default; a cloud route only in a cloud session's chat
+ * ("cloud"), whose conversation keeps only rows naming its own pages
+ * (readCloudRenderRef). Mirrors the desktop's readRenderRef.
+ */
+export function readRenderRef(detail: ActivityDetail | undefined, source: "machine" | "cloud" = "machine"): RenderRef | undefined {
 	const render = detail?.event === "render" ? detail.render as Record<string, unknown> | undefined : undefined;
 	if (
 		!render ||
@@ -61,7 +85,7 @@ export function readRenderRef(detail: ActivityDetail | undefined): RenderRef | u
 		typeof render.height !== "number" ||
 		!Number.isFinite(render.height) ||
 		typeof render.path !== "string" ||
-		!isRenderPath(render.path)
+		!(source === "cloud" ? CLOUD_RENDER_PATH : RENDER_PATH).test(render.path)
 	) {
 		return undefined;
 	}
@@ -211,7 +235,7 @@ export function restoreRememberedHeights(saved: string | null): void {
 	for (const entry of entries) {
 		if (!Array.isArray(entry) || entry.length !== 3) continue;
 		const [path, width, height] = entry as unknown[];
-		if (typeof path !== "string" || !isRenderPath(path) || !isPositiveInteger(width) || typeof height !== "number" || !Number.isFinite(height) || height <= 0) continue;
+		if (typeof path !== "string" || !(RENDER_PATH.test(path) || CLOUD_RENDER_PATH.test(path)) || !isPositiveInteger(width) || typeof height !== "number" || !Number.isFinite(height) || height <= 0) continue;
 		setRemembered(path, { width: width as number, height });
 	}
 	for (const [path, value] of current) setRemembered(path, value);

@@ -25,7 +25,7 @@ describe("render viewer", () => {
 	});
 
 	it("loads only a session's rendered page, whatever a link names", () => {
-		expect(route).toContain("path && isRenderPath(path) ?");
+		expect(route).toContain("path && isLoadableRenderPath(path) ?");
 		expect(isRenderPath("/api/v1/sessions/ao-215/renders/render-be45c556")).toBe(true);
 		expect(isRenderPath("/api/v1/sessions/ao-215/files")).toBe(false);
 		expect(isRenderPath("https://example.com/api/v1/sessions/a/renders/b")).toBe(false);
