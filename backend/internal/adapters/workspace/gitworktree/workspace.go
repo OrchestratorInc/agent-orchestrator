@@ -853,7 +853,7 @@ func (w *Workspace) preflightSubmodules(ctx context.Context, path string) error 
 		}
 		return fmt.Errorf("gitworktree: inspect submodules in %q: %w", path, err)
 	}
-	dirty, err := w.isDirty(ctx, path)
+	dirty, err := w.isDirtyWithSubmodules(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -1264,7 +1264,7 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	}
 
 	// Early exit for clean worktrees: nothing to preserve.
-	dirty, err := w.isDirty(ctx, path)
+	dirty, err := w.isDirtyWithSubmodules(ctx, path)
 	if err != nil {
 		if isNotGitRepositoryError(err) {
 			return "", fmt.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
@@ -2443,7 +2443,15 @@ func (w *Workspace) refExists(ctx context.Context, repo, ref string) (bool, erro
 // untracked files — the same check `git worktree remove` performs before
 // refusing without --force.
 func (w *Workspace) isDirty(ctx context.Context, path string) (bool, error) {
-	out, err := w.run(ctx, w.binary, statusPorcelainArgs(path)...)
+	return w.isDirtyWithArgs(ctx, path, statusPorcelainArgs(path))
+}
+
+func (w *Workspace) isDirtyWithSubmodules(ctx context.Context, path string) (bool, error) {
+	return w.isDirtyWithArgs(ctx, path, statusPorcelainWithSubmodulesArgs(path))
+}
+
+func (w *Workspace) isDirtyWithArgs(ctx context.Context, path string, args []string) (bool, error) {
+	out, err := w.run(ctx, w.binary, args...)
 	if err != nil {
 		return false, fmt.Errorf("gitworktree: status %q: %w", path, err)
 	}

@@ -132,7 +132,7 @@ func (w *Workspace) worktreeRegistration(ctx context.Context, repo, path string)
 // asks about the directory after it has been moved aside.
 func (w *Workspace) worktreeDirty(ctx context.Context, path string, submodules []submoduleCheckout) (dirty, conclusive bool) {
 	if len(submodules) == 0 {
-		dirty, err := w.isDirty(ctx, path)
+		dirty, err := w.isDirtyWithSubmodules(ctx, path)
 		if err != nil {
 			return false, false
 		}
@@ -165,7 +165,10 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	// operator lock: a locked worktree must stay exactly as it was when Destroy
 	// refuses it.
 	if err := w.preflightSubmodules(ctx, path); err != nil {
-		return true, err
+		if errors.Is(err, ports.ErrWorkspaceDirty) {
+			return true, err
+		}
+		return false, nil
 	}
 	discarded, moved := w.discard(path)
 	if !moved {
@@ -184,7 +187,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 		submodules, err := w.populatedSubmodules(ctx, discarded)
 		if err != nil {
 			w.undiscard(discarded, path)
-			return true, err
+			return false, nil
 		}
 		dirty, conclusive := w.worktreeDirty(ctx, discarded, submodules)
 		if !conclusive {

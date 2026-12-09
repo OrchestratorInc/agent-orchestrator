@@ -723,3 +723,37 @@ func TestRepoTeardownLockCanonicalizesRepositoryPath(t *testing.T) {
 		t.Fatal("equivalent repository path did not acquire the released teardown lock")
 	}
 }
+
+func TestDiscardWorktreeFallsBackWhenSubmoduleProbeIsInconclusive(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-inconclusive", Branch: "feature/inconclusive"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Malformed .gitmodules makes populatedSubmodules fail after the rename;
+	// discardWorktree must undiscard and return (false, nil) so Destroy falls
+	// through to `git worktree remove` instead of hard-failing.
+	if err := os.WriteFile(filepath.Join(info.Path, ".gitmodules"), []byte("[broken\n"), 0o644); err != nil {
+		t.Fatalf("write malformed .gitmodules: %v", err)
+	}
+	runGit(t, git, info.Path, "add", ".gitmodules")
+	runGit(t, git, info.Path, "commit", "-m", "add malformed .gitmodules")
+
+	handled, err := ws.discardWorktree(ctx, repo, info.Path)
+	if err != nil {
+		t.Fatalf("discardWorktree err = %v, want nil (fallback to git worktree remove)", err)
+	}
+	if handled {
+		t.Fatal("discardWorktree handled = true, want false on inconclusive submodule probe")
+	}
+	if _, statErr := os.Stat(info.Path); statErr != nil {
+		t.Fatalf("worktree was not restored after inconclusive probe: %v", statErr)
+	}
+}

@@ -71,9 +71,15 @@ func worktreePruneArgs(repo string) []string {
 // statusPorcelainArgs probes the worktree at path for uncommitted changes or
 // untracked files — the condition `git worktree remove` (without --force)
 // refuses on — so Destroy can classify a refusal as ports.ErrWorkspaceDirty.
-// --ignore-submodules=none keeps content inside a submodule visible even when
-// `submodule.*.ignore` or .gitmodules asks git to hide it.
 func statusPorcelainArgs(path string) []string {
+	return []string{"-C", path, "status", "--porcelain"}
+}
+
+// statusPorcelainWithSubmodulesArgs probes the worktree at path including
+// submodule content even when `submodule.*.ignore` or .gitmodules hides it.
+// Used only by Destroy's submodule probes so StashUncommitted does not write a
+// no-op preserve commit for submodule-only changes.
+func statusPorcelainWithSubmodulesArgs(path string) []string {
 	return []string{"-C", path, "status", "--porcelain", "--ignore-submodules=none"}
 }
 
