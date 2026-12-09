@@ -66,10 +66,13 @@ user's question mark, until that session answers it with `ao send` to the worker
 it to the user with [`ao session escalate <worker-id>`](session.md).
 Unanswered for 30 minutes, it becomes the user's question mark.
 
-Add `--for user` when only the user can answer. A note that names the user (the
-first name in their git `user.name`) asks the user too, and so does every
-question when the project has no live orchestrator. `--for orchestrator` asks
-the orchestrator even when the note names the user.
+Add `--for user` when only the user can answer. A note that addresses the user
+by name asks the user too: their first name (from git `user.name`) opening the
+note or a sentence ("Will, A or B?"), closing it ("Ship it, Will?"), as
+`@Will`, or their full name anywhere. A first name used as a word ("Will the
+cache survive?") is not an address. So does every question when the project
+has no live orchestrator. `--for orchestrator` asks the orchestrator even when
+the note addresses the user.
 
 A question stays open until a person or another session messages the worker
 after it (a message sent to many sessions within the same minute does not

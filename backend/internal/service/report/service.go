@@ -51,7 +51,8 @@ type Service struct {
 }
 
 // Deps configures a Service. Artifacts and UserName are optional. UserName
-// is the user's first name: a question that names them asks the user.
+// is the user's name (their git user.name): a question that addresses them
+// asks the user.
 type Deps struct {
 	Store     Store
 	Now       func() time.Time
@@ -108,16 +109,28 @@ func (s *Service) asks(ctx context.Context, session domain.SessionRecord, target
 	return domain.ReportForUser, "", nil
 }
 
-// namesUser reports a note that addresses the user by their first name.
+// namesUser reports a note that addresses the user: their first name opening
+// the note or a sentence ("Will, ..."), closing a question after a comma
+// ("..., Will?"), as an @-mention, or their full name anywhere. A first name
+// that is also a word ("Will the cache survive?") is not an address.
 func (s *Service) namesUser(note string) bool {
 	if s.userName == nil {
 		return false
 	}
-	name := strings.TrimSpace(s.userName())
-	if name == "" {
+	words := strings.Fields(s.userName())
+	if len(words) == 0 {
 		return false
 	}
-	return regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`).MatchString(note)
+	first := regexp.QuoteMeta(words[0])
+	pattern := `(?i)(?:^|[.!?;\n]\s*)` + first + `\s*[,:]|,\s*` + first + `\s*[?.!]|@` + first + `\b`
+	if len(words) > 1 {
+		quoted := make([]string, len(words))
+		for i, word := range words {
+			quoted[i] = regexp.QuoteMeta(word)
+		}
+		pattern += `|\b` + strings.Join(quoted, `\s+`) + `\b`
+	}
+	return regexp.MustCompile(pattern).MatchString(strings.TrimSpace(note))
 }
 
 // Escalate hands the session's newest question or stuck report from its

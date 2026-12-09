@@ -767,8 +767,8 @@ AO never spawns an orchestrator to deliver a report.
 A `--needs-input` note must ask a question (contain a `?`); one that does not
 is refused with a hint to use `--checkpoint` or `--done`. A question or stuck
 report asks the project's live orchestrator unless `--for user` is given, the
-note names the user (the first name in git's `user.name`), or no orchestrator
-is live. Its card shows "Waiting on orchestrator" until the orchestrator
+note addresses the user by name ("Will, ..." or "..., Will?", `@Will`, or
+their full name from git's `user.name`), or no orchestrator is live. Its card shows "Waiting on orchestrator" until the orchestrator
 answers the worker directly, or runs `ao session escalate <id>`; unanswered
 for 30 minutes, it becomes the user's question.
 
