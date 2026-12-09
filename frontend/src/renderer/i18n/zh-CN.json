@@ -3510,6 +3510,7 @@
 	"displayStatus.exited": "已退出",
 	"displayStatus.noSignal": "无信号",
 	"displayStatus.interrupted": "已中断",
+	"displayStatus.usageLimit": "用量上限",
 	"displayStatus.idle": "空闲",
 	"displayStatus.fixingCiFailures": "正在修复 CI 失败",
 	"displayStatus.addressingComments": "正在处理评论",

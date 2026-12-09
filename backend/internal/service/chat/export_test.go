@@ -21,6 +21,10 @@ func SetRenderMeasureTimeout(timeout time.Duration) (restore func()) {
 	return func() { renderMeasureTimeout = previous }
 }
 
+// SettleEvents waits until the projector finished every provider event it
+// already took, including the work it does after a projection commits.
+func (c *Controller) SettleEvents(ctx context.Context) { c.flushDeltas(ctx) }
+
 // WaitRenderMeasures waits for the background measures PublishRender started.
 func (s *Service) WaitRenderMeasures() { s.renderMeasures.Wait() }
 

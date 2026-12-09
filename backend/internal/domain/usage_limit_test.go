@@ -14,7 +14,10 @@ func TestParseConversationUsageLimit(t *testing.T) {
 		{"reference", "You've hit your session limit · resets 10:20pm (Asia/Calcutta)", "2026-10-14T16:50:00Z", true},
 		{"Claude 5-hour", "You've hit your 5-hour limit · resets 10:20pm (Asia/Calcutta)", "2026-10-14T16:50:00Z", true},
 		{"Claude Opus", "You've hit your Opus limit · resets 10:20pm (Asia/Calcutta)", "2026-10-14T16:50:00Z", true},
-		{"Claude weekly with date", "You've hit your weekly limit · resets Oct 20, 5am (Asia/Calcutta)", "", true},
+		{"Claude weekly with date", "You've hit your weekly limit · resets Oct 20, 5am (Asia/Calcutta)", "2026-10-19T23:30:00Z", true},
+		{"Claude weekly with date and at", "You've hit your weekly limit · resets Dec 9 at 3pm (America/Chicago)", "2026-12-09T21:00:00Z", true},
+		{"Claude dated without zone", "You've hit your weekly limit · resets Oct 20, 5am", "", true},
+		{"Claude dated bad day", "You've hit your weekly limit · resets Feb 30 at 3pm (America/Chicago)", "", true},
 		{"Claude Fable", "You've reached your Fable limit. Switch to another model to continue.", "", true},
 		{"Claude credits", "You're out of usage credits. /model to switch models.", "", true},
 		{"Claude org", "Your org is out of usage · contact your admin", "", true},
@@ -122,5 +125,13 @@ func TestUsageLimitUnambiguousResetClocks(t *testing.T) {
 				t.Fatalf("limit = %+v, want reset %s", limit, tc.reset)
 			}
 		})
+	}
+}
+
+func TestUsageLimitDatedResetRollsIntoNextYear(t *testing.T) {
+	failedAt := time.Date(2026, 12, 30, 18, 0, 0, 0, time.UTC)
+	limit := ParseConversationUsageLimit("You've hit your weekly limit · resets Jan 2 at 3pm (America/Chicago)", &failedAt)
+	if limit == nil || limit.ResetsAt == nil || !limit.ResetsAt.Equal(time.Date(2027, 1, 2, 21, 0, 0, 0, time.UTC)) {
+		t.Fatalf("limit = %+v, want reset 2027-01-02T21:00Z", limit)
 	}
 }

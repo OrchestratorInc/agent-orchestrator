@@ -4215,6 +4215,49 @@ func (s *Store) AutoResumeTurns(ctx context.Context) ([]domain.ConversationTurn,
 	return turns, nil
 }
 
+// DisarmSessionAutoResume cancels every resume scheduled for the session's prompts.
+func (s *Store) DisarmSessionAutoResume(ctx context.Context, id domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.qw.DisarmSessionConversationTurnAutoResume(ctx, id); err != nil {
+		return errors.Errorf("disarm auto-resume for %s: %w", id, err)
+	}
+	return nil
+}
+
+// UsageLimitResumes maps each listed session with a scheduled usage-limit
+// resume to its earliest one.
+func (s *Store) UsageLimitResumes(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]time.Time, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.qr.SelectSessionUsageLimitResumes(ctx, ids)
+	if err != nil {
+		return nil, errors.Errorf("read usage-limit resumes: %w", err)
+	}
+	out := make(map[domain.SessionID]time.Time, len(rows))
+	for _, row := range rows {
+		if at, ok := out[row.HandledBySessionID]; row.UsageLimitResetsAt.Valid && (!ok || row.UsageLimitResetsAt.Time.Before(at)) {
+			out[row.HandledBySessionID] = row.UsageLimitResetsAt.Time.UTC()
+		}
+	}
+	return out, nil
+}
+
+// UnarmedFailedTurnsSince lists session prompts that failed since the cutoff
+// and hold no resume decision yet.
+func (s *Store) UnarmedFailedTurnsSince(ctx context.Context, since time.Time) ([]domain.ConversationTurn, error) {
+	rows, err := s.qr.SelectUnarmedFailedConversationTurnsSince(ctx, timeToNullTime(since))
+	if err != nil {
+		return nil, errors.Errorf("read unarmed failed turns: %w", err)
+	}
+	turns := make([]domain.ConversationTurn, 0, len(rows))
+	for _, row := range rows {
+		turns = append(turns, turnToDomain(row))
+	}
+	return turns, nil
+}
+
 // LatestAutoResumeTurn finds the latest visible turn that has left the queue.
 func (s *Store) LatestAutoResumeTurn(ctx context.Context, conversationID string) (domain.ConversationTurn, error) {
 	row, err := s.qr.SelectLatestAutoResumeConversationTurn(ctx, conversationID)

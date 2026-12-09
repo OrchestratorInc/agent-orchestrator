@@ -2307,6 +2307,25 @@ SELECT * FROM conversation_turns
 WHERE usage_limit_auto_resume = 1
 ORDER BY usage_limit_resets_at, id;
 
+-- When each listed session resumes a prompt a usage limit refused.
+-- name: SelectSessionUsageLimitResumes :many
+SELECT handled_by_session_id, usage_limit_resets_at FROM conversation_turns
+WHERE usage_limit_auto_resume = 1 AND handled_by_session_id IN (sqlc.slice('session_ids'));
+
+-- A person stopping a session's agent takes back every resume scheduled for it.
+-- name: DisarmSessionConversationTurnAutoResume :execrows
+UPDATE conversation_turns SET usage_limit_auto_resume = 0
+WHERE handled_by_session_id = sqlc.arg(session_id) AND usage_limit_auto_resume = 1;
+
+-- Failed session prompts since a cutoff that hold no resume decision yet, for
+-- the one-time arming of prompts limited before arming was automatic.
+-- name: SelectUnarmedFailedConversationTurnsSince :many
+SELECT * FROM conversation_turns
+WHERE state = 'failed' AND handled_by_review_id IS NULL AND rolled_back_at IS NULL
+  AND usage_limit_auto_resume = 0 AND usage_limit_resume_error = ''
+  AND error_message <> '' AND completed_at >= sqlc.arg(since)
+ORDER BY completed_at, id;
+
 -- Retry attempts outside the active branch still consume their source action.
 -- name: SelectConversationRetriedSourceTurnIDs :many
 SELECT CAST(retry_of_turn_id AS TEXT) AS retry_of_turn_id

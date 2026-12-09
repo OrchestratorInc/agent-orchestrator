@@ -38,6 +38,10 @@ var usageLimitMessage = regexp.MustCompile(`(?i)^(?:usage limit (?:reached|excee
 var usageLimitResetClock = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+(?:(tomorrow)\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)`)
 var usageLimitResetISO = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))`)
 
+// Claude Code names a later day without a year: "resets Dec 9 at 3pm (America/Chicago)"
+// or "resets Oct 20, 5am (Asia/Calcutta)".
+var usageLimitResetDate = regexp.MustCompile(`(?i)\bresets?\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,|\s+at)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)`)
+
 // ParseConversationUsageLimit recognizes only known quota refusals, never
 // assistant prose. Clock-only deadlines require the provider's explicit IANA
 // zone and are anchored to the failure, so rereading history cannot move them.
@@ -56,16 +60,32 @@ func ParseConversationUsageLimit(message string, failedAt *time.Time) *Conversat
 		}
 		return limit
 	}
+	if failedAt == nil {
+		return limit
+	}
+	if match := usageLimitResetDate.FindStringSubmatch(message); match != nil {
+		zone, ok := usageLimitZone(match[6])
+		if !ok {
+			return limit
+		}
+		// The year is the one that puts the day at or after the failure: a
+		// reset is never more than a day behind the refusal that names it.
+		year := failedAt.In(zone).Year()
+		reset, ok := usageLimitWallClock(zone, year, match[1], match[2], match[3], match[4], match[5])
+		if ok && reset.Before(failedAt.Add(-24*time.Hour)) {
+			reset, ok = usageLimitWallClock(zone, year+1, match[1], match[2], match[3], match[4], match[5])
+		}
+		if ok {
+			limit.ResetsAt = &reset
+		}
+		return limit
+	}
 	match := usageLimitResetClock.FindStringSubmatch(message)
-	if match == nil || failedAt == nil {
+	if match == nil {
 		return limit
 	}
-	zoneName := strings.TrimSpace(match[5])
-	if zoneName != "UTC" && !strings.Contains(zoneName, "/") {
-		return limit
-	}
-	zone, err := time.LoadLocation(zoneName)
-	if err != nil {
+	zone, ok := usageLimitZone(match[5])
+	if !ok {
 		return limit
 	}
 	hour, _ := strconv.Atoi(match[2])
@@ -92,6 +112,42 @@ func ParseConversationUsageLimit(message string, failedAt *time.Time) *Conversat
 	reset = reset.UTC()
 	limit.ResetsAt = &reset
 	return limit
+}
+
+// usageLimitZone loads a provider's explicit IANA zone; a bare abbreviation or
+// "Local" is ambiguous and gives no deadline.
+func usageLimitZone(name string) (*time.Location, bool) {
+	name = strings.TrimSpace(name)
+	if name != "UTC" && !strings.Contains(name, "/") {
+		return nil, false
+	}
+	zone, err := time.LoadLocation(name)
+	return zone, err == nil
+}
+
+// usageLimitWallClock is the UTC instant of a 12-hour wall clock on a named
+// day. A clock that does not exist, or happens twice, on that day gives no
+// deadline rather than a guessed one.
+func usageLimitWallClock(zone *time.Location, year int, monthName, dayText, hourText, minuteText, meridiem string) (time.Time, bool) {
+	month, err := time.Parse("Jan", strings.ToUpper(monthName[:1])+strings.ToLower(monthName[1:3]))
+	if err != nil {
+		return time.Time{}, false
+	}
+	day, _ := strconv.Atoi(dayText)
+	hour, _ := strconv.Atoi(hourText)
+	minute, _ := strconv.Atoi(minuteText)
+	if day < 1 || day > 31 || hour < 1 || hour > 12 || minute > 59 {
+		return time.Time{}, false
+	}
+	hour %= 12
+	if strings.EqualFold(meridiem, "pm") {
+		hour += 12
+	}
+	reset := time.Date(year, month.Month(), day, hour, minute, 0, 0, zone)
+	if reset.Day() != day || reset.Hour() != hour || reset.Minute() != minute || usageLimitClockRepeated(reset) {
+		return time.Time{}, false
+	}
+	return reset.UTC(), true
 }
 
 func usageLimitClockRepeated(reset time.Time) bool {

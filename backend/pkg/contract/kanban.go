@@ -57,6 +57,9 @@ type KanbanSessionFacts struct {
 	// changes such as PR polls, CI results, previews and artifact writes never
 	// move it. Zero when unknown.
 	HumanPromptAt time.Time
+	// UsageLimitResumesAt is when AO resumes a prompt a provider usage limit
+	// refused. Zero when no resume is scheduled.
+	UsageLimitResumesAt time.Time
 }
 
 // KanbanReviewRunFacts summarize AO's own review passes against one PR's
@@ -311,6 +314,9 @@ const (
 	DisplayNoSignal    DisplayStatus = "No signal"
 	DisplayInterrupted DisplayStatus = "Interrupted"
 	DisplayIdle        DisplayStatus = "Idle"
+	// DisplayUsageLimit is a worker a provider usage limit stopped, which AO
+	// resumes by itself when the limit resets.
+	DisplayUsageLimit DisplayStatus = "Usage limit"
 	// Validating.
 	DisplayFixingCI           DisplayStatus = "Fixing CI failures"
 	DisplayAddressingComments DisplayStatus = "Addressing comments"
@@ -460,6 +466,8 @@ func workerNeedsAttention(session KanbanSessionFacts, now time.Time, noSignalGra
 		return DisplayBlocked, true
 	case session.Activity == ActivityWaitingInput:
 		return DisplayNeedsInput, true
+	case !session.UsageLimitResumesAt.IsZero() && session.Activity != ActivityActive:
+		return DisplayUsageLimit, true
 	case session.Activity == ActivityExited:
 		return DisplayExited, true
 	case silentPastGrace(session.SessionFacts, now, noSignalGrace):

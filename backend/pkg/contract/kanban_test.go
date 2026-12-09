@@ -424,6 +424,12 @@ func TestDeriveKanbanPresentationInterruptedArtifactSession(t *testing.T) {
 	}
 }
 
+func usageLimitedAt(activity contract.ActivityState) contract.KanbanSessionFacts {
+	session := sessionAt(activity)
+	session.UsageLimitResumesAt = time.Unix(7200, 0)
+	return session
+}
+
 func TestDeriveKanbanPresentationBuilding(t *testing.T) {
 	t.Parallel()
 	silent := contract.SessionFacts{
@@ -449,6 +455,10 @@ func TestDeriveKanbanPresentationBuilding(t *testing.T) {
 		{"an idle worker the person stopped is interrupted", interruptedAt(contract.ActivityIdle), contract.DisplayInterrupted},
 		{"a new turn after an interrupt is working", interruptedAt(contract.ActivityActive), contract.DisplayWorking},
 		{"an interrupted worker that exited has exited", interruptedAt(contract.ActivityExited), contract.DisplayExited},
+		{"an exited worker waiting out a usage limit says so", usageLimitedAt(contract.ActivityExited), contract.DisplayUsageLimit},
+		{"an idle worker waiting out a usage limit says so", usageLimitedAt(contract.ActivityIdle), contract.DisplayUsageLimit},
+		{"a worker resumed after a usage limit is working", usageLimitedAt(contract.ActivityActive), contract.DisplayWorking},
+		{"a limited worker that asks a question needs input", usageLimitedAt(contract.ActivityWaitingInput), contract.DisplayNeedsInput},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

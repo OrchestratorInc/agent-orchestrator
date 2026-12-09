@@ -3440,6 +3440,7 @@
 	"displayStatus.exited": "Beendet",
 	"displayStatus.noSignal": "Kein Signal",
 	"displayStatus.interrupted": "Unterbrochen",
+	"displayStatus.usageLimit": "Nutzungslimit",
 	"displayStatus.idle": "Inaktiv",
 	"displayStatus.fixingCiFailures": "CI-Fehler werden behoben",
 	"displayStatus.addressingComments": "Kommentare werden bearbeitet",
