@@ -67,6 +67,8 @@ aoBridge.telemetry.onAnalyticsOptOut((optedOut) => {
 });
 
 if (import.meta.env.DEV) {
+	// React's dev build adds a performance.measure per render and never clears them, so the renderer ran out of memory.
+	new PerformanceObserver(() => performance.clearMeasures()).observe({ type: "measure" });
 	const w = window as never as Record<string, unknown>;
 	w.__qc = queryClient;
 	// __testNotif("needs_input") — simulates a real notification:
