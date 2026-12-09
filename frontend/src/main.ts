@@ -83,7 +83,7 @@ import { createResourceSampler } from "./main/resource-sampler";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import { readNativeAppIcon } from "./main/native-app-icon";
 import { blocksRenderFrameNavigation, cloudArtifactPrefix, createCloudArtifactFrameRegistry } from "./main/render-frame-guard";
-import { agentPageRequestAllowed } from "./main/render-frame-network";
+import { agentPageRequestAllowed, nearestAgentPage } from "./main/render-frame-network";
 import { isAgentPageUrl } from "./shared/agent-page-url";
 import {
 	decideRelocation,
@@ -1496,13 +1496,14 @@ async function createWindowInternal(): Promise<void> {
 	const blockedPageHosts = new Set<string>();
 	shellWebContents.session.webRequest.onBeforeRequest((details, callback) => {
 		// Loading an agent page into a frame is always allowed: the page's own
-		// CSP sandboxes it, and it is judged by its own rule from then on.
+		// CSP sandboxes it, and it is judged by its own rule from then on. Not a
+		// cloud render page: that route is matched on any origin, so a page
+		// framing one is still judged by its own rule (the chat itself frames it
+		// from the app, outside any agent page).
 		if (details.resourceType === "subFrame" && (isAgentPageUrl(details.url) || remoteRegistry.isRenderUrl(details.url))) return callback({});
 		let pageUrl: string | undefined;
 		try {
-			for (let frame = details.frame; frame && !pageUrl; frame = frame.parent) {
-				if (isAgentPageUrl(frame.url) || remoteRegistry.isRenderUrl(frame.url)) pageUrl = frame.url;
-			}
+			pageUrl = nearestAgentPage(details.frame, (url) => remoteRegistry.isRenderUrl(url));
 		} catch {
 			// The frame went away mid-request; nothing of its page is left to load.
 		}
