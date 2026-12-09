@@ -2,14 +2,13 @@ package acp
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -64,7 +63,7 @@ func (c *conversation) SetConfigOption(
 		return nil, errors.New("ACP session is not open")
 	}
 	if option == nil {
-		return nil, fmt.Errorf("%w: unknown ACP session config option %q", ports.ErrChatConfigOptionInvalid, id)
+		return nil, errors.Errorf("%w: unknown ACP session config option %q", ports.ErrChatConfigOptionInvalid, id)
 	}
 	if id == "model" && value.Boolean == nil {
 		if err := c.checkModelSwitch(ctx, value.Select); err != nil {
@@ -73,22 +72,22 @@ func (c *conversation) SetConfigOption(
 	}
 	if id == "model" && legacyModel {
 		if value.Boolean != nil || !choiceOffered(option.Choices, value.Select) {
-			return nil, fmt.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
+			return nil, errors.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
 		}
 		if err := c.legacyWire.setModel(ctx, sessionID, value.Select); err != nil {
-			return nil, fmt.Errorf("set ACP legacy session model %q: %w", value.Select, err)
+			return nil, errors.Errorf("set ACP legacy session model %q: %w", value.Select, err)
 		}
 		c.applyAcceptedConfigOption(id, value)
 		return c.ListConfigOptions(ctx)
 	}
 	if id == "mode" && legacyMode {
 		if value.Boolean != nil || !choiceOffered(option.Choices, value.Select) {
-			return nil, fmt.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
+			return nil, errors.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
 		}
 		if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
 			SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(value.Select),
 		}); err != nil {
-			return nil, fmt.Errorf("set ACP legacy session mode %q: %w", value.Select, err)
+			return nil, errors.Errorf("set ACP legacy session mode %q: %w", value.Select, err)
 		}
 		c.applyAcceptedConfigOption(id, value)
 		return c.ListConfigOptions(ctx)
@@ -98,10 +97,10 @@ func (c *conversation) SetConfigOption(
 	switch option.Type {
 	case ports.ChatConfigOptionSelect:
 		if value.Boolean != nil {
-			return nil, fmt.Errorf("%w: ACP session config option %q requires a select value", ports.ErrChatConfigOptionInvalid, id)
+			return nil, errors.Errorf("%w: ACP session config option %q requires a select value", ports.ErrChatConfigOptionInvalid, id)
 		}
 		if !choiceOffered(option.Choices, value.Select) {
-			return nil, fmt.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
+			return nil, errors.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
 		}
 		request.ValueId = &acpsdk.SetSessionConfigOptionValueId{
 			SessionId: acpsdk.SessionId(sessionID),
@@ -110,7 +109,7 @@ func (c *conversation) SetConfigOption(
 		}
 	case ports.ChatConfigOptionBoolean:
 		if value.Boolean == nil {
-			return nil, fmt.Errorf("%w: ACP session config option %q requires a boolean value", ports.ErrChatConfigOptionInvalid, id)
+			return nil, errors.Errorf("%w: ACP session config option %q requires a boolean value", ports.ErrChatConfigOptionInvalid, id)
 		}
 		request.Boolean = &acpsdk.SetSessionConfigOptionBoolean{
 			SessionId: acpsdk.SessionId(sessionID),
@@ -118,12 +117,19 @@ func (c *conversation) SetConfigOption(
 			Value:     *value.Boolean,
 		}
 	default:
-		return nil, fmt.Errorf("%w: ACP session config option %q has unsupported type %q", ports.ErrChatConfigOptionInvalid, id, option.Type)
+		return nil, errors.Errorf("%w: ACP session config option %q has unsupported type %q", ports.ErrChatConfigOptionInvalid, id, option.Type)
 	}
 
 	resp, err := c.conn.SetSessionConfigOption(ctx, request)
 	if err != nil {
-		return nil, fmt.Errorf("set ACP session config option %q: %w", id, err)
+		return nil, errors.Errorf("set ACP session config option %q: %w", id, err)
+	}
+	if id == "model" {
+		// The agent now runs a model it offers, not the unoffered one the
+		// session opened on.
+		c.mu.Lock()
+		c.unofferedModel = ""
+		c.mu.Unlock()
 	}
 	// ACP marks the response's configOptions required and defines it as the full
 	// rebuilt catalog, but some agents accept the change and answer without it.
@@ -155,6 +161,7 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.configOptions = normalized
+	c.restoredFrom = nil // the provider has stated every current value
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
@@ -167,6 +174,7 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConfigOptionValue) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.restoredFrom, id)
 	for i := range c.configOptions {
 		if c.configOptions[i].ID != id {
 			continue
@@ -201,7 +209,17 @@ func (c *conversation) configOptionOffers(id, value string) (offered, known bool
 }
 
 // configOptionValueNamed is the value of the choice shown under name, or "".
+//
+// A model choice also matches when its description leads with name. Claude
+// Code lists a family's newest model under its alias, named "Opus" and
+// described "Opus 5.5 · Best for everyday, complex tasks", so the full ID a
+// picker saves is found by its version label rather than missed. That is a
+// convention of model lists only; other options match on their names.
 func (c *conversation) configOptionValueNamed(id, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for i := range c.configOptions {
@@ -213,8 +231,38 @@ func (c *conversation) configOptionValueNamed(id, name string) string {
 				return choice.Value
 			}
 		}
+		if id != "model" {
+			continue
+		}
+		for _, choice := range c.configOptions[i].Choices {
+			label, _, _ := strings.Cut(choice.Description, "·")
+			if strings.EqualFold(strings.TrimSpace(label), name) {
+				return choice.Value
+			}
+		}
 	}
 	return ""
+}
+
+// variantOptionFor points a split model's reasoning variant at the option the
+// live session has. Agents rename that option between releases (Antigravity's
+// agy_acp_server 1.4 says thinking_level, `agy acp` 1.5 says thought_level), so
+// when the binding's id is not advertised, the session's select option in the
+// thought_level category takes the value instead.
+func (c *conversation) variantOptionFor(variant SessionOption) SessionOption {
+	if _, known := c.configOptionOffers(variant.ID, variant.Value); known {
+		return variant
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.configOptions {
+		option := &c.configOptions[i]
+		if option.Category == string(acpsdk.SessionConfigOptionCategoryThoughtLevel) && option.Type == ports.ChatConfigOptionSelect {
+			variant.ID = option.ID
+			break
+		}
+	}
+	return variant
 }
 
 // configOptionCurrent is a select option's current value, or "" when the

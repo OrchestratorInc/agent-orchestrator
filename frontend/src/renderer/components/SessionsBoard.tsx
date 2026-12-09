@@ -1,5 +1,6 @@
+import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -9,7 +10,7 @@ import {
 	largestSession,
 	type ChipTone,
 } from "@aoagents/product-ui";
-import { AlertTriangle, Archive, RotateCw } from "@/components/app-icons";
+import { AlertTriangle, Archive, LogOut, RotateCw } from "@/components/app-icons";
 import {
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
@@ -19,16 +20,17 @@ import {
 	newestActiveOrchestrator,
 	orchestratorHealth,
 	workerSessions,
-	hasConfiguredOrchestratorAgent,
 } from "../types/workspace";
 import { isArchivedSession } from "../lib/standalone-archive";
+import { withoutBotSessions } from "../lib/bots";
+import { boardSearchTokens, filterBoardSessions } from "../lib/board-search";
 import {
 	boardKanbanColumnOrder,
 	getKanbanColumnView,
 	type KanbanColumnView,
 } from "../lib/session-presentation";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
-import { useSessionShortcut } from "../hooks/useAppShortcut";
+import { isSettingsPageOpen, useAppShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useSessionParticipants } from "../hooks/useSessionParticipants";
@@ -40,10 +42,12 @@ import { ShareSessionDialog } from "./ShareSessionDialog";
 import { BoardWelcome, ProjectBoardEmpty } from "./BoardEmptyStates";
 import { ProjectImportOffer } from "./ProjectImportOffer";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
+import { ToolbarSearch } from "./PageToolbar";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { demoBoardSessions } from "../lib/demo-board-sessions";
 import { useUiStore } from "../stores/ui-store";
+import { useLeaveShareSupported } from "../lib/leave-share";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
 import { useBoardPresentation } from "../hooks/useBoardPresentation";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
@@ -65,6 +69,9 @@ import {
 	BoardSessionCardAdapter,
 	sessionsBoardLabels,
 } from "./SessionsBoardAdapters";
+
+/** Focus here keeps Cmd/Ctrl+F for itself (its own find, or plain text editing). */
+const BOARD_FIND_YIELDS_TO = "[role='dialog'], input, textarea, [contenteditable='true'], [role='textbox'], .xterm, .terminal-surface, .monaco-editor, .cm-editor, iframe, webview, [data-chat-find-scope], [data-chat-find-surface]";
 
 type SessionsBoardProps = {
 	/** When set, the board shows only this project's sessions. */
@@ -106,7 +113,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		projectSandboxProvider(cloudProject.config, offering) === FREESTYLE_PROVIDER;
 	// Board chrome stays route-oriented; project context remains in the sidebar.
 	const boardLabel = t("shell.board");
-	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
+	const liveSessions = workspaces.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
 	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
@@ -140,7 +147,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		openOrchestrator();
 	}, [autoStartFlagged, openOrchestrator, orchestrator, projectId, startsInPlace, workspace?.kind]);
 	// A Cloud standalone agent has no board: its one session is the agent.
-	// Arriving on its project (archiving it from Pinned) leaves for Home.
+	// Arriving on its project route leaves for Home.
 	useEffect(() => {
 		if (workspace?.standaloneAgent) void navigate({ to: "/", replace: true });
 	}, [navigate, workspace?.standaloneAgent]);
@@ -160,6 +167,23 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// the owner's orchestrator: they can't start tasks or an orchestrator
 	// here, so the board offers neither and doesn't ask them to.
 	const guest = Boolean(workspace?.shared);
+	// A guest can leave a project shared with them as a whole, from its header
+	// as from its sidebar row.
+	const leaveSupported = useLeaveShareSupported();
+	const leaveOrgId = !hostId && workspace?.shared?.wholeProject && leaveSupported ? workspace.cloudOrgId : undefined;
+	const leaveButton = leaveOrgId && workspace ? (
+		<Button
+			type="button"
+			size="sm"
+			variant="quiet"
+			onClick={() => useUiStore.getState().openLeaveShare({
+				kind: "project", orgId: leaveOrgId, projectId: workspace.id, name: workspace.name,
+			})}
+		>
+			<LogOut className="size-icon-sm" aria-hidden="true" />
+			<span data-compact-label="">{t("share.leaveProject")}</span>
+		</Button>
+	) : null;
 	// The archive itself is the shell's modal; the board only shows its count.
 	const archivedCount = sessions.filter(isArchivedSession).length;
 	const activeSessions = sessions.filter((candidate) => !isArchivedSession(candidate));
@@ -188,6 +212,47 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			? { ...session, kanbanColumn: "building" as const }
 			: session,
 	);
+	// Search narrows the cards already loaded for this board; lanes and their
+	// order are the grid's, so a match stays where it was. Each board scope
+	// starts unfiltered (the local project route keeps this component mounted).
+	const [searchQuery, setSearchQuery] = useState("");
+	const [searchScope, setSearchScope] = useState(scopeKey);
+	if (searchScope !== scopeKey) {
+		setSearchScope(scopeKey);
+		setSearchQuery("");
+	}
+	// Typing narrows on a deferred render; clearing (or a new scope) restores
+	// the whole board at once instead of one render with the old query.
+	const deferredQuery = useDeferredValue(searchQuery);
+	const deferredSearchQuery = searchQuery === "" ? "" : deferredQuery;
+	const boardRef = useRef<HTMLDivElement>(null);
+	const searchInputRef = useRef<HTMLInputElement>(null);
+	const searching = boardSearchTokens(deferredSearchQuery).length > 0;
+	const visibleBoardSessions = filterBoardSessions(boardSessions, deferredSearchQuery);
+	const searchMissed = searching && boardSessions.length > 0 && visibleBoardSessions.length === 0;
+	const clearSearch = () => {
+		setSearchQuery("");
+		// The button that cleared it goes away with the empty state.
+		requestAnimationFrame(() => searchInputRef.current?.focus());
+	};
+	// Cmd/Ctrl+F is find-in-chat's chord, claimed by whichever surface is in
+	// front. The board takes it while its field is on screen, unless a dialog,
+	// terminal, editor or another field has focus, or a chat on screen owns it.
+	const canFocusSearch = useCallback(() => {
+		const input = searchInputRef.current;
+		if (!input || input.getClientRects().length === 0 || isSettingsPageOpen() || useUiStore.getState().archiveModal) return false;
+		const focused = document.activeElement;
+		if (focused === input) return true;
+		if (focused instanceof Element && focused !== document.body) {
+			if (focused.closest(BOARD_FIND_YIELDS_TO)) return false;
+			if (boardRef.current?.contains(focused)) return true;
+		}
+		return !Array.from(document.querySelectorAll("[data-chat-find-surface]")).some((surface) => surface.getClientRects().length > 0);
+	}, []);
+	useAppShortcut("find-in-chat", () => {
+		searchInputRef.current?.focus();
+		searchInputRef.current?.select();
+	}, true, canFocusSearch);
 	const boardLabels = sessionsBoardLabels(t);
 	const presentation = useBoardPresentation({
 		projectId,
@@ -268,16 +333,27 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		});
 	};
 
+	const search = <ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" />;
 	const actions = projectId && (!hostId || connected) ? (
 		<>
 			<ProjectTerminationFeedback projectId={projectId} hostId={hostId} />
 			{memoryLight}
-			{guest ? null : <ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty} cloud={workspace?.kind === CLOUD_PROJECT_KIND} />}
+			{search}
+			{guest ? leaveButton : <ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty} cloud={workspace?.kind === CLOUD_PROJECT_KIND} />}
 		</>
 	) : hostOffline ? (
-		<HostOfflineStatus host={savedHost} label={hostLabel ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
-	) : memoryLight ?? undefined;
+		<>
+			{search}
+			<HostOfflineStatus host={savedHost} label={hostLabel ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
+		</>
+	) : (
+		<>
+			{memoryLight}
+			{search}
+		</>
+	);
 
+	useTelemetrySurface("board", !(projectId && (isProvisioning || projectActions.isSpawning || autoStartPending)));
 	if (projectId && (isProvisioning || projectActions.isSpawning || autoStartPending)) {
 		return <OrchestratorStartingChat
 			cloud={workspace?.kind === CLOUD_PROJECT_KIND || autoStartPending}
@@ -288,8 +364,9 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	}
 
 	return (
-		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="board" data-host-id={hostId} data-project-id={projectId}>
+		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="board" data-telemetry-surface="board" ref={boardRef} data-host-id={hostId} data-project-id={projectId}>
 			<PageTopbar
+				data-telemetry-zone="board.topbar"
 				lead={showWelcome ? undefined : (
 					<PageTopbarTitle
 						data-testid="board-topbar-label"
@@ -302,39 +379,36 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			/>
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
-			{hostId && projectId && connected && workspace && !orchestrator && !hasConfiguredOrchestratorAgent(workspace) ? (
-				<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground">
-					<span className="min-w-0 flex-1">{t("remote.configureOrchestratorFirst", { label: labelForHost(hostId) ?? hostId, defaultValue: "Choose an orchestrator agent on {{label}} to start one." })}</span>
-					<Button type="button" variant="ghost" size="xs" className="font-medium" onClick={() => shell?.openRemoteProjectSettings(hostId, projectId)}>{t("restoreUnavailable.configureOrchestrator")}</Button>
-				</div>
-			) : null}
 
 			<div className={cn("min-h-0 flex-1 overflow-hidden", hostOffline && workspace && "opacity-75")} data-host-offline={hostOffline && workspace ? "" : undefined}>
-				{projectId && !guest && health.state !== "ok" && (!hostId || connected && (health.state !== "missing" || hasConfiguredOrchestratorAgent(workspace))) ? (
-					<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground">
-						<AlertTriangle className="size-icon-base shrink-0 text-warning" aria-hidden="true" />
+				{projectId && !guest && health.state !== "ok" && (!hostId || connected) ? (
+					<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground" data-telemetry-zone="board.notice">
+						<AlertTriangle className="size-icon-md shrink-0 text-warning" aria-hidden="true" />
 						<span className="min-w-0 flex-1">{health.message}</span>
-						{health.state === "restart_needed" || health.state === "duplicates" ? (
-							<Button type="button" size="sm" disabled={isProjectRestarting} onClick={() => void restartOrchestrator()} variant="primary">
-								<RotateCw className="size-3.5" aria-hidden="true" />
+						{health.state === "agent_setting_changed" || health.state === "duplicates" ? (
+							// A changed agent setting leaves the running orchestrator working,
+							// so restarting it is offered, not pressed for.
+							<Button type="button" size="sm" disabled={isProjectRestarting} onClick={() => void restartOrchestrator()} variant={health.state === "duplicates" ? "primary" : "secondary"}>
+								<RotateCw className="size-icon-sm" aria-hidden="true" />
 								{t("shell.restart")}
 							</Button>
 						) : null}
 					</div>
 				) : null}
 			{workspace?.folderMissing ? (
-				<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground">
-					<AlertTriangle className="size-icon-base shrink-0 text-warning" aria-hidden="true" />
+				<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground" data-telemetry-zone="board.notice">
+					<AlertTriangle className="size-icon-md shrink-0 text-warning" aria-hidden="true" />
 					<span className="min-w-0 flex-1">{t("home.folderMissing")}</span>
 				</div>
 			) : null}
 			{projectId && isProvisioning ? (
 				<div
 					className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground"
+					data-telemetry-zone="board.notice"
 					role="status"
 				>
 					<span
-						className="size-icon-base shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent"
+						className="size-icon-md shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent"
 						aria-hidden="true"
 					/>
 					<span className="min-w-0 flex-1">
@@ -343,12 +417,12 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				</div>
 			) : null}
 				{!hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError) ? (
-					<p className="py-10 text-center text-xs text-passive">{t("shell.couldNotLoadSessions")}</p>
+					<p className="py-10 text-center text-xs text-passive" data-telemetry-zone="board.empty">{t("shell.couldNotLoadSessions")}</p>
 				) : hostOffline && !workspace ? (
-					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty">
+					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">{hostLabel}</h2>
-							<p className="mt-2 text-md-sm leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
+							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
 						</div>
 					</div>
 				) : hostId && !workspace ? null : showWelcome ? (
@@ -358,6 +432,15 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						actions={guest ? null : <ProjectBoardActions actions={projectActions} placement="empty" />}
 						offer={projectId && !hostId ? <ProjectImportOffer className="mt-8 w-full text-left" projectId={projectId} /> : null}
 					/>
+				) : searchMissed ? (
+					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty" data-telemetry-zone="board.empty">
+						<p className="text-control font-medium text-foreground" role="status">
+							{t("board.searchNoMatches", { query: deferredSearchQuery.trim() })}
+						</p>
+						<Button type="button" variant="quiet" size="sm" onClick={clearSearch}>
+							{t("board.searchClear")}
+						</Button>
+					</div>
 				) : (
 					<SessionsBoardGridView
 						columns={columns}
@@ -380,7 +463,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 								session={session}
 							/>
 						)}
-						sessions={boardSessions}
+						sessions={visibleBoardSessions}
 					/>
 				)}
 			</div>
@@ -388,7 +471,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			{hasArchive ? (
 				// Even 4px gap to the divider and the panel's bottom and left edges; the
 				// 30px button puts its text on the same line as the sidebar's Sign in.
-				<div className="flex shrink-0 items-center border-t border-border p-1">
+				<div className="flex shrink-0 items-center border-t border-border p-1" data-telemetry-zone="board.footer">
 					<Button
 						aria-haspopup="dialog"
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
@@ -419,6 +502,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					projectName={shareTargetWorkspace?.name}
 					people={teams}
 					standaloneAgent={shareTargetWorkspace?.standaloneAgent}
+					viewOnly={Boolean(shareTarget.cloud.automationRunId)}
 				/>
 			) : null}
 		</div>

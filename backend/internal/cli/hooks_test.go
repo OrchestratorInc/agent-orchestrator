@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -234,7 +237,7 @@ func assertActivityRequest(t *testing.T, got, want setActivityAPIRequest) {
 		t.Fatal("hook omitted the agent that sent it")
 	}
 	got.Harness = ""
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("body = %+v, want %+v", got, want)
 	}
 }
@@ -714,6 +717,71 @@ func TestHooks_ClaudeStopFailureReportsIdle(t *testing.T) {
 	}
 	if req.LatestAssistantUpdate != "" || req.LatestUserPrompt != "" {
 		t.Fatalf("stop-failure reported conversation facts: %#v", req)
+	}
+}
+
+// Kimi fires StopFailure, not Stop, when a provider error such as an invalid
+// API key ends the turn and Kimi returns to its prompt (#3387). It must report
+// idle as a turn boundary without recording the error as the turn's answer.
+func TestHooks_KimiStopFailureReportsIdle(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	payload := `{"hook_event_name":"StopFailure","session_id":"kimi-native-1","cwd":"/work","error_type":"ChatProviderError","error_message":"[provider.auth_error] 401 The API Key appears to be invalid or may have expired."}`
+	_, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(payload),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "kimi", "stop-failure")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if capture.hits != 1 {
+		t.Fatalf("daemon calls = %d, want 1", capture.hits)
+	}
+	var req setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.State != "idle" || req.Event != "stop-failure" || req.AgentSessionID != "kimi-native-1" {
+		t.Fatalf("request = %#v, want idle stop-failure for kimi-native-1", req)
+	}
+	if req.FinalAssistantMessage != "" || req.TurnUserRequest != "" || req.LatestAssistantUpdate != "" {
+		t.Fatalf("stop-failure reported conversation facts: %#v", req)
+	}
+}
+
+// Kimi's child hooks derive no state; they reach lifecycle only because the
+// payload carries session_id. Lifecycle counts open children from them.
+func TestHooks_KimiSubagentHooksReachLifecycle(t *testing.T) {
+	for event, payload := range map[string]string{
+		"subagent-start": `{"hook_event_name":"SubagentStart","session_id":"kimi-native-1","session_title":"Map the importer","client_type":"kimi_code_cli","cwd":"/work","agent_name":"explore","prompt":"Find the importer"}`,
+		"subagent-stop":  `{"hook_event_name":"SubagentStop","session_id":"kimi-native-1","session_title":"Map the importer","client_type":"kimi_code_cli","cwd":"/work","agent_name":"explore","response":"Found it"}`,
+	} {
+		t.Run(event, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+			writeRunFileFor(t, cfg, srv)
+			_, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(payload),
+				ProcessAlive: func(int) bool { return true },
+			}, "hooks", "kimi", event)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if capture.hits != 1 {
+				t.Fatalf("daemon calls = %d, want 1", capture.hits)
+			}
+			var req setActivityAPIRequest
+			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+				t.Fatal(err)
+			}
+			if req.Event != event || req.Harness != "kimi" || req.AgentSessionID != "kimi-native-1" {
+				t.Fatalf("request = %#v, want %s from kimi for kimi-native-1", req, event)
+			}
+		})
 	}
 }
 
@@ -1577,7 +1645,7 @@ func TestHooks_ClineTaskStartCarriesAgentSessionID(t *testing.T) {
 	}
 	req.ObservedAt = time.Time{}
 	want := setActivityAPIRequest{State: "active", Event: "session-start", AgentSessionID: "cline-session-123", Harness: "cline"}
-	if req != want {
+	if !reflect.DeepEqual(req, want) {
 		t.Errorf("body = %+v, want %+v", req, want)
 	}
 }
@@ -1604,6 +1672,61 @@ func TestHooks_EventWithoutToolIdentityOmitsIt(t *testing.T) {
 	}
 	want := setActivityAPIRequest{State: "waiting_input", Event: "permission-request", ToolName: "Bash", ToolUseID: ""}
 	assertActivityRequest(t, req, want)
+}
+
+func TestHooks_OpenCodeToolUseReportsIdentity(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	// The plugin forwards only the correlation identity; arguments never reach
+	// the CLI, and the event name is what gates AO's flight/step tracking.
+	_, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"ses-1","tool_name":"Bash","tool_use_id":"call_1","args":{"command":"rm -rf /"}}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "opencode", "pre-tool-use")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := capturedState(t, capture); got != "active" {
+		t.Errorf("state = %q, want active", got)
+	}
+	var req setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+	}
+	if req.Event != "pre-tool-use" || req.ToolName != "Bash" || req.ToolUseID != "call_1" {
+		t.Fatalf("request = %+v, want pre-tool-use with Bash/call_1", req)
+	}
+}
+
+func TestHooks_OpenCodePermissionBlockedReportsBlockedToolIdentity(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	// opencode 1 sends the blocked call in the ask payload. Forwarding it is what
+	// lets the lifecycle clear the block when that exact tool finishes instead of
+	// waiting for the turn boundary.
+	_, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"ses-1","tool_use_id":"call_1"}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "opencode", "permission-blocked")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := capturedState(t, capture); got != "blocked" {
+		t.Errorf("state = %q, want blocked", got)
+	}
+	var req setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+	}
+	if req.Event != "permission-blocked" || req.ToolUseID != "call_1" {
+		t.Fatalf("request = %+v, want permission-blocked with call_1", req)
+	}
 }
 
 func TestHooks_OpenCodeUserPromptReportsActive(t *testing.T) {
@@ -2147,17 +2270,28 @@ func TestHooks_OpenHandsSessionStartAndStopEmitNoOutput(t *testing.T) {
 }
 
 func TestHooks_AgyModernEventsReturnValidJSON(t *testing.T) {
-	for _, event := range []string{"pre-invocation", "post-tool-use", "stop"} {
-		t.Run(event, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		event   string
+		payload string
+		state   string
+	}{
+		{"pre-invocation", "pre-invocation", `{"conversationId":"agy-native-1"}`, "active"},
+		{"post-tool-use", "post-tool-use", `{"conversationId":"agy-native-1"}`, "active"},
+		{"legacy stop", "stop", `{"conversationId":"agy-native-1"}`, "idle"},
+		{"fully idle stop", "stop", `{"conversationId":"agy-native-1","fullyIdle":true}`, "idle"},
+		{"busy stop", "stop", `{"conversationId":"agy-native-1","fullyIdle":false}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-7")
 			cfg := setConfigEnv(t)
 			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 			writeRunFileFor(t, cfg, srv)
 
 			out, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(`{"conversationId":"agy-native-1"}`),
+				In:           strings.NewReader(tc.payload),
 				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "agy", event)
+			}, "hooks", "agy", tc.event)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -2168,9 +2302,20 @@ func TestHooks_AgyModernEventsReturnValidJSON(t *testing.T) {
 			if len(response) != 0 {
 				t.Fatalf("hook output = %s, want empty JSON object", out)
 			}
+			if tc.state == "" {
+				if capture.hits != 0 {
+					t.Fatalf("daemon calls = %d, want 0: %s", capture.hits, capture.body)
+				}
+				return
+			}
 			if capture.hits != 1 {
 				t.Fatalf("daemon calls = %d, want 1", capture.hits)
 			}
+			var req setActivityAPIRequest
+			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+				t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+			}
+			assertActivityRequest(t, req, setActivityAPIRequest{State: tc.state, Event: tc.event, AgentSessionID: "agy-native-1"})
 		})
 	}
 
@@ -2411,6 +2556,236 @@ func TestHooks_RetryOnlyUncommittedActivityProjection(t *testing.T) {
 				t.Fatalf("exhausted retry lost request-correlated evidence: %s %v", failure, logErr)
 			}
 		})
+	}
+}
+
+// TestHooks_ClaudeDeadlineIsUnderClaudeHookTimeout pins the margin: Claude Code
+// kills the hook at the timeout AO installs, so the hook must give up first.
+func TestHooks_ClaudeDeadlineIsUnderClaudeHookTimeout(t *testing.T) {
+	claudeKill := time.Duration(claudecode.HookTimeoutSeconds) * time.Second
+	if claudeHookDeadline <= 0 || claudeHookDeadline > claudeKill-5*time.Second {
+		t.Fatalf("claude hook deadline = %v, want positive and at least 5s under Claude's %v kill", claudeHookDeadline, claudeKill)
+	}
+	if claudeHookDeadline >= commandTimeout {
+		t.Fatalf("claude hook deadline %v must be shorter than the generic CLI timeout %v", claudeHookDeadline, commandTimeout)
+	}
+	// Claude Code runs the tool hooks synchronously around every tool call, so
+	// they get a few seconds; the once-per-turn hooks keep the outer cap.
+	for _, event := range []string{"pre-tool-use", "post-tool-use", "post-tool-use-failure"} {
+		if got := claudeHookDeadlineFor(event); got <= 0 || got > 5*time.Second {
+			t.Fatalf("%s deadline = %v, want a few seconds", event, got)
+		}
+	}
+	for _, event := range []string{"session-start", "user-prompt-submit", "permission-request", "stop", "stop-failure"} {
+		if got := claudeHookDeadlineFor(event); got != claudeHookDeadline {
+			t.Fatalf("%s deadline = %v, want the outer cap %v", event, got, claudeHookDeadline)
+		}
+	}
+}
+
+// setClaudeHookDeadlines shortens the Claude hook deadlines for one test.
+func setClaudeHookDeadlines(t *testing.T, tool, outer time.Duration) {
+	t.Helper()
+	previousTool, previousOuter := claudeToolHookDeadline, claudeHookDeadline
+	claudeToolHookDeadline, claudeHookDeadline = tool, outer
+	t.Cleanup(func() { claudeToolHookDeadline, claudeHookDeadline = previousTool, previousOuter })
+}
+
+// TestHooks_ClaudeHooksFailOpenWhenDaemonHangs covers #9637: a daemon that
+// never answers used to hold a Claude hook for the 2-minute CLI timeout, past
+// Claude Code's kill. A tool hook now gives up at the short tool budget and a
+// turn hook at the outer cap; each exits 0, gives no verdict on stdout, and
+// logs the failure.
+func TestHooks_ClaudeHooksFailOpenWhenDaemonHangs(t *testing.T) {
+	for _, tt := range []struct {
+		name, event, payload string
+		tool, outer          time.Duration
+	}{
+		{"tool hook uses the tool budget", "pre-tool-use", `{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`, 200 * time.Millisecond, time.Minute},
+		{"turn hook uses the outer cap", "stop", `{"session_id":"native-1","last_assistant_message":"answer"}`, time.Minute, 200 * time.Millisecond},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setClaudeHookDeadlines(t, tt.tool, tt.outer)
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+			}))
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(release) })
+			writeRunFileFor(t, cfg, srv)
+
+			start := time.Now()
+			stdout, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(tt.payload),
+				ProcessAlive: func(int) bool { return true },
+			}, "hooks", "claude-code", tt.event)
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("hook must fail open, got %v", err)
+			}
+			if elapsed > 10*time.Second {
+				t.Fatalf("hook waited %v on a hung daemon; want it bounded by its 200ms deadline", elapsed)
+			}
+			if stdout != "" {
+				t.Fatalf("a timed-out hook must give no verdict, got stdout %q", stdout)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("daemon calls = %d, want 1 (a transport failure is not safe to resend)", calls.Load())
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), tt.event) {
+				t.Fatalf("timed-out delivery was not logged: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
+// TestHooks_ClaudeStdinThatNeverClosesFailsOpen: the hook deadline also bounds
+// reading the payload, for worker and reviewer hooks, so a stdin the agent
+// never closes can't hold the hook until Claude Code kills it.
+func TestHooks_ClaudeStdinThatNeverClosesFailsOpen(t *testing.T) {
+	for _, tt := range []struct {
+		name, env, event string
+	}{
+		{"worker", "AO_SESSION_ID", "pre-tool-use"},
+		{"reviewer", "AO_REVIEW_SESSION_ID", "post-tool-use"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setClaudeHookDeadlines(t, 200*time.Millisecond, 200*time.Millisecond)
+			t.Setenv(tt.env, "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			stdin, stdinWriter := io.Pipe()
+			t.Cleanup(func() { _ = stdinWriter.Close() })
+
+			start := time.Now()
+			stdout, _, err := executeCLI(t, Deps{In: stdin, ProcessAlive: func(int) bool { return true }},
+				"hooks", "claude-code", tt.event)
+			if err != nil || stdout != "" {
+				t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+			}
+			if elapsed := time.Since(start); elapsed > 10*time.Second {
+				t.Fatalf("hook waited %v on an open stdin; want it bounded by its 200ms deadline", elapsed)
+			}
+			if calls.Load() != 0 {
+				t.Fatalf("daemon calls = %d, want 0 without a payload", calls.Load())
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), "read stdin") {
+				t.Fatalf("timed-out stdin read was not logged: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
+// TestReadHookPayloadReportsDeadlineAfterCompleteRead: a payload read in full
+// just as the deadline passes still returns the deadline error, so the hook
+// logs why it stopped instead of dropping the report silently.
+func TestReadHookPayloadReportsDeadlineAfterCompleteRead(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	c := &commandContext{deps: Deps{In: strings.NewReader(`{"session_id":"native-1"}`)}}
+	if _, err := c.readHookPayload(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("readHookPayload error = %v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
+// TestHooks_ClaudeBusyRetriesStayInsideDeadline: ACTIVITY_PROJECTION_BUSY
+// resends stop when one more would not fit before the Claude hook deadline,
+// and the busy response stays the logged failure. The injected clock puts the
+// hook near its deadline without waiting for it.
+func TestHooks_ClaudeBusyRetriesStayInsideDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		remaining time.Duration
+		wantCalls int32
+	}{
+		{"no room for a resend", 2 * time.Second, 1},
+		{"room for one resend", 4 * time.Second, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "ACTIVITY_PROJECTION_BUSY", "message": "try again", "requestId": "busy-request"})
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			skew := claudeHookDeadlineFor("pre-tool-use") - tt.remaining
+			stdout, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(`{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`),
+				ProcessAlive: func(int) bool { return true },
+				Now:          func() time.Time { return time.Now().Add(skew) },
+			}, "hooks", "claude-code", "pre-tool-use")
+			if err != nil || stdout != "" {
+				t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+			}
+			if calls.Load() != tt.wantCalls {
+				t.Fatalf("daemon calls = %d, want %d", calls.Load(), tt.wantCalls)
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), "busy-request") {
+				t.Fatalf("busy failure lost its request id: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
+// TestHooks_ClaudeBusyResendCutOffKeepsBusyError: a resend that passed the
+// time check can still be cut off when the daemon is slow to answer. The log
+// keeps the earlier busy answer and its request id, not a bare deadline error.
+func TestHooks_ClaudeBusyResendCutOffKeepsBusyError(t *testing.T) {
+	setClaudeHookDeadlines(t, 2*time.Second, 2*time.Second)
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "ACTIVITY_PROJECTION_BUSY", "message": "try again", "requestId": "busy-request"})
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	writeRunFileFor(t, cfg, srv)
+	stdout, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`),
+		ProcessAlive: func(int) bool { return true },
+		// The clock reports plenty of time left, so the resend starts and the
+		// real 2s deadline cuts it off.
+		Now: func() time.Time { return time.Now().Add(-time.Minute) },
+	}, "hooks", "claude-code", "pre-tool-use")
+	if err != nil || stdout != "" {
+		t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("daemon calls = %d, want 2 (busy, then a resend cut off by the deadline)", calls.Load())
+	}
+	failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+	if logErr != nil || !strings.Contains(string(failure), "busy-request") || !strings.Contains(string(failure), "cut off by the hook deadline") {
+		t.Fatalf("cut-off resend lost the busy answer: %s %v", failure, logErr)
 	}
 }
 
@@ -2773,19 +3148,32 @@ func TestHooks_ReviewerPermissionRequestAnswersInsteadOfBlocking(t *testing.T) {
 	// answer, so the hook decides: the exact submit shapes are allowed, anything
 	// else is denied, and no blocked activity is reported either way.
 	// The shell literal, JSON-escaped for the hook payload; `it'\''s` is the
-	// prompt's shell-escaped single quote.
+	// printf fallback's shell-escaped single quote. Heredoc bodies carry quotes,
+	// $(...), and backticks verbatim because the quoted delimiter disables
+	// expansion.
 	const submitJSON = `'{ \"reviews\": [ { \"runId\": \"run-1\", \"verdict\": \"approved\", \"body\": \"it'\\''s fine\" } ] }'`
 	cases := []struct {
 		name    string
 		payload string
 		want    string
 	}{
-		{"ao review submit pipe", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' ` + submitJSON + ` | ao review submit --session worker-7 --reviews -"}}`, "allow"},
+		{"ao review submit pipe", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' ` + submitJSON + ` | ao review submit --session worker-7 --reviews -"}}`, "deny"},
 		{"gh api review post", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' '{ \"event\": \"COMMENT\", \"body\": \"ok\" }' | gh api --method POST repos/acme/app/pulls/12/reviews --input - --jq '.id'"}}`, "allow"},
-		{"other worker session", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' '{}' | ao review submit --session worker-9 --reviews -"}}`, "deny"},
-		{"unset worker session id", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' '{}' | ao review submit --session worker-7 --reviews -"}}`, "deny"},
-		{"command substitution in operand", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' '{}'$(id) | ao review submit --session worker-7 --reviews -"}}`, "deny"},
-		{"heredoc submit", `{"tool_name":"Bash","tool_input":{"command":"cat > /tmp/r.json <<'EOF'\n{}\nEOF\nao review submit --session worker-7 --reviews - < /tmp/r.json"}}`, "deny"},
+		{"other worker session", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' '{}' | ao review submit --session worker-9 --run run-1 --verdict approved --body -"}}`, "deny"},
+		{"unset worker session id", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' '{}' | ao review submit --session worker-7 --run run-1 --verdict approved --body -"}}`, "deny"},
+		{"command substitution in operand", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' '{}'$(id) | ao review submit --session worker-7 --run run-1 --verdict approved --body -"}}`, "deny"},
+		{"single-run body pipe", `{"tool_name":"Bash","tool_input":{"command":"printf '%s' 'it'\\''s fine' | ao review submit --session worker-7 --run run-1 --verdict approved --review-id 42 --body -"}}`, "allow"},
+		{"gh api review heredoc", `{"tool_name":"Bash","tool_input":{"command":"gh api --method POST repos/acme/app/pulls/12/reviews --input - --jq '.id' <<'AO_REVIEW_EOF'\n{\n  \"event\": \"COMMENT\",\n  \"body\": \"it's $(fine) ` + "`ok`" + `\"\n}\nAO_REVIEW_EOF"}}`, "allow"},
+		{"single-run body heredoc", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-7 --run run-1 --verdict changes_requested --review-id 42 --body - <<'AO_REVIEW_EOF'\n## Review\nThe worker's nil check doesn't run.\nAO_REVIEW_EOF\n"}}`, "allow"},
+		{"single-run heredoc without review id", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-7 --run run-1 --verdict approved --body - <<'AO_REVIEW_EOF'\nLooks good.\nAO_REVIEW_EOF"}}`, "allow"},
+		{"batch heredoc", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-7 --reviews - <<'AO_REVIEW_EOF'\n{ \"reviews\": [] }\nAO_REVIEW_EOF"}}`, "deny"},
+		{"heredoc for other worker session", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-9 --run run-1 --verdict approved --body - <<'AO_REVIEW_EOF'\nok\nAO_REVIEW_EOF"}}`, "deny"},
+		{"heredoc body ends early then runs a command", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-7 --run run-1 --verdict approved --body - <<'AO_REVIEW_EOF'\nok\nAO_REVIEW_EOF\ntouch /tmp/pwned\nAO_REVIEW_EOF"}}`, "deny"},
+		{"heredoc with command after terminator", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-7 --run run-1 --verdict approved --body - <<'AO_REVIEW_EOF'\nok\nAO_REVIEW_EOF\ntouch /tmp/pwned"}}`, "deny"},
+		{"unquoted heredoc delimiter", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-7 --run run-1 --verdict approved --body - <<AO_REVIEW_EOF\n$(id)\nAO_REVIEW_EOF"}}`, "deny"},
+		{"other heredoc delimiter", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-7 --run run-1 --verdict approved --body - <<'EOF'\nok\nEOF"}}`, "deny"},
+		{"indented heredoc terminator", `{"tool_name":"Bash","tool_input":{"command":"ao review submit --session worker-7 --run run-1 --verdict approved --body - <<'AO_REVIEW_EOF'\nok\n    AO_REVIEW_EOF"}}`, "deny"},
+		{"heredoc into a file", `{"tool_name":"Bash","tool_input":{"command":"cat > /tmp/r.json <<'AO_REVIEW_EOF'\n{}\nAO_REVIEW_EOF\nao review submit --session worker-7 --reviews - < /tmp/r.json"}}`, "deny"},
 		{"env inspection", `{"tool_name":"Bash","tool_input":{"command":"pip3 show pkg | sed -n 1p; cat \"$(pip3 show pkg)\" || python3 -c \"print(1)\""}}`, "deny"},
 		{"non-bash tool", `{"tool_name":"Read","tool_input":{"file_path":"/etc/passwd"}}`, "deny"},
 	}
@@ -2888,6 +3276,7 @@ func TestClaudeHookDeniesFirstArtifactUseOnly(t *testing.T) {
 	if got.HookSpecificOutput.HookEventName != "PreToolUse" ||
 		got.HookSpecificOutput.PermissionDecision != "deny" ||
 		!strings.Contains(got.HookSpecificOutput.PermissionDecisionReason, "html_render") ||
+		!strings.Contains(got.HookSpecificOutput.PermissionDecisionReason, "call Artifact again") ||
 		strings.Contains(got.HookSpecificOutput.PermissionDecisionReason, "ao report") {
 		t.Fatalf("unexpected decision: %+v", got)
 	}

@@ -3,7 +3,7 @@
 // fields, and the agent step that creates the project.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../hooks/useCloudGitHubAppRepositories";
@@ -15,6 +15,8 @@ import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { cloudAgentInfos } from "../lib/cloud-agents";
 import { CloudCpError, type CloudCpProject } from "../lib/cloud-cp";
+import { describeCloudError } from "../lib/cloud-error-copy";
+import { CloudErrorDetails } from "./CloudErrorDetails";
 import { FREESTYLE_PROVIDER, projectSandboxProvider, type ResolvedCloudOffering } from "../lib/cloud-offering";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
 import { onboardingAlertErrorClass, onboardingFieldErrorClass, onboardingFieldHintClass, onboardingFooterActionsClass } from "../lib/onboarding-ui";
@@ -146,7 +148,7 @@ export function CloudAgentSetupStep({
 				</div>
 			) : null}
 			{templateMissing ? (
-				<p className="text-[12px] leading-5 text-muted-foreground" role="alert">
+				<p className="text-label leading-5 text-muted-foreground" role="alert">
 					{t("createProject.coderTemplateRequiredHint", { defaultValue: "Select a Coder template above before creating this project." })}
 				</p>
 			) : null}
@@ -177,19 +179,24 @@ export function CloudAgentSetupStep({
  * repositories before they are read. No GitHub credential ever touches the
  * desktop.
  */
-export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
+export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled = true) {
 	const { t } = useTranslation();
 	const { client, baseUrl } = useCloudCp();
 	const { org } = useCloudOrg();
 	const queryClient = useQueryClient();
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setErrorText] = useState<string | null>(null);
+	const [errorDetail, setErrorDetail] = useState<string | undefined>(undefined);
+	const setError = useCallback((next: string | null) => {
+		setErrorText(next);
+		setErrorDetail(undefined);
+	}, []);
 	const connectAbortRef = useRef<AbortController | null>(null);
 	useEffect(() => () => connectAbortRef.current?.abort(), []);
 
 	const installationsQuery = useQuery({
 		queryKey: ["cloud-github-installations", baseUrl, org?.id],
-		enabled: org !== undefined,
+		enabled: enabled && org !== undefined,
 		staleTime: 0,
 		refetchOnMount: "always",
 		refetchInterval: (query) => {
@@ -292,7 +299,9 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 				);
 				onAuthRequired();
 			} else {
-				setError(err instanceof Error ? err.message : t("createProject.githubAuthFailed", { defaultValue: "GitHub authentication failed" }));
+				const failure = describeCloudError(err, t, t("createProject.githubAuthFailed", { defaultValue: "GitHub authentication failed" }));
+				setError(failure.summary);
+				setErrorDetail(failure.detail);
 			}
 		} finally {
 			if (!abort.signal.aborted) {
@@ -314,7 +323,9 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 			await client.syncGitHubInstallation(org.id, installationNeedingSync.id);
 		} catch (err) {
 			if (err instanceof CloudCpError && err.status === 401) onAuthRequired();
-			setError(err instanceof Error ? err.message : t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." }));
+			const failure = describeCloudError(err, t, t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." }));
+			setError(failure.summary);
+			setErrorDetail(failure.detail);
 		} finally {
 			await Promise.allSettled([
 				queryClient.invalidateQueries({ queryKey: ["cloud-github-installations"] }),
@@ -331,6 +342,8 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 	};
 
 	return {
+		/** The installations are not known yet (or the hook is not enabled). */
+		installationsPending: installationsQuery.isPending,
 		activeInstallations,
 		appConnected,
 		appRepositoriesReady,
@@ -340,6 +353,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 		repositories,
 		busy,
 		error,
+		errorDetail,
 		connect,
 		retrySync,
 		cancelConnect,
@@ -361,12 +375,12 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 				<GitHubIcon className="size-5" />
 			</span>
 			<span className="min-w-0">
-				<span className="block text-[14px] font-medium text-foreground">
+				<span className="block text-body font-medium text-foreground">
 					{connection.busy
 						? t("createProject.githubWaiting", { defaultValue: "Waiting for GitHub..." })
 						: t("createProject.connectRepository", { defaultValue: "Connect repository" })}
 				</span>
-				<span className="mt-0.5 block text-[12px] leading-5 text-muted-foreground">
+				<span className="mt-0.5 block text-label leading-5 text-muted-foreground">
 					{connection.busy
 						? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
 						: t("createProject.connectRepositoryHint", { defaultValue: "Choose the GitHub repositories Orchestrator can work on" })}
@@ -382,11 +396,11 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 /** While GitHub is open in the browser, a way out; then the repositories' sync state and errors. */
 export function CloudGitHubConnectionStatus({ connection }: { connection: CloudGitHubAppConnection }) {
 	const { t } = useTranslation();
-	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, repositories, busy, error } = connection;
+	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, repositories, busy, error, errorDetail } = connection;
 	return (
 		<>
 			{busy ? (
-				<div className="flex items-center justify-between gap-3 text-[12px] leading-5 text-muted-foreground">
+				<div className="flex items-center justify-between gap-3 text-label leading-5 text-muted-foreground">
 					<span>
 						{appConnected
 							? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
@@ -406,14 +420,14 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 
 			{appConnected ? (
 				repositories.isError ? (
-					<div className="flex items-center gap-2 text-[12px] leading-5 text-destructive" role="alert">
+					<div className="flex items-center gap-2 text-label leading-5 text-destructive" role="alert">
 						<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
 						<Button type="button" variant="link" disabled={repositories.isFetching} onClick={() => void repositories.refetch()}>
 							{t("createProject.retry")}
 						</Button>
 					</div>
 				) : !appRepositoriesReady || (!allActiveInstallationsReady && !repositories.isLoading && (repositories.data?.length ?? 0) === 0) ? (
-					<div className="flex items-center gap-2 text-[12px] leading-5 text-muted-foreground">
+					<div className="flex items-center gap-2 text-label leading-5 text-muted-foreground">
 						<span>
 							{appRepositorySyncFailed
 								? t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })
@@ -426,7 +440,7 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 						) : null}
 					</div>
 				) : noRepositoriesShared ? null : appRepositorySyncFailed ? (
-					<div className="flex items-center gap-2 text-[12px] leading-5 text-destructive">
+					<div className="flex items-center gap-2 text-label leading-5 text-destructive">
 						<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
 						<Button type="button" variant="link" disabled={busy} onClick={() => void connection.retrySync()}>
 							{t("createProject.retry")}
@@ -435,7 +449,10 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 				) : null
 			) : null}
 			{error ? (
-				<p className="text-[12px] leading-5 text-destructive" role="alert">{error}</p>
+				<div className="flex flex-col gap-1" role="alert">
+					<p className="text-label leading-5 text-destructive">{error}</p>
+					<CloudErrorDetails detail={errorDetail} />
+				</div>
 			) : null}
 		</>
 	);

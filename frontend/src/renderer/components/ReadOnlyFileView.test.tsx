@@ -1,4 +1,6 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { aoBridge } from "../lib/bridge";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as codeSelection from "./diffs/useCodeSelection";
 import { subscribeChatComposerReferences } from "../lib/chat-context-bus";
 import { createElement, type ReactNode } from "react";
@@ -221,9 +223,46 @@ describe("ReadOnlyFileView", () => {
 		expect(screen.getByRole("img")).not.toHaveAttribute("src");
 	});
 
-	it("shows a binary placeholder for a non-image binary file", () => {
-		render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "" })} sessionId="sess-1" />);
-		expect(screen.getByText("Binary file preview is not available.")).toBeInTheDocument();
+	it("reveals an unsupported ZIP artifact using the existing native action", async () => {
+		const open = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockResolvedValue({ id: "file-manager", kind: "file_manager", name: "Finder" });
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "exports/report.ZIP" })} sessionId="sess-1" source={{ kind: "artifact" }} /></QueryClientProvider>);
+		expect(screen.getByText("Preview isn't available for .ZIP files.")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /^Show in/ }));
+		await waitFor(() => expect(open).toHaveBeenCalledWith({ sessionId: "sess-1", path: "exports/report.ZIP", targetId: "file-manager" }));
+		open.mockRestore();
+	});
+
+	it("explains a reveal failure and clears it when another artifact opens", async () => {
+		const open = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockRejectedValue(new Error("This session has no artifacts folder yet."));
+		const client = new QueryClient();
+		const view = (path: string) => <QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path })} sessionId="sess-1" source={{ kind: "artifact" }} /></QueryClientProvider>;
+		const { rerender } = render(view("report.zip"));
+		fireEvent.click(screen.getByRole("button", { name: /^Show in/ }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("This session has no artifacts folder yet.");
+		rerender(view("archive"));
+		expect(screen.getByText("Preview isn't available for this file type.")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		open.mockRestore();
+	});
+
+	it.each(["remote", "cloud"])("does not offer a local reveal for a %s artifact", (location) => {
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "report.zip" })} hostId={location === "remote" ? "remote-1" : undefined} sessionId="sess-1" source={{ kind: "artifact", cloud: location === "cloud" }} /></QueryClientProvider>);
+		expect(screen.getByText("Preview isn't available for .zip files.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Show in/ })).not.toBeInTheDocument();
+	});
+
+	it("shows a binary placeholder with an Open in default app button for a local workspace binary file", async () => {
+		const openDefault = vi.spyOn(aoBridge.localFile, "openInDefaultApp").mockResolvedValue({ outcome: "opened" });
+		try {
+			render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "docs/spec.docx" })} sessionId="sess-1" />);
+			expect(screen.getByText("Binary file preview is not available.")).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+			await waitFor(() => expect(openDefault).toHaveBeenCalledWith({ sessionId: "sess-1", path: "docs/spec.docx" }));
+		} finally {
+			openDefault.mockRestore();
+		}
 	});
 
 	it("shows a too-large fallback instead of attempting to render truncated content", () => {

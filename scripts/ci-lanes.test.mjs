@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { matchesGlob } from 'node:path';
 import test from 'node:test';
 
-import { LANES, outputs, pickLanes } from './ci-lanes.mjs';
+import { DEDICATED_STORAGE_PACKAGES } from './ci-go-affected.mjs';
+import { LANES, TESTED_BASES, outputs, pickLanes } from './ci-lanes.mjs';
 
 const pr = (paths, extra = {}) => ({
   event: 'pull_request',
@@ -11,6 +12,8 @@ const pr = (paths, extra = {}) => ({
   ...extra,
 });
 const everyLane = Object.keys(LANES).filter(lane => lane !== 'mac-native');
+const fullGo = { goCore: 'all', goCoreShards: [0, 1, 2], goStorage: DEDICATED_STORAGE_PACKAGES.join(' ') };
+const emptyGo = { goCore: '', goCoreShards: [0], goStorage: '' };
 
 test('docs reference sources trigger validation and main deploy', () => {
   const deploy = readFileSync(new URL('../.github/workflows/deploy-docs.yml', import.meta.url), 'utf8');
@@ -33,13 +36,27 @@ test('docs reference sources trigger validation and main deploy', () => {
 });
 
 test('a push to main runs every lane in full', () => {
-  assert.deepEqual(pickLanes({ event: 'push' }), { lanes: Object.keys(LANES), full: true, macos: true, vitest: 'all' });
+  assert.deepEqual(pickLanes({ event: 'push' }), { lanes: Object.keys(LANES), full: true, macos: true, vitest: 'all', ...fullGo });
 });
 
 test('drafts and stacked PRs run no lanes, even with ci:full', () => {
-  const none = { lanes: [], full: false, macos: false, vitest: '' };
+  const none = { lanes: [], full: false, macos: false, vitest: '', ...emptyGo };
   assert.deepEqual(pickLanes(pr(['backend/a.go'], { draft: true, labels: ['ci:full'] })), none);
   assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'feat/parent' })), none);
+});
+
+test('a PR into stable runs every lane in full, whatever it changes', () => {
+  const full = { lanes: Object.keys(LANES), full: true, macos: true, vitest: 'all', ...fullGo };
+  assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'stable' })), full);
+  assert.deepEqual(pickLanes(pr(['README.md'], { base: 'stable' })), full);
+  assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'stable', fork: true })), full);
+  assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'stable', draft: true })).lanes, []);
+});
+
+test('CI retarget re-runs a PR that moves to any tested base', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci-retarget.yml', import.meta.url), 'utf8');
+  assert.deepEqual(TESTED_BASES, ['main', 'stable']);
+  assert.ok(workflow.includes(`contains(fromJSON('${JSON.stringify(TESTED_BASES)}'), github.base_ref)`));
 });
 
 test('a docs-only PR runs no lanes', () => {
@@ -128,7 +145,7 @@ test('vitest runs all files when related selection cannot be trusted', () => {
 
 test('outputs are one GitHub output line each', () => {
   const text = outputs(pickLanes(pr(['frontend/src/docs/content/a.mdx'])));
-  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\n');
+  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\ngo_core=\ngo_core_shards=[0]\ngo_storage=\n');
 });
 
 test('every lane is used by a workflow', () => {

@@ -44,7 +44,6 @@ package deepseekharness
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -53,6 +52,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -72,6 +72,7 @@ type Plugin struct {
 	agentbase.Base
 	binaryMu       sync.Mutex
 	resolvedBinary string
+	importVersion  func(context.Context) (string, error)
 }
 
 // New returns a ready-to-register DeepSeek Harness adapter.
@@ -159,7 +160,15 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 	agentSessionID := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
 	if agentSessionID == "" {
+		if cfg.Session.Metadata[ports.MetadataKeyImportSourceNativeID] != "" {
+			return nil, false, ports.ErrNativeHistoryUnavailable
+		}
 		return nil, false, nil
+	}
+	if cfg.Session.Metadata[ports.MetadataKeyImportSourceNativeID] != "" {
+		if _, err := validatePrivateImport(ctx, cfg.Session.Metadata[ports.MetadataKeyImportConfigDir], agentSessionID, cfg.Session.WorkspacePath); err != nil {
+			return nil, false, err
+		}
 	}
 
 	binary, err := p.deepseekBinary(ctx)
@@ -199,7 +208,7 @@ func standingInstructions(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 	if err != nil {
-		return "", fmt.Errorf("%s: read system prompt file: %w", adapterID, err)
+		return "", errors.Errorf("%s: read system prompt file: %w", adapterID, err)
 	}
 	return strings.TrimSpace(string(data)), nil
 }
@@ -214,9 +223,9 @@ func standingInstructions(inline, file string) (string, error) {
 func headlessTask(prompt, standing string) (string, error) {
 	switch strings.TrimSpace(prompt) {
 	case "":
-		return "", fmt.Errorf("%s: a terminal session needs a task; DeepSeek Harness reads stdin when the %s profile is launched without one", adapterID, headlessProfile)
+		return "", errors.Errorf("%s: a terminal session needs a task; DeepSeek Harness reads stdin when the %s profile is launched without one", adapterID, headlessProfile)
 	case stdioTaskLiteral:
-		return "", fmt.Errorf("%s: refusing to pass %q as a task; DeepSeek Harness would read stdin instead of running it", adapterID, stdioTaskLiteral)
+		return "", errors.Errorf("%s: refusing to pass %q as a task; DeepSeek Harness would read stdin instead of running it", adapterID, stdioTaskLiteral)
 	}
 	if strings.TrimSpace(standing) == "" {
 		return prompt, nil

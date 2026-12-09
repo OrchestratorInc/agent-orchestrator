@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { catalogFor } from "../renderer/i18n/all-messages";
 import { APP_LOCALES } from "../shared/ui-locale";

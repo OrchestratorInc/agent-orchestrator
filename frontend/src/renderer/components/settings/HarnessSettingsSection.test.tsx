@@ -860,6 +860,32 @@ describe("HarnessSettingsSection", () => {
 		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Latest version: 1.3.0"));
 	});
 
+	it("opens a failed update without a job of its own in the Account tab's update diagnostics", async () => {
+		mockInstalledOperations("npm");
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<TooltipProvider>
+					<HarnessSettingsSection focusAgentId="codex" showDiagnostics={{ error: "npm ERR! EACCES" }} />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const page = await waitFor(() => {
+			const detail = document.querySelector<HTMLElement>('div[data-agent="codex"]');
+			if (!detail) throw new Error("harness page codex has not opened");
+			return detail;
+		});
+		await waitFor(() => expect(within(page).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true"));
+		const diagnostics = await waitFor(() => {
+			const panel = page.querySelector<HTMLElement>("[data-harness-diagnostics]");
+			if (!panel) throw new Error("update diagnostics are not open");
+			return panel;
+		});
+		expect(within(diagnostics).getByText("npm ERR! EACCES")).toBeInTheDocument();
+		expect(within(page).getByRole("button", { name: "Hide diagnostics" })).toHaveAttribute("aria-expanded", "true");
+		await userEvent.click(within(diagnostics).getByRole("button", { name: "Copy diagnostics" }));
+		await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Codex update diagnostics\nError: npm ERR! EACCES")));
+	});
+
 	it("keeps auth attempt details in the report instead of the Health UI", async () => {
 		const readiness = readyCatalog();
 		Object.assign(readiness.agents[1].authentication, {
@@ -1729,26 +1755,32 @@ describe("HarnessSettingsSection", () => {
 		await screen.findByText("Goose");
 
 		await user.click(screen.getByRole("radio", { name: "Cloud" }));
-		// Only cloud-supported harnesses, with no local install or login controls.
+		// Only cloud-supported harnesses, listed like the local view.
 		expect(screen.queryByText("Goose")).toBeNull();
-		const claudeRow = screen.getByText("Claude Code").closest('[data-agent="claude-code"]') as HTMLElement;
-		expect(within(claudeRow).getByText("Not connected")).toBeInTheDocument();
-		// A disclosure and one cloud login action; no local install controls.
-		expect(within(claudeRow).getAllByRole("button")).toHaveLength(2);
-		expect(within(claudeRow).getByText("API version not reported")).toBeInTheDocument();
-		await user.click(within(claudeRow).getByRole("button", { name: "Login" }));
-		expect(within(claudeRow).getByTestId("cloud-harness-login")).toBeInTheDocument();
-		expect(within(claudeRow).queryByRole("button", { name: "Login" })).toBeNull();
-		await user.click(within(claudeRow).getByRole("button", { name: "Cancel" }));
-		expect(within(claudeRow).queryByTestId("cloud-harness-login")).toBeNull();
+		const claudeListRow = await findListRow("claude-code");
+		expect(within(claudeListRow).getByText("Not connected")).toBeInTheDocument();
+		expect(within(claudeListRow).queryByRole("button", { name: "Login" })).toBeNull();
 
-		const codexRow = screen.getByText("Codex").closest('[data-agent="codex"]') as HTMLElement;
-		expect(within(codexRow).getByText("Connected")).toBeInTheDocument();
-		expect(within(codexRow).queryByRole("button", { name: "Install" })).toBeNull();
-		expect(within(codexRow).queryByRole("button", { name: "Refresh login" })).toBeNull();
-		await user.click(within(codexRow).getByRole("button", { name: "Expand Codex options" }));
-		await user.click(within(codexRow).getByRole("button", { name: "Refresh login" }));
-		expect(within(codexRow).getByRole("button", { name: "Log in with ChatGPT" })).toBeInTheDocument();
+		// Its page has only Account and Models tabs, and no local install controls.
+		const claudePage = await findAgentRow("claude-code");
+		expect(within(claudePage).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Account", "Models"]);
+		expect(within(claudePage).queryByRole("button", { name: "Install" })).toBeNull();
+		expect(within(claudePage).getByText("Not connected")).toBeInTheDocument();
+		// The version sits in its own Installation card, as on the local Account tab.
+		expect(within(claudePage).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
+		expect(within(claudePage).getByText("Installed version")).toBeInTheDocument();
+		expect(within(claudePage).getByText("Version unavailable")).toBeInTheDocument();
+		await user.click(within(claudePage).getByRole("button", { name: "Login" }));
+		expect(within(claudePage).getByTestId("cloud-harness-login")).toBeInTheDocument();
+		expect(within(claudePage).queryByRole("button", { name: "Login" })).toBeNull();
+		await user.click(within(claudePage).getByRole("button", { name: "Cancel" }));
+		expect(within(claudePage).queryByTestId("cloud-harness-login")).toBeNull();
+
+		const codexPage = await findAgentRow("codex");
+		expect(within(codexPage).getByText("Connected")).toBeInTheDocument();
+		expect(within(codexPage).queryByRole("button", { name: "Login" })).toBeNull();
+		await user.click(within(codexPage).getByRole("button", { name: "Log in again" }));
+		expect(within(codexPage).getByRole("button", { name: "Log in with ChatGPT" })).toBeInTheDocument();
 	});
 
 	it("reads a harness as connected only from its valid default connection", async () => {
@@ -1763,10 +1795,8 @@ describe("HarnessSettingsSection", () => {
 		];
 		renderSection(undefined, undefined, "cloud");
 
-		const codexRow = await findAgentRow("codex");
-		expect(within(codexRow).getByText("Connected")).toBeInTheDocument();
-		const claudeRow = screen.getByText("Claude Code").closest('[data-agent="claude-code"]') as HTMLElement;
-		expect(within(claudeRow).getByText("Not connected")).toBeInTheDocument();
+		expect(within(await findListRow("codex")).getByText("Connected")).toBeInTheDocument();
+		expect(within(await findListRow("claude-code")).getByText("Not connected")).toBeInTheDocument();
 	});
 
 	it("opens straight into the cloud view when asked", async () => {
@@ -1775,7 +1805,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection(undefined, undefined, "cloud");
 
 		expect(await screen.findByRole("radio", { name: "Cloud" })).toHaveAttribute("aria-checked", "true");
-		expect((await screen.findAllByRole("button", { name: "Login" })).length).toBeGreaterThan(0);
+		expect(await findListRow("claude-code")).toBeInTheDocument();
 		expect(screen.queryByText("Goose")).toBeNull();
 	});
 
@@ -2888,6 +2918,74 @@ describe("HarnessSettingsSection", () => {
 		expect(screen.getByTestId("originating-selector")).toBe(selector);
 	});
 
+	it("keeps a succeeded install verifying until readiness confirms it, then shows Done", async () => {
+		const initial = { agents: [
+			agentReadiness("claude-code", "Claude Code"),
+			agentReadiness("codex", "Codex", { installation: "not_installed", authentication: "unknown" }),
+		] };
+		const installed = { agents: [initial.agents[0], agentReadiness("codex", "Codex", { authentication: "unauthorized" })] };
+		let probed = false;
+		let releaseProbe = () => {};
+		const probeHeld = new Promise<void>((resolve) => { releaseProbe = resolve; });
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: plans } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness/ensure") return { data: probed ? installed : initial } as never;
+			if (path === "/api/v1/agents/{agent}/install") return { data: { target: "codex", status: "succeeded", method: "homebrew", startedAt: "2026-09-19T00:00:00Z", updatedAt: "2026-09-19T00:00:00Z" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				await probeHeld;
+				probed = true;
+				return { data: { agent: { id: "codex", authStatus: "unauthorized" }, installed: true } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		renderSection(undefined, "codex");
+		const row = await findAgentRow("codex");
+		await userEvent.click(await within(row).findByRole("button", { name: "Install" }));
+
+		// The job succeeded, but readiness has not answered yet: no Done beside Not installed.
+		await waitFor(() => expect(within(row).getByRole("progressbar", { name: "Verifying…" })).toBeInTheDocument());
+		expect(within(row).queryByText("Done")).not.toBeInTheDocument();
+		expect(within(row).queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
+
+		act(() => releaseProbe());
+		await waitFor(() => expect(within(row).getByRole("progressbar", { name: "Done" })).toBeInTheDocument());
+		expect(within(row).queryByText("Not installed")).not.toBeInTheDocument();
+	});
+
+	it("says why a succeeded install still reads not installed and offers a retry", async () => {
+		const notInstalled = agentReadiness("codex", "Codex", { installation: "not_installed", authentication: "unknown" });
+		const initial = { agents: [agentReadiness("claude-code", "Claude Code"), notInstalled] };
+		const timedOut = { agents: [{ ...notInstalled, installation: { ...notInstalled.installation, freshness: "stale" as const, reasonCode: "install_check_timeout", reason: "Installation check timed out." } }] };
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: plans } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			return { data: undefined } as never;
+		});
+		let probed = false;
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness/ensure") return { data: probed ? timedOut : initial } as never;
+			if (path === "/api/v1/agents/{agent}/install") return { data: { target: "codex", status: "succeeded", method: "homebrew", startedAt: "2026-09-19T00:00:00Z" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				probed = true;
+				return { data: { agent: { id: "codex", authStatus: "unknown" }, installed: false } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		renderSection(undefined, "codex");
+		const row = await findAgentRow("codex");
+		await userEvent.click(await within(row).findByRole("button", { name: "Install" }));
+
+		await waitFor(() => expect(within(row).getByRole("alert")).toHaveTextContent("Installation check timed out."));
+		expect(within(row).getByRole("button", { name: "Retry install" })).toBeInTheDocument();
+		expect(within(row).queryByRole("progressbar", { name: "Done" })).not.toBeInTheDocument();
+	});
+
 	it("updates a mounted readiness consumer when the Harness authentication terminal completes", async () => {
 		const initial = { agents: [
 			agentReadiness("claude-code", "Claude Code"),
@@ -3044,6 +3142,28 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(row).toHaveTextContent("Verifying…"));
 	});
 
+	it("does not show Done when readiness cannot be refreshed after a job succeeds", async () => {
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: { agents: [agentReadiness("codex", "Codex", { authentication: "unauthorized" })] } } as never;
+			if (path === "/api/v1/agents/installers") return { data: plans } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [{ target: "codex", status: "interrupted", method: "npm", error: "AO restarted", startedAt: "2026-09-19T00:00:00Z" }] } } as never;
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/verify") return { data: { target: "codex", status: "succeeded", method: "npm", startedAt: "2026-09-19T00:00:00Z" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") return { error: { message: "probe failed" }, response: { status: 500 } } as never;
+			return { data: undefined } as never;
+		});
+		const user = userEvent.setup();
+		renderSection();
+		const row = await findAgentRow("codex");
+		await user.click(await within(row).findByRole("button", { name: "Verify again" }));
+
+		// The earlier snapshot already reads installed; that is not a confirmation.
+		await waitFor(() => expect(row).toHaveTextContent("Could not complete the check. Try again or copy diagnostics."));
+		expect(within(row).queryByRole("progressbar", { name: "Done" })).not.toBeInTheDocument();
+	});
+
 	it("shows Autohand component repair after verified CLI success", async () => {
 		const warning = "Computer control needs a separate repair: autohand computer install";
 		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
@@ -3090,6 +3210,9 @@ describe("HarnessSettingsSection", () => {
 		expect(copied).toContain("Memory: Orchestrator 2.0 GB · available 4.0 GB of 32.0 GB");
 		expect(copied).toContain("CPU: 30% of 8 cores · load 1.25");
 		expect(copied).toContain("Live sessions: 1 · 612 MB");
+		// The button confirms the copy, then goes back to its own label.
+		expect(await within(row).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+		await waitFor(() => expect(within(row).getByRole("button", { name: "Copy diagnostics" })).toBeInTheDocument(), { timeout: 3_000 });
 	});
 
 	it("copies the remote host's machine numbers, not this computer's", async () => {

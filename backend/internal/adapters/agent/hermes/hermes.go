@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -24,6 +23,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -36,6 +36,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -51,8 +52,23 @@ const (
 	nativeWarningPrompt  = "⚠ ❯"
 	nativeQuestionPrompt = "? ❯"
 	nativeUserEcho       = "● "
+	// display.cli_layout=modern (the default since at least v0.22.5) echoes
+	// submitted messages with the skin's prompt glyph instead of ●, between the
+	// same 40-cell transcript rules; cli_layout=classic keeps ●. Built from
+	// nativePrompt so the echo and composer markers cannot drift apart. `❯ `
+	// is more common in assistant output (shell prompts) than ●, so a match
+	// still needs exact rules on both sides, the whole message and a rising
+	// count before it acknowledges a send.
+	nativeModernUserEcho = nativePrompt + " "
 	nativeCommandEcho    = "⚙️  "
 	nativeTranscriptRule = "────────────────────────────────────────"
+	// modernSpinner holds the frames the modern layout (the v0.22 default)
+	// draws at the start of the composer's top rule while a turn or command runs.
+	modernSpinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+	// modernFooter starts the status line the modern layout draws under the
+	// composer, one column in: " ☤ <model> · …". The compact busy row starts
+	// in the first column instead.
+	modernFooter = " ☤ "
 )
 
 var (
@@ -60,6 +76,8 @@ var (
 	nativeVersionLine   = regexp.MustCompile(`^Hermes Agent v([0-9]+)\.([0-9]+)\.([0-9]+)(?:\+[0-9A-Za-z.]+)?(?: .*)?$`)
 	titleUnsafe         = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 	nativeStyleSequence = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+	// modernTitledRule is a composer top rule with the session title at its end.
+	modernTitledRule = regexp.MustCompile(`^─{3,} \S.* ─$`)
 	// A tagless clean checkout; a ".dirty" suffix never matches.
 	nativeSourceVersionLine = regexp.MustCompile(`^Hermes Agent vgit\.([0-9a-f]{7,40})(?: .*)?$`)
 	// A Homebrew bottle is built from the release tarball, which has no git
@@ -137,12 +155,12 @@ func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	// A slow probe is not proof of absence: report the timeout so readiness
 	// retries instead of recording Hermes as not installed.
 	if err != nil && timedOut {
-		return "", fmt.Errorf("hermes: native identity check timed out: %w", context.DeadlineExceeded)
+		return "", errors.Errorf("hermes: native identity check timed out: %w", context.DeadlineExceeded)
 	}
 	// An executable at an official install location that will not confirm its
 	// version is present but unverified, not absent.
 	if errors.Is(err, ports.ErrAgentBinaryNotFound) && len(unconfirmed) > 0 {
-		return "", fmt.Errorf("hermes: %s: %w", strings.Join(unconfirmed, "; "), ports.ErrAgentBinaryIdentityUnknown)
+		return "", errors.Errorf("hermes: %s: %w", strings.Join(unconfirmed, "; "), ports.ErrAgentBinaryIdentityUnknown)
 	}
 	return path, err
 }
@@ -494,11 +512,15 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 
 // qualifiedReleaseLines are the major.minor release lines whose composer,
 // busy, modal and transcript chrome AO's terminal detection was checked
-// against (v0.21.6 on Linux, v0.22.2 on macOS). A newer line stays installed
-// but unverified until its markers are revalidated. Only major.minor is
+// against (v0.21.6 on Linux, v0.22.2 on macOS, v0.23.1 on macOS and Linux,
+// and v0.23.2 live through AO's pty-host).
+// The modern layout, the default on 0.22 and 0.23, echoes submitted messages
+// with its prompt glyph, which committedMessageEchoes accepts alongside ●.
+// A newer line stays installed but unverified until its markers are
+// revalidated. Only major.minor is
 // compared: Hermes derives its banner from git tags, so the same build can
 // report v0.21.6 or v0.21.5+N.g<sha> depending on a checkout under HERMES_HOME.
-var qualifiedReleaseLines = [][2]int{{0, 21}, {0, 22}}
+var qualifiedReleaseLines = [][2]int{{0, 21}, {0, 22}, {0, 23}}
 
 // qualifiedSourceCheckout accepts the banner Hermes prints when its own git
 // lookup finds no release tag (`vgit.<sha>`, e.g. after a shallow or cold
@@ -760,7 +782,7 @@ func (*Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 }
 func validate(cfg ports.LaunchConfig) error {
 	if len(cfg.AllowedTools)+len(cfg.DisallowedTools) > 0 {
-		return fmt.Errorf("hermes: Orchestrator tool allow/deny restrictions are unsupported")
+		return errors.Errorf("hermes: Orchestrator tool allow/deny restrictions are unsupported")
 	}
 	return nil
 }
@@ -808,15 +830,17 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 }
 func sessionDir(data, id string) string { return filepath.Join(data, "agents", "hermes", id) }
 
-// sessionCommand starts or resumes the native conversation AO titled for this
-// session. Hermes records the title as user-provided, so auto-titling never
-// renames it, and resolves it forward through context compression itself.
-func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, title string, create bool) ([]string, error) {
+// sessionCommand starts a conversation under a new AO title, or resumes one by
+// its exact native ID. Hermes tries --continue as an ID first and follows
+// context compression forward from it. A resume must not pass a title:
+// Hermes prefers the newest "<title> #N" row over an exact title match, and it
+// gives an unrelated conversation that suffix when auto-titling collides.
+func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, conversation string, create bool) ([]string, error) {
 	binary, err := p.ResolveBinary(ctx)
 	if err != nil {
 		return nil, err
 	}
-	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath, "--continue", title}
+	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath, "--continue", conversation}
 	// Creation overrides ride only fresh launches. Hermes rejects them on
 	// resume — "Resume retains gateway session policy; creation overrides are
 	// unsupported on resume. -m/--model, --provider differ from this session's
@@ -862,7 +886,7 @@ func sessionTitle(data, id string) (string, error) {
 	if title := strings.TrimSpace(string(b)); title != "" {
 		return title, nil
 	}
-	return "", fmt.Errorf("hermes: empty native session title")
+	return "", errors.Errorf("hermes: empty native session title")
 }
 
 // ResolveHome mirrors Hermes's own HERMES_HOME default: ~/.hermes on macOS and
@@ -880,12 +904,12 @@ func ResolveHome(env map[string]string) (string, error) {
 	// Hermes resolves a relative home against its own working directory, the
 	// session workspace, so AO would inspect a different directory.
 	if !filepath.IsAbs(home) {
-		return "", fmt.Errorf("hermes: native home %q must be an absolute path; set HERMES_HOME or HOME to an absolute directory", home)
+		return "", errors.Errorf("hermes: native home %q must be an absolute path; set HERMES_HOME or HOME to an absolute directory", home)
 	}
 	// Hermes follows a symlink before "..", where filepath.Clean folds it
 	// lexically and would name a different directory.
 	if slices.Contains(strings.FieldsFunc(home, func(r rune) bool { return r == '/' || r == filepath.Separator }), "..") {
-		return "", fmt.Errorf("hermes: native home %q contains a \"..\" component; set HERMES_HOME or HOME to a path without it", home)
+		return "", errors.Errorf("hermes: native home %q contains a \"..\" component; set HERMES_HOME or HOME to a path without it", home)
 	}
 	return filepath.Clean(home), nil
 }
@@ -903,7 +927,7 @@ func nativeHomeFrom(lookup envLookup, get func(string) string) (string, error) {
 		if local == "" {
 			home, err := expandWindowsUser("~", lookup)
 			if err != nil || home == "~" {
-				return "", fmt.Errorf("hermes: cannot determine the user home directory")
+				return "", errors.Errorf("hermes: cannot determine the user home directory")
 			}
 			local = filepath.Join(home, "AppData", "Local")
 		}
@@ -1076,7 +1100,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		return err
 	}
 	if cfg.Env == nil {
-		return fmt.Errorf("hermes: launch environment required")
+		return errors.Errorf("hermes: launch environment required")
 	}
 	home, err := ResolveHome(cfg.Env)
 	if err != nil {
@@ -1094,14 +1118,14 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		reference = "$%"
 	}
 	if again, err := ResolveHome(pinned); err != nil || again != home || strings.ContainsAny(home, reference) {
-		return fmt.Errorf("hermes: native home %q changes when set as HERMES_HOME (Hermes strips and expands it); remove surrounding whitespace or $ from HERMES_DATA_DIR_SUFFIX", home)
+		return errors.Errorf("hermes: native home %q changes when set as HERMES_HOME (Hermes strips and expands it); remove surrounding whitespace or $ from HERMES_DATA_DIR_SUFFIX", home)
 	}
 	if filepath.Base(filepath.Dir(home)) == "profiles" {
-		return fmt.Errorf("hermes: named native profiles are not supported by this initial rendered-composer integration")
+		return errors.Errorf("hermes: named native profiles are not supported by this initial rendered-composer integration")
 	}
 	// Native sticky profiles can redirect a root even when HERMES_HOME is set.
 	if b, e := os.ReadFile(filepath.Join(home, "active_profile")); e == nil && pyStrip(string(b)) != "" && pyStrip(string(b)) != "default" {
-		return fmt.Errorf("hermes: sticky native profiles are not supported; clear active_profile or select the default native profile")
+		return errors.Errorf("hermes: sticky native profiles are not supported; clear active_profile or select the default native profile")
 	}
 	// Hermes resolves HERMES_MANAGED_DIR against its working directory, the
 	// session workspace.
@@ -1115,7 +1139,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 			managed = cfg.WorkspacePath + string(filepath.Separator) + managed
 		}
 		if st, e := os.Stat(managed); e == nil && st.IsDir() {
-			return fmt.Errorf("hermes: managed native configuration is not supported by the additive instruction adapter")
+			return errors.Errorf("hermes: managed native configuration is not supported by the additive instruction adapter")
 		}
 	}
 	// Hermes reads its English chrome through locale layers above the bundled
@@ -1145,7 +1169,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	var config map[string]any
 	if len(b) > 0 {
 		if err := unmarshalYAML11(b, &config); err != nil {
-			return fmt.Errorf("hermes: invalid native configuration: %w", err)
+			return errors.Errorf("hermes: invalid native configuration: %w", err)
 		}
 	}
 	if err := refuseSecretSources(config); err != nil {
@@ -1172,10 +1196,10 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		var envRef, untyped bool
 		original, envRef, untyped = nativeOverlay(config)
 		if envRef {
-			return fmt.Errorf("hermes: environment-expanded native instruction configuration is unsupported; preserve it in an explicit native ephemeral prompt")
+			return errors.Errorf("hermes: environment-expanded native instruction configuration is unsupported; preserve it in an explicit native ephemeral prompt")
 		}
 		if untyped {
-			return fmt.Errorf("hermes: native instruction configuration has a non-text value (YAML 1.1 reads yes, on, ~ or numbers as non-strings); quote it in config.yaml")
+			return errors.Errorf("hermes: native instruction configuration has a non-text value (YAML 1.1 reads yes, on, ~ or numbers as non-strings); quote it in config.yaml")
 		}
 	}
 	cfg.Env["AO_HERMES_ORIGINAL_EPHEMERAL"] = original
@@ -1192,7 +1216,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	}
 	// The AO original-prompt entry carries a second copy of the native text.
 	if len("AO_HERMES_ORIGINAL_EPHEMERAL=")+len(original)+1 > maxEnvString() {
-		return fmt.Errorf("hermes: standing instructions exceed process environment limit")
+		return errors.Errorf("hermes: standing instructions exceed process environment limit")
 	}
 	if instructions != "" {
 		if original != "" {
@@ -1230,7 +1254,7 @@ func refuseEnglishLocaleOverrides(home string, cfg ports.WorkspaceHookConfig) er
 		if bundled = pyStrip(bundled); bundled != "" {
 			path, ok := childPath(bundled)
 			if st, err := os.Stat(path); !ok || err == nil && st.IsDir() {
-				return fmt.Errorf("hermes: HERMES_BUNDLED_LOCALES replaces the English terminal chrome Orchestrator reads; unset it for Orchestrator-managed sessions")
+				return errors.Errorf("hermes: HERMES_BUNDLED_LOCALES replaces the English terminal chrome Orchestrator reads; unset it for Orchestrator-managed sessions")
 			}
 		}
 	}
@@ -1246,7 +1270,7 @@ func refuseEnglishLocaleOverrides(home string, cfg ports.WorkspaceHookConfig) er
 		}
 		path, ok := childPath(bundled)
 		if !ok {
-			return fmt.Errorf("hermes: relative HERMES_BUNDLED_PLUGINS %q cannot be inspected without a session workspace", bundled)
+			return errors.Errorf("hermes: relative HERMES_BUNDLED_PLUGINS %q cannot be inspected without a session workspace", bundled)
 		}
 		pluginRoots = append(pluginRoots, path)
 	}
@@ -1254,7 +1278,7 @@ func refuseEnglishLocaleOverrides(home string, cfg ports.WorkspaceHookConfig) er
 		// A plugin tree AO cannot read could hold a pack it never saw.
 		found, err := localeDirs(root, 0)
 		if err != nil {
-			return fmt.Errorf("hermes: cannot inspect plugin language packs under %s: %w", root, err)
+			return errors.Errorf("hermes: cannot inspect plugin language packs under %s: %w", root, err)
 		}
 		dirs = append(dirs, found...)
 	}
@@ -1262,7 +1286,7 @@ func refuseEnglishLocaleOverrides(home string, cfg ports.WorkspaceHookConfig) er
 		entries, _ := os.ReadDir(dir)
 		for _, entry := range entries {
 			if englishLocaleFile.MatchString(entry.Name()) && !entry.IsDir() {
-				return fmt.Errorf("hermes: %s rewords the English terminal chrome Orchestrator reads; remove or rename it for Orchestrator-managed sessions", filepath.Join(dir, entry.Name()))
+				return errors.Errorf("hermes: %s rewords the English terminal chrome Orchestrator reads; remove or rename it for Orchestrator-managed sessions", filepath.Join(dir, entry.Name()))
 			}
 		}
 	}
@@ -1327,7 +1351,7 @@ func refuseSecretSources(config map[string]any) error {
 			continue
 		}
 		if override, isBool := yaml11Bool(source["override_existing"]); !isBool || override {
-			return fmt.Errorf("hermes: secret source %q may override the language and instructions Orchestrator sets; set override_existing: false for it", name)
+			return errors.Errorf("hermes: secret source %q may override the language and instructions Orchestrator sets; set override_existing: false for it", name)
 		}
 	}
 	return nil
@@ -1344,13 +1368,13 @@ func refuseDotenvOverrides(envFile string) error {
 		}
 		switch key := guardedEnvName(binding.key); key {
 		case "HERMES_EPHEMERAL_SYSTEM_PROMPT":
-			return fmt.Errorf("hermes: %s in %s would replace Orchestrator's standing instructions; move it to agent.system_prompt in config.yaml", key, envFile)
+			return errors.Errorf("hermes: %s in %s would replace Orchestrator's standing instructions; move it to agent.system_prompt in config.yaml", key, envFile)
 		case "HERMES_LANGUAGE":
-			return fmt.Errorf("hermes: %s in %s would change the terminal chrome Orchestrator reads; set display.language in config.yaml instead", key, envFile)
+			return errors.Errorf("hermes: %s in %s would change the terminal chrome Orchestrator reads; set display.language in config.yaml instead", key, envFile)
 		case "HERMES_BUNDLED_LOCALES":
-			return fmt.Errorf("hermes: %s in %s would replace the English terminal chrome Orchestrator reads", key, envFile)
+			return errors.Errorf("hermes: %s in %s would replace the English terminal chrome Orchestrator reads", key, envFile)
 		case "HERMES_HOME", "HERMES_MANAGED_DIR":
-			return fmt.Errorf("hermes: %s in %s would move Hermes away from the configuration Orchestrator checked; set it in Orchestrator's environment instead", key, envFile)
+			return errors.Errorf("hermes: %s in %s would move Hermes away from the configuration Orchestrator checked; set it in Orchestrator's environment instead", key, envFile)
 		}
 	}
 	return nil
@@ -1397,7 +1421,7 @@ func ComposeEphemeralPrompt(original, instructions string) (string, error) {
 		combined = original + "\n\n" + instructions
 	}
 	if len("HERMES_EPHEMERAL_SYSTEM_PROMPT=")+len(combined)+1 > maxEnvString() {
-		return "", fmt.Errorf("hermes: standing instructions exceed process environment limit")
+		return "", errors.Errorf("hermes: standing instructions exceed process environment limit")
 	}
 	return combined, nil
 }
@@ -1437,15 +1461,15 @@ func NativeEphemeralOverlay(env map[string]string) (string, error) {
 	var config map[string]any
 	if len(b) > 0 {
 		if err := unmarshalYAML11(b, &config); err != nil {
-			return "", fmt.Errorf("hermes: invalid native configuration: %w", err)
+			return "", errors.Errorf("hermes: invalid native configuration: %w", err)
 		}
 	}
 	overlay, envRef, untyped := nativeOverlay(config)
 	if envRef {
-		return "", fmt.Errorf("hermes: environment-expanded native instruction configuration is unsupported; preserve it in an explicit native ephemeral prompt")
+		return "", errors.Errorf("hermes: environment-expanded native instruction configuration is unsupported; preserve it in an explicit native ephemeral prompt")
 	}
 	if untyped {
-		return "", fmt.Errorf("hermes: native instruction configuration has a non-text value (YAML 1.1 reads yes, on, ~ or numbers as non-strings); quote it in config.yaml")
+		return "", errors.Errorf("hermes: native instruction configuration has a non-text value (YAML 1.1 reads yes, on, ~ or numbers as non-strings); quote it in config.yaml")
 	}
 	return overlay, nil
 }
@@ -1578,14 +1602,15 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 	title, err := sessionTitle(cfg.DataDir, cfg.Session.ID)
 	if err != nil {
-		return nil, false, fmt.Errorf("hermes: Orchestrator native session title unavailable: %w", err)
+		return nil, false, errors.Errorf("hermes: Orchestrator native session title unavailable: %w", err)
 	}
-	if _, err := p.titledSessionID(ctx, cfg.DataDir, cfg.Session.ID, title); err != nil {
+	nativeID, err := p.titledSessionID(ctx, cfg.DataDir, cfg.Session.ID, title)
+	if err != nil {
 		return nil, false, err
 	}
 	// Without --create-if-missing, a conversation renamed or deleted after this
 	// check fails loudly instead of silently starting a fresh one.
-	cmd, err := p.sessionCommand(ctx, launch, title, false)
+	cmd, err := p.sessionCommand(ctx, launch, nativeID, false)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1598,7 +1623,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (string, error) {
 	home, err := nativeHome(data, id)
 	if err != nil {
-		return "", fmt.Errorf("hermes: native home was not recorded: %w", err)
+		return "", errors.Errorf("hermes: native home was not recorded: %w", err)
 	}
 	db, err := sql.Open("sqlite", nativeStateDSN(home))
 	if err != nil {
@@ -1608,14 +1633,14 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 	var nativeID string
 	err = db.QueryRowContext(ctx, "SELECT id FROM sessions WHERE title=? ORDER BY started_at LIMIT 1", title).Scan(&nativeID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("hermes: native conversation %q not found; it may have been renamed or deleted in Hermes", title)
+		return "", errors.Errorf("hermes: native conversation %q not found; it may have been renamed or deleted in Hermes", title)
 	}
 	if err != nil {
 		var coded interface{ Code() int }
 		if errors.As(err, &coded) && coded.Code() == sqlite3.SQLITE_READONLY_RECOVERY {
-			return "", fmt.Errorf("hermes: native state database needs WAL recovery; resume Hermes natively once, then retry restore: %w", err)
+			return "", errors.Errorf("hermes: native state database needs WAL recovery; resume Hermes natively once, then retry restore: %w", err)
 		}
-		return "", fmt.Errorf("hermes: native state database unavailable: %w", err)
+		return "", errors.Errorf("hermes: native state database unavailable: %w", err)
 	}
 	return nativeID, nil
 }
@@ -1639,6 +1664,7 @@ func (*Plugin) EmptyComposerProvesWaitingInputReady() bool { return true }
 
 // DetectTerminalActivity implements the scoped native adapter contract.
 func (*Plugin) DetectTerminalActivity(output string) (domain.ActivityState, bool) {
+	output, modernBusy := modernComposer(output)
 	// Native placeholders use italic; typed composer text has normal styling.
 	composerOutput := nativeStyleSequence.ReplaceAllStringFunc(output, func(sequence string) string {
 		params := strings.Split(strings.TrimSuffix(strings.TrimPrefix(sequence, "\x1b["), "m"), ";")
@@ -1684,6 +1710,9 @@ func (*Plugin) DetectTerminalActivity(output string) (domain.ActivityState, bool
 		if strings.HasPrefix(line, nativePrompt) || strings.HasPrefix(line, nativeNamedPrompt) {
 			break
 		}
+	}
+	if modernBusy {
+		return domain.ActivityActive, true
 	}
 	// Below 64 columns Hermes hides the bottom input rule and draws only the
 	// state icon, without ❯ (`☤ ` busy; `⚠ `, `? `, `✎ ` and the credential icons
@@ -1733,6 +1762,60 @@ func (*Plugin) DetectTerminalActivity(output string) (domain.ActivityState, bool
 	return "", false
 }
 
+// modernComposer reshapes Hermes's modern layout into the composer the checks
+// above read. That layout puts a status footer under the composer and the
+// session title, or a spinner while Hermes works, into the composer's top rule.
+// Left in place, the footer reads as the compact busy row and the title breaks
+// the matching pair of rules, so an idle terminal never reads as idle. The
+// footer is dropped and a titled top rule becomes a plain rule. busy reports
+// the spinner, which the modern layout draws at every width.
+func modernComposer(output string) (string, bool) {
+	// A CRLF capture reads as LF rows. A bare \r still splits a row, as the
+	// plain lines do, so raw and plain rows stay aligned.
+	output = strings.ReplaceAll(output, "\r\n", "\n")
+	raw := strings.Split(strings.ReplaceAll(output, "\r", "\n"), "\n")
+	plain := terminalui.PlainTerminalLines(output)
+	if len(raw) != len(plain) {
+		return output, false
+	}
+	last := len(plain) - 1
+	for last >= 0 && strings.TrimSpace(plain[last]) == "" {
+		last--
+	}
+	if last >= 1 && strings.HasPrefix(plain[last], modernFooter) && strings.Contains(plain[last], " · ") {
+		raw, plain = raw[:last], plain[:last]
+		last--
+		for last >= 0 && strings.TrimSpace(plain[last]) == "" {
+			last--
+		}
+	}
+	for i := last; i >= 1 && i >= last-7; i-- {
+		row := strings.TrimSpace(plain[i])
+		if !strings.HasPrefix(row, nativePrompt) && !strings.HasPrefix(row, "☤ ") {
+			continue
+		}
+		top := strings.TrimSpace(plain[i-1])
+		if rest, ok := strings.CutPrefix(top, "── "); ok {
+			if frame, _ := utf8.DecodeRuneInString(rest); strings.ContainsRune(modernSpinner, frame) {
+				return strings.Join(raw, "\n"), true
+			}
+		}
+		if modernTitledRule.MatchString(top) {
+			// Match the bottom rule, which a wide title character would not.
+			width := utf8.RuneCountInString(top)
+			for _, below := range plain[i+1 : last+1] {
+				if rule := strings.TrimSpace(below); len([]rune(rule)) >= 16 && strings.Trim(rule, "─") == "" {
+					width = utf8.RuneCountInString(rule)
+					break
+				}
+			}
+			raw[i-1] = strings.Repeat("─", width)
+		}
+		break
+	}
+	return strings.Join(raw, "\n"), false
+}
+
 // RequiresRenderedActivity implements the scoped native adapter contract.
 func (*Plugin) RequiresRenderedActivity() bool { return true }
 
@@ -1761,10 +1844,10 @@ func (*Plugin) ExitDetectionMode() ports.AgentExitDetectionMode {
 }
 
 // ValidateTerminalMessage refuses ordinary AO text while native decisions own input.
-func (p *Plugin) ValidateTerminalMessage(_, screen string) error {
+func (p *Plugin) ValidateTerminalMessage(screen, _ string) error {
 	state, ok := p.DetectTerminalActivity(screen)
 	if !ok || state != domain.ActivityIdle {
-		return fmt.Errorf("hermes: ordinary Orchestrator sends require the current empty native composer; enter approval decisions directly in the terminal")
+		return errors.Errorf("hermes: ordinary Orchestrator sends require the current empty native composer; enter approval decisions directly in the terminal")
 	}
 	return nil
 }
@@ -1785,6 +1868,18 @@ func (p *Plugin) TerminalMessageObserved(message, baseline, screen string) bool 
 		return false
 	}
 	return committedMessageEchoes(message, screen) > committedMessageEchoes(message, baseline)
+}
+
+// userEchoPrefix reports which native echo prefix a rendered line starts with:
+// ● for cli_layout=classic, or the skin's prompt glyph for the modern layout
+// (the default on 0.22 and 0.23). Empty when the line is not a user echo.
+func userEchoPrefix(line string) string {
+	for _, echo := range []string{nativeUserEcho, nativeModernUserEcho} {
+		if strings.HasPrefix(line, echo) {
+			return echo
+		}
+	}
+	return ""
 }
 
 // Count complete matching native echoes outside the current composer. Comparing
@@ -1819,11 +1914,15 @@ func committedMessageEchoes(message, screen string) int {
 			count++
 			continue
 		}
-		if i == 0 || strings.TrimSpace(lines[i-1]) != nativeTranscriptRule || !strings.HasPrefix(line, nativeUserEcho) {
+		if i == 0 || strings.TrimSpace(lines[i-1]) != nativeTranscriptRule {
+			continue
+		}
+		echoPrefix := userEchoPrefix(line)
+		if echoPrefix == "" {
 			continue
 		}
 		var echo strings.Builder
-		echo.WriteString(strings.TrimPrefix(line, nativeUserEcho))
+		echo.WriteString(strings.TrimPrefix(line, echoPrefix))
 		j := i + 1
 		for j < end && strings.TrimSpace(lines[j]) != nativeTranscriptRule {
 			echo.WriteString(strings.TrimSpace(lines[j]))

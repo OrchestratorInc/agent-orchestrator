@@ -4,7 +4,6 @@ import Animated, { FadeOut } from "react-native-reanimated";
 
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
-import { layoutTransition } from "../layoutMotion";
 import { ROW_ENTER_MS } from "../motion";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -38,7 +37,6 @@ export function SessionStartupStatus({ startup, onRetry, retrying }: { startup: 
 		<Animated.View
 			accessibilityLabel="Session setup"
 			exiting={reduceMotion ? undefined : FadeOut.duration(ROW_ENTER_MS)}
-			layout={reduceMotion ? undefined : layoutTransition()}
 			style={styles.wrap}
 			testID="session-startup"
 		>
@@ -52,7 +50,6 @@ export function SessionStartupStatus({ startup, onRetry, retrying }: { startup: 
 			{startup.failed ? (
 				<View style={styles.failure}>
 					{startup.error ? <Text selectable style={styles.failureCopy}>{startup.error}</Text> : null}
-					<Text style={styles.failureCopy}>Your messages are saved here and will be sent if you retry.</Text>
 					{onRetry ? <Button title="Retry start" icon="refresh" variant="secondary" loading={retrying} onPress={onRetry} /> : null}
 				</View>
 			) : null}

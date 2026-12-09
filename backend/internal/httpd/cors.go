@@ -1,6 +1,7 @@
 package httpd
 
 import (
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -121,6 +122,12 @@ func rendererOnlyArea(path string) string {
 			return "agent credential management"
 		}
 	}
+	// Moving a session reads its whole conversation, pushes its branch, places
+	// a conversation from AO Cloud and archives the session: the desktop app's
+	// move dialogs only. A paired phone has no move feature.
+	if isSessionMoveRoute(path) {
+		return "session moves"
+	}
 	for _, area := range []struct {
 		name     string
 		prefixes []string
@@ -136,10 +143,12 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/agents/provider-keys",
 		}},
 		// Cua Driver operates native apps with the user's OS permissions, and
-		// the settings toggle decides whether agents are told to use it.
+		// the settings toggle decides whether agents are told to use it. The
+		// remote routes drive it for the user's other computers.
 		{"computer use", []string{
 			"/api/v1/computer-use",
 			"/api/v1/settings/computer-use",
+			"/api/v1/remote-computer-use",
 		}},
 	} {
 		for _, prefix := range area.prefixes {
@@ -149,6 +158,21 @@ func rendererOnlyArea(path string) string {
 		}
 	}
 	return ""
+}
+
+// isSessionMoveRoute matches the move routes that read or change a session:
+// /api/v1/sessions/move/import and /api/v1/sessions/{id}/move/{transcript,export,complete,abandon}.
+func isSessionMoveRoute(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/api/v1/sessions/")
+	if !ok {
+		return false
+	}
+	if rest == "move/import" {
+		return true
+	}
+	parts := strings.Split(rest, "/")
+	return len(parts) == 3 && parts[0] != "" && parts[0] != "move" && parts[1] == "move" &&
+		(parts[2] == "transcript" || parts[2] == "export" || parts[2] == "complete" || parts[2] == "abandon")
 }
 
 // browserRequestAllowed guards browser access to REST routes. Local HTTP
@@ -164,7 +188,7 @@ func browserRequestAllowed(r *http.Request, allowed map[string]struct{}) bool {
 		return true
 	}
 	if origin == "" {
-		return r.Header.Get("Sec-Fetch-Site") == "" || isPreviewHost(r.Host) || isPreviewFileRequest(r) || isRenderDocumentRequest(r) || authenticatedLANBearer(r)
+		return r.Header.Get("Sec-Fetch-Site") == "" || isPreviewHost(r.Host) || isPreviewFileRequest(r) || isRenderDocumentRequest(r) || isMediaFileRequest(r) || isConnectorSignInReturn(r) || authenticatedLANBearer(r)
 	}
 	if _, ok := allowed[origin]; ok {
 		return true
@@ -211,6 +235,10 @@ func isPreviewFileRequest(r *http.Request) bool {
 	return len(parts) == 4 && parts[0] != "" && parts[1] == "preview" && (parts[2] == "files" || parts[2] == "artifacts")
 }
 
+func isConnectorSignInReturn(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/oauth/mcp/callback"
+}
+
 // Render documents are always served with an opaque-origin CSP sandbox. Allow
 // iframe and render-check navigations, never render publication or artifact APIs.
 func isRenderDocumentRequest(r *http.Request) bool {
@@ -220,4 +248,34 @@ func isRenderDocumentRequest(r *http.Request) bool {
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/sessions/")
 	parts := strings.Split(rest, "/")
 	return ok && len(parts) == 3 && parts[0] != "" && parts[1] == "renders" && parts[2] != "" && parts[2] != "check"
+}
+
+// Media files are served with a strict sandbox CSP and nosniff. Allow direct
+// GET/HEAD loads on loopback hosts (for example, opening a photo or video in a
+// tab), never on attacker-controlled DNS-rebinding Host headers, and never for
+// media publication or artifact APIs.
+func isMediaFileRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if !isLoopbackRequestHost(r.Host) {
+		return false
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/sessions/")
+	parts := strings.Split(rest, "/")
+	return ok && len(parts) == 3 && parts[0] != "" && parts[1] == "media" && parts[2] != ""
+}
+
+func isLoopbackRequestHost(rawHost string) bool {
+	host := rawHost
+	if h, _, err := net.SplitHostPort(rawHost); err == nil {
+		host = h
+	} else {
+		host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

@@ -9,9 +9,11 @@ import {
 	createBrowserViewHost,
 	isAllowedBrowserURL,
 	normalizeBrowserURL,
+	remoteHostOfBrowserSession,
 	sanitizeBrowserTitle,
 	sanitizeBrowserURL,
 	scaleBoundsForZoom,
+	sessionBrowserPartition,
 	shouldHandleAppShortcutInBrowserContext,
 } from "./browser-view-host";
 import { browserProfilePartition, type BrowserProfile } from "../shared/browser-profiles";
@@ -155,9 +157,14 @@ function submittedAnnotationSession(
 	};
 }
 
-function setupHost(agentBrowserRuntime?: import("./agent-browser-runtime").AgentBrowserRuntime) {
+function setupHost(
+	agentBrowserRuntime?: import("./agent-browser-runtime").AgentBrowserRuntime,
+	extra: Partial<Parameters<typeof createBrowserViewHost>[0]> = {},
+) {
 	let currentURL = "";
 	let browserZoomFactor = 1;
+	let audioMuted = false;
+	let audible = false;
 	const webContentsListeners = new Map<string, (...args: never[]) => void>();
 	const shellWebContentsListeners = new Map<string, (...args: never[]) => void>();
 	const addListener = (
@@ -222,6 +229,8 @@ function setupHost(agentBrowserRuntime?: import("./agent-browser-runtime").Agent
 		getZoomFactor: () => browserZoomFactor,
 		goBack: () => undefined,
 		goForward: () => undefined,
+		isAudioMuted: () => audioMuted,
+		isCurrentlyAudible: () => audible,
 		isLoading: () => false,
 		insertCSS,
 		removeInsertedCSS,
@@ -238,6 +247,13 @@ function setupHost(agentBrowserRuntime?: import("./agent-browser-runtime").Agent
 		reload: vi.fn(),
 		send: vi.fn(),
 		sendInputEvent: vi.fn(),
+		setAudioMuted: vi.fn((muted: boolean) => {
+			audioMuted = muted;
+		}),
+		setAudible: vi.fn((value: boolean) => {
+			audible = value;
+			webContentsListeners.get("audio-state-changed")?.();
+		}),
 		setWindowOpenHandler: () => undefined,
 		stop: () => undefined,
 		stopFindInPage,
@@ -300,6 +316,7 @@ function setupHost(agentBrowserRuntime?: import("./agent-browser-runtime").Agent
 	const mainContentView = { addChildView: vi.fn(), removeChildView: vi.fn() };
 	const isWindowVisible = vi.fn(() => true);
 	const host = createBrowserViewHost({
+		agentTabPrimeMs: 0,
 		mainWindow: {
 			isVisible: isWindowVisible,
 			contentView: mainContentView,
@@ -323,6 +340,7 @@ function setupHost(agentBrowserRuntime?: import("./agent-browser-runtime").Agent
 		WebContentsView: function () {
 			return view;
 		} as never,
+		...extra,
 		annotatePreloadPath: "/preload.js",
 		rendererOrigin: "http://localhost:5173",
 		agentBrowserRuntime: runtime,
@@ -1226,7 +1244,11 @@ function setupTabHost(
 	clearBrowserProfileData = vi.fn(async (_partition: string) => undefined),
 	overrides?: {
 		entryReadyTimeoutMs?: number;
+		isProjectBrowserTemporary?: (sessionId: string) => Promise<boolean>;
+		agentTabPrimeMs?: number;
+		agentIdleReleaseMs?: number;
 		openInUserBrowser?: (url: string) => Promise<{ name: string; chrome: boolean }>;
+		routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
 		/** Flip `destroyed` to model the BaseWindow closing under the host. */
 		window?: { destroyed: boolean };
 	},
@@ -1314,6 +1336,7 @@ function setupTabHost(
 				},
 				isAttached: () => debuggerAttached,
 				on: () => undefined,
+				removeListener: () => undefined,
 				sendCommand: async (method: string, params?: Record<string, unknown>) => {
 					debuggerCommands.push({ method, params });
 					if (method === "Page.navigate" && typeof params?.url === "string") currentURL = params.url;
@@ -1343,6 +1366,8 @@ function setupTabHost(
 			executeJavaScript: vi.fn(async (_script: string) => undefined),
 			reload: () => undefined,
 			send: vi.fn(),
+			setAudioMuted: () => undefined,
+			isAudioMuted: () => false,
 			setWindowOpenHandler: (
 				handler: (details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse,
 			) => {
@@ -1429,12 +1454,18 @@ function setupTabHost(
 	} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
 	// The agent browser's viewer URLs are AO's only while its host is registered.
 	const agentHost = { registered: true };
-	const addChildView = vi.fn();
+	// The window's views, bottom to top; re-adding one with an index moves it.
+	const childViews: unknown[] = [];
+	const addChildView = vi.fn((view: unknown, index?: number) => {
+		const existing = childViews.indexOf(view);
+		if (existing >= 0) childViews.splice(existing, 1);
+		childViews.splice(index ?? childViews.length, 0, view);
+	});
 	const onNativeViewAdded = vi.fn();
 	const onTabCloseFailure = vi.fn();
 	const host = createBrowserViewHost({
 		mainWindow: {
-			contentView: { addChildView, removeChildView: () => undefined },
+			contentView: { addChildView, removeChildView: () => undefined, children: childViews },
 			getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
 			...(overrides?.window ? { isDestroyed: () => overrides.window!.destroyed } : {}),
 			webContents: {
@@ -1471,7 +1502,12 @@ function setupTabHost(
 		clearBrowserProfileData,
 		prepareBrowserPartition,
 		entryReadyTimeoutMs: overrides?.entryReadyTimeoutMs,
+		isProjectBrowserTemporary: overrides?.isProjectBrowserTemporary,
 		openInUserBrowser: overrides?.openInUserBrowser,
+		routeBrowserPartition: overrides?.routeBrowserPartition,
+		// Real hosts show a never-shown agent tab for 300 ms before parking it.
+		agentTabPrimeMs: overrides?.agentTabPrimeMs ?? 0,
+		agentIdleReleaseMs: overrides?.agentIdleReleaseMs,
 		onNativeViewAdded,
 		onTabCloseFailure,
 		// Kept only as a regression tripwire: the removed auto-send path used
@@ -1496,6 +1532,7 @@ function setupTabHost(
 		activeTargets,
 		agentHost,
 		addChildView,
+		childViews,
 		onNativeViewAdded,
 		onTabCloseFailure,
 		constructorOptions,
@@ -2385,12 +2422,12 @@ describe("ensureNativeActiveTab automation-runtime resync", () => {
 	// just whichever call happened to trigger it first — browser:closeTab's
 	// own try/catch never even ran, because the throw came from its unguarded
 	// ensureNativeActiveTab call sitting *before* that try block.
-	it("recovers browser:selectTab when the runtime rejects tab-select for the newly active tab", async () => {
+	it("recovers the agent's tab when the runtime rejects tab-select for it", async () => {
 		const { host, invoke, runtime } = setupTabHost();
 		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		const viewId = ensure.viewId;
-		await invoke("browser:openTab", { viewId }); // t1, t2 — t2 active
-		await host.execute("sess-1", "snapshot"); // agent-browser selects t2: natively synced
+		await host.execute("sess-1", "get", { property: "url" }); // the agent binds to t1
+		await invoke("browser:openTab", { viewId }); // the person's t2 in front, natively synced
 
 		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
 		const originalRunAction = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
@@ -2407,8 +2444,8 @@ describe("ensureNativeActiveTab automation-runtime resync", () => {
 			return originalRunAction(sessionId, action, args, provider);
 		});
 
-		const result = (await invoke("browser:selectTab", { viewId, tabId: "t1" })) as { activeTabId: string };
-		expect(result.activeTabId).toBe("t1");
+		const result = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string } };
+		expect(result.target.tabId).toBe("t1");
 		// Asked the runtime to refresh its own view (exactly what its error
 		// message suggests) before retrying, rather than giving up immediately.
 		expect(seenActions).toContain("tabs");
@@ -2449,8 +2486,9 @@ describe("ensureNativeActiveTab automation-runtime resync", () => {
 		const { activeTargets, host, invoke, runtime, views } = setupTabHost();
 		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		const viewId = ensure.viewId;
-		await invoke("browser:openTab", { viewId }); // t1, t2 — t2 active
-		await host.execute("sess-1", "snapshot"); // agent-browser selects t2: natively synced
+		await host.execute("sess-1", "get", { property: "url" }); // the agent binds to t1
+		await invoke("browser:openTab", { viewId }); // the person's t2 in front
+		const runtimeTarget = activeTargets.get("sess-1");
 
 		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
 		const dispatchedPageActions: string[] = [];
@@ -2464,20 +2502,17 @@ describe("ensureNativeActiveTab automation-runtime resync", () => {
 			return {};
 		});
 
-		await expect(invoke("browser:selectTab", { viewId, tabId: "t1" })).rejects.toMatchObject({
-			code: "BROWSER_TARGET_MISMATCH",
-			message: "Browser automation could not target Orchestrator tab t1",
-		});
 		await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({
 			code: "BROWSER_TARGET_MISMATCH",
+			message: "Browser automation could not target Orchestrator tab t1",
 		});
 		await expect(host.execute("sess-1", "get", { property: "url" })).rejects.toMatchObject({
 			code: "BROWSER_TARGET_MISMATCH",
 		});
 
 		expect(dispatchedPageActions).toEqual([]);
-		expect(activeTargets.get("sess-1")).toBe("t2");
-		const repeated = (await invoke("browser:selectTab", { viewId, tabId: "t1" }).catch((error) => error)) as Error;
+		expect(activeTargets.get("sess-1")).toBe(runtimeTarget);
+		const repeated = (await host.execute("sess-1", "click", { ref: "e1" }).catch((error) => error)) as Error;
 		expect(repeated.message).not.toContain("agent-browser");
 
 		const closed = (await invoke("browser:closeTab", { viewId, tabId: "t1" })) as {
@@ -2549,6 +2584,30 @@ describe("new-session shortcut forwarding", () => {
 });
 
 describe("native Chromium DevTools host", () => {
+	it("counts a person's DevTools open once per open, and never an agent's", async () => {
+		const { emit, invoke, host, sent } = setupHost();
+		const nav = await invoke("browser:ensure", "sess-1");
+		const viewId = (nav as BrowserNavState).viewId;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:3000/" });
+		emit("browser:setBounds", 1, { viewId, revision: 1, rect: { x: 0, y: 0, width: 700, height: 500 }, visible: true });
+		const opens = () => sent.filter(({ channel, payload }) => channel === "browser:usage" && payload === "devtools_open").length;
+
+		// The first open of a fresh view counts, with no renderer state needed.
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(1);
+		// Asking again while it is open is not another open.
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(1);
+		await invoke("browser:devtools", { viewId, operation: "close" });
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(2);
+		await invoke("browser:devtools", { viewId, operation: "close" });
+
+		// An agent opening DevTools is not a person's use.
+		await host.execute("sess-1", "devtools-open");
+		expect(opens()).toBe(2);
+	});
+
 	it("uses Chromium's native DevTools surface without embedding a second preview", async () => {
 		const { emit, invoke, mainContentView, openDevTools, closeDevTools, view } = setupHost();
 		const nav = await invoke("browser:ensure", "sess-1");
@@ -2684,6 +2743,17 @@ describe("browser profile partitions and replacement", () => {
 		expect(order.slice(0, 2)).toEqual([`prepare ${partition}`, `construct ${partition}`]);
 	});
 
+	it("loads nothing in a remote session's tab until its partition is routed", async () => {
+		const route = vi.fn((_partition: string, _hostId: string) => Promise.resolve()).mockRejectedValueOnce(new Error("no proxy"));
+		const { invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { routeBrowserPartition: route });
+		const { viewId } = (await invoke("browser:ensure", "remote:h_box:ao-1")) as { viewId: string };
+		const go = async () => (await invoke("browser:navigate", { viewId, url: "http://localhost:3000/" })) as BrowserNavState;
+		expect((await go()).error).toBe("no proxy");
+		expect(views[0]!.webContents.getURL()).toBe("about:blank");
+		expect((await go()).url).toBe("http://localhost:3000/");
+		expect(route.mock.calls[0]![1]).toBe("h_box");
+	});
+
 	it("clears temporary persisted partitions when their browser session is destroyed", async () => {
 		const { clearBrowserProfileData, constructorOptions, host, invoke } = setupTabHost();
 		const nav = (await invoke("browser:ensure", "worker-1")) as BrowserNavState;
@@ -2763,6 +2833,120 @@ describe("browser profile partitions and replacement", () => {
 			profileName: "Work",
 			temporary: false,
 		});
+	});
+
+	it("lets two unbound sessions use the default profile at the same time through one shared partition", async () => {
+		const store = fakeBrowserProfileStore(profile, {}, profile.id);
+		const { host, invoke, constructorOptions } = setupTabHost(store);
+		const first = (await invoke("browser:ensure", "worker-1")) as BrowserNavState;
+		const second = (await invoke("browser:ensure", "worker-2")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId: first.viewId, url: "https://example.com/a" });
+		await invoke("browser:navigate", { viewId: second.viewId, url: "https://example.com/b" });
+
+		const partitions = new Set(constructorOptions.map((item) => item.webPreferences.partition));
+		expect(partitions).toEqual(new Set([browserProfilePartition(profile.id)]));
+		expect(host.getProfileUsage(profile.id).map((usage) => usage.sessionId)).toEqual(["worker-1", "worker-2"]);
+		expect(await invoke("browser:getTabs", first.viewId)).toMatchObject({ tabs: [expect.objectContaining({ url: "https://example.com/a" })] });
+		expect(await invoke("browser:getTabs", second.viewId)).toMatchObject({ tabs: [expect.objectContaining({ url: "https://example.com/b" })] });
+	});
+
+	it("reports the active profile to the agent without opening a tab", async () => {
+		const bindings: Record<string, string | null> = { "worker-2": null };
+		const { host, constructorOptions } = setupTabHost(fakeBrowserProfileStore(profile, bindings, profile.id));
+
+		expect(await host.execute("worker-1", "profile")).toEqual({
+			profileId: profile.id,
+			profileName: "Work",
+			persistent: true,
+		});
+		expect(await host.execute("worker-2", "profile")).toEqual({
+			profileId: null,
+			profileName: "Temporary",
+			persistent: false,
+		});
+		expect(constructorOptions).toHaveLength(0);
+	});
+
+	it("opens Temporary for a session whose project is always Temporary, unless the session chose a profile", async () => {
+		const bindings: Record<string, string | null> = { "worker-chose": profile.id };
+		const isProjectBrowserTemporary = vi.fn(async () => true);
+		const { host, invoke, constructorOptions } = setupTabHost(
+			fakeBrowserProfileStore(profile, bindings, profile.id),
+			false, undefined, undefined, undefined,
+			{ isProjectBrowserTemporary },
+		);
+
+		expect(await host.execute("worker-1", "profile")).toEqual({ profileId: null, profileName: "Temporary", persistent: false });
+		const isolated = (await invoke("browser:ensure", "worker-1")) as BrowserNavState;
+		expect(host.getProfileState(isolated.viewId)).toMatchObject({ profileId: null, temporary: true });
+		expect(constructorOptions[0]!.webPreferences.partition).toMatch(/^persist:ao-browser-temporary-/);
+
+		const chose = (await invoke("browser:ensure", "worker-chose")) as BrowserNavState;
+		expect(host.getProfileState(chose.viewId)).toMatchObject({ profileId: profile.id, temporary: false });
+		expect(bindings["worker-1"]).toBeUndefined();
+	});
+
+	describe("while the project lookup is pending", () => {
+		const heldLookup = () => {
+			let release!: (temporary: boolean) => void;
+			const lookup = vi.fn(() => new Promise<boolean>((resolve) => { release = resolve; }));
+			return { lookup, release: (temporary = false) => release(temporary) };
+		};
+		const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+		it("does not create a browser for a session that ended meanwhile", async () => {
+			const held = heldLookup();
+			const { host, constructorOptions } = setupTabHost(fakeBrowserProfileStore(profile, {}, profile.id), false, undefined, undefined, undefined, { isProjectBrowserTemporary: held.lookup });
+			const pending = host.execute("worker-1", "tabs");
+			await flush();
+			await host.execute("worker-1", "__destroy-session");
+			held.release(true);
+
+			await expect(pending).rejects.toMatchObject({ code: "BROWSER_SESSION_ENDED" });
+			expect(constructorOptions).toHaveLength(0);
+			// A fresh request for the same session still opens normally.
+			const reopened = host.execute("worker-1", "tabs");
+			await flush();
+			held.release(false);
+			await reopened;
+			expect(host.getProfileUsage(profile.id).map((usage) => usage.sessionId)).toEqual(["worker-1"]);
+		});
+
+		it("does not create a browser for a command cancelled meanwhile", async () => {
+			const held = heldLookup();
+			const { host, constructorOptions } = setupTabHost(fakeBrowserProfileStore(profile, {}, profile.id), false, undefined, undefined, undefined, { isProjectBrowserTemporary: held.lookup });
+			const controller = new AbortController();
+			const pending = host.execute("worker-1", "tabs", {}, controller.signal);
+			await flush();
+			controller.abort();
+			held.release();
+
+			await expect(pending).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+			expect(constructorOptions).toHaveLength(0);
+		});
+
+		it("does not install a live stream whose link disconnected meanwhile", async () => {
+			const held = heldLookup();
+			const { host } = setupTabHost(fakeBrowserProfileStore(profile, {}, profile.id), false, undefined, undefined, undefined, { isProjectBrowserTemporary: held.lookup });
+			const sink = { frame: vi.fn(), state: vi.fn(), error: vi.fn() };
+			const pending = host.startLiveStream("worker-1", 7, sink);
+			await flush();
+			await host.stopAllLiveStreams();
+			held.release();
+
+			await expect(pending).rejects.toMatchObject({ code: "BROWSER_STREAM_DISCONNECTED" });
+			expect(sink.state).not.toHaveBeenCalled();
+		});
+	});
+
+	it("falls back to the default profile when the project lookup fails", async () => {
+		const { host, invoke } = setupTabHost(
+			fakeBrowserProfileStore(profile, {}, profile.id),
+			false, undefined, undefined, undefined,
+			{ isProjectBrowserTemporary: async () => { throw new Error("daemon down"); } },
+		);
+		const ensured = (await invoke("browser:ensure", "worker-1")) as BrowserNavState;
+		expect(host.getProfileState(ensured.viewId)).toMatchObject({ profileId: profile.id, temporary: false });
 	});
 
 	it("keeps a session explicitly switched to Temporary out of the default profile, even across reconstruction", async () => {
@@ -3566,6 +3750,79 @@ describe("browser:clear", () => {
 	});
 });
 
+describe("browser:muteTab", () => {
+	it("mutes a tab and reports muted in the tab state", async () => {
+		const { invoke, webContents } = setupHost();
+		const state = await invoke("browser:ensure", "sess-1");
+		const viewId = state.viewId;
+
+		const result = (await invoke("browser:muteTab", { viewId, tabId: "t1", muted: true })) as unknown as BrowserTabsState;
+
+		expect(webContents.setAudioMuted).toHaveBeenCalledWith(true);
+		const tab = result.tabs.find((candidate) => candidate.id === "t1");
+		expect(tab?.muted).toBe(true);
+		// A quiet (not audible) tab carries no audible flag; the muted flag is
+		// the only state the strip needs to keep the control visible.
+		expect(tab?.audible).toBeUndefined();
+	});
+
+	it("unmutes again and reports muted: false", async () => {
+		const { invoke, webContents } = setupHost();
+		const state = await invoke("browser:ensure", "sess-1");
+		const viewId = state.viewId;
+		await invoke("browser:muteTab", { viewId, tabId: "t1", muted: true });
+
+		const result = (await invoke("browser:muteTab", { viewId, tabId: "t1", muted: false })) as unknown as BrowserTabsState;
+
+		expect(webContents.setAudioMuted).toHaveBeenLastCalledWith(false);
+		expect(result.tabs.find((candidate) => candidate.id === "t1")?.muted).toBe(false);
+	});
+
+	it("answers an unknown tab with the session's current tab list", async () => {
+		const { invoke, webContents } = setupHost();
+		const state = await invoke("browser:ensure", "sess-1");
+		const viewId = state.viewId;
+
+		const result = (await invoke("browser:muteTab", { viewId, tabId: "nope", muted: true })) as unknown as BrowserTabsState;
+
+		expect(webContents.setAudioMuted).not.toHaveBeenCalled();
+		expect(result.tabs.map((tab) => tab.id)).toEqual(["t1"]);
+	});
+
+	it("answers a foreign viewId with an empty state and touches no tab", async () => {
+		const { invoke, webContents } = setupHost();
+		await invoke("browser:ensure", "sess-1");
+
+		const result = (await invoke("browser:muteTab", { viewId: "2:sess-1", tabId: "t1", muted: true })) as unknown as BrowserTabsState;
+
+		expect(webContents.setAudioMuted).not.toHaveBeenCalled();
+		expect(result).toMatchObject({ viewId: "2:sess-1", tabs: [] });
+	});
+
+	it("keeps the strip current when a page starts and stops playing sound", async () => {
+		const { invoke, shellSend, webContents } = setupHost();
+		await invoke("browser:ensure", "sess-1");
+		shellSend.mockClear();
+
+		const pushedTabsStates = () =>
+			shellSend.mock.calls
+				.filter(([channel]) => channel === "browser:tabsState")
+				.map(([, payload]) => payload as BrowserTabsState);
+		const tabAudible = () =>
+			pushedTabsStates().at(-1)?.tabs.find((tab) => tab.id === "t1")?.audible;
+
+		webContents.setAudible(true);
+		await vi.waitFor(() => {
+			expect(tabAudible()).toBe(true);
+		});
+
+		webContents.setAudible(false);
+		await vi.waitFor(() => {
+			expect(tabAudible()).toBeUndefined();
+		});
+	});
+});
+
 describe("native browser visibility", () => {
 	it("shows AO's empty state while keeping an initialized blank target alive", async () => {
 		const { emit, invoke, view } = setupHost();
@@ -3833,7 +4090,9 @@ describe("agent browser runtime", () => {
 		});
 		expect(opened.url).not.toContain("popup.example.test");
 		expect(JSON.stringify(opened)).not.toContain("target-secret");
-		expect(tabs.activeTabId).toBe("t2");
+		// A target opened outside the agent's own `tab new` comes to the front;
+		// the agent stays on its tab.
+		expect(tabs).toMatchObject({ activeTabId: "t1", panelTabId: "t2" });
 		expect(tabs.tabs[1]).toMatchObject({ id: "t2", url: "https://popup.example.test/new?token=%5Bredacted%5D" });
 	});
 
@@ -3852,7 +4111,9 @@ describe("agent browser runtime", () => {
 		for (let i = 1; i < 20; i += 1) {
 			await host.execute("sess-1", "tab-new");
 		}
-		expect(mainContentView.addChildView).toHaveBeenCalledTimes(20);
+		const listed = (await host.execute("sess-1", "tabs")) as { tabs: unknown[] };
+		expect(listed.tabs).toHaveLength(20);
+		expect(mainContentView.addChildView).toHaveBeenCalled();
 	});
 
 	it("escapes page-supplied trust boundary markers in browser logs", async () => {
@@ -3903,43 +4164,49 @@ describe("agent browser runtime", () => {
 		expect(runtime.reconcileTargets).toHaveBeenCalledWith("sess-1");
 		expect(views).toHaveLength(7);
 
-		// agent-browser's next command acts on the tab the person is looking at.
-		await host.execute("sess-1", "snapshot");
-		expect(runtime.runAction).toHaveBeenCalledWith("sess-1", "tab-select", { tabId: "t7" }, expect.anything(), undefined);
-		expect(activeTargets.get("sess-1")).toBe("t7");
+		// The agent stays on its own tab, not the one the person opened last.
+		const snapshot = (await host.execute("sess-1", "snapshot")) as { target: { tabId: string } };
+		expect(snapshot.target.tabId).toBe("t1");
+		expect(runtime.runAction).not.toHaveBeenCalledWith("sess-1", "tab-select", { tabId: "t7" }, expect.anything(), undefined);
+		expect(activeTargets.get("sess-1")).toBe("t1");
 
 		await invoke("browser:closeTab", { viewId: state.viewId, tabId: "t7" });
 
 		expect(views[6].webContents.close).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps stable logical tab IDs, separate targets, and the selected tab active", async () => {
-		const { emit, host, invoke, views } = setupTabHost();
+	it("keeps stable logical tab IDs, separate targets, and the agent's tab behind the person's", async () => {
+		const { addChildView, childViews, emit, host, invoke, views } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });
 		await host.execute("sess-1", "snapshot");
 		const created = (await host.execute("sess-1", "tab-new", {
 			url: "http://localhost:4173",
 		})) as { id: string; untrustedExternalContent: boolean };
-		expect(views[0].setBounds).toHaveBeenCalledWith({
-			x: -10_000,
-			y: -10_000,
-			width: 1280,
-			height: 720,
-		});
 
 		const listed = (await host.execute("sess-1", "tabs")) as {
 			activeTabId: string;
+			panelTabId: string;
 			tabs: Array<{ id: string; url: string; active: boolean }>;
 		};
 		expect(created.id).toBe("t2");
 		expect(created.untrustedExternalContent).toBe(true);
 		expect(listed).toMatchObject({ untrustedExternalContent: true });
+		// The agent works on its new tab; the panel stays on the person's.
 		expect(listed.activeTabId).toBe("t2");
+		expect(listed.panelTabId).toBe("t1");
 		expect(listed.tabs).toEqual([
 			expect.objectContaining({ id: "t1", url: "http://localhost:3000/", active: false }),
 			expect.objectContaining({ id: "t2", url: "http://localhost:4173/", active: true }),
 		]);
 		expect(views).toHaveLength(2);
+		// With no panel on screen to hide behind, the agent's never-shown tab was
+		// shown once under the app's own window layer (the bottom of the stack),
+		// then parked visible outside the window so it keeps drawing.
+		expect(views[1].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1280, height: 720 });
+		expect(addChildView).toHaveBeenCalledWith(views[1], 0);
+		expect(childViews.at(-1)).toBe(views[1]);
+		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
+		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1280, height: 720 });
 		const ensured = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
 		emit("browser:setBounds", {
 			viewId: ensured.viewId,
@@ -3947,28 +4214,21 @@ describe("agent browser runtime", () => {
 			rect: { x: 10, y: 20, width: 320, height: 240 },
 			visible: true,
 		});
+		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
 
 		await host.execute("sess-1", "tab-select", { tabId: "t1" });
 		const current = (await host.execute("sess-1", "get", { property: "url" })) as { value: string };
 		expect(current.value).toBe("http://localhost:3000/");
-		expect(views[1].setVisible).toHaveBeenLastCalledWith(false);
 		await host.execute("sess-1", "tab-select", { tabId: "t2" });
+		const background = (await host.execute("sess-1", "get", { property: "url" })) as { value: string };
+		expect(background.value).toBe("http://localhost:4173/");
 		await host.execute("sess-1", "tab-select", { tabId: "t1" });
 		await host.execute("sess-1", "tab-select", { tabId: "t2" });
-		expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
-		expect(views[0].setBounds).toHaveBeenLastCalledWith({
-			x: -10_000,
-			y: -10_000,
-			width: 1280,
-			height: 720,
-		});
+		// The agent's selections never moved the panel off the person's tab.
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
 		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[1].setBounds).toHaveBeenLastCalledWith({
-			x: 10,
-			y: 20,
-			width: 320,
-			height: 240,
-		});
+		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
 		await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({
 			code: "STALE_REFERENCE",
 		});
@@ -4011,8 +4271,8 @@ describe("agent browser runtime", () => {
 	it.each([
 		{ name: "a different tab", selections: ["t3"], expectedTabId: "t3", expectedURL: "https://third.example.test/" },
 		{ name: "away and back", selections: ["t3", "t2"], expectedTabId: "t2", expectedURL: "https://second.example.test/" },
-	])("preserves independent activation $name during a native tab selection", async ({ selections, expectedTabId, expectedURL }) => {
-		const { activeTargets, host, runtime } = setupTabHost();
+	])("keeps the agent's selection while the person selects $name", async ({ selections, expectedTabId }) => {
+		const { activeTargets, host, invoke, runtime } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "https://first.example.test/" });
 		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
 		await host.execute("sess-1", "tab-new", { url: "https://third.example.test/" });
@@ -4037,23 +4297,25 @@ describe("agent browser runtime", () => {
 			return originalRunAction(sessionId, action, args, provider, signal);
 		});
 
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		const selection = host.execute("sess-1", "tab-select", { tabId: "t1" });
 		try {
-			const provider = await started;
-			for (const tabId of selections) await provider.activateTarget(tabId);
+			await started;
+			// The person's clicks neither wait for the agent's command nor move it.
+			for (const tabId of selections) await invoke("browser:selectTab", { viewId, tabId });
 		} finally {
 			releaseSelect();
 		}
 		await selection;
-		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: expectedTabId });
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t1", panelTabId: expectedTabId });
 		expect(await host.execute("sess-1", "get", { property: "url" })).toMatchObject({
-			value: expectedURL,
-			target: { tabId: expectedTabId },
+			value: "https://first.example.test/",
+			target: { tabId: "t1" },
 		});
 	});
 
-	it("keeps a newer independent activation while background popup synchronization completes", async () => {
-		const { activeTargets, host, runtime, views } = setupTabHost();
+	it("keeps the person's newer selection while the agent's popup synchronization completes", async () => {
+		const { activeTargets, host, invoke, runtime, views } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "https://first.example.test/" });
 		let notifyStarted: (provider: import("./agent-browser-cdp-bridge").AgentBrowserTargetProvider) => void = () => undefined;
 		const started = new Promise<import("./agent-browser-cdp-bridge").AgentBrowserTargetProvider>((resolve) => { notifyStarted = resolve; });
@@ -4073,18 +4335,20 @@ describe("agent browser runtime", () => {
 			return originalRunAction(sessionId, action, args, provider, signal);
 		});
 
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		views[0].webContents.openWindow("https://popup.example.test/");
 		try {
-			const provider = await started;
-			await provider.activateTarget("t1");
+			await started;
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 		} finally {
 			releaseSelect();
 		}
+		// The popup came from the agent's tab, so it is the agent's; the person
+		// went back to t1 in the panel.
 		expect(await host.execute("sess-1", "get", { property: "url" })).toMatchObject({
-			value: "https://first.example.test/",
-			target: { tabId: "t1" },
+			target: { tabId: "t2" },
 		});
-		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t1" });
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2", panelTabId: "t1" });
 	});
 
 	it("keeps the current AO tab after an explicit native selection fails", async () => {
@@ -4106,6 +4370,563 @@ describe("agent browser runtime", () => {
 			value: "https://second.example.test/",
 			target: { tabId: "t2" },
 		});
+	});
+
+	it("keeps the agent on its own tab while the person opens and uses another", async () => {
+		const { activeTargets, host, invoke } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+
+		expect(await host.execute("sess-1", "get", { property: "url" })).toMatchObject({
+			value: "https://agent.example.test/",
+			target: { tabId: "t1" },
+		});
+		expect(activeTargets.get("sess-1")).toBe("t1");
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t1", panelTabId: "t2" });
+	});
+
+	it("falls back to the tab in front once, flagged, after the agent's tab closes", async () => {
+		const { host, invoke } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		await invoke("browser:closeTab", { viewId, tabId: "t1" });
+
+		const first = (await host.execute("sess-1", "get", { property: "url" })) as {
+			target: { tabId: string; retargeted?: boolean };
+		};
+		expect(first.target).toMatchObject({ tabId: "t2", retargeted: true });
+		const second = (await host.execute("sess-1", "get", { property: "url" })) as {
+			target: { tabId: string; retargeted?: boolean };
+		};
+		expect(second.target.tabId).toBe("t2");
+		expect(second.target).not.toHaveProperty("retargeted");
+	});
+
+	it("keeps the retargeted notice through tabs and a failed command, then reports it exactly once", async () => {
+		const { host, invoke, runtime } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		// The person closes the agent's tab: the agent falls back to t2.
+		await invoke("browser:closeTab", { viewId, tabId: "t1" });
+
+		// tabs shows the new active tab and carries no target: the notice waits.
+		const listed = await host.execute("sess-1", "tabs");
+		expect(listed).toMatchObject({ activeTabId: "t2" });
+		expect(listed).not.toHaveProperty("retargeted");
+
+		// A page command that fails does not deliver it either.
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...call: unknown[]) => Promise<unknown>;
+		let failGet = true;
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "get" && failGet) {
+				failGet = false;
+				throw Object.assign(new Error("boom"), { code: "AGENT_BROWSER_COMMAND_FAILED" });
+			}
+			return original(...call);
+		});
+		await expect(host.execute("sess-1", "get", { property: "url" })).rejects.toBeTruthy();
+
+		const first = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string; retargeted?: boolean } };
+		expect(first.target).toMatchObject({ tabId: "t2", retargeted: true });
+		const second = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string; retargeted?: boolean } };
+		expect(second.target).not.toHaveProperty("retargeted");
+	});
+
+	it("moves the agent, not the panel, to a popup its background tab opens", async () => {
+		const { host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		views[0].webContents.openWindow("https://popup.example.test/");
+		await vi.waitFor(async () =>
+			expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t3", panelTabId: "t2" }),
+		);
+	});
+
+	it("refuses a human pointer action while the agent's tab is behind the person's", async () => {
+		const { emit, host, invoke } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		await expect(host.execute("sess-1", "click", { ref: "e1", human: true })).rejects.toMatchObject({
+			code: "BROWSER_PANEL_HIDDEN",
+		});
+	});
+
+	it("keeps the agent's background tab drawing offscreen until it comes to the front", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+
+		await host.execute("sess-1", "get", { property: "url" });
+
+		// Visible, at the panel's size, outside the window, with a keepalive
+		// screencast so Chromium keeps drawing it.
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(debuggerCommands).toContainEqual({
+			method: "Page.startScreencast",
+			params: expect.objectContaining({ maxWidth: 32, maxHeight: 32 }),
+		});
+		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(false);
+
+		// Brought to the front, it draws in the panel: the keepalive stops.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(true);
+		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+	});
+
+	it("parks the tab the agent left and keeps only its new tab drawing", async () => {
+		const { childViews, debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+		await host.execute("sess-1", "get", { property: "url" });
+
+		await host.execute("sess-1", "tab-new", { url: "https://second-agent.example.test/" });
+
+		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(true);
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
+		// The new tab was never on screen: shown for a moment right behind the
+		// person's tab, where they cannot see it, then parked visible outside
+		// the window. Never as a sliver at the window's edge.
+		expect(childViews.indexOf(views[2])).toBe(childViews.indexOf(views[1]) - 1);
+		expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+		expect(views[2].setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ x: 799 }));
+		expect(views[2].setVisible).toHaveBeenLastCalledWith(true);
+		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+	});
+
+	it("describes the agent's tab for an approval, not the tab the person has in front", async () => {
+		const { host, invoke, runtime } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const originalRunAction = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		runAction.mockImplementation(async (...call: unknown[]) =>
+			call[1] === "snapshot"
+				? { snapshot: '- button "Save" [ref=e1]', refs: { e1: { role: "button", name: "Save" } } }
+				: originalRunAction(...call),
+		);
+
+		// The approval binds the action to the page the agent will act on.
+		await expect(host.execute("sess-1", "describe", { action: "click", ref: "e1" })).resolves.toMatchObject({
+			binding: { tabId: "t1", ref: "e1" },
+		});
+	});
+
+	// Navigation ownership through the real listeners, one scenario per row.
+	// Steps: "frameStart" (a page link or script), "browserStart" (a load from
+	// the browser side), "commit", "sameDoc" (a same-document commit), "fail";
+	// "person:<steps>" runs steps inside the person's own address-bar load;
+	// "agent:<steps>" runs steps inside an agent command; "blocked" is a page
+	// link hardening cancels; "other:" prefixes a step on a second, human tab.
+	it.each<[string, string[], string[]]>([
+		["a page link with no agent command is the person's link", ["frameStart", "commit"], ["link_navigation"]],
+		["the person's own address-bar load is not counted here", ["person:browserStart,commit"], []],
+		["the agent's open during its command is the agent's", ["agent:browserStart,commit"], ["agent_navigation"]],
+		["the agent's click during its command is the agent's", ["agent:frameStart,commit"], ["agent_navigation"]],
+		[
+			"a person's slow load started before the agent command is still theirs when it commits during it",
+			["person:browserStart", "agent:commit"],
+			[],
+		],
+		[
+			"a person's same-document hash load is theirs and does not swallow the agent's next load",
+			["person:browserStart,sameDoc", "agent:browserStart,commit"],
+			["agent_navigation"],
+		],
+		["a blocked page link counts nothing; the agent's next load counts", ["blocked", "agent:browserStart,commit"], ["agent_navigation"]],
+		["a failed page load counts nothing; the agent's next load counts", ["frameStart", "fail", "agent:browserStart,commit"], ["agent_navigation"]],
+		[
+			"a person's load replaced by the agent's counts as the agent's",
+			["person:browserStart", "agent:browserStart,commit"],
+			["agent_navigation"],
+		],
+		[
+			"a person's link in a human tab while the agent works in another is the person's",
+			["agent:other:frameStart,other:commit,browserStart,commit"],
+			["link_navigation", "agent_navigation"],
+		],
+	])("attributes navigations by who started them: %s", async (_name, steps, expected) => {
+		const { host, invoke, runtime, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await invoke("browser:navigate", { viewId, url: "https://person.example.test/" });
+		// The agent works in the person's own tab, as after `ao preview` or any command.
+		await host.execute("sess-1", "snapshot");
+		const tabs = () => views.filter((view) => view.listeners.has("did-start-navigation"));
+		const shared = tabs()[0]!;
+		let other: (typeof views)[number] | undefined;
+		if (steps.some((step) => step.includes("other:"))) {
+			await invoke("browser:openTab", { viewId, url: "https://human.example.test/" });
+			other = tabs().find((view) => view !== shared);
+			// The person's tab is in front; the agent keeps targeting the shared tab.
+			await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		}
+		const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
+		const listener = (view: (typeof views)[number], event: string) =>
+			view.listeners.get(event) as ((...args: unknown[]) => void) | undefined;
+		const eventObject = (details: object) => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...details });
+		const step = (raw: string) => {
+			const view = raw.startsWith("other:") ? other! : shared;
+			const name = raw.replace(/^other:/, "");
+			const url = "https://private.example/page";
+			if (name === "frameStart") listener(view, "did-start-navigation")?.(eventObject({ url, isMainFrame: true, isSameDocument: false, initiator: {} }));
+			if (name === "browserStart") listener(view, "did-start-navigation")?.(eventObject({ url, isMainFrame: true, isSameDocument: false, initiator: null }));
+			if (name === "commit") listener(view, "did-navigate")?.(eventObject({}), url);
+			if (name === "sameDoc") listener(view, "did-navigate-in-page")?.(eventObject({}), `${url}#section`, true);
+			if (name === "fail") listener(view, "did-fail-load")?.(eventObject({}), -105, "NAME_NOT_RESOLVED", url, true);
+			if (name === "blocked") listener(view, "will-navigate")?.(eventObject({}), "javascript:void(0)");
+		};
+		const loadURL = (shared as unknown as { webContents: { loadURL: ReturnType<typeof vi.fn> } }).webContents.loadURL;
+		const realLoad = loadURL.getMockImplementation()! as (url: string) => Promise<void>;
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		const before = usage().length;
+		for (const raw of steps) {
+			const [scope, list] = raw.startsWith("person:") || raw.startsWith("agent:") ? [raw.slice(0, raw.indexOf(":")), raw.slice(raw.indexOf(":") + 1)] : ["", raw];
+			const inner = list.split(",");
+			if (scope === "person") {
+				// The person's address-bar load: its events happen inside the panel's load.
+				loadURL.mockImplementationOnce(async (url: string) => {
+					inner.forEach(step);
+					return realLoad(url);
+				});
+				await invoke("browser:navigate", { viewId, url: "https://person.example.test/next" });
+			} else if (scope === "agent") {
+				runAction.mockImplementation(async (...call: unknown[]) => {
+					if (call[1] === "snapshot") inner.forEach(step);
+					return original(...call);
+				});
+				await host.execute("sess-1", "snapshot");
+				runAction.mockImplementation(original);
+			} else {
+				inner.forEach(step);
+			}
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		expect(usage().slice(before)).toEqual(expected);
+		expect(JSON.stringify(usage())).not.toContain("private.example");
+	});
+
+	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {
+		const { host, sent } = setupTabHost();
+		await host.execute("sess-1", "open", { url: "http://localhost:3000" });
+		await host.execute("sess-1", "snapshot");
+		const navStates = () =>
+			sent.filter(({ channel }) => channel === "browser:navState").map(({ payload }) => (payload as BrowserNavState).url);
+		const before = navStates().length;
+
+		await host.execute("sess-1", "tab-new", { url: "http://localhost:4173" });
+
+		// The new tab is the agent's and loads behind: the panel hears nothing of it.
+		expect(navStates().slice(before)).not.toContain("http://localhost:4173/");
+	});
+
+	it("makes the tab the terminal previews into the agent's tab", async () => {
+		const { host, invoke } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		// `ao preview` (or a link clicked in the terminal) loads into the tab in front.
+		await invoke("browser:navigate", { viewId, url: "http://localhost:3000/", preview: true });
+
+		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string; panelTabId: string };
+		expect(tabs).toMatchObject({ activeTabId: "t2", panelTabId: "t2" });
+		const result = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string } };
+		expect(result.target.tabId).toBe("t2");
+	});
+
+	it("makes a new tab the terminal opens the agent's tab, but not one the person opens", async () => {
+		const { host, invoke } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t1", panelTabId: "t2" });
+
+		await invoke("browser:openTab", { viewId, url: "http://localhost:3000/", preview: true });
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t3", panelTabId: "t3" });
+	});
+
+	// The agent's next `get` waits in the runtime until released.
+	const holdAgentGet = (runtime: import("./agent-browser-runtime").AgentBrowserRuntime) => {
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...call: unknown[]) => Promise<unknown>;
+		let entered!: () => void;
+		let release!: () => void;
+		const started = new Promise<void>((resolve) => { entered = resolve; });
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "get") {
+				entered();
+				await held;
+			}
+			return original(...call);
+		});
+		return { started, release };
+	};
+	const attachDebugger = (view: { webContents: unknown }) =>
+		(view.webContents as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+
+	it("keeps the agent's tab drawing when the person switches away mid-command", async () => {
+		const { debuggerCommands, emit, host, invoke, runtime, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		// The person looks at the agent's tab, which the panel draws.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		attachDebugger(views[0]);
+
+		const { started, release } = holdAgentGet(runtime);
+		const reading = host.execute("sess-1", "get", { property: "url" });
+		await started;
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+
+		// While the command runs: visible, outside the window, with the keepalive.
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(views[0].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
+		expect(debuggerCommands).toContainEqual({ method: "Page.startScreencast", params: expect.objectContaining({ maxWidth: 32 }) });
+		release();
+		await expect(reading).resolves.toMatchObject({ target: { tabId: "t1" } });
+	});
+
+	it("hides the agent's tab like any other when the person leaves it while the agent is idle", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		attachDebugger(views[0]);
+
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
+		expect(debuggerCommands.some(({ method }) => method === "Page.startScreencast")).toBe(false);
+	});
+
+	it("stops the agent's tab drawing out of sight once the agent goes idle", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentIdleReleaseMs: 20 });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		attachDebugger(views[0]);
+		// The agent works on its tab out of sight: drawing, keepalive running.
+		await host.execute("sess-1", "get", { property: "url" });
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(false);
+
+		// Idle: the page stops drawing and is hidden, so it throttles again.
+		await vi.waitFor(() => expect(views[0].setVisible).toHaveBeenLastCalledWith(false));
+		expect(debuggerCommands).toContainEqual({ method: "Page.stopScreencast", params: undefined });
+		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: false } });
+
+		// Its next command draws it again, with no prime.
+		await host.execute("sess-1", "get", { property: "url" });
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(views[0].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
+	});
+
+	it("keeps the agent's tab drawing when the person closes the panel mid-command", async () => {
+		const { debuggerCommands, emit, host, invoke, runtime, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		attachDebugger(views[0]);
+
+		const { started, release } = holdAgentGet(runtime);
+		const reading = host.execute("sess-1", "get", { property: "url" });
+		await started;
+		emit("browser:setBounds", { viewId, revision: 3, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(debuggerCommands).toContainEqual({ method: "Page.startScreencast", params: expect.objectContaining({ maxWidth: 32 }) });
+		release();
+		await reading;
+	});
+
+	it("closes the agent's tab when the person closes it, ending its keepalive", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		attachDebugger(views[0]);
+		await host.execute("sess-1", "get", { property: "url" });
+
+		// The person goes to the agent's tab and closes it.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		const closed = (await invoke("browser:closeTab", { viewId, tabId: "t1" })) as { tabs: Array<{ id: string }> };
+
+		expect(closed.tabs.map((tab) => tab.id)).toEqual(["t2"]);
+		expect(views[0].webContents.close).toHaveBeenCalled();
+		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(true);
+	});
+
+	it("hands the agent tab's screencast to the phone live stream, which a later keepalive stop cannot end", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+		await host.execute("sess-1", "get", { property: "url" });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+		await host.startLiveStream("sess-1", 7, { frame: vi.fn(), state: vi.fn(), error: vi.fn() });
+
+		// The phone selects the agent's tab: the live stream moves there.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		await vi.waitFor(() => {
+			const starts = debuggerCommands.filter(({ method, params }) => method === "Page.startScreencast" && params?.maxWidth !== 32);
+			expect(starts.length).toBeGreaterThanOrEqual(2);
+		});
+		const liveStart = debuggerCommands.findLastIndex(({ method, params }) => method === "Page.startScreencast" && params?.maxWidth !== 32);
+		// The agent moves to a new tab, which used to stop t1's keepalive.
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		expect(debuggerCommands.slice(liveStart).some(({ method }) => method === "Page.stopScreencast")).toBe(false);
+	});
+
+	it("primes a new agent tab under the app, not behind a blank tab whose view is hidden", async () => {
+		const { addChildView, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		// The person's + opens a blank tab: AO draws its own empty page instead.
+		await invoke("browser:openTab", { viewId });
+
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+
+		expect(addChildView).toHaveBeenCalledWith(views[2], 0);
+		expect(views[2].setBounds).not.toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+	});
+
+	it("parks a priming agent tab at once when the person picks another tab", async () => {
+		const { emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentTabPrimeMs: 1_000 });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		// The panel draws the agent's first page, so only the new tab primes.
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		let primed = false;
+		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" }).finally(() => { primed = true; });
+		// Behind the person's t2, at its bounds, for the prime.
+		await vi.waitFor(() => expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 }), { interval: 1, timeout: 900 });
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+
+		// Parked by the selection itself, while the prime is still running.
+		expect(primed).toBe(false);
+		expect(views[2].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
+		await opening;
+	});
+
+	it("puts a priming agent tab back above the app when the person brings it forward", async () => {
+		const { childViews, emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentTabPrimeMs: 1_000 });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		// A blank tab in front: the new agent tab primes under the app's shell.
+		await invoke("browser:openTab", { viewId });
+
+		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		await vi.waitFor(() => expect(childViews[0]).toBe(views[2]), { interval: 1, timeout: 900 });
+		await invoke("browser:selectTab", { viewId, tabId: "t3" });
+		await opening;
+
+		expect(childViews.at(-1)).toBe(views[2]);
+	});
+
+	it("makes the agent's new tab its own before the page loads", async () => {
+		let release: (() => void) | undefined;
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		const { host, invoke } = setupTabHost(undefined, false, async (_index, url) => {
+			if (url.startsWith("https://second.example.test")) await held;
+		});
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		// While the page is still loading (a popup it opens now must be the agent's).
+		await vi.waitFor(async () => {
+			expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t3", panelTabId: "t2" });
+		}, { interval: 1 });
+		release!();
+		await opening;
+	});
+
+	it("does not report retargeted after the agent closes its own tab", async () => {
+		const { host } = setupTabHost();
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+
+		await host.execute("sess-1", "tab-close");
+
+		const result = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string; retargeted?: boolean } };
+		expect(result.target.tabId).toBe("t1");
+		expect(result.target.retargeted).toBeUndefined();
+	});
+
+	it("refuses to capture the network of a viewer tab", async () => {
+		const host = setupTabHost();
+		const { viewId } = (await host.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.invoke("browser:openTab", { viewId, url: `${AGENT_VIEWER}?embed=1&sq=70&ss=1` });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await host.invoke("browser:selectTab", { viewId, tabId: "a1" });
+
+		await expect(host.host.execute("sess-1", "network-start")).rejects.toMatchObject({ code: "BROWSER_TARGET_MISMATCH" });
+	});
+
+	it("never makes a viewer tab the agent's own, so the person's next selection frees the agent", async () => {
+		const host = setupTabHost();
+		const { viewId } = (await host.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.invoke("browser:openTab", { viewId, url: `${AGENT_VIEWER}?embed=1&sq=70&ss=1` });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await host.invoke("browser:selectTab", { viewId, tabId: "a1" });
+		await expect(host.host.execute("sess-1", "get", { property: "url" })).rejects.toMatchObject({ code: "BROWSER_TARGET_MISMATCH" });
+
+		await host.invoke("browser:selectTab", { viewId, tabId: "t1" });
+
+		const result = (await host.host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string } };
+		expect(result.target.tabId).toBe("t1");
+	});
+
+	it("emulates focus for the agent's tab while it works in the background", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		expect(debuggerCommands.some(({ method }) => method === "Emulation.setFocusEmulationEnabled")).toBe(false);
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+
+		await host.execute("sess-1", "get", { property: "url" });
+
+		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } });
+
+		// Brought to the front, the page reports its real focus again.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: false } });
 	});
 
 	it("keeps popup reads and mutations on the reported tab and returns their AO target identity", async () => {
@@ -4433,11 +5254,11 @@ describe("agent browser runtime", () => {
 		const viewer = `${AGENT_VIEWER}?embed=1&sq=70&ss=1`;
 		// The sync runs off the reporting tab's own event.
 		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-		type Tab = { id: string; url: string; title: string; active: boolean; favicon?: string; remote?: { tabId: string } };
+		type Tab = { id: string; url: string; title: string; active: boolean; favicon?: string; remote?: { tabId: string }; preview?: boolean };
 		// A remote session's view: its first tab (t1) and the agent browser (a1, views[1]).
-		const openAgent = async (store?: BrowserProfileStore) => {
+		const openAgent = async (store?: BrowserProfileStore, sessionId = "sess-1") => {
 			const host = setupTabHost(store);
-			const { viewId } = (await host.invoke("browser:ensure", "sess-1")) as { viewId: string };
+			const { viewId } = (await host.invoke("browser:ensure", sessionId)) as { viewId: string };
 			await host.invoke("browser:openTab", { viewId, url: viewer });
 			await settle();
 			const tabs = async () => ((await host.invoke("browser:getTabs", viewId)) as { tabs: Tab[] }).tabs;
@@ -4469,8 +5290,40 @@ describe("agent browser runtime", () => {
 			});
 		};
 
+		it("never counts the remote agent page moving for a command on a native tab, the viewer loading, or the person's own loads", async () => {
+			const { agent, sent, views, host, invoke, runtime, viewId } = await openAgent();
+			const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
+			agent.emitConsoleMessage(0, report());
+			(views[1].listeners.get("did-navigate") as ((...args: unknown[]) => void) | undefined)?.({}, "viewer");
+			agent.emitConsoleMessage(0, report({ shown: true }));
+			expect(usage()).toEqual([]);
+
+			// No agent command running: the remote page moving is not the agent's.
+			agent.emitConsoleMessage(0, report({ url: "https://github.com/" }));
+			expect(usage()).toEqual([]);
+
+			// The person types an address into the remote tab while an agent command runs.
+			const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+			const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+			runAction.mockImplementation(async (...call: unknown[]) => {
+				if (call[1] === "snapshot") {
+					await invoke("browser:selectTab", { viewId, tabId: "a1" });
+					void invoke("browser:navigate", { viewId, url: "https://example.org/" });
+					agent.emitConsoleMessage(0, report({ url: "https://example.org/" }));
+					agent.emitConsoleMessage(0, report({ url: "https://example.com/agent" }));
+				}
+				return original(...call);
+			});
+			await host.execute("sess-1", "snapshot");
+			// The command ran on the native tab, not the remote one, so the remote
+			// moves are not the agent's; the person's load is theirs.
+			expect(usage()).toEqual([]);
+			expect(JSON.stringify(usage())).not.toMatch(/github|example/);
+		});
+
 		it("shows and drives the agent browser page its viewer reports, like any tab", async () => {
-			const { invoke, agent, viewId, tabs } = await openAgent();
+			const { emit, invoke, agent, viewId, tabs } = await openAgent();
+			emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
 			agent.emitConsoleMessage(0, report());
 			expect(agent.executeJavaScript).not.toHaveBeenCalledWith("window.__rbHost && window.__rbHost.show(true)");
 			// Only the tab in front streams: Chrome paints only the agent's front page.
@@ -4485,6 +5338,54 @@ describe("agent browser runtime", () => {
 			expect(agent.loadURL).not.toHaveBeenCalledWith("https://example.com/");
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			expect(agent.executeJavaScript).toHaveBeenCalledWith("window.__rbHost && window.__rbHost.show(false)");
+		});
+
+		// The viewer streams only while its page is visible, and Chromium reports a
+		// throttled page as hidden: a throttled viewer stays empty. Whether it
+		// streams is main's call, through show().
+		it("throttles agent viewers in a hidden idle panel, and lifts it before the front one streams again", async () => {
+			const { emit, invoke, agent, viewId, views } = await openAgent();
+			agent.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+			// Hidden and idle: no viewer streams, so none needs to run at full speed.
+			expect(views[1].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+			// Shown again: the viewer runs at full speed before it is told to stream
+			// (a throttled page reads hidden, and the viewer would not stream).
+			const order: string[] = [];
+			views[1].webContents.setBackgroundThrottling.mockImplementation((allowed: boolean) => { order.push(`throttle:${allowed}`); });
+			agent.executeJavaScript.mockImplementation(async (script: string) => { if (script.includes("__rbHost.show(")) order.push(script.includes("show(true)") ? "show:true" : "show:false"); });
+			emit("browser:setBounds", { viewId, revision: 102, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			expect(order).toEqual(["throttle:false", "show:true"]);
+		});
+
+		it("streams the agent tab in front only while its panel is on screen", async () => {
+			const { emit, invoke, agent, viewId } = await openAgent();
+			const shows = () => agent.executeJavaScript.mock.calls.map((call: unknown[]) => String(call[0])).filter((script) => script.includes("__rbHost.show("));
+			agent.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			// In front of a panel nobody has laid out yet: nothing to stream to.
+			expect(shows()).not.toContain("window.__rbHost && window.__rbHost.show(true)");
+			emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			expect(shows().at(-1)).toBe("window.__rbHost && window.__rbHost.show(true)");
+			agent.emitConsoleMessage(0, report({ shown: true }));
+			emit("browser:setBounds", { viewId, revision: 102, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+			expect(shows().at(-1)).toBe("window.__rbHost && window.__rbHost.show(false)");
+			// Shown again before the viewer reports the hide: its last report still
+			// says shown, so only main's own record of what it sent can tell.
+			emit("browser:setBounds", { viewId, revision: 103, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			expect(shows().slice(-2)).toEqual(["window.__rbHost && window.__rbHost.show(false)", "window.__rbHost && window.__rbHost.show(true)"]);
+		});
+
+		it("keeps going when a torn-down viewer throws while its panel is shown or hidden", async () => {
+			const { emit, invoke, agent, viewId, views } = await openAgent();
+			agent.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			agent.executeJavaScript.mockImplementation(() => { throw new TypeError("Object has been destroyed"); });
+			expect(() => emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true })).not.toThrow();
+			// The throttling sync still finished: the person's tab is unthrottled.
+			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 		});
 
 		it("believes reports only from AO's agent-browser viewer", async () => {
@@ -4882,14 +5783,52 @@ describe("agent browser runtime", () => {
 		});
 
 		it("clears the person's preview tab behind an agent tab, never the agent's page", async () => {
-			const { invoke, agent, views, viewId, tabs } = await openAgent();
-			await invoke("browser:navigate", { viewId, url: "https://ao-preview-0123456789abcdef0123456789abcdef.localhost:47663/" });
+			const { invoke, agent, views, viewId, tabs } = await openAgent(undefined, "remote:h_box:ao-1");
+			const previewOf = async (id: string) => (await tabs()).find((tab) => tab.id === id)?.preview;
+			await invoke("browser:navigate", { viewId, url: "http://localhost:4000/" });
+			await invoke("browser:openTab", { viewId, url: "https://ao-preview-0123456789abcdef0123456789abcdef.localhost:47663/", preview: true });
+			const load = views[2].webContents.loadURL as unknown as (url: string) => Promise<void>;
+			await load("http://localhost:5173/");
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
+			await invoke("browser:navigate", { viewId, url: "http://localhost:4001/" });
+			expect([await previewOf("t1"), await previewOf("t2")]).toEqual([undefined, true]);
+			await load("https://example.com/");
+			expect(await previewOf("t2")).toBeUndefined();
+			await load("http://localhost:5173/");
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
 			// `ao preview clear`, with the agent's page in front.
 			await invoke("browser:clear", viewId);
-			expect(views[0].webContents.getURL()).toBe("about:blank");
+			expect(views[2].webContents.getURL()).toBe("about:blank");
+			expect(views[0].webContents.getURL()).toBe("http://localhost:4001/");
 			expect(agent.getURL()).toBe(viewer);
 			expect((await tabs()).find((tab) => tab.active)?.id).toBe("a1");
+			await invoke("browser:selectTab", { viewId, tabId: "t2" });
+			await invoke("browser:navigate", { viewId, url: "http://localhost:4002/" });
+			expect(await previewOf("t2")).toBeUndefined();
+		});
+
+		it("lets a typed address release a preview tab whose first load has not finished", async () => {
+			let release!: () => void;
+			const { invoke } = setupTabHost(undefined, false, async (_view, url) => {
+				if (url.startsWith("http://localhost:3000")) await new Promise<void>((resolve) => (release = resolve));
+			});
+			const { viewId } = (await invoke("browser:ensure", "remote:h_box:ao-1", false)) as { viewId: string };
+			const opening = invoke("browser:openTab", { viewId, url: "http://localhost:3000/", preview: true });
+			await settle();
+			await invoke("browser:navigate", { viewId, url: "http://localhost:4001/" });
+			release();
+			await opening;
+			const { tabs } = (await invoke("browser:getTabs", viewId)) as { tabs: Tab[] };
+			expect(tabs[0]?.preview).toBeUndefined();
+		});
+
+		it("keeps the preview tab when a typed address is rejected", async () => {
+			const { invoke } = setupTabHost();
+			const { viewId } = (await invoke("browser:ensure", "remote:h_box:ao-1", false)) as { viewId: string };
+			await invoke("browser:openTab", { viewId, url: "http://localhost:3000/", preview: true });
+			await expect(invoke("browser:navigate", { viewId, url: "http://localhost:99999/" })).rejects.toThrow();
+			const { tabs } = (await invoke("browser:getTabs", viewId)) as { tabs: Tab[] };
+			expect(tabs[0]?.preview).toBe(true);
 		});
 
 		it("leaves Cmd+F in an agent tab to its viewer, whose find searches the agent's page", async () => {
@@ -5169,17 +6108,14 @@ describe("agent browser runtime", () => {
 			tabId: "t1",
 		})) as { activeTabId: string };
 		expect(selected.activeTabId).toBe("t1");
-		expect(activeTargets.get("sess-1")).toBe("t1");
-		expect(runtime.runAction).toHaveBeenCalledWith(
-			"sess-1",
-			"tab-select",
-			{ tabId: "t1" },
-			expect.anything(),
-			undefined,
-		);
+		// The person's selection does not drive agent-browser; the agent's first
+		// command binds it to the tab in front and selects that natively.
+		expect(activeTargets.get("sess-1")).toBe("t2");
 		expect(await host.execute("sess-1", "get", { property: "url" })).toMatchObject({
 			value: "about:blank",
+			target: { tabId: "t1" },
 		});
+		expect(activeTargets.get("sess-1")).toBe("t1");
 
 		const closed = (await invoke("browser:closeTab", {
 			viewId: ensured.viewId,
@@ -5315,6 +6251,66 @@ describe("agent browser screenshot", () => {
 			code: "AGENT_BROWSER_COMMAND_FAILED",
 		});
 		expect(webContents.capturePage).not.toHaveBeenCalled();
+	});
+});
+
+describe("annotation dictation", () => {
+	it("only lets the active annotating tab dictate, and stops a tab's dictation when it is hidden", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:annotation:setMode", { viewId, enabled: true, dictation: true });
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 20, y: 30, width: 700, height: 500 }, visible: true });
+		const first = views[0].webContents;
+		expect(host.isAnnotationDictationSender(first)).toBe(true);
+
+		await invoke("browser:openTab", { viewId });
+
+		expect(first.send).toHaveBeenCalledWith("browser:annotation:stopDictation");
+		expect(host.isAnnotationDictationSender(first)).toBe(false);
+	});
+
+	it("stops dictation when the panel stays hidden, not when a re-layout briefly hides it", async () => {
+		vi.useFakeTimers();
+		try {
+			const { emit, invoke, views } = setupTabHost();
+			const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+			await invoke("browser:annotation:setMode", { viewId, enabled: true, dictation: true });
+			const page = views[0].webContents;
+			const shown = { x: 20, y: 30, width: 700, height: 500 };
+			const hidden = { x: 0, y: 0, width: 0, height: 0 };
+			emit("browser:setBounds", { viewId, revision: 1, rect: shown, visible: true });
+
+			// A slot handoff: hidden, then shown again straight away.
+			emit("browser:setBounds", { viewId, revision: 2, rect: hidden, visible: false });
+			await vi.advanceTimersByTimeAsync(100);
+			emit("browser:setBounds", { viewId, revision: 3, rect: shown, visible: true });
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(page.send).not.toHaveBeenCalledWith("browser:annotation:stopDictation");
+
+			// The panel closes.
+			emit("browser:setBounds", { viewId, revision: 4, rect: hidden, visible: false });
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(page.send).toHaveBeenCalledWith("browser:annotation:stopDictation");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not start dictation in a tab whose panel is hidden", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:annotation:setMode", { viewId, enabled: true, dictation: true });
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 20, y: 30, width: 700, height: 500 }, visible: true });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+
+		expect(host.isAnnotationDictationSender(views[0].webContents)).toBe(false);
+	});
+
+	it("does not offer dictation while annotation is off", async () => {
+		const { host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:annotation:setMode", { viewId, enabled: false, dictation: true });
+		expect(host.isAnnotationDictationSender(views[0].webContents)).toBe(false);
 	});
 });
 
@@ -6226,6 +7222,8 @@ describe("dispose after the window is destroyed", () => {
 				goForward: () => undefined,
 				isLoading: () => false,
 				loadURL: async () => undefined,
+				isAudioMuted: () => false,
+				setAudioMuted: () => undefined,
 				on: () => undefined,
 				reload: () => undefined,
 				send: () => undefined,
@@ -6243,6 +7241,7 @@ describe("dispose after the window is destroyed", () => {
 			throw new Error("Object has been destroyed");
 		});
 		const host = createBrowserViewHost({
+		agentTabPrimeMs: 0,
 			mainWindow: {
 				get contentView() {
 					if (destroyed) throw new Error("Object has been destroyed");
@@ -6317,6 +7316,8 @@ describe("getLastFocusedPanelContents", () => {
 			goForward: () => undefined,
 			isLoading: () => false,
 			loadURL: async () => undefined,
+			isAudioMuted: () => false,
+			setAudioMuted: () => undefined,
 			reload: () => undefined,
 			send: () => undefined,
 			setWindowOpenHandler: () => undefined,
@@ -6331,6 +7332,7 @@ describe("getLastFocusedPanelContents", () => {
 		const handlers = new Map<string, InvokeHandler>();
 		const record = (channel: string, fn: InvokeHandler) => handlers.set(channel, fn);
 		const host = createBrowserViewHost({
+		agentTabPrimeMs: 0,
 			mainWindow: {
 				contentView: { addChildView: () => undefined, removeChildView: () => undefined },
 				getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
@@ -6647,6 +7649,168 @@ describe("browser human pointer and annotated screenshots", () => {
 		return { ...setupHost(runtime), runtime };
 	}
 
+	it("dispatches an approved action only on the tab, document, and element approved", async () => {
+		const { host, runtime, invoke, emit } = setupPointerHost();
+		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", 1, {
+			viewId: ensure.viewId,
+			revision: 1,
+			rect: { x: 0, y: 0, width: 10, height: 10 },
+			visible: true,
+		});
+		const clicks = () =>
+			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "click").length;
+		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
+		const tabId = tabs.activeTabId;
+
+		for (const binding of [
+			{ tabId, document: 99, ref: "e1" },
+			{ tabId: "t-other", document: 0, ref: "e1" },
+			{ tabId, document: 0, ref: "e7" },
+			{ nonsense: true },
+		]) {
+			await expect(host.execute("sess-1", "click", { ref: "e1", approvalBinding: binding })).rejects.toMatchObject({
+				code: "BROWSER_TARGET_CHANGED",
+			});
+		}
+		expect(clicks()).toBe(0);
+		await host.execute("sess-1", "click", { ref: "e1", approvalBinding: { tabId, document: 0, ref: "e1" } });
+		expect(clicks()).toBe(1);
+	});
+
+	it("discards a description when the page navigates while it is read", async () => {
+		const { host, runtime, invoke, emit, webContentsListeners } = setupPointerHost();
+		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+		let navigate = false;
+		(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") {
+				// The page moves on between the tab read and the snapshot reply.
+				if (navigate) webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/next" as never);
+				return { snapshot: "- button \"Save\" [ref=e1]", refs: { e1: { role: "button", name: "Save" } } };
+			}
+			return {};
+		});
+		await expect(host.execute("sess-1", "describe", { action: "click", ref: "e1" })).resolves.toMatchObject({ binding: { ref: "e1" } });
+		navigate = true;
+		await expect(host.execute("sess-1", "describe", { action: "click", ref: "e1" })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+	});
+
+	it("guards an approved Enter against focus moving before agent-browser delivers it", async () => {
+		const { host, runtime, invoke, emit, webContents } = setupPointerHost();
+		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
+		const order: string[] = [];
+		let mismatch = true;
+		(webContents as unknown as Record<string, unknown>).executeJavaScriptInIsolatedWorld = vi.fn(async (_world: number, [{ code }]: Array<{ code: string }>) => {
+			if (code.includes("__aoPressGuard?.stop()")) {
+				order.push("arm");
+				return true;
+			}
+			if (code.includes("const guard = window.__aoPressGuard")) {
+				order.push("disarm");
+				return { mismatch };
+			}
+			return "f1"; // the focus check: focus is where it was approved
+		});
+		(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "press") order.push("press");
+			return {};
+		});
+		const binding = { tabId: tabs.activeTabId, document: 0, focus: "f1" };
+		// The page moved focus after the check: the guard held the key back.
+		await expect(host.execute("sess-1", "press", { key: "Enter", approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(order).toEqual(["arm", "press", "disarm"]);
+		// Focus stayed put: the press goes through.
+		mismatch = false;
+		await expect(host.execute("sess-1", "press", { key: "Enter", approvalBinding: binding })).resolves.toBeDefined();
+	});
+
+	it("dispatches an approved drag only onto the drop target approved", async () => {
+		const { host, runtime, invoke, emit } = setupPointerHost();
+		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+		const drags = () =>
+			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "drag").length;
+		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
+		const tabId = tabs.activeTabId;
+		// The binding names the drop target (e2); the source is e1.
+		for (const binding of [
+			{ tabId, document: 99, ref: "e2" },
+			{ tabId: "t-other", document: 0, ref: "e2" },
+			{ tabId, document: 0, ref: "e7" },
+		]) {
+			await expect(host.execute("sess-1", "drag", { ref: "e1", targetRef: "e2", approvalBinding: binding })).rejects.toMatchObject({
+				code: "BROWSER_TARGET_CHANGED",
+			});
+		}
+		expect(drags()).toBe(0);
+		await host.execute("sess-1", "drag", { ref: "e1", targetRef: "e2", approvalBinding: { tabId, document: 0, ref: "e2" } });
+		expect(drags()).toBe(1);
+	});
+
+	it("answers an approved dialog only on the tab the user approved", async () => {
+		const { host, runtime, invoke, emit } = setupPointerHost();
+		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
+		const dialogCalls = () =>
+			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "dialog").length;
+		await expect(host.execute("sess-1", "dialog", { operation: "accept", dialogTab: "t-other" })).rejects.toMatchObject({
+			code: "BROWSER_TARGET_CHANGED",
+		});
+		expect(dialogCalls()).toBe(0);
+		await host.execute("sess-1", "dialog", { operation: "accept", dialogTab: tabs.activeTabId });
+		expect(dialogCalls()).toBe(1);
+	});
+
+	it("refuses an approved act whose description found no element", async () => {
+		const { host, runtime, invoke, emit } = setupPointerHost();
+		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+		(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (...call: unknown[]) =>
+			call[1] === "snapshot"
+				? { snapshot: "- button \"Save\" [ref=e1]", refs: { e1: { role: "button", name: "Save" } } }
+				: {},
+		);
+		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
+		// The element exists now, but nothing matched when the user was asked,
+		// so the binding names none.
+		await expect(
+			host.execute("sess-1", "act", { instruction: "the save button", approvalBinding: { tabId: tabs.activeTabId, document: 0 } }),
+		).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		const acted = (runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "click");
+		expect(acted).toHaveLength(0);
+	});
+
+	it("dispatches an approved line-break type only on the tab, document, and element approved", async () => {
+		const { host, runtime, invoke, emit } = setupPointerHost();
+		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", 1, {
+			viewId: ensure.viewId,
+			revision: 1,
+			rect: { x: 0, y: 0, width: 10, height: 10 },
+			visible: true,
+		});
+		const typed = () =>
+			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "type").length;
+		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
+		const tabId = tabs.activeTabId;
+		for (const binding of [
+			{ tabId, document: 99, ref: "e1" },
+			{ tabId: "t-other", document: 0, ref: "e1" },
+			{ tabId, document: 0, ref: "e7" },
+		]) {
+			await expect(host.execute("sess-1", "type", { ref: "e1", text: "4111\n", approvalBinding: binding })).rejects.toMatchObject({
+				code: "BROWSER_TARGET_CHANGED",
+			});
+		}
+		expect(typed()).toBe(0);
+		await host.execute("sess-1", "type", { ref: "e1", text: "4111\n", approvalBinding: { tabId, document: 0, ref: "e1" } });
+		expect(typed()).toBe(1);
+	});
+
 	it("forwards the human pointer option for clicks and drags only when asked", async () => {
 		const { host, runtime, invoke, emit } = setupPointerHost();
 		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
@@ -6825,6 +7989,254 @@ describe("hidden browser background throttling", () => {
 	});
 });
 
+describe("browser view host credential fills", () => {
+	const PASSWORD = "Host-Secret-42!";
+	const ORIGIN = "http://localhost:4173";
+
+	async function setupVaultHost(nativeResults: Record<string, unknown>) {
+		const { mkdtemp } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { VaultStore } = await import("./browser-vault-store");
+		const { createCredentialFiller } = await import("./browser-vault-fill");
+		const store = new VaultStore({
+			dir: await mkdtemp(path.join(os.tmpdir(), "ao-host-vault-")),
+			protector: { available: () => true, encrypt: (d) => Buffer.from(d), decrypt: (d) => Buffer.from(d) },
+		});
+		const item = await store.save({ origins: [ORIGIN], username: "alice", password: PASSWORD, allowedProjects: [] });
+		const runtime = {
+			runAction: vi.fn(async (_s: string, action: string) => nativeResults[action] ?? {}),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const filler = createCredentialFiller({ store });
+		const page = setupHost(runtime, { credentialFiller: filler });
+		const inserted: string[] = [];
+		const original = page.debuggerSendCommand.getMockImplementation()!;
+		page.debuggerSendCommand.mockImplementation(async (method, params) => {
+			if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "top", url: `${ORIGIN}/login` } } };
+			if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+			if (method === "Runtime.evaluate") {
+				const expression = String(params?.expression);
+				if (expression.includes("ao-vault:find")) return { result: { value: { username: 0, password: 1 } } };
+				return expression.includes("ao-vault:probe")
+					? { result: { value: { tag: "INPUT", type: "password" } } }
+					: { result: { value: true } };
+			}
+			if (method === "Input.insertText") {
+				inserted.push(String(params?.text));
+				return {};
+			}
+			return original(method, params);
+		});
+		await page.host.execute("sess-1", "tabs");
+		page.setCurrentURL(`${ORIGIN}/login`);
+		return { ...page, item, inserted, runtime };
+	}
+
+	it("types the secret over CDP, never through the agent-browser process, and returns a mask", async () => {
+		const { host, item, inserted, runtime } = await setupVaultHost({});
+		const result = await host.execute("sess-1", "fill-secret", {
+			ref: "e2",
+			itemId: item.id,
+			field: "password",
+			projectId: "proj",
+			approvedOrigin: ORIGIN,
+		});
+		expect(inserted).toEqual([PASSWORD]);
+		expect(JSON.stringify(result)).not.toContain(PASSWORD);
+		expect(result).toMatchObject({ filled: true, value: "••••" });
+		const nativeCalls = JSON.stringify(vi.mocked(runtime.runAction).mock.calls);
+		expect(nativeCalls).toContain('"focus"');
+		expect(nativeCalls).not.toContain(PASSWORD);
+	});
+
+	it("masks the filled secret in get value and snapshot output afterwards", async () => {
+		const { host, item } = await setupVaultHost({
+			get: { value: PASSWORD },
+			snapshot: { snapshot: `- textbox "Password": ${PASSWORD} [ref=e2]`, refs: {} },
+		});
+		await host.execute("sess-1", "fill-secret", { ref: "e2", itemId: item.id, field: "password", projectId: "proj", approvedOrigin: ORIGIN });
+		const value = await host.execute("sess-1", "get", { property: "value", ref: "e2" });
+		const snapshot = await host.execute("sess-1", "snapshot", {});
+		expect(JSON.stringify([value, snapshot])).not.toContain(PASSWORD);
+		expect(JSON.stringify(snapshot)).toContain("••••");
+	});
+
+	it("describes the fill for the approval prompt without the secret or a focus", async () => {
+		const { host, item, inserted, runtime } = await setupVaultHost({});
+		const described = await host.execute("sess-1", "vault-describe", { action: "login", projectId: "proj" });
+		expect(described).toMatchObject({ origin: ORIGIN, item: { id: item.id, username: "alice" } });
+		expect(JSON.stringify(described)).not.toContain(PASSWORD);
+		expect(inserted).toEqual([]);
+		expect(vi.mocked(runtime.runAction).mock.calls.map((call) => call[1])).not.toContain("focus");
+	});
+
+	it("refuses a fill the daemon did not approve", async () => {
+		const { host, item, inserted } = await setupVaultHost({});
+		await expect(
+			host.execute("sess-1", "fill-secret", { ref: "e2", itemId: item.id, field: "password", projectId: "proj" }),
+		).rejects.toThrow(/not approved/);
+		expect(inserted).toEqual([]);
+	});
+
+	it("lets a standalone session (empty project) use an all-projects item", async () => {
+		const { host, item, inserted } = await setupVaultHost({});
+		await host.execute("sess-1", "fill-secret", { ref: "e2", itemId: item.id, field: "password", projectId: "", approvedOrigin: ORIGIN });
+		expect(inserted).toEqual([PASSWORD]);
+	});
+
+	it("refuses agent screenshots while the filler reports a 2FA code on screen", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			screenshot: vi.fn(async () => ({ data: "cG5n", width: 1, height: 1, untrustedExternalContent: true as const })),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const screenshotBlocked = vi.fn(async (_sessionId: string, _documentKey: string, _cdp: unknown) => "A 2FA code is on screen" as string | undefined);
+		const filler = { screenshotBlocked, scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, keyPressBlocked: async () => undefined, selectorProbeBlocked: () => undefined, forget: () => undefined };
+		const page = setupHost(runtime, { credentialFiller: filler as never });
+		await page.host.execute("sess-1", "tabs");
+		page.setCurrentURL(`${ORIGIN}/2fa`);
+		await expect(page.host.execute("sess-1", "screenshot", {})).rejects.toMatchObject({ code: "BROWSER_SECRET_ON_SCREEN" });
+		expect(screenshotBlocked).toHaveBeenCalledWith("sess-1", expect.stringMatching(/^.+:\d+$/), expect.objectContaining({ sendCommand: expect.any(Function) }));
+		expect(vi.mocked(runtime.screenshot)).not.toHaveBeenCalled();
+	});
+
+	it("re-checks screenshot protection for the tab the queued capture actually reads", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			screenshot: vi.fn(async () => ({ data: "cG5n", width: 1, height: 1, untrustedExternalContent: true as const })),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		// Allowed when the command is admitted; by the time the queued capture
+		// runs, the tab it reads holds a typed 2FA code.
+		const screenshotBlocked = vi
+			.fn<(sessionId: string, documentKey: string, cdp: unknown) => Promise<string | undefined>>()
+			.mockResolvedValueOnce(undefined)
+			.mockResolvedValue("A 2FA code is on screen");
+		const filler = { screenshotBlocked, scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, keyPressBlocked: async () => undefined, selectorProbeBlocked: () => undefined, forget: () => undefined };
+		const page = setupHost(runtime, { credentialFiller: filler as never });
+		await page.host.execute("sess-1", "tabs");
+		await expect(page.host.execute("sess-1", "screenshot", {})).rejects.toMatchObject({ code: "BROWSER_SECRET_ON_SCREEN" });
+		expect(screenshotBlocked).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(runtime.screenshot)).not.toHaveBeenCalled();
+	});
+
+	it("refuses agent key presses while focus is in a filled field", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const keyPressBlocked = vi.fn(async () => "Keys cannot be sent to a filled field" as string | undefined);
+		const filler = { keyPressBlocked, scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, selectorProbeBlocked: () => undefined, forget: () => undefined };
+		const page = setupHost(runtime, { credentialFiller: filler as never });
+		await page.host.execute("sess-1", "tabs");
+		await expect(page.host.execute("sess-1", "press", { key: "Backspace" })).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+		expect(vi.mocked(runtime.runAction).mock.calls.map((call) => call[1])).not.toContain("press");
+		keyPressBlocked.mockResolvedValue(undefined);
+		await page.host.execute("sess-1", "press", { key: "Tab" });
+		expect(vi.mocked(runtime.runAction).mock.calls.map((call) => call[1])).toContain("press");
+	});
+
+	it("re-checks the key-press guard inside the queue, right before the key is sent", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		// Admitted while focus is elsewhere; a queued "focus <password ref>"
+		// then puts focus in the filled field before the key goes out.
+		const keyPressBlocked = vi
+			.fn<() => Promise<string | undefined>>()
+			.mockResolvedValueOnce(undefined)
+			.mockResolvedValue("Keys cannot be sent to a filled field");
+		const filler = { keyPressBlocked, scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, selectorProbeBlocked: () => undefined, forget: () => undefined };
+		const page = setupHost(runtime, { credentialFiller: filler as never });
+		await page.host.execute("sess-1", "tabs");
+		await expect(page.host.execute("sess-1", "press", { key: "Backspace" })).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+		expect(keyPressBlocked).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(runtime.runAction).mock.calls.map((call) => call[1])).not.toContain("press");
+	});
+
+	it("refuses value-testing selectors before any action runs while a field is filled", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const selectorProbeBlocked = vi.fn((_s: string, _d: string, args: Record<string, unknown>) =>
+			String(args.selector ?? args.ref ?? "").includes("value") ? "Selectors that test a value are refused" : undefined,
+		);
+		const filler = { selectorProbeBlocked, keyPressBlocked: async () => undefined, scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, forget: () => undefined };
+		const page = setupHost(runtime, { credentialFiller: filler as never });
+		await page.host.execute("sess-1", "tabs");
+		await expect(
+			page.host.execute("sess-1", "wait", { selector: 'input[type=password][value^="a"]', timeoutMs: 50 }),
+		).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+		await expect(page.host.execute("sess-1", "click", { ref: "form:has(input[value$='9'])" })).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+		const actions = () => vi.mocked(runtime.runAction).mock.calls.map((call) => call[1]);
+		expect(actions()).not.toContain("wait");
+		expect(actions()).not.toContain("click");
+		await page.host.execute("sess-1", "click", { ref: "e3" });
+		expect(actions()).toContain("click");
+	});
+
+	it("masks a filled field's edited value in get value", async () => {
+		const edited = PASSWORD.slice(0, -1);
+		const { host, item, debuggerSendCommand } = await setupVaultHost({ get: { value: edited } });
+		await host.execute("sess-1", "fill-secret", { ref: "e2", itemId: item.id, field: "password", projectId: "proj", approvedOrigin: ORIGIN });
+		const original = debuggerSendCommand.getMockImplementation()!;
+		debuggerSendCommand.mockImplementation(async (method, params) =>
+			method === "Runtime.evaluate" && String(params?.expression).includes("ao-vault:filled-values")
+				? { result: { value: [edited] } }
+				: original(method, params),
+		);
+		const value = await host.execute("sess-1", "get", { property: "value", ref: "e2" });
+		expect(JSON.stringify(value)).not.toContain(edited);
+	});
+
+	it("runs a credential fill in the session's operation queue, so no action can move focus mid-fill", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		let release: () => void = () => undefined;
+		const fillSecret = vi.fn(() => new Promise((resolve) => (release = () => resolve({ filled: true, value: "••••" }))));
+		const filler = {
+			fillSecret,
+			keyPressBlocked: async () => undefined,
+			scrub: <T,>(_s: string, v: T) => v,
+			scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v,
+			selectorProbeBlocked: () => undefined,
+			forget: () => undefined,
+		};
+		const page = setupHost(runtime, { credentialFiller: filler as never });
+		await page.host.execute("sess-1", "tabs");
+		const fill = page.host.execute("sess-1", "fill-secret", { ref: "e2", itemId: "i1", field: "password", projectId: "p", approvedOrigin: "http://localhost:4173" });
+		await vi.waitFor(() => expect(fillSecret).toHaveBeenCalled());
+		const click = page.host.execute("sess-1", "click", { ref: "e9" });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const actions = () => vi.mocked(runtime.runAction).mock.calls.map((call) => call[1]);
+		expect(actions()).not.toContain("click");
+		release();
+		await fill;
+		await click;
+		expect(actions()).toContain("click");
+	});
+
+	it("refuses fills without a daemon-stamped project", async () => {
+		const { host, item, inserted } = await setupVaultHost({});
+		await expect(
+			host.execute("sess-1", "fill-secret", { ref: "e2", itemId: item.id, field: "password" }),
+		).rejects.toMatchObject({ code: "BROWSER_VAULT_UNAVAILABLE" });
+		expect(inserted).toEqual([]);
+	});
+});
+
 describe("sites that refuse the Browser panel", () => {
 	type Completed = (details: { webContentsId: number; resourceType: string; url: string; statusCode: number; method: string; responseHeaders?: Record<string, string[]> }) => void;
 	async function setup(openInUserBrowser = vi.fn(async () => ({ name: "Chrome", chrome: true })), window = { destroyed: false }) {
@@ -6913,5 +8325,28 @@ describe("sites that refuse the Browser panel", () => {
 		await invoke("browser:clear", viewId);
 		await expect(invoke("browser:openInUserBrowser", viewId)).rejects.toMatchObject({ code: "BROWSER_URL_FORBIDDEN" });
 		expect(openInUserBrowser).toHaveBeenCalledOnce();
+	});
+
+	it("keeps a remote session's localhost page out of the person's own browser", async () => {
+		const openInUserBrowser = vi.fn(async (_url: string) => ({ name: "Chrome", chrome: true }));
+		const { invoke } = setupTabHost(undefined, false, undefined, undefined, undefined, { openInUserBrowser });
+		const { viewId } = (await invoke("browser:ensure", "remote:h_box:s1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:3000/" });
+		await expect(invoke("browser:openInUserBrowser", viewId)).rejects.toMatchObject({ code: "BROWSER_URL_FORBIDDEN" });
+		expect(openInUserBrowser).not.toHaveBeenCalled();
+	});
+});
+
+describe("remote session partitions", () => {
+	it("keeps each remote host's pages in a partition of its own", () => {
+		const profile = "6f2c1a8e-4b3d-4c1e-9a7f-2d5e8b1c0a93";
+		const remote = `remote:${encodeURIComponent("h_box/1")}:${encodeURIComponent("s:1")}`;
+		expect(remoteHostOfBrowserSession(remote)).toBe("h_box/1");
+		expect(remoteHostOfBrowserSession("s-1")).toBeUndefined();
+		expect(remoteHostOfBrowserSession("remote:%E0%A4:s")).toBeUndefined();
+		expect(sessionBrowserPartition(profile, "h_box/1")).toMatch(new RegExp(`^${browserProfilePartition(profile)}-host-[0-9a-f]{32}$`));
+		expect(sessionBrowserPartition(profile, "h_box/1")).not.toBe(sessionBrowserPartition(profile, "h_box_1"));
+		expect(sessionBrowserPartition(profile)).toBe(browserProfilePartition(profile));
+		expect(sessionBrowserPartition(null, "h_box")).not.toContain("-host-");
 	});
 });

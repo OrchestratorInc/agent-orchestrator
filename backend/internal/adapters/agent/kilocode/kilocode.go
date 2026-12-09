@@ -23,7 +23,6 @@ package kilocode
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -31,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -137,6 +137,10 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, nil
 	}
 
+	if err := validateKiloImportedWorkspace(ports.WorkspaceHookConfig{ImportConfigDir: cfg.Session.Metadata[ports.MetadataKeyImportConfigDir], NativeSessionID: agentSessionID, Env: cfg.Env}); err != nil {
+		return nil, false, err
+	}
+
 	binary, err := p.kilocodeBinary(ctx)
 	if err != nil {
 		return nil, false, err
@@ -152,6 +156,11 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		cmd = append(cmd, "--agent", agentName)
 	}
 	cmd = append(cmd, "--session", agentSessionID)
+	if cfg.Session.Metadata[ports.MetadataKeyImportConfigDir] != "" {
+		// Release-channel binaries may default to kilo-rc.db. Resume the exact
+		// stable database that AO discovered and prepared, independent of channel.
+		cmd = append([]string{"env", "KILO_DB=kilo.db"}, cmd...)
+	}
 	return cmd, true, nil
 }
 
@@ -259,7 +268,7 @@ func kilocodeSystemPromptText(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 	if err != nil {
-		return "", fmt.Errorf("kilocode: read system prompt file: %w", err)
+		return "", errors.Errorf("kilocode: read system prompt file: %w", err)
 	}
 	return string(data), nil
 }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -7,6 +8,7 @@ import {
 	connect as http2Connect, constants as http2Constants, createSecureServer, createServer as createHttp2Server,
 	type Http2SecureServer, type Http2Server, type Http2ServerRequest, type Http2ServerResponse, type ServerHttp2Session,
 } from "node:http2";
+import { constants as zlibConstants, createGzip } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
 import * as agentViewer from "./agent-viewer";
 import { previewCertificate } from "./preview-certificate";
@@ -322,6 +324,8 @@ describe("startRemoteProxy", () => {
 		expect(new URL(proxy.previewUrl("ao-2", "http://127.0.0.2:5173/")).hostname).toMatch(/^ao-preview-[0-9a-f]{32}\.localhost$/);
 		expect(new URL(proxy.previewUrl("ao-2", "http://[::ffff:127.0.0.1]:5173/")).hostname).toMatch(/^ao-preview-[0-9a-f]{32}\.localhost$/);
 		expect(new URL(proxy.previewUrl("ao-2", "http://localhost.:5173/")).hostname).toMatch(/^ao-preview-[0-9a-f]{32}\.localhost$/);
+		expect(proxy.previewUrl("ao-2", "https://localhost:8443/")).toBe("https://localhost:8443/");
+		expect(proxy.previewUrl("ao-2", "http://app.localhost:5173/")).toBe("http://app.localhost:5173/");
 		const changed = proxy.previewUrl("ao-1", `http://localhost:5173/`);
 		expect(changed).not.toBe(preview);
 		expect(proxy.resolvePreviewUrl("ao-1", preview)).toBe("");
@@ -331,6 +335,27 @@ describe("startRemoteProxy", () => {
 		const clearing = proxy.previewUrl("ao-1", "http://localhost:5173/");
 		expect(proxy.previewUrl("ao-1", "")).toBe("");
 		expect((await request(clearing)).status).toBe(404);
+	});
+
+	it("asks a LAN host to compress its change stream and nothing else", async () => {
+		const asked: string[] = [];
+		const { port } = await startUpstream((req) => {
+			asked.push(`${req.url} ${req.headers["x-ao-event-stream-compression"] ?? "-"}`);
+			return { status: 200, body: "{}" };
+		});
+		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
+		// The renderer's copy must not pass through.
+		const headers = { "x-ao-event-stream-compression": "1" };
+		for (const path of ["/api/v1/events?after=latest", "/api/v1/events", "/api/v1/events/x", "/api/v1/notifications/stream", "/api/v1/projects"]) {
+			await (await fetch(`${proxy.base}${path}`, { headers })).text();
+		}
+		expect(asked.filter((line) => !line.startsWith("/api/v1/identity"))).toEqual([
+			"/api/v1/events?after=latest 1",
+			"/api/v1/events 1",
+			"/api/v1/events/x -",
+			"/api/v1/notifications/stream -",
+			"/api/v1/projects -",
+		]);
 	});
 
 	it("relays app Authorization and same-origin intent only on preview requests", async () => {
@@ -396,6 +421,43 @@ describe("startRemoteProxy", () => {
 		expect(await request()).toBe("app conflict");
 		managed = true;
 		expect(await request()).toContain("ao preview start");
+	});
+
+	it("serves its own preview origin locally and sends that hostname's other ports to the host", async () => {
+		const tunnels: string[] = [];
+		const { port } = await startUpstream((req) => {
+			if (req.url?.startsWith("/api/v1/loopback-tunnel")) tunnels.push(req.url);
+			return { status: 404, body: "" };
+		});
+		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
+		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
+		const local = await proxy.openLoopbackTunnel(Number(preview.port), preview.hostname);
+		local.destroy();
+		await expect(proxy.openLoopbackTunnel(3001, preview.hostname)).rejects.toThrow();
+		expect(tunnels).toEqual(["/api/v1/loopback-tunnel?port=3001"]);
+	});
+
+	it("sends an unmanaged preview to its own address on a host with the tunnel", async () => {
+		let tunnel: { status: number; headers?: Record<string, string> } = { status: 502, headers: { "x-ao-loopback-refused": "1" } };
+		const { port } = await startUpstream((req) => req.url?.startsWith("/api/v1/loopback-tunnel")
+			? { body: "", ...tunnel }
+			: { status: 409, body: "", headers: { "x-ao-preview-managed-required": "1" } });
+		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
+		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/app?tab=1"));
+		const request = () => new Promise<IncomingMessage>((resolve, reject) => {
+			const req = previewRequest(preview, { path: "/app?tab=1" }, (res) => { res.resume(); resolve(res); });
+			req.on("error", reject);
+			req.end();
+		});
+		expect(await proxy.loopbackReach()).toBe(true);
+		const redirected = await request();
+		expect([redirected.statusCode, redirected.headers.location]).toEqual([302, "http://localhost:5173/app?tab=1"]);
+		const outside = new URL(proxy.externalUrl(preview.href));
+		const outsideStatus = await new Promise((resolve) => httpRequest({ hostname: "127.0.0.1", port: outside.port, path: "/app", headers: { Host: outside.host } }, (res) => { res.resume(); resolve(res.statusCode); }).end());
+		expect(outsideStatus).toBe(409);
+		tunnel = { status: 404 };
+		expect(await proxy.loopbackReach()).toBe(false);
+		expect((await request()).statusCode).toBe(409);
 	});
 
 	it("forwards a managed preview websocket on its preview-only origin", async () => {
@@ -1021,6 +1083,37 @@ describe("startRemoteProxy streams", () => {
 		expect(rest).toContain("data: second");
 	});
 
+	it("relays a compressed event stream as each frame is flushed, not on close", async () => {
+		const gzip = createGzip();
+		upstream = createServer((_req, res) => {
+			res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip", vary: "Accept-Encoding" });
+			gzip.on("data", (chunk: Buffer) => res.write(chunk));
+			gzip.write("data: first\n\n");
+			gzip.flush(zlibConstants.Z_SYNC_FLUSH);
+			setTimeout(() => {
+				gzip.end("data: second\n\n");
+				gzip.once("end", () => res.end());
+			}, 500);
+		});
+		await new Promise<void>((resolve) => upstream?.listen(0, "127.0.0.1", resolve));
+		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`, password: "pw" });
+
+		const res = await fetch(`${proxy.base}/api/v1/events`);
+		expect(res.headers.get("content-encoding")).toBe("gzip");
+		const reader = res.body!.getReader();
+		const started = Date.now();
+		const first = new TextDecoder().decode((await reader.read()).value);
+		expect(first).toBe("data: first\n\n");
+		expect(Date.now() - started).toBeLessThan(300);
+		let rest = "";
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			rest += new TextDecoder().decode(value);
+		}
+		expect(rest).toBe("data: second\n\n");
+	});
+
 	it("tunnels a WebSocket upgrade with the credential injected", async () => {
 		const sawAuth: Array<string | undefined> = [];
 		const sawFetchSite: unknown[] = [];
@@ -1210,11 +1303,12 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 	// HTTP/2 inside a WebSocket at /api/v1/tunnel, as the AO daemon does. With a
 	// prefix it sits behind a reverse proxy that serves it there, stripped; the
 	// tunnel still ends at the daemon itself.
-	async function startSecureUpstream(tunnel: boolean, prefix = ""): Promise<{ port: number; direct: string[]; tunneled: Seen[]; tunnels: number }> {
-		const state = { port: 0, direct: [] as string[], tunneled: [] as Seen[], tunnels: 0 };
+	async function startSecureUpstream(tunnel: boolean, prefix = ""): Promise<{ port: number; direct: string[]; tunneled: Seen[]; tunnels: number; compressedEvents: string[] }> {
+		const state = { port: 0, direct: [] as string[], tunneled: [] as Seen[], tunnels: 0, compressedEvents: [] as string[] };
 		const identity = JSON.stringify({ hostId: "h_workbox", apiVersion: 1 });
 		const inner = createHttp2Server((req, res) => {
 			state.tunneled.push({ url: req.url, auth: req.headers.authorization, expectedHost: undefined, origin: undefined, appAuth: undefined, appOrigin: undefined, body: req.httpVersion });
+			if (req.headers["x-ao-event-stream-compression"] === "1") state.compressedEvents.push(`tunnel ${req.url}`);
 			res.end(req.url === "/api/v1/identity" ? identity : JSON.stringify({ proto: req.httpVersion }));
 		});
 		const sockets = new WebSocketServer({ noServer: true });
@@ -1222,6 +1316,7 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 		const unprefixed = (url = "") => (url.startsWith(`${prefix}/`) ? url.slice(prefix.length) : "");
 		secureUpstream = createSecureServer({ cert, key, allowHTTP1: true }, (req, res) => {
 			state.direct.push(`${req.httpVersion} ${req.url}`);
+			if (req.headers["x-ao-event-stream-compression"] === "1") state.compressedEvents.push(`direct ${req.url}`);
 			res.end(unprefixed(req.url) === "/api/v1/identity" ? identity : JSON.stringify({ proto: req.httpVersion }));
 		});
 		secureUpstream.on("upgrade", (req: IncomingMessage, socket, head) => {
@@ -1257,6 +1352,22 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 		expect(body.proto).toBe("2.0");
 		expect(host.tunnels).toBe(0);
 		expect(host.direct.at(-1)).toBe("2.0 /api/v1/projects");
+	});
+
+	it("asks for a compressed change stream only inside the tunnel, past any intermediary", async () => {
+		const tunneled = await startSecureUpstream(true, "/ao");
+		proxy = await startRemoteProxy({ hostId: "h_workbox", label: "workbox", url: `https://127.0.0.1:${tunneled.port}/ao`, password: "pw" });
+		await (await fetch(`${proxy.base}/api/v1/events?after=latest`)).text();
+		await (await fetch(`${proxy.base}/api/v1/projects`)).text();
+		expect(tunneled.compressedEvents).toEqual(["tunnel /api/v1/events?after=latest"]);
+		await proxy.close();
+		await new Promise<void>((resolve) => secureUpstream?.close(() => resolve()));
+
+		const direct = await startSecureUpstream(false);
+		proxy = await startRemoteProxy({ hostId: "h_workbox", label: "workbox", url: `https://127.0.0.1:${direct.port}`, password: "pw" });
+		await (await fetch(`${proxy.base}/api/v1/events?after=latest`)).text();
+		expect(direct.direct.at(-1)).toBe("2.0 /api/v1/events?after=latest");
+		expect(direct.compressedEvents).toEqual([]);
 	});
 
 	it("keeps a host's path prefix to its reverse proxy and drops it inside the tunnel", async () => {
@@ -1344,7 +1455,10 @@ describe("startRemoteProxy when the upstream fails", () => {
 	// requests answer {direct}.
 	// holdMs sends what the daemon wrote within that time as one tunnel
 	// message, as the Cloudflare edge passes a small answer on.
-	async function startTunnelDaemon(handler: DaemonHandler, options: { failUpgrades?: number; answerUpgrades?: boolean; holdMs?: number } = {}) {
+	// refuseTunnels answers that many tunnels with SETTINGS and a GOAWAY
+	// (ENHANCE_YOUR_CALM), as a host refusing a session does, in the same write
+	// as the upgrade's answer: the proxy then reads both at once.
+	async function startTunnelDaemon(handler: DaemonHandler, options: { failUpgrades?: number; refuseTunnels?: number; answerUpgrades?: boolean; holdMs?: number } = {}) {
 		const tunnels = new Set<WebSocket>();
 		const drop = () => { for (const tunnel of tunnels) tunnel.terminate(); };
 		const inner = createHttp2Server((req, res) => (req.url === "/api/v1/identity" ? void res.end(identity) : handler(req, res, drop)));
@@ -1373,9 +1487,15 @@ describe("startRemoteProxy when the upstream fails", () => {
 			state.upgrades++;
 			if (options.answerUpgrades === false) return;
 			if (state.upgrades <= (options.failUpgrades ?? 0)) return void socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+			const refuse = state.upgrades <= (options.refuseTunnels ?? 0);
+			if (refuse) socket.cork();
 			sockets.handleUpgrade(req, socket, head, (ws) => {
 				tunnels.add(ws);
 				ws.once("close", () => tunnels.delete(ws));
+				if (refuse) {
+					ws.send(Buffer.from([0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11]));
+					return void socket.uncork();
+				}
 				if (options.holdMs) holdSends(ws, options.holdMs);
 				const stream = webSocketTunnelStream(ws);
 				stream.on("error", () => undefined);
@@ -1828,6 +1948,19 @@ describe("startRemoteProxy when the upstream fails", () => {
 		const response = await within(fetch(`${proxy.base}/api/v1/projects`));
 		// Direct, over HTTP/2 or (on a slow machine, past the deadline) HTTP/1.1.
 		expect(response === "hung" ? "hung" : await response.json()).toEqual({ direct: expect.any(String) });
+	});
+
+	it("goes direct when the host ends a tunnel's session with its first frames", async () => {
+		// Node emits "connect" even for a session the frames that came with the
+		// tunnel already ended. Setting that session's window then threw
+		// ERR_HTTP2_INVALID_SESSION, uncaught.
+		const uncaught = catchUncaught();
+		const host = await startTunnelDaemon(() => undefined, { refuseTunnels: 1 });
+		proxy = await startRemoteProxy(daemonEntry(`https://127.0.0.1:${host.port}`), undefined, fast);
+		const response = await within(fetch(`${proxy.base}/api/v1/projects`));
+		expect(response === "hung" ? "hung" : await response.json()).toEqual({ direct: "2.0" });
+		expect(uncaught.map((error) => (error as NodeJS.ErrnoException).code)).toEqual([]);
+		expect(host.upgrades).toBe(1);
 	});
 
 	it("tries the tunnel again when a later session opens after its retry window", async () => {

@@ -2,8 +2,9 @@ package usage
 
 import (
 	"context"
-	"fmt"
 	"math"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -22,7 +23,7 @@ func NewSummaryReader(store usageSummaryStore) *SummaryReader { return &SummaryR
 // ListCompact returns one batch suitable for dashboard cards.
 func (r *SummaryReader) ListCompact(ctx context.Context, projectID domain.ProjectID) ([]domain.CompactSessionUsage, error) {
 	if r == nil || r.store == nil {
-		return nil, fmt.Errorf("usage summary store is unavailable")
+		return nil, errors.Errorf("usage summary store is unavailable")
 	}
 	rows, err := r.store.ListCompactSessionUsageAggregates(ctx, projectID)
 	if err != nil {
@@ -94,7 +95,7 @@ func estimatedCostProviderAttribution(raw domain.UsageCostAggregate) (domain.Est
 	case raw.ObservedCostEventCount > 0:
 		return domain.EstimatedCostProviderAttributionObserved, nil
 	default:
-		return "", fmt.Errorf("usage estimated cost has no provider attribution")
+		return "", errors.Errorf("usage estimated cost has no provider attribution")
 	}
 }
 
@@ -118,29 +119,29 @@ func validateUsageCostAggregate(raw domain.UsageCostAggregate) error {
 	}
 	for _, item := range values {
 		if item.value < 0 {
-			return fmt.Errorf("usage %s must be nonnegative", item.name)
+			return errors.Errorf("usage %s must be nonnegative", item.name)
 		}
 	}
 	if raw.PricedEventCount > raw.EventCount || raw.KnownInputCount > raw.EventCount ||
 		raw.KnownCachedInputCount > raw.EventCount || raw.KnownOutputCount > raw.EventCount ||
 		raw.ObservedCostEventCount > raw.EventCount || raw.InferredCostEventCount > raw.EventCount ||
 		raw.InferredCostEventCount > raw.EventCount-raw.ObservedCostEventCount {
-		return fmt.Errorf("usage cost coverage count exceeds event count")
+		return errors.Errorf("usage cost coverage count exceeds event count")
 	}
 	if raw.UnpricedKnownInputNanos > raw.KnownInputNanos ||
 		raw.UnpricedKnownCachedInputNanos > raw.KnownCachedInputNanos ||
 		raw.UnpricedKnownOutputNanos > raw.KnownOutputNanos {
-		return fmt.Errorf("usage unpriced component cost exceeds known component cost")
+		return errors.Errorf("usage unpriced component cost exceeds known component cost")
 	}
 	return nil
 }
 
 func checkedUsageAdd(label string, left, right int64) (int64, error) {
 	if left < 0 || right < 0 {
-		return 0, fmt.Errorf("usage %s must be nonnegative", label)
+		return 0, errors.Errorf("usage %s must be nonnegative", label)
 	}
 	if left > math.MaxInt64-right {
-		return 0, fmt.Errorf("usage %s overflows int64", label)
+		return 0, errors.Errorf("usage %s overflows int64", label)
 	}
 	return left + right, nil
 }

@@ -1,8 +1,8 @@
-import { useContext } from "react";
+import { useCallback, useContext, useState } from "react";
 import { Check, ChevronRight } from "@/components/app-icons";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { cn } from "../../lib/utils";
-import { composeMenuCloseAutoFocus, ShieldOutsideClick, skipFocusHopToSibling, swallowClickAfter, useMenuReturnTarget } from "./menu-focus";
+import { composeMenuCloseAutoFocus, ShieldOutsideClick, skipFocusHopToSibling, swallowClickAfter, useCloseWhenFrameFocused, useMenuReturnTarget } from "./menu-focus";
 import {
 	actionMenuContentClass,
 	actionMenuDestructiveItemClass,
@@ -16,11 +16,22 @@ import {
  * and turns off pointer events on <body>; either restyles every element on the page
  * when the menu opens and again when it closes. Unless `modal` is passed, an outside
  * click still only closes the menu, as a modal one's would.
+ *
+ * A click in a framed page (an artifact preview, a browser view) never reaches
+ * this document, so it also closes the menu when such a frame takes focus.
  */
-export function DropdownMenu({ modal, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+export function DropdownMenu({ modal, open: openProp, defaultOpen = false, onOpenChange, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+	const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+	const controlled = openProp !== undefined;
+	const open = controlled ? openProp : uncontrolledOpen;
+	const setOpen = useCallback((next: boolean) => {
+		if (!controlled) setUncontrolledOpen(next);
+		onOpenChange?.(next);
+	}, [controlled, onOpenChange]);
+	useCloseWhenFrameFocused(open, () => setOpen(false));
 	return (
 		<ShieldOutsideClick.Provider value={modal === undefined}>
-			<DropdownMenuPrimitive.Root modal={modal ?? false} {...props} />
+			<DropdownMenuPrimitive.Root modal={modal ?? false} open={open} onOpenChange={setOpen} {...props} />
 		</ShieldOutsideClick.Provider>
 	);
 }
@@ -134,7 +145,7 @@ export function DropdownMenuCheckboxItem({
 			{/* The row forces 15px icons; the check fits the 16px box at 12px. */}
 			<span
 				aria-hidden="true"
-				className="ml-auto flex size-4 shrink-0 items-center justify-center rounded-sm border border-muted-foreground/70 group-data-[state=checked]/checkbox-item:border-foreground group-data-[state=checked]/checkbox-item:bg-foreground [&_svg]:size-3! [&_svg]:text-background!"
+				className="ml-auto flex size-4 shrink-0 items-center justify-center rounded-sm border border-muted-foreground/70 group-data-[state=checked]/checkbox-item:border-foreground group-data-[state=checked]/checkbox-item:bg-foreground [&_svg]:size-icon-xs! [&_svg]:text-background!"
 			>
 				<DropdownMenuPrimitive.ItemIndicator className="flex">
 					<Check />
@@ -211,7 +222,7 @@ export function DropdownMenuSeparator({
 }
 
 export function DropdownMenuShortcut({ className, ...props }: React.ComponentProps<"span">) {
-	return <span className={cn("ml-auto text-micro tracking-wide-md text-passive", className)} {...props} />;
+	return <span data-slot="menu-shortcut" className={cn("ml-auto text-caption tracking-wide-md text-passive", className)} {...props} />;
 }
 
 export const DropdownMenuSub = DropdownMenuPrimitive.Sub;
@@ -228,7 +239,7 @@ export function DropdownMenuSubTrigger({
 			{...props}
 		>
 			{children}
-			<ChevronRight aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-passive" />
+			<ChevronRight aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-passive" />
 		</DropdownMenuPrimitive.SubTrigger>
 	);
 }

@@ -34,11 +34,6 @@ export function BrowserProfileButton({
 				labels: {
 					temporary: t("browser.profile.temporary"),
 					manage: t("browser.profile.manage"),
-					switchTitle: t("browser.profile.switchTitle"),
-					switchMessage: t("browser.profile.switchMessage"),
-					switchDetail: t("browser.profile.switchDetail"),
-					cancel: t("common.no"),
-					confirm: t("common.yes"),
 				},
 			})
 			.catch(() => undefined);
@@ -56,9 +51,9 @@ export function BrowserProfileButton({
 			type="button"
 			variant="ghost"
 		>
-			<UserRound aria-hidden="true" className="size-3.5 shrink-0" />
+			<UserRound aria-hidden="true" className="size-icon-sm shrink-0" />
 			<span className="browser-profile-button__label truncate">{label}</span>
-			<ChevronDown aria-hidden="true" className="browser-profile-button__chevron size-3 shrink-0 opacity-60" />
+			<ChevronDown aria-hidden="true" className="browser-profile-button__chevron size-icon-xs shrink-0 text-muted-foreground" />
 		</Button>
 	);
 }

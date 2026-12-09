@@ -2,12 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
@@ -98,6 +98,9 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 			},
 			Kind: source.Kind, DataDir: target.DataDir, Config: agentConfig, Permissions: agentConfig.Permissions,
 			SystemPrompt: target.SystemPrompt, SystemPromptFile: target.SystemPromptFile,
+			// The fork's resolved launch env: argv must name the same endpoint
+			// as the process env, including a project's own gateway and key.
+			Env: target.Env,
 		})
 		if err != nil {
 			return ports.ForkTerminalLaunch{}, err

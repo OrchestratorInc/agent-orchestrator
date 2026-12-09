@@ -1,6 +1,7 @@
 import { Stack, useRouter } from "expo-router";
 import { useMemo, type ReactElement } from "react";
 import { Platform } from "react-native";
+import { useTheme } from "./ThemeProvider";
 import { toolbarIcon } from "./toolbarIcon";
 // Material Symbols has no pull request, so Android draws lucide's, the glyph the
 // PR cards use, from a bundled bitmap.
@@ -23,10 +24,9 @@ export type BoardHeaderItemsProps = {
 	unread: number;
 	notifications?: boolean;
 	/**
-	 * The tab's filter: a `Stack.Toolbar.Menu` element, memoised by the page. iOS
-	 * leads the bar with it, across from the actions. Android's top app bar has
-	 * no leading actions (an item there takes the title's place), so it heads the
-	 * trailing ones instead.
+	 * The tab's filter: a `Stack.Toolbar.Menu` element, memoised by the page. It
+	 * leads the bar on both platforms, across from the actions; on Android the
+	 * title, once it comes into the bar, follows it.
 	 */
 	filter?: ReactElement | null;
 	/**
@@ -55,20 +55,25 @@ export type BoardHeaderItemsProps = {
  */
 export function BoardHeaderItems({ unread, notifications = true, filter = null, onAdd, addLabel = "Add" }: BoardHeaderItemsProps) {
 	const router = useRouter();
+	const t = useTheme();
 	const ios = Platform.OS === "ios";
+	// iOS draws a bare glyph (no shared glass) in the system's label colour, not
+	// the bar's tint, so the three are inked like the filter across from them.
+	// Android's top app bar already tints them with the filter.
+	const ink = ios ? t.textPrimary : undefined;
 	const leading = useMemo(() => (
-		ios && filter ? <Stack.Toolbar placement="left">{filter}</Stack.Toolbar> : null
-	), [filter, ios]);
+		filter ? <Stack.Toolbar placement="left">{filter}</Stack.Toolbar> : null
+	), [filter]);
 	const trailing = useMemo(() => (
 		<Stack.Toolbar placement="right">
-			{!ios ? filter : null}
-			<Stack.Toolbar.Button icon={SETTINGS_ICON} hidesSharedBackground accessibilityLabel="Settings" onPress={() => router.navigate("/settings")} />
+			<Stack.Toolbar.Button icon={SETTINGS_ICON} tintColor={ink} hidesSharedBackground accessibilityLabel="Settings" onPress={() => router.navigate("/settings")} />
 			{notifications ? (
-				<Stack.Toolbar.Button icon={PULL_REQUESTS_ICON} iconRenderingMode="template" hidesSharedBackground accessibilityLabel="Pull Requests" onPress={() => router.navigate("/prs")} />
+				<Stack.Toolbar.Button icon={PULL_REQUESTS_ICON} iconRenderingMode="template" tintColor={ink} hidesSharedBackground accessibilityLabel="Pull Requests" onPress={() => router.navigate("/prs")} />
 			) : null}
 			{notifications ? (
 				<Stack.Toolbar.Button
 					icon={NOTIFICATIONS_ICON}
+					tintColor={ink}
 					hidesSharedBackground
 					// iOS draws bar-item badges only from iOS 26, so the count is in the label too.
 					// Android's toolbar reads the badge after the label itself, so
@@ -81,7 +86,7 @@ export function BoardHeaderItems({ unread, notifications = true, filter = null, 
 			) : null}
 			{onAdd ? <Stack.Toolbar.Button icon={toolbarIcon("add")} accessibilityLabel={addLabel} onPress={onAdd} /> : null}
 		</Stack.Toolbar>
-	), [addLabel, filter, ios, notifications, onAdd, router, unread]);
+	), [addLabel, filter, ink, ios, notifications, onAdd, router, unread]);
 	return (
 		<>
 			{leading}

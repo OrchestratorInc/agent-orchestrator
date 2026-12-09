@@ -1,4 +1,5 @@
 import type {
+	ActivityDetail,
 	ConversationActivity,
 	ConversationItem,
 	ConversationMessage,
@@ -6,6 +7,8 @@ import type {
 	ConversationPlan,
 	ConversationTurn,
 } from "./types";
+import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
+import { pullRequestFeedbackOf } from "./automationMessages";
 
 export type ConversationGroup = {
 	key: string;
@@ -15,6 +18,20 @@ export type ConversationGroup = {
 	turn?: ConversationTurn;
 	/** The turn's plan when this turn should show it; see attachCurrentPlans. */
 	plan?: ConversationPlan;
+	/** The group opens at a steer, not at the turn's prompt (see splitAtSteers). */
+	continuesTurn?: boolean;
+	/**
+	 * False on the part of a turn a later steer cut off: its `turn` is a settled
+	 * view of just that stretch, and the turn's actions, diff and plan draw under
+	 * the last part. Unset on groups that are not a turn.
+	 */
+	endsTurn?: boolean;
+	/**
+	 * The daemon's record of the turn, which `turn` only presents: a part a later
+	 * steer cut off reads as settled while the real turn may still run, and its
+	 * rows' statuses follow the real one (settledTurnItems).
+	 */
+	sourceTurn?: ConversationTurn;
 };
 
 export type ActivityNode = {
@@ -53,11 +70,15 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
 	);
 }
 
-/** Keep conversation signal while removing provider telemetry/noise. */
+/**
+ * Keep conversation signal while removing provider telemetry/noise. A queued
+ * turn's PR review comments and failing CI stay: they draw as the PR's line
+ * that says it goes "after this turn", as on the desktop.
+ */
 export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string): ConversationItem[] {
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId)).filter((item) => item.kind === "message" || (
+	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
@@ -101,7 +122,136 @@ export function groupConversationByTurn(
 	}
 	groups.sort((left, right) => left.anchor - right.anchor);
 	attachCurrentPlans(groups);
-	return groups;
+	return mergeQueuedPullRequestFeedback(groups.flatMap(splitAtSteers));
+}
+
+/**
+ * The newest group that is not a queued turn: where the conversation's live
+ * edge is. The only queued turns the timeline draws are PR feedback waiting
+ * behind the running turn ("after this turn"), and they sort after it; the
+ * turn a send started is still the newest row the person is reading.
+ */
+export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>): number {
+	for (let index = groups.length - 1; index >= 0; index--) {
+		if (groups[index]!.turn?.state !== "queued") return index;
+	}
+	return groups.length - 1;
+}
+
+/**
+ * Queued turns that hold only one PR's review comments or failing CI, back to
+ * back, as one group. The daemon queues each comment that arrives while the
+ * agent works as its own turn, so a review round would stack one line per
+ * comment under the working row; as one group its messages draw as one line
+ * whose counts grow in place. The group keeps the first turn's key, so the
+ * line stays where it is.
+ */
+function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): ConversationGroup[] {
+	// The PR every item of the group is feedback for; none when any is not, or
+	// is for another PR (the same number in another repository is another PR).
+	const pullRequestOf = (group: ConversationGroup) => {
+		if (group.turn?.state !== "queued" || group.items.length === 0) return undefined;
+		const prs = group.items.map((item) => pullRequestFeedbackOf(item));
+		const [first] = prs;
+		return first && prs.every((pr) => pr && samePullRequest(pr, first)) ? first : undefined;
+	};
+	const merged: ConversationGroup[] = [];
+	let runPullRequest: PullRequestRef | undefined;
+	for (const group of groups) {
+		const pullRequest = pullRequestOf(group);
+		const previous = merged.at(-1);
+		if (pullRequest && runPullRequest && samePullRequest(pullRequest, runPullRequest) && previous) {
+			merged[merged.length - 1] = { ...previous, items: [...previous.items, ...group.items] };
+			continue;
+		}
+		merged.push(group);
+		runPullRequest = pullRequest;
+	}
+	return merged.length === groups.length ? groups : merged;
+}
+
+/**
+ * A steer is the person speaking, so it opens a new visual turn even though the
+ * provider keeps running the same one, as on the desktop: the work before it
+ * settles into its own "Worked for" row instead of folding the steer away with
+ * it, and the steer starts a fresh Working row and reply. Only the last part
+ * carries the real turn's live state, outcome, actions and plan. A steer another
+ * session or a labelled automation sent stays in the work (isAutomationSteer).
+ */
+function splitAtSteers(group: ConversationGroup): ConversationGroup[] {
+	const turn = group.turn;
+	if (!turn) return [group];
+	if (turn.state === "queued") return [{ ...group, endsTurn: true, sourceTurn: turn }];
+	const starts = group.items.flatMap((item, index) => isHumanSteer(item) ? [index] : []);
+	if (starts.length === 0) return [{ ...group, endsTurn: true, sourceTurn: turn }];
+	// A loaded page can open on a steer, the prompt above it not loaded yet. That
+	// part is the steer's, keyed and timed by it, so loading the prompt later
+	// adds the opening part above it and moves no part's key.
+	const bounds = starts[0] === 0 ? [...starts, group.items.length] : [0, ...starts, group.items.length];
+	const opens = (from: number) => from === 0 && starts[0] !== 0;
+	const startedAt = (from: number) => opens(from) ? turn.startedAt ?? turn.requestedAt : group.items[from].createdAt;
+	return bounds.slice(0, -1).map((from, index) => {
+		const to = bounds[index + 1];
+		const items = group.items.slice(from, to);
+		const last = to === group.items.length;
+		const part: ConversationGroup = {
+			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
+			turnId: group.turnId,
+			anchor: index === 0 ? group.anchor : items[0].sequence,
+			items,
+			turn: segmentTurn(turn, last, startedAt(from), last ? undefined : startedAt(to)),
+			endsTurn: last,
+			sourceTurn: turn,
+		};
+		if (!opens(from)) part.continuesTurn = true;
+		if (last && group.plan) part.plan = group.plan;
+		return part;
+	});
+}
+
+/**
+ * The derived turn views, per source turn object. A part's view is the same
+ * object for as long as its turn record is, so useStableGroups keeps the part
+ * and its memoized render while another turn streams.
+ */
+const segmentTurns = new WeakMap<ConversationTurn, Map<string, ConversationTurn>>();
+
+function segmentTurn(turn: ConversationTurn, last: boolean, startedAt: string | undefined, endedAt: string | undefined): ConversationTurn {
+	const key = last ? `last\u0000${startedAt}` : `${startedAt}\u0000${endedAt}`;
+	let views = segmentTurns.get(turn);
+	if (!views) segmentTurns.set(turn, views = new Map());
+	let view = views.get(key);
+	if (!view) {
+		view = last
+			? { ...turn, startedAt }
+			: { id: turn.id, state: "completed", requestedAt: turn.requestedAt, startedAt, completedAt: endedAt, hasHumanPrompt: turn.hasHumanPrompt };
+		views.set(key, view);
+	}
+	return view;
+}
+
+/**
+ * What a steer's part is keyed by: the send's own key when the steer carries
+ * one, so the part keeps its row when the timeline's early copy of a steer just
+ * sent (ChatTimeline's optimistic item) gives way to the real one.
+ */
+function steerKey(item: ConversationItem): string {
+	return item.kind === "activity" && typeof item.detail?.clientMessageId === "string" && item.detail.clientMessageId ? item.detail.clientMessageId : item.id;
+}
+
+/** A steer the person typed: not one another session or a labelled automation sent. */
+function isHumanSteer(item: ConversationItem): boolean {
+	return item.kind === "activity" && isSteerItem(item) && !isAutomationSteer(item.detail);
+}
+
+/**
+ * Whether another agent sent this steer: an AO session that names itself, or an
+ * automation with a label (a Cloud orchestrator's message steered into a busy
+ * worker names only its label). As on the desktop's SteerMessage. Such a steer
+ * stays in the work, and its row is drawn as its sender's.
+ */
+export function isAutomationSteer(detail: ActivityDetail | undefined): boolean {
+	return Boolean(detail?.senderSessionId?.trim()) || (detail?.origin === "automation" && Boolean(detail.senderDisplayName?.trim()));
 }
 
 /**
@@ -147,16 +297,6 @@ function isNoticeItem(item: ConversationItem): boolean {
  * approval and user-input cards always render, so they fold with the work. */
 function rendersNothing(item: ConversationItem): boolean {
 	return item.kind === "message" && item.role === "assistant" && item.text.trim() === "";
-}
-
-/**
- * The one reply that draws the typing cursor: the newest item, while it is
- * still streaming. ACP providers settle a turn's text blocks only when the turn
- * ends, so earlier blocks stay marked streaming after a tool call follows them.
- */
-export function streamingCursorMessageId(items: ConversationItem[]): string | undefined {
-	const last = items.at(-1);
-	return last?.kind === "message" && last.role === "assistant" && last.streaming ? last.id : undefined;
 }
 
 /**
@@ -292,6 +432,16 @@ export function sameEditableTurns(
 	return same(a.editable, b.editable) && same(a.reconstructed, b.reconstructed);
 }
 
+/**
+ * Whether two runs of activities are the same objects in the same order. A
+ * live read keeps every unchanged activity's object (reuseUnchangedRows), but
+ * each render groups them into a new array, so a run is compared by its
+ * members: only the runs a read changed render again.
+ */
+export function sameActivities(a: ReadonlyArray<ConversationActivity>, b: ReadonlyArray<ConversationActivity>): boolean {
+	return a === b || (a.length === b.length && a.every((activity, index) => activity === b[index]));
+}
+
 export function canRollbackTurn(snapshot: ConversationSnapshot, turn: ConversationTurn): boolean {
 	return snapshot.controller.state !== "hibernated" && snapshot.capabilities?.includes("rollback") === true &&
 		!snapshot.turns.some((candidate) => candidate.state === "running" || candidate.state === "queued") &&
@@ -336,6 +486,25 @@ export function countActivityNodes(nodes: ActivityNode[]): number {
 export function activityNodesRunning(nodes: ActivityNode[]): boolean {
 	return nodes.some((node) => node.activity.status === "running" || activityNodesRunning(node.children));
 }
+
+/**
+ * What a compaction row says, in the desktop's words: under way, could not run
+ * (with why, or that it was stopped), or done with what it freed and how full
+ * the context is now.
+ */
+export function compactionLine(activity: ConversationActivity): string {
+	if (activity.status === "running") return "Compacting conversation";
+	if (activity.status === "failed" || activity.status === "cancelled") {
+		const reason = activity.detail?.error || (activity.status === "cancelled" ? "Stopped" : "");
+		return reason ? `Couldn't compact conversation · ${reason}` : "Couldn't compact conversation";
+	}
+	const reclaimed = activity.detail?.tokensReclaimed;
+	const after = activity.detail?.tokensAfter;
+	const window = activity.detail?.contextWindow;
+	return `Compacted conversation${reclaimed ? ` · −${formatTokens(reclaimed)}` : ""}${after && window ? ` · ${Math.round((after / window) * 100)}% full` : ""}`;
+}
+
+function formatTokens(value: number): string { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(value); }
 
 export function summarizeActivities(activities: ConversationActivity[]): string {
 	let reads = 0;

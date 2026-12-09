@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CancelledError, type QueryClient } from "@tanstack/react-query";
-import { Suspense, type ComponentType, type PropsWithChildren } from "react";
+import { Suspense, useLayoutEffect, useSyncExternalStore, type ComponentType, type PropsWithChildren } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppShortcutEvent, KeybindingOverrides } from "../../shared/shortcuts";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 
@@ -21,8 +22,12 @@ const shellMocks = vi.hoisted(() => {
 		openFolderPathListener: undefined as ((path: string) => void) | undefined,
 		sessionDeepLinkListener: undefined as ((rawUrl: string) => void) | undefined,
 		remoteLoadedProjectHostIds: [] as string[],
+		harnessNoticeEnabled: [] as boolean[],
 		remoteLoadedSessionHostIds: [] as string[],
 		cloudSessionStatus: "authenticated" as "loading" | "authenticated" | "unauthenticated",
+		cloudClient: {} as Record<string, unknown>,
+		cloudReady: false,
+		cloudOrg: { org: undefined as { id: string } | undefined, isLoading: false },
 		remoteHostsState: null as null | { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> },
 		routeParams: {} as { hostId?: string; projectId?: string; sessionId?: string },
 		routeSearch: {} as Record<string, unknown>,
@@ -74,6 +79,7 @@ const shellMocks = vi.hoisted(() => {
 		}),
 		resolveQuitConfirm: vi.fn(),
 		reportSessionsShown: vi.fn(),
+		shellShown: vi.fn(),
 		onNewShellTerminalShortcut: vi.fn((listener: () => void) => {
 			state.newShellTerminalListener = listener;
 			return vi.fn();
@@ -117,6 +123,8 @@ const shellMocks = vi.hoisted(() => {
 			state.sessionDeepLinkListener = listener;
 			return vi.fn();
 		}),
+		// Bumped after each render of ShellRoute; see useShellMockState.
+		stateVersion: { value: 0, listeners: new Set<() => void>() },
 		getKeybindings: vi.fn(async () => ({})),
 		setKeybindings: vi.fn(async (overrides: KeybindingOverrides) => overrides),
 		setKeybindingRecording: vi.fn(async () => undefined),
@@ -153,13 +161,19 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	createFileRoute: () => (options: unknown) => ({ options }),
 	Outlet: () => <input aria-label="Page draft" defaultValue="" />,
 	useMatch: () => undefined,
-	useMatchRoute: () => (options: { to: string }) => shellMocks.state.matchRouteTarget === options.to,
 	useNavigate: () => shellMocks.navigate,
 	useRouter: () => shellMocks.router,
 	useParams: () => shellMocks.state.routeParams,
 	useSearch: () => shellMocks.state.routeSearch,
-	useRouterState: ({ select }: { select: (state: { location: { search: unknown } }) => unknown }) =>
-		select({ location: { search: shellMocks.state.routeSearch ?? {} } }),
+	useRouterState: ({
+		select,
+	}: {
+		select: (state: { location: { search: unknown; pathname: string }; matches: { pathname: string }[] }) => unknown;
+	}) =>
+		select({
+			location: { search: shellMocks.state.routeSearch ?? {}, pathname: shellMocks.state.matchRouteTarget ?? "" },
+			matches: [{ pathname: shellMocks.state.matchRouteTarget ?? "" }],
+		}),
 }));
 
 vi.mock("../lib/bridge", () => ({
@@ -173,6 +187,9 @@ vi.mock("../lib/bridge", () => ({
 			onNewSessionShortcut: shellMocks.onNewSessionShortcut,
 			onKeyboardShortcutsHelp: shellMocks.onKeyboardShortcutsHelp,
 			onQuitConfirmRequest: shellMocks.onQuitConfirmRequest,
+			onExitFeedbackRequest: () => () => undefined,
+			onExitFeedbackSecondClose: () => () => undefined,
+			reportExitFeedback: () => undefined,
 			resolveQuitConfirm: shellMocks.resolveQuitConfirm,
 			reportSessionsShown: shellMocks.reportSessionsShown,
 			onNewShellTerminalShortcut: shellMocks.onNewShellTerminalShortcut,
@@ -195,14 +212,24 @@ vi.mock("../lib/bridge", () => ({
 			onOpenSession: () => () => undefined,
 		},
 		remotes: { list: shellMocks.listRemoteHosts },
+		updates: { shellShown: shellMocks.shellShown },
 	},
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceQuery: () => shellMocks.state.workspaceQuery,
+	useWorkspaceQuery: () => {
+		useShellMockState();
+		return shellMocks.state.workspaceQuery;
+	},
 	useWorkspacePolling: () => undefined,
-	useRemoteWorkspaces: () => ({ data: shellMocks.state.remoteWorkspaces, failedHostIds: shellMocks.state.remoteFailedHostIds, loadedProjectHostIds: shellMocks.state.remoteLoadedProjectHostIds, loadedSessionHostIds: shellMocks.state.remoteLoadedSessionHostIds }),
+	useRemoteWorkspaces: () => {
+		useShellMockState();
+		return { data: shellMocks.state.remoteWorkspaces, failedHostIds: shellMocks.state.remoteFailedHostIds, loadedProjectHostIds: shellMocks.state.remoteLoadedProjectHostIds, loadedSessionHostIds: shellMocks.state.remoteLoadedSessionHostIds };
+	},
 	useWorkspaceTraySessions: () => ({ data: [] }),
+	useWorkspaceScope: () => ({ data: undefined }),
+	useCloudProjectsQuery: () => ({ data: undefined }),
+	useCloudSessionsQuery: () => ({ data: undefined }),
 	workspaceQueryKey: ["workspaces"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	remoteProjectsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "projects"],
@@ -213,13 +240,16 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	toWorkspaceSession: (session: { id: string }, project: { id: string; name: string }) => ({ ...session, workspaceId: project.id, workspaceName: project.name }),
 }));
 
-vi.mock("../lib/host-clients", () => ({
-	clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
-	connectHost: vi.fn(),
-	connectedHosts: () => [],
-	disconnectHost: vi.fn(),
-	subscribeConnectedHosts: () => () => undefined,
-}));
+vi.mock("../lib/host-clients", () => {
+	const noHosts: string[] = [];
+	return {
+		clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
+		connectHost: vi.fn(),
+		connectedHosts: () => noHosts,
+		disconnectHost: vi.fn(),
+		subscribeConnectedHosts: () => () => undefined,
+	};
+});
 
 // Remote-hosts-off (the beforeEach default) looks like listed: false, as the
 // real hook leaves it. When a test leaves remoteHostsState null, the real
@@ -228,21 +258,34 @@ vi.mock("../hooks/useRemoteHosts", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useRemoteHosts")>();
 	return {
 		...actual,
-		useRemoteHosts: (): { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> } =>
-			shellMocks.state.remoteHostsState ?? actual.useRemoteHosts(),
+		useRemoteHosts: (): { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> } => {
+			useShellMockState();
+			return shellMocks.state.remoteHostsState ?? actual.useRemoteHosts();
+		},
 	};
 });
 
+vi.mock("../hooks/useHostUpdates", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../hooks/useHostUpdates")>()),
+	useHostUpdatePolling: () => {},
+}));
+
 vi.mock("../lib/cloud-session", () => ({
-	useCloudSession: () => ({
-		status: shellMocks.state.cloudSessionStatus,
-		session: shellMocks.state.cloudSessionStatus === "authenticated" ? { user: { id: "test-user" } } : null,
-	}),
+	useCloudSession: () => {
+		useShellMockState();
+		return {
+			status: shellMocks.state.cloudSessionStatus,
+			session: shellMocks.state.cloudSessionStatus === "authenticated" ? { user: { id: "test-user" } } : null,
+		};
+	},
 }));
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "" } }), useSettingsPolling: () => undefined }));
 
 vi.mock("../hooks/useDaemonStatus", () => ({
-	useDaemonStatus: () => shellMocks.state.daemonStatus,
+	useDaemonStatus: () => {
+		useShellMockState();
+		return shellMocks.state.daemonStatus;
+	},
 }));
 
 vi.mock("../lib/api-client", async (importOriginal) => ({
@@ -261,11 +304,20 @@ vi.mock("../lib/daemon-status", () => ({
 // These shell shortcut tests never mount a terminal, so keep that unrelated
 // settings/query path out of the provider-free harness.
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "" }),
+	useCloudCp: () => {
+		useShellMockState();
+		return { client: shellMocks.state.cloudClient, ready: shellMocks.state.cloudReady, baseUrl: "" };
+	},
 }));
 
+// Holds Cloud model lists through react-query, which this provider-free harness stubs out.
+vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
+
 vi.mock("../hooks/useCloudOrg", () => ({
-	useCloudOrg: () => ({ org: undefined, isLoading: false, error: undefined, ready: false }),
+	useCloudOrg: () => {
+		useShellMockState();
+		return { ...shellMocks.state.cloudOrg, error: undefined, ready: false };
+	},
 }));
 
 // The shell layout opens standalone terminals; this suite only covers the
@@ -299,7 +351,13 @@ vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
 }));
 
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
-vi.mock("../components/HarnessUpdateNotice", () => ({ HarnessUpdateNotice: () => null }));
+vi.mock("../components/cloud-suggestions/CloudSuggestionsHost", () => ({ CloudSuggestionsHost: () => null }));
+vi.mock("../components/HarnessUpdateNotice", () => ({
+	HarnessUpdateNotice: ({ enabled }: { enabled: boolean }) => {
+		shellMocks.state.harnessNoticeEnabled.push(enabled);
+		return <div data-enabled={String(enabled)} data-testid="harness-update-notice" />;
+	},
+}));
 vi.mock("../components/SessionTopbarActions", () => ({ SessionTopbarActions: () => null }));
 vi.mock("../components/DaemonStartupLoader", () => ({
 	DaemonStartupLoader: () => <div data-testid="daemon-startup-loader" />,
@@ -307,6 +365,7 @@ vi.mock("../components/DaemonStartupLoader", () => ({
 vi.mock("../components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("../components/OrchestratorReplacementDialog", () => ({ OrchestratorReplacementDialog: () => null }));
 vi.mock("../components/OpenShareLinkDialog", () => ({ ShareLinkHost: () => null }));
+vi.mock("../components/SharedArtifactLinkHost", () => ({ SharedArtifactLinkHost: () => null }));
 vi.mock("../components/TitlebarNav", async () => {
 	const { sidebarIsVisible, useUiStore: useStore } = await vi.importActual<
 		typeof import("../stores/ui-store")
@@ -349,6 +408,11 @@ vi.mock("../lib/shell-context", () => ({
 		return children;
 	},
 }));
+// First-run onboarding and the funnel after it load their own queries;
+// this harness has no query provider and doesn't exercise them.
+vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
+vi.mock("../components/ProjectClickOrchestratorNotice", () => ({ ProjectClickOrchestratorNotice: () => null }));
+vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
 	SidebarProvider: ({ children, open }: PropsWithChildren<{ open?: boolean }>) => (
 		<div data-open={open ? "true" : "false"} data-testid="sidebar-provider">
@@ -403,7 +467,32 @@ vi.mock("../components/Sidebar", async () => {
 
 import { Route } from "../routes/_shell";
 import { apiClient } from "../lib/api-client";
-const ShellRoute = Route.options.component as ComponentType;
+const ShellRouteComponent = Route.options.component as ComponentType;
+
+/**
+ * The mocked hooks read plain mutable state, so nothing tells a memoized
+ * component beneath the route that it changed. Each hook subscribes here, and
+ * every render of ShellRoute (view.rerender) notifies them, as a real store
+ * update would.
+ */
+function subscribeShellMockState(listener: () => void) {
+	shellMocks.stateVersion.listeners.add(listener);
+	return () => {
+		shellMocks.stateVersion.listeners.delete(listener);
+	};
+}
+
+function useShellMockState() {
+	useSyncExternalStore(subscribeShellMockState, () => shellMocks.stateVersion.value);
+}
+
+function ShellRoute() {
+	useLayoutEffect(() => {
+		shellMocks.stateVersion.value += 1;
+		for (const listener of [...shellMocks.stateVersion.listeners]) listener();
+	});
+	return <ShellRouteComponent />;
+}
 
 const workspaces = [
 	{
@@ -499,6 +588,9 @@ beforeEach(() => {
 	shellMocks.state.workspaces = workspaces;
 	shellMocks.state.remoteWorkspaces = [];
 	shellMocks.state.remoteFailedHostIds = [];
+	shellMocks.state.cloudClient = {};
+	shellMocks.state.cloudReady = false;
+	shellMocks.state.cloudOrg = { org: undefined, isLoading: false };
 	shellMocks.listRemoteHosts.mockClear();
 	shellMocks.state.removeRemoteProject = undefined;
 	shellMocks.state.configureRemoteProject = undefined;
@@ -537,7 +629,7 @@ describe("shell workspace startup", () => {
 	// that needs it resolves within findBy's default timeout.
 	beforeAll(async () => {
 		await import("../components/chat/OrchestratorStartingChat");
-	});
+	}, 30_000);
 	it("reports the first frame that shows the workspace, for launch timing", async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
@@ -561,6 +653,14 @@ describe("shell workspace startup", () => {
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(shellMocks.reportSessionsShown).not.toHaveBeenCalled();
+	});
+
+	it("acknowledges an update restart while the startup loader is up", async () => {
+		shellMocks.shellShown.mockClear();
+		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
+		await renderShell();
+		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
+		expect(shellMocks.shellShown).toHaveBeenCalledTimes(1);
 	});
 
 	it("opens the shared Project settings dialog for the selected remote host", async () => {
@@ -604,6 +704,9 @@ describe("shell workspace startup", () => {
 		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/usage/limit-history", {
 			body: { enabled: true },
 		}));
+		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/devices/availability", {
+			body: { enabled: true },
+		}));
 
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 202 };
 		view.rerender(
@@ -615,7 +718,63 @@ describe("shell workspace startup", () => {
 		await waitFor(() => expect(apiClient.PATCH).toHaveBeenCalledTimes(2));
 	});
 
-	it("keeps chat hibernation disabled when Developer Mode is off", async () => {
+	it("starts agent update checks once launch has settled, not with the app", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
+			const view = await renderShell();
+			// Each check can hold a daemon connection for seconds on a fresh daemon.
+			expect(screen.getByTestId("harness-update-notice")).toHaveAttribute("data-enabled", "false");
+			await act(async () => {
+				vi.advanceTimersByTime(15_000);
+			});
+			expect(screen.getByTestId("harness-update-notice")).toHaveAttribute("data-enabled", "true");
+
+			// A new daemon that replaces it while still ready waits out its own launch,
+			// from its very first render: one enabled render already starts a check.
+			shellMocks.state.harnessNoticeEnabled = [];
+			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 202 };
+			view.rerender(
+				<Suspense fallback={null}>
+					<ShellRoute />
+				</Suspense>,
+			);
+			expect(screen.getByTestId("harness-update-notice")).toHaveAttribute("data-enabled", "false");
+			expect(shellMocks.state.harnessNoticeEnabled).not.toContain(true);
+			await act(async () => {
+				vi.advanceTimersByTime(15_000);
+			});
+			expect(screen.getByTestId("harness-update-notice")).toHaveAttribute("data-enabled", "true");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the harness update notice mounted while the project-click notice modal is open so in-flight update state is preserved", async () => {
+		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true });
+		try {
+			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
+			await renderShell();
+			expect(screen.getByTestId("harness-update-notice")).toBeInTheDocument();
+		} finally {
+			useUiStore.setState({ projectClickOrchestratorNoticeOpen: false });
+		}
+	});
+
+	it("sends device availability even while another Developer Mode setting fails", async () => {
+		useUiStore.setState({ developerMode: true });
+		vi.mocked(apiClient.PUT).mockImplementation(async (path: string) =>
+			(path === "/api/v1/usage/limit-history" ? { error: { code: "STORE_UNAVAILABLE", message: "disk full" } } : { error: undefined }) as never);
+		shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
+		await renderShell();
+
+		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/devices/availability", {
+			body: { enabled: true },
+		}));
+		expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/usage/limit-history", { body: { enabled: true } });
+	});
+
+	it("keeps chat hibernation and devices disabled when Developer Mode is off", async () => {
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
 		await renderShell();
 
@@ -623,6 +782,9 @@ describe("shell workspace startup", () => {
 			body: { enabled: false },
 		}));
 		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/usage/limit-history", {
+			body: { enabled: false },
+		}));
+		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/devices/availability", {
 			body: { enabled: false },
 		}));
 	});
@@ -1193,9 +1355,9 @@ describe("shell new-session shortcut subscription", () => {
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
 	});
 
-	it("stays with the project the new chat page shows, not the last one opened", async () => {
+	it.each(["/new", "/NEW"])("stays with the project the new chat page shows at %s, not the last one opened", async (path) => {
 		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
-		shellMocks.state.matchRouteTarget = "/new";
+		shellMocks.state.matchRouteTarget = path;
 		shellMocks.state.routeSearch = { project: "proj-2" };
 		await renderShell();
 
@@ -1320,7 +1482,7 @@ describe("shell application shortcut subscriptions", () => {
 		});
 	});
 
-	it("lists pinned sessions first, once", async () => {
+	it("lists each project's pinned sessions first within that project, once", async () => {
 		setWorkspaces([
 			{
 				...workspaces[0],
@@ -1329,12 +1491,15 @@ describe("shell application shortcut subscriptions", () => {
 					{ id: "sess-3", workspaceId: "proj-1", status: "idle", isPinned: true, pinnedAt: "2026-10-10T00:00:00Z" },
 				],
 			},
-			workspaces[1],
+			{
+				...workspaces[1],
+				sessions: [{ id: "sess-cross", workspaceId: "proj-2", status: "working", isPinned: true, pinnedAt: "2026-10-11T00:00:00Z" }],
+			},
 		] as unknown as WorkspaceSummary[]);
 		shellMocks.state.routeParams = { sessionId: "sess-3" };
 		await renderShell();
 
-		// Pinned sess-3 is first; its project row would list it again at the end.
+		// Pinned sess-3 leads its own project; proj-2's newer pin stays in proj-2.
 		emitAppShortcut({ id: "jump-to-session", index: 0 });
 		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
@@ -1698,6 +1863,17 @@ describe("shell session deep links", () => {
 		});
 	});
 
+	it("closes global settings so the linked session is not left hidden behind it", async () => {
+		await renderShellWithReadyDaemon();
+		act(() => useUiStore.setState({ settingsModal: { scope: "global" } }));
+		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		expect(useUiStore.getState().settingsModal).toBeNull();
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-1" },
+		});
+	});
+
 	it("holds a link that arrives before the first workspace page succeeds, then flushes it", async () => {
 		// Daemon-not-ready startup: the query sits in error with no data, so the
 		// workspace lists are empty and a naive handler would toast not-found
@@ -1779,10 +1955,7 @@ describe("shell session deep links", () => {
 		});
 	});
 
-	it("refuses a link whose session id matches local and remote machines", async () => {
-		// Session ids are <project>-<n> per daemon, so a paired machine running
-		// the same repo can host a session with the same id; the URL carries no
-		// host, so honoring either side could open the wrong one (round 5).
+	it("opens this machine's session when a remote machine has the same id", async () => {
 		shellMocks.state.workspaces = [
 			{ id: "proj-1", name: "Local", path: "/local", sessions: [{ id: "sess-1", status: "working" }] },
 		] as unknown as WorkspaceSummary[];
@@ -1792,8 +1965,111 @@ describe("shell session deep links", () => {
 		] as unknown as WorkspaceSummary[];
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-1" },
+		});
+		expect(useUiStore.getState().globalToast).toBeNull();
+	});
+
+	it("opens the machine where the session was used last when two remote machines have the same id", async () => {
+		useUiStore.setState({ remoteHosts: true });
+		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connected" }, { hostId: "box-b", status: "connected" }], listed: true, settled: true, refresh: async () => undefined };
+		shellMocks.state.remoteLoadedProjectHostIds = ["box-a", "box-b"];
+		shellMocks.state.remoteLoadedSessionHostIds = ["box-a", "box-b"];
+		shellMocks.state.remoteWorkspaces = [
+			{ id: "proj-remote", hostId: "box-a", sessions: [{ id: "sess-remote", status: "working", lastInteractionAt: "2026-12-01T10:00:00Z" }] },
+			{ id: "proj-remote", hostId: "box-b", sessions: [{ id: "sess-remote", status: "working", lastInteractionAt: "2026-12-02T10:00:00Z" }] },
+		] as unknown as WorkspaceSummary[];
+		await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://sessions/proj-remote/sess-remote");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/host/$hostId/project/$projectId/session/$sessionId",
+			params: { hostId: "box-b", projectId: "proj-remote", sessionId: "sess-remote" },
+		});
+		expect(useUiStore.getState().globalToast).toBeNull();
+	});
+
+	it("holds only a Cloud lookup while the Cloud org loads, then opens a Cloud session the lists do not have", async () => {
+		const getSession = vi.fn(async (_orgId: string, sessionId: string) => ({ session: { id: sessionId, projectId: "proj-cloud", isTerminated: false } }));
+		shellMocks.state.cloudClient = { getSession };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: undefined, isLoading: true };
+		const view = await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-1" },
+		});
+		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-cloud");
+		expect(getSession).not.toHaveBeenCalled();
+		expect(useUiStore.getState().globalToast).toBeNull();
+
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		await act(async () => {
+			view.rerender(
+				<Suspense fallback={null}>
+					<ShellRoute />
+				</Suspense>,
+			);
+		});
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-cloud", sessionId: "sess-cloud" },
+		}));
+		expect(getSession).toHaveBeenCalledWith("org-1", "sess-cloud");
+
+		emitSessionDeepLink("ao-app://sessions/proj-other/sess-cloud");
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toContain("Session not found"));
+		expect(shellMocks.navigate).toHaveBeenCalledTimes(2);
+	});
+
+	it("drops a Cloud lookup a newer link replaced, and tells an outage from a missing session", async () => {
+		let answer: (value: unknown) => void = () => undefined;
+		const getSession = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+		shellMocks.state.cloudClient = { getSession };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-cloud");
+		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		await act(async () => answer({ session: { id: "sess-cloud", projectId: "proj-cloud", isTerminated: false } }));
+		expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-1" },
+		});
+
+		shellMocks.state.cloudClient.getSession = vi.fn(async () => { throw new CloudCpError("unavailable", { status: 503 }); });
+		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-down");
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toContain("unreachable"));
+		useUiStore.setState({ globalToast: null });
+		shellMocks.state.cloudClient.getSession = vi.fn(async () => { throw new CloudCpError("not found", { status: 404 }); });
+		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-gone");
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toContain("Session not found"));
+	});
+
+	it("drops a Cloud lookup when a newer link waits for a paired machine", async () => {
+		let answer: (value: unknown) => void = () => undefined;
+		shellMocks.state.cloudClient = { getSession: vi.fn(() => new Promise((resolve) => { answer = resolve; })) };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		const view = await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-cloud");
+
+		useUiStore.setState({ remoteHosts: true });
+		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connecting" }], listed: true, settled: true, refresh: async () => undefined };
+		await act(async () => {
+			view.rerender(
+				<Suspense fallback={null}>
+					<ShellRoute />
+				</Suspense>,
+			);
+		});
+		emitSessionDeepLink("ao-app://sessions/proj-remote/sess-remote");
+		await act(async () => answer({ session: { id: "sess-cloud", projectId: "proj-cloud", isTerminated: false } }));
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
-		expect(useUiStore.getState().globalToast?.title).toContain("more than one machine");
+		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 
 	it("holds a remote-targeted link until the host's workspace data settles", async () => {

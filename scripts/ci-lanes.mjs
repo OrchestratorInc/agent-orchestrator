@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildGoGraph, pickGoTargets } from './ci-go-affected.mjs';
 
 const FRONTEND = /^(frontend\/(?!src\/docs\/|native\/)|packages\/(product-ui|shared|cloud-client)\/)/;
 const DOCS_REFERENCE = /^backend\/(cmd\/docsref\/|internal\/(adapters\/(agent\/|chatdriver\/|reviewer\/|registry\.go$)|domain\/(harness|reviewerharness)\.go$)|go\.(mod|sum)$)/;
@@ -20,24 +21,38 @@ export const LANES = {
 
 export const FRONTEND_WORKFLOW_LANES = ['frontend', 'docs', 'boundary', 'cloud', 'product-ui', 'mac-native'];
 
-const EVERY_LANE = /^(\.github\/(workflows|actions)\/|scripts\/ci-lanes\.mjs$)/;
+const EVERY_LANE = /^(\.github\/(workflows|actions)\/|scripts\/ci-(lanes|go-affected)\.mjs$)/;
 const ALL_VITEST = /^(frontend\/(package(-lock)?\.json|vite[^/]*\.ts|vitest[^/]*\.ts|tsconfig[^/]*\.json|src\/renderer\/test\/|scripts\/)|packages\/(product-ui|shared)\/)/;
 const FILE_LIMIT = 3000;
 
-export function pickLanes({ event, draft = false, base = 'main', fork = false, labels = [], files = [] }) {
-  if (event === 'pull_request' && !draft && base !== 'main' && fork) {
+// A PR into any other branch is stacked: it is tested when it moves to one of these.
+export const TESTED_BASES = ['main', 'stable'];
+
+export function pickLanes({ event, draft = false, base = 'main', fork = false, labels = [], files = [], goGraph }) {
+  const stacked = event === 'pull_request' && !TESTED_BASES.includes(base);
+  if (stacked && !draft && fork) {
     throw new Error(`This fork PR targets ${base}. CI cannot re-run it when it moves to main, so ci-ok stays red: target main and push again.`);
   }
-  if (event === 'pull_request' && (draft || base !== 'main')) {
-    return { lanes: [], full: false, macos: false, vitest: '' };
+  if (event === 'pull_request' && (draft || stacked)) {
+    return { lanes: [], full: false, macos: false, vitest: '', goCore: '', goCoreShards: [0], goStorage: '' };
   }
-  const full = event !== 'pull_request' || labels.includes('ci:full');
+  // Nothing re-tests stable after a merge, so its release and hotfix PRs get what a push to main gets.
+  const full = event !== 'pull_request' || base === 'stable' || labels.includes('ci:full');
   const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
   const every = full || files.length >= FILE_LIMIT || paths.some(path => EVERY_LANE.test(path));
   const hit = lane => paths.some(path => LANES[lane].some(rule => rule.test(path)));
   const macos = full || labels.includes('ci:macos') || hit('mac-native');
   const lanes = Object.keys(LANES).filter(lane => (lane === 'mac-native' ? macos : every || hit(lane)));
-  return { lanes, full, macos, vitest: vitestTarget(lanes, every || paths.some(path => ALL_VITEST.test(path)), files) };
+  const go = pickGoTargets({ full: every, lanes, files, graph: goGraph, goLaneRules: LANES.go });
+  return {
+    lanes,
+    full,
+    macos,
+    vitest: vitestTarget(lanes, every || paths.some(path => ALL_VITEST.test(path)), files),
+    goCore: go.corePackages,
+    goCoreShards: go.coreShards,
+    goStorage: go.storagePackages,
+  };
 }
 
 function vitestTarget(lanes, all, files) {
@@ -55,6 +70,9 @@ export function outputs(pick) {
     `frontend=${pick.lanes.some(lane => FRONTEND_WORKFLOW_LANES.includes(lane))}`,
     `full=${pick.full}`,
     `vitest=${pick.vitest}`,
+    `go_core=${pick.goCore ?? ''}`,
+    `go_core_shards=${JSON.stringify(pick.goCoreShards ?? [0])}`,
+    `go_storage=${pick.goStorage ?? ''}`,
   ].join('\n') + '\n';
 }
 
@@ -78,7 +96,8 @@ function readPullRequest(repo, number) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const event = process.env.GITHUB_EVENT_NAME;
   const input = event === 'pull_request' ? { event, ...readPullRequest(process.env.GITHUB_REPOSITORY, process.env.PR) } : { event };
-  const pick = pickLanes(input);
+  const goGraph = event === 'pull_request' ? buildGoGraph(fileURLToPath(new URL('../backend', import.meta.url))) : undefined;
+  const pick = pickLanes({ ...input, goGraph });
   console.error(JSON.stringify({ ...input, files: input.files?.length, ...pick }));
   process.stdout.write(outputs(pick));
 }
