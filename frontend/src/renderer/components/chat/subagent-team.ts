@@ -288,6 +288,33 @@ export function withSpawnedSessions(
 	});
 }
 
+/**
+ * Name the harness each launch ran under, for a session that changed harness since.
+ *
+ * A native launch records no harness, so its logo fell back to the session's current
+ * one: a Claude subagent turned into an OpenCode one the moment the session switched.
+ * The switch marker says which harness the session left, so every launch before it
+ * that names none ran under that one. A launch after the last switch is left alone and
+ * keeps falling back to the session's harness, which is still the one it ran under.
+ */
+export function withLaunchHarness(items: ConversationItem[]): ConversationItem[] {
+	let left: string | undefined;
+	let changed = false;
+	const out = items.slice();
+	for (let index = out.length - 1; index >= 0; index--) {
+		const item = out[index]!;
+		if (item.kind !== "activity") continue;
+		if (item.detail?.event === "provider_switch") {
+			left = stringOf(item.detail.sourceHarness) ?? left;
+			continue;
+		}
+		if (!left || item.detail?.harness || !isSubagentLaunch(item)) continue;
+		out[index] = { ...item, detail: { ...item.detail, harness: left } };
+		changed = true;
+	}
+	return changed ? out : items;
+}
+
 export function launchedSession(launch: ConversationActivity): string | undefined {
 	return launch.activityKind === "ao_action" ? stringOf(launch.detail?.targetSessionId) : undefined;
 }

@@ -7,6 +7,7 @@ import {
 	readSubagent,
 	sessionChildTranscript,
 	stepSections,
+	withLaunchHarness,
 	withSpawnedSessions,
 } from "./subagent-team";
 
@@ -1011,5 +1012,56 @@ describe("withSpawnedSessions", () => {
 	it("leaves a failed spawn alone", () => {
 		const failed = { ...spawned("c2"), status: "failed" as const };
 		expect(withSpawnedSessions([failed], new Set(), new Map())).toEqual([failed]);
+	});
+});
+
+describe("withLaunchHarness", () => {
+	function switched(sequence: number, sourceHarness: string, targetHarness: string): ConversationActivity {
+		return {
+			kind: "activity",
+			id: `switch-${sequence}`,
+			sequence,
+			revision: 0,
+			activityKind: "system",
+			status: "completed",
+			summary: `Switched provider from ${sourceHarness} to ${targetHarness}`,
+			detail: { event: "provider_switch", sourceHarness, targetHarness },
+			createdAt: at(sequence),
+		};
+	}
+	const harnessOf = (items: ConversationItem[], id: string) => {
+		const found = items.find((item) => item.id === id) as ConversationActivity;
+		return readSubagent(found, [], false).harness;
+	};
+
+	it("keeps a launch on the harness the session left after it, not the current one", () => {
+		const items = withLaunchHarness([launch("a", { sequence: 1 }), switched(2, "claude-code", "opencode"), launch("b", { sequence: 3 })]);
+		expect(harnessOf(items, "a")).toBe("claude-code");
+		// Nothing switched after it, so it still falls back to the session's harness.
+		expect(harnessOf(items, "b")).toBeUndefined();
+	});
+
+	it("gives each launch the harness of its own stretch across several switches", () => {
+		const items = withLaunchHarness([
+			launch("a", { sequence: 1 }),
+			switched(2, "claude-code", "codex"),
+			launch("b", { sequence: 3 }),
+			switched(4, "codex", "opencode"),
+		]);
+		expect(harnessOf(items, "a")).toBe("claude-code");
+		expect(harnessOf(items, "b")).toBe("codex");
+	});
+
+	it("leaves a harness the launch already names, and steps that are not launches", () => {
+		const named = { ...launch("a", { sequence: 1 }), detail: { ...launch("a").detail, harness: "grok" } } as ConversationActivity;
+		const child = step("s1", "tool-a", { sequence: 2 });
+		const items = withLaunchHarness([named, child, switched(3, "claude-code", "opencode")]);
+		expect(harnessOf(items, "a")).toBe("grok");
+		expect(items[1]).toBe(child);
+	});
+
+	it("returns the same list when no launch needs a harness", () => {
+		const items = [launch("a", { sequence: 1 })];
+		expect(withLaunchHarness(items)).toBe(items);
 	});
 });
