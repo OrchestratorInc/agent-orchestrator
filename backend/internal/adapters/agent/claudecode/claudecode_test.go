@@ -1735,3 +1735,32 @@ func TestErrorOriginStack(t *testing.T) {
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/agent/claudecode")
 }
+
+func TestClaudeInChromeArgsFollowsEnabledByDefault(t *testing.T) {
+	chrome := map[string]any{"chrome": nil}
+	tests := []struct {
+		name, config, sessionCFC, daemonCFC string
+		want                                map[string]any
+	}{
+		{name: "enabled", config: `{"claudeInChromeDefaultEnabled":true}`, want: chrome},
+		{name: "disabled", config: `{"claudeInChromeDefaultEnabled":false}`},
+		{name: "missing config"},
+		{name: "session env chooses", config: `{"claudeInChromeDefaultEnabled":true}`, sessionCFC: "0"},
+		{name: "daemon env chooses", config: `{"claudeInChromeDefaultEnabled":true}`, daemonCFC: "0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(claudeInChromeEnv, tt.daemonCFC)
+			dir := t.TempDir()
+			if tt.config != "" {
+				if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(tt.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := map[string]string{claudeConfigDirEnv: dir, claudeInChromeEnv: tt.sessionCFC}
+			if got := ClaudeInChromeArgs(env); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("ClaudeInChromeArgs = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

@@ -328,6 +328,32 @@ func claudeLaunchConfigPaths(env map[string]string) (settingsPath, globalConfigP
 	return filepath.Join(configDir, "settings.json"), globalConfigPath, nil
 }
 
+const claudeInChromeEnv = "CLAUDE_CODE_ENABLE_CFC"
+
+// ClaudeInChromeArgs returns the extra CLI args that apply Claude in Chrome's
+// "Enabled by default" setting, which SDK sessions ignore. A non-blank
+// CLAUDE_CODE_ENABLE_CFC is the user's explicit choice and Claude applies it.
+func ClaudeInChromeArgs(env map[string]string) map[string]any {
+	if strings.TrimSpace(env[claudeInChromeEnv]) != "" || strings.TrimSpace(os.Getenv(claudeInChromeEnv)) != "" {
+		return nil
+	}
+	_, path, err := claudeLaunchConfigPaths(env)
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var config struct {
+		ClaudeInChromeDefaultEnabled bool `json:"claudeInChromeDefaultEnabled"`
+	}
+	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &config) != nil || !config.ClaudeInChromeDefaultEnabled {
+		return nil
+	}
+	return map[string]any{"chrome": nil}
+}
+
 // Claude Code (verified in 2.1.287 through 2.1.302; the gate that enables it
 // defaults on from about 2.1.285) shows a one-time "Make auto mode your default
 // permission mode?" dialog once the session is idle, when the global config has
