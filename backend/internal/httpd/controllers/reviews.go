@@ -46,7 +46,7 @@ type ListReviewsResponse struct {
 type AutoReviewDecision struct {
 	Code        string `json:"code" description:"Machine-readable auto-review decision code."`
 	Reason      string `json:"reason" description:"Human-readable explanation of the latest auto-review decision."`
-	IsError     bool   `json:"isError" description:"True when the latest evaluation failed to start an automatic review."`
+	IsError     bool   `json:"isError" description:"True when the latest evaluation represents a policy evaluation, configuration, or trigger failure."`
 	EvaluatedAt string `json:"evaluatedAt" description:"RFC3339Nano timestamp of the latest auto-review decision."`
 }
 

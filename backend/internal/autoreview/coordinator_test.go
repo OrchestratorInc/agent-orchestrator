@@ -579,8 +579,9 @@ func TestInspectSessionUsesCachedDecisionWithinSweepIntervalAndPrunesOnSweep(t *
 	}
 	store.getErr = nil
 
-	// Sweep prunes terminated and deleted sessions from decisions.
+	// Sweep prunes terminated sessions from decisions even when auto-review is disabled.
 	store.session.IsTerminated = true
+	store.session.AutoReviewEnabled = false
 	if err := coord.Sweep(context.Background()); err != nil {
 		t.Fatalf("sweep terminated: %v", err)
 	}
@@ -590,6 +591,7 @@ func TestInspectSessionUsesCachedDecisionWithinSweepIntervalAndPrunesOnSweep(t *
 	if existsAfterTerm {
 		t.Fatal("expected terminated session decision to be pruned")
 	}
+	store.session.AutoReviewEnabled = true
 
 	// Re-populate with a live session, then delete it from the store and sweep.
 	store.session.IsTerminated = false
