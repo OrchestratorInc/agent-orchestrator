@@ -1776,6 +1776,27 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(fast()?.currentBoolean).toBe(true));
 	});
 
+	it("drops Fast mode when the worker's own model is one without it", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		// The worker's TUI runs Haiku, which has no Fast mode.
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ model: "haiku", models: [
+			{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+			{ id: "haiku", displayName: "Haiku", default: false },
+		] });
+		cloudMocks.chatProps.mockClear();
+		localStorage.setItem("cloud-chat-settings:org-1:session-1:claude-code", JSON.stringify({ fastMode: true }));
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().snapshot.settings).toMatchObject({ model: "haiku" }));
+		expect(props().snapshot.settings.fastMode).toBeUndefined();
+		expect(props().configOptions?.find((option: { id: string }) => option.id === "fast")).toBeUndefined();
+		expect(JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:claude-code") ?? "{}")).not.toHaveProperty("fastMode");
+	});
+
 	it("has the account's Cloud model lists read again once the session lists the account's own models", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, cliVersion: "2.1.287", models: [

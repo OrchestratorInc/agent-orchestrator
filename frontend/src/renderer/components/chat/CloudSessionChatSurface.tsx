@@ -2149,6 +2149,9 @@ export function CloudSessionChatSurface({
 			...(native.model ? { model: native.model } : {}),
 			...(native.model || native.reasoningEffort ? { reasoningEffort: native.reasoningEffort || undefined } : {}),
 		};
+		// Fast mode stays on only where the model the worker moved to offers it,
+		// as picking that model from the list would leave it.
+		if (next.fastMode && !catalog.find((model) => model.id === next.model)?.supportsFast) next.fastMode = undefined;
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		// The owner's window shares the worker's model with the session, so the
