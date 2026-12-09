@@ -157,6 +157,7 @@ import {
 	ApprovalCard,
 	AssistantMessage,
 	CompactionMarker,
+	OrchestratorV2Marker,
 	ProviderSwitchMarker,
 	ContinuedMarker,
 	HumanMessage,
@@ -5486,6 +5487,11 @@ export function Timeline({
 	// Fork is offered on finished turns; the latest is marked because every
 	// agent can fork it, while older turns need one that cuts its copy.
 	const latestForkTurnId = useMemo(() => groups.flatMap(turnsIn).findLast(forkableGroup)?.turnId, [groups]);
+	// A bot's chat draws bubbles only below the line where its orchestrator became a
+	// bot (Orchestrator V2): the turns above keep the look they had in V1.
+	const bubbleReplies = useContext(BubbleReplies);
+	const v2Sequence = useMemo(() => snapshot.items.findLast(isOrchestratorV2Marker)?.sequence, [snapshot.items]);
+	const beforeV2 = (group: TimelineGroup) => v2Sequence !== undefined && group.items.length > 0 && group.items.every((item) => item.sequence < v2Sequence);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
 		: groups.map((group, index) => ({ group, row: undefined, index }));
@@ -6919,6 +6925,7 @@ export function Timeline({
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
+								<BubbleReplies.Provider value={bubbleReplies && !beforeV2(group)}>
 								{group.folded ? (
 									<FoldedTurns
 										group={group}
@@ -6927,6 +6934,7 @@ export function Timeline({
 										renderTurn={renderTurn}
 									/>
 								) : renderTurn(group)}
+								</BubbleReplies.Provider>
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>
 								</EndedSpawnsContext.Provider>
@@ -8016,6 +8024,9 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.detail?.event === "provider_switch") {
 		return item.detail.silent ? null : <ProviderSwitchMarker activity={item} />;
 	}
+	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v2") {
+		return <OrchestratorV2Marker activity={item} />;
+	}
 	// Read by the event, not the kind: a steer is stored as a `system` activity
 	// because that is AO's only durable write that can attach to a turn in flight,
 	// but it is the user speaking and the timeline shows it that way.
@@ -8058,6 +8069,10 @@ const itemKey = (item: ConversationItem): string =>
 	item.kind === "message" && item.role === "user" && item.clientMessageId
 		? `client:${item.clientMessageId}`
 		: item.id;
+
+/** The line where a project's orchestrator became a bot (Orchestrator V2). */
+const isOrchestratorV2Marker = (item: ConversationItem): boolean =>
+	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator.v2";
 
 const isSilentProviderSwitch = (item: ConversationItem): boolean =>
 	item.kind === "activity" && item.detail?.event === "provider_switch" && Boolean(item.detail.silent);
@@ -8232,11 +8247,9 @@ const isAccountFailure = (group: TimelineGroup) => Boolean(group.outcome && acco
 
 const LOOSE_ACTIONS: Readonly<Record<string, "started" | "stopped">> = { "session.spawned": "started", "session.terminated": "stopped" };
 
-function looseNotice(item: ConversationItem): "started" | "stopped" | "reset" | "v2" | undefined {
+function looseNotice(item: ConversationItem): "started" | "stopped" | "reset" | undefined {
 	if (item.kind !== "activity" || outlived.has(item)) return undefined;
 	if (item.activityKind === "system" && item.detail?.event === "context.reset") return "reset";
-	// Where an orchestrator's conversation moved from Orchestrator V1 to V2.
-	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v2") return "v2";
 	return item.activityKind === "ao_action" && item.status === "completed" ? LOOSE_ACTIONS[aoActionName(item)] : undefined;
 }
 

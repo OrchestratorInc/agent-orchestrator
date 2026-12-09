@@ -4117,8 +4117,6 @@
 	"chat.background.tally.stopped_other": "{{count}} ajan durduruldu",
 	"chat.background.tally.reset_one": "bağlam sıfırlandı",
 	"chat.background.tally.reset_other": "{{count}} bağlam sıfırlama",
-	"chat.background.tally.v2_one": "V1 → V2",
-	"chat.background.tally.v2_other": "V1 → V2",
 	"chat.reports.count_one": "{{count}} aracı raporu",
 	"chat.reports.count_other": "{{count}} aracı raporu",
 	"chat.reports.needsYou_one": "{{count}} tanesi sizi bekliyor",
@@ -7172,6 +7170,8 @@
 	"projectBots.intro.drawing.objective": "Hedef: ödemeyi yayınla",
 	"projectBots.intro.drawing.ask": "Ödemeyi iki çalışana böl",
 	"projectBots.intro.drawing.reply": "\"Checkout tests\" başlatıldı",
+	"projectBots.switchMarker.label": "Bota geçiş yapıldı",
+	"projectBots.switchMarker.named": "Bota geçiş yapıldı · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Deneysel. Her projeyi bir bot olarak gösterir. İstediğiniz zaman V1'e dönebilirsiniz; hiçbir şey kaybolmaz.",
 	"settings.orchestratorModeSaveFailed": "Orchestrator modu değiştirilemedi. Tekrar deneyin."

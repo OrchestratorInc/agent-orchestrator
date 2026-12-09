@@ -4117,8 +4117,6 @@
 	"chat.background.tally.stopped_other": "{{count}} agents stopped",
 	"chat.background.tally.reset_one": "context reset",
 	"chat.background.tally.reset_other": "{{count}} context resets",
-	"chat.background.tally.v2_one": "V1 → V2",
-	"chat.background.tally.v2_other": "V1 → V2",
 	"chat.reports.count_one": "{{count}} Agent Report",
 	"chat.reports.count_other": "{{count}} Agent Reports",
 	"chat.reports.needsYou_one": "{{count}} needs you",
@@ -7172,6 +7170,8 @@
 	"projectBots.intro.drawing.objective": "Objective: ship checkout",
 	"projectBots.intro.drawing.ask": "Split checkout across two workers",
 	"projectBots.intro.drawing.reply": "Started \"Checkout tests\"",
+	"projectBots.switchMarker.label": "Switched to bot",
+	"projectBots.switchMarker.named": "Switched to bot · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Shows every project as a bot. Switch back to V1 at any time; nothing is lost.",
 	"settings.orchestratorModeSaveFailed": "Couldn't switch Orchestrator mode. Try again."

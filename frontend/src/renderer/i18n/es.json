@@ -4197,9 +4197,6 @@
 	"chat.background.tally.reset_one": "contexto reiniciado",
 	"chat.background.tally.reset_many": "{{count}} reinicios de contexto",
 	"chat.background.tally.reset_other": "{{count}} reinicios de contexto",
-	"chat.background.tally.v2_one": "V1 → V2",
-	"chat.background.tally.v2_many": "V1 → V2",
-	"chat.background.tally.v2_other": "V1 → V2",
 	"chat.reports.count_one": "{{count}} informe de agente",
 	"chat.reports.count_other": "{{count}} informes de agentes",
 	"chat.reports.count_many": "{{count}} informes de agentes",
@@ -7421,6 +7418,8 @@
 	"projectBots.intro.drawing.objective": "Objetivo: lanzar el checkout",
 	"projectBots.intro.drawing.ask": "Divide el checkout entre dos trabajadores",
 	"projectBots.intro.drawing.reply": "Inició \"Checkout tests\"",
+	"projectBots.switchMarker.label": "Cambiado a bot",
+	"projectBots.switchMarker.named": "Cambiado a bot · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Muestra cada proyecto como un bot. Puedes volver a V1 en cualquier momento; no se pierde nada.",
 	"settings.orchestratorModeSaveFailed": "No se pudo cambiar el modo de Orchestrator. Inténtalo de nuevo."

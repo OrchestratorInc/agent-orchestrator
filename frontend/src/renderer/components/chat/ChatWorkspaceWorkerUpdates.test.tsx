@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
+import { BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
@@ -1473,19 +1474,43 @@ describe("messages an outside tool relayed", () => {
 });
 
 describe("the V1 → V2 marker", () => {
-	it("draws the move to Orchestrator V2 as one line between the V1 history and what follows", () => {
-		const marker: ConversationActivity = {
-			kind: "activity", id: "ao-orchestrator-v2", sequence: 10, revision: 0, activityKind: "system",
-			status: "completed", summary: "V1 → V2", createdAt: at(5), detail: { event: "orchestrator.v2" },
-		};
-		renderOrchestrator([
-			automation("t1", 1, "Check usage."), { ...reply("t1", 1, "Usage is fine."), sequence: 3 },
-			marker,
-			{ ...automation("t2", 6, "What next?"), sequence: 11 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 12 },
-		]);
-		const line = screen.getByText("V1 → V2");
-		expect(screen.getAllByText("V1 → V2")).toHaveLength(1);
+	const marker: ConversationActivity = {
+		kind: "activity", id: "ao-orchestrator-v2", sequence: 10, revision: 0, activityKind: "system",
+		status: "completed", summary: "V1 → V2", createdAt: at(5), detail: { event: "orchestrator.v2" },
+	};
+	const items = (): ConversationItem[] => [
+		{ ...automation("t1", 1, "Check usage."), sequence: 1 }, { ...reply("t1", 1, "Usage is fine."), sequence: 3 },
+		marker,
+		{ ...automation("t2", 6, "What next?"), sequence: 11 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 12 },
+	];
+
+	it("draws the move to Orchestrator V2 as one switch line between the V1 history and what follows", () => {
+		renderOrchestrator(items());
+		const line = screen.getByRole("separator", { name: "Switched to bot" });
+		expect(screen.getAllByRole("separator", { name: /^Switched to bot/ })).toHaveLength(1);
+		expect(screen.queryByText("V1 → V2")).not.toBeInTheDocument();
 		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(line.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("names the bot, and keeps the bubbles of a bot's chat below the line", () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
+						<BubbleReplies.Provider value>
+							<ChatWorkspace snapshot={snapshot(items(), "completed")} sessionRole="orchestrator" />
+						</BubbleReplies.Provider>
+					</ChatBotIdentity.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const line = screen.getByRole("separator", { name: "Switched to bot · Juno" });
+		expect(within(line).getByTestId("bot-face")).toBeInTheDocument();
+		// Above the line the V1 reply keeps its look; below it the reply is a bubble.
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
 	});
 });

@@ -681,6 +681,45 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 	);
 }
 
+/**
+ * Where a project's orchestrator became a bot (Orchestrator V2): one line across
+ * the chat, like a harness switch, with the chat above it as it was and the bot's
+ * bubbles below. A line only seconds old is the switch just made, so the bot's
+ * name opens from closed; older ones start open.
+ */
+export function OrchestratorV2Marker({ activity }: { activity: ConversationActivity }) {
+	const { t } = useTranslation();
+	const bot = useContext(ChatBotIdentity);
+	const [open, setOpen] = useState(() => !(Date.now() - Date.parse(activity.createdAt) < 8000));
+	useEffect(() => {
+		if (open) return;
+		let inner = 0;
+		const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setOpen(true)); });
+		return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
+	}, [open]);
+	return (
+		<div
+			role="separator"
+			aria-label={bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label")}
+			className="flex min-w-0 items-center gap-3 py-2 text-xs text-muted-foreground"
+		>
+			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
+			<div aria-hidden="true" className="flex min-w-0 items-center">
+				{bot ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
+				<span className="shrink-0">{t("projectBots.switchMarker.label")}</span>
+				{bot ? (
+					<div className={cn("grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none", open ? "grid-cols-[1fr]" : "grid-cols-[0fr]")}>
+						<div className="min-w-0 overflow-hidden">
+							<span className="block w-max whitespace-nowrap pl-1">· {bot.name}</span>
+						</div>
+					</div>
+				) : null}
+			</div>
+			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
+		</div>
+	);
+}
+
 export interface TurnOutcomeRetryControl {
 	onRetry: () => void;
 	pending?: boolean;
@@ -1397,6 +1436,9 @@ export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
+
+/** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
+export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
 
 export function formatTime(iso: string): string {
 	const parsed = new Date(iso);

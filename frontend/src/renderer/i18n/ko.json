@@ -4100,8 +4100,6 @@
 	"chat.background.tally.stopped_other": "에이전트 중지 {{count}}개",
 	"chat.background.tally.reset_one": "컨텍스트 초기화 {{count}}회",
 	"chat.background.tally.reset_other": "컨텍스트 초기화 {{count}}회",
-	"chat.background.tally.v2_one": "V1 → V2",
-	"chat.background.tally.v2_other": "V1 → V2",
 	"chat.reports.count_one": "에이전트 보고서 {{count}}개",
 	"chat.reports.count_other": "에이전트 보고서 {{count}}개",
 	"chat.reports.needsYou_one": "{{count}}개 확인 필요",
@@ -7192,6 +7190,8 @@
 	"projectBots.intro.drawing.objective": "목표: 결제 출시",
 	"projectBots.intro.drawing.ask": "결제를 두 작업자로 나눠 줘",
 	"projectBots.intro.drawing.reply": "\"Checkout tests\" 시작",
+	"projectBots.switchMarker.label": "봇으로 전환됨",
+	"projectBots.switchMarker.named": "봇으로 전환됨 · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "실험 기능. 모든 프로젝트를 봇으로 보여줍니다. 언제든 V1로 돌아갈 수 있으며 아무것도 사라지지 않습니다.",
 	"settings.orchestratorModeSaveFailed": "Orchestrator 모드를 전환하지 못했습니다. 다시 시도하세요."

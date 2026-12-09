@@ -4100,8 +4100,6 @@
 	"chat.background.tally.stopped_other": "エージェント停止 {{count}} 件",
 	"chat.background.tally.reset_one": "コンテキストのリセット {{count}} 件",
 	"chat.background.tally.reset_other": "コンテキストのリセット {{count}} 件",
-	"chat.background.tally.v2_one": "V1 → V2",
-	"chat.background.tally.v2_other": "V1 → V2",
 	"chat.reports.count_one": "エージェントレポート {{count}} 件",
 	"chat.reports.count_other": "エージェントレポート {{count}} 件",
 	"chat.reports.needsYou_one": "{{count}} 件が対応待ち",
@@ -7192,6 +7190,8 @@
 	"projectBots.intro.drawing.objective": "目標：チェックアウトを出荷",
 	"projectBots.intro.drawing.ask": "チェックアウトを2つのワーカーに分けて",
 	"projectBots.intro.drawing.reply": "「Checkout tests」を開始",
+	"projectBots.switchMarker.label": "ボットに切り替え済み",
+	"projectBots.switchMarker.named": "ボットに切り替え済み · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "試験運用中。すべてのプロジェクトをボットとして表示します。いつでも V1 に戻せ、何も失われません。",
 	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。"

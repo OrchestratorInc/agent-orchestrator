@@ -4082,8 +4082,6 @@
 	"chat.background.tally.stopped_other": "停止了 {{count}} 个智能体",
 	"chat.background.tally.reset_one": "上下文重置 {{count}} 次",
 	"chat.background.tally.reset_other": "上下文重置 {{count}} 次",
-	"chat.background.tally.v2_one": "V1 → V2",
-	"chat.background.tally.v2_other": "V1 → V2",
 	"chat.reports.count_one": "{{count}} 份智能体报告",
 	"chat.reports.count_other": "{{count}} 份智能体报告",
 	"chat.reports.needsYou_one": "{{count}} 项需要你处理",
@@ -7174,6 +7172,8 @@
 	"projectBots.intro.drawing.objective": "目标：上线结账",
 	"projectBots.intro.drawing.ask": "把结账拆给两个工作者",
 	"projectBots.intro.drawing.reply": "已启动“Checkout tests”",
+	"projectBots.switchMarker.label": "已切换为机器人",
+	"projectBots.switchMarker.named": "已切换为机器人 · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "实验性功能。将每个项目显示为一个机器人。可随时切回 V1,不会丢失任何内容。",
 	"settings.orchestratorModeSaveFailed": "无法切换 Orchestrator 模式,请重试。"
