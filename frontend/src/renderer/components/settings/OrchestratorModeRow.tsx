@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOrchestratorMode, useOrchestratorModeSupported, useUpdateOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { cn } from "../../lib/utils";
+import { OrchestratorV2Intro } from "../projectbots/OrchestratorV2Intro";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 
@@ -15,8 +17,10 @@ export function OrchestratorModeRow() {
 	const supported = useOrchestratorModeSupported();
 	const mode = useOrchestratorMode();
 	const { update, saving, error } = useUpdateOrchestratorMode();
+	const [introOpen, setIntroOpen] = useState(false);
 	if (!supported) return null;
 	return (
+		<>
 		<SettingsRow
 			label={t("settings.orchestratorMode")}
 			description={
@@ -29,8 +33,14 @@ export function OrchestratorModeRow() {
 				aria-label={t("settings.orchestratorMode")}
 				checked={mode === "v2"}
 				disabled={saving}
-				onCheckedChange={(on) => update(on ? "v2" : "v1")}
+				onCheckedChange={(on) => {
+					update(on ? "v2" : "v1");
+					// Turning V2 on shows once what changes.
+					if (on) setIntroOpen(true);
+				}}
 			/>
 		</SettingsRow>
+		<OrchestratorV2Intro open={introOpen} onOpenChange={setIntroOpen} />
+		</>
 	);
 }

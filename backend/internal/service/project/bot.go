@@ -94,6 +94,39 @@ func explicitOrDefaultBotName(row domain.ProjectRecord) string {
 	return projectDisplayName(row)
 }
 
+// defaultBotColors gives each project without a chosen color its own, in
+// registration order: first the palette colors no project chose, then the
+// palette again from the start.
+func defaultBotColors(ordered []domain.ProjectRecord) map[string]string {
+	chosen := map[string]bool{}
+	for _, row := range ordered {
+		if bot := row.Config.Bot; bot != nil && bot.Color != "" {
+			base, _, _ := strings.Cut(bot.Color, ".")
+			chosen[base] = true
+		}
+	}
+	var free []string
+	for _, color := range domain.ProjectBotDefaultColors {
+		if !chosen[color] {
+			free = append(free, color)
+		}
+	}
+	out := make(map[string]string, len(ordered))
+	next := 0
+	for _, row := range ordered {
+		if bot := row.Config.Bot; bot != nil && bot.Color != "" {
+			continue
+		}
+		if next < len(free) {
+			out[row.ID] = free[next]
+		} else {
+			out[row.ID] = domain.ProjectBotDefaultColors[(next-len(free))%len(domain.ProjectBotDefaultColors)]
+		}
+		next++
+	}
+	return out
+}
+
 // botIdentities resolves every project's bot. Chosen names are taken first;
 // a project showing its own name gets a "-2", "-3" suffix when that name is
 // already taken, in registration order.
@@ -107,8 +140,9 @@ func botIdentities(rows []domain.ProjectRecord) map[string]BotIdentity {
 			taken[strings.ToLower(row.Config.Bot.Name)] = true
 		}
 	}
+	defaults := defaultBotColors(ordered)
 	for _, row := range ordered {
-		identity := BotIdentity{Color: domain.DefaultProjectBotColor}
+		identity := BotIdentity{Color: defaults[row.ID]}
 		if bot := row.Config.Bot; bot != nil {
 			identity.Objective, identity.SetUp = bot.Objective, bot.SetUp
 			if bot.Color != "" {

@@ -3,7 +3,7 @@ import { PanelRight, X } from "@/components/app-icons";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useEnsureChatOrchestrator, useSetProjectBot, type EnsureChatResult, type ProjectBotIdentity } from "../../hooks/useProjectBot";
+import { useEnsureChatOrchestrator, useProjectRepos, useSetProjectBot, type EnsureChatResult, type ProjectBotIdentity } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery, useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -16,7 +16,15 @@ import { BotLookPopover } from "../bots/BotLookPopover";
 import { BotMascot } from "../bots/BotMascot";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { ProjectBotPanel, ProjectRepoTray } from "./ProjectBotPanel";
+import { type BotCharacter, botLookToken, parseBotLook } from "../../lib/bot-palette";
+import { onboardingPanelDescriptionClass, onboardingPanelTitleClass } from "../../lib/onboarding-ui";
+import { cn } from "../../lib/utils";
+import { BotCharacterPicker } from "../bots/BotCharacterPicker";
+import { BotColorPicker } from "../bots/BotColorPicker";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
+import { Label } from "../ui/label";
+import { Textarea } from "../ui/textarea";
+import { ProjectBotPanel, ProjectRepoSetupCard, ProjectRepoTray } from "./ProjectBotPanel";
 
 const SIZING = { ...inspectorSizing("summary"), defaultWidth: 380, storageKey: "ao.projectBots.panelWidthPx" };
 
@@ -41,47 +49,69 @@ export function useProjectWorkspace(projectId: string, hostId?: string): { works
 }
 
 /**
- * Asked once, the first time a project opens in V2: the bot's name (the
- * project's by default) and look. Save and Skip both mark it done; the chat
- * starts behind it either way.
+ * Asked once, the first time a project opens in V2: its orchestrator's name
+ * (the project's by default), look and objective. Save and Skip both mark it
+ * set up; the switch to Chat runs behind it either way.
  */
-function NameYourBotCard({ bot, projectId, hostId }: { bot: ProjectBotIdentity; projectId: string; hostId?: string }) {
+function SetUpOrchestratorDialog({ bot, projectId, hostId }: { bot: ProjectBotIdentity; projectId: string; hostId?: string }) {
 	const { t } = useTranslation();
 	const setBot = useSetProjectBot(projectId, hostId);
+	const initial = parseBotLook(bot.color);
 	const [name, setName] = useState(bot.name);
-	const [look, setLook] = useState(bot.color);
+	const [color, setColor] = useState<string>(initial.color);
+	const [character, setCharacter] = useState<BotCharacter>(initial.character);
+	const [objective, setObjective] = useState(bot.objective ?? "");
+	const look = botLookToken(color, character);
 	const save = () => {
 		const next = name.trim();
 		setBot.mutate({
 			name: next && (bot.nameSet || next !== bot.name) ? next : undefined,
 			color: look !== bot.color ? look : undefined,
+			objective: objective.trim() !== (bot.objective ?? "") ? objective.trim() : undefined,
 			setUp: true,
 		});
 	};
+	const skip = () => setBot.mutate({ setUp: true });
 	return (
-		<section aria-label={t("projectBots.nameCard.title")} className="mx-auto flex w-full max-w-md flex-col gap-3 rounded-xl border border-border bg-card p-4">
-			<div className="flex items-center gap-3">
-				<BotLookPopover name={name || bot.name} look={look} size="md" onChange={setLook} disabled={setBot.isPending} />
-				<div className="flex min-w-0 flex-1 flex-col gap-1">
-					<h2 className="text-sm font-semibold text-foreground">{t("projectBots.nameCard.title")}</h2>
-					<Input
-						aria-label={t("projectBots.name")}
-						value={name}
-						maxLength={64}
-						disabled={setBot.isPending}
-						onChange={(event) => setName(event.target.value)}
-						onKeyDown={(event) => {
-							if (event.key === "Enter") save();
-						}}
-					/>
-				</div>
-			</div>
-			{setBot.error ? <p role="alert" className="text-sm text-error">{apiErrorMessage(setBot.error, t("projectBots.saveFailed"))}</p> : null}
-			<div className="flex justify-end gap-2">
-				<Button variant="ghost" size="sm" disabled={setBot.isPending} onClick={() => setBot.mutate({ setUp: true })}>{t("projectBots.nameCard.skip")}</Button>
-				<Button size="sm" disabled={setBot.isPending || !name.trim()} onClick={save}>{t("projectBots.nameCard.save")}</Button>
-			</div>
-		</section>
+		<Dialog open onOpenChange={(open) => { if (!open && !setBot.isPending) skip(); }}>
+			<DialogContent className="max-w-[min(440px,calc(100vw-24px))] gap-0 p-0" data-orchestrator-setup="">
+				<DialogTitle className={cn(onboardingPanelTitleClass, "pt-4 text-center")}>{t("projectBots.setup.title")}</DialogTitle>
+				<DialogDescription className={cn(onboardingPanelDescriptionClass, "text-center")}>{t("projectBots.setup.hint")}</DialogDescription>
+				<form
+					className="flex flex-col gap-5 px-4 pb-4"
+					onSubmit={(event) => {
+						event.preventDefault();
+						save();
+					}}
+				>
+					<div className="flex flex-col items-center gap-4">
+						<BotCharacterPicker color={look} value={character} onChange={setCharacter} size="md" disabled={setBot.isPending} />
+						<BotColorPicker value={color} onChange={setColor} disabled={setBot.isPending} label={t("projectBots.look")} />
+					</div>
+					<div className="flex flex-col gap-1.5">
+						<Label htmlFor="orchestrator-setup-name">{t("projectBots.name")}</Label>
+						<Input id="orchestrator-setup-name" value={name} maxLength={64} disabled={setBot.isPending} onChange={(event) => setName(event.target.value)} />
+					</div>
+					<div className="flex flex-col gap-1.5">
+						<Label htmlFor="orchestrator-setup-objective">{t("projectBots.objective.title")}</Label>
+						<Textarea
+							id="orchestrator-setup-objective"
+							placeholder={t("projectBots.objective.placeholder")}
+							value={objective}
+							maxLength={4000}
+							rows={3}
+							disabled={setBot.isPending}
+							onChange={(event) => setObjective(event.target.value)}
+						/>
+					</div>
+					{setBot.error ? <p role="alert" className="text-label leading-5 text-destructive">{apiErrorMessage(setBot.error, t("projectBots.saveFailed"))}</p> : null}
+					<div className="flex justify-end gap-2">
+						<Button type="button" variant="secondary" disabled={setBot.isPending} onClick={skip}>{t("projectBots.nameCard.skip")}</Button>
+						<Button type="submit" variant="primary" disabled={setBot.isPending || !name.trim()}>{t("projectBots.nameCard.save")}</Button>
+					</div>
+				</form>
+			</DialogContent>
+		</Dialog>
 	);
 }
 
@@ -134,6 +164,9 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const homeQuery = useWorkspaceSession(homeId, hostId, Boolean(homeId));
 	const home = homeQuery.data;
 	const setBot = useSetProjectBot(projectId, hostId);
+	const repos = useProjectRepos(projectId, hostId);
+	const noRepos = repos.isSuccess && repos.data.length === 0;
+	const [reposLater, setReposLater] = useState(false);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {
@@ -212,11 +245,12 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				} as CSSProperties}
 			>
 				<div data-panel="" className="relative flex min-w-0 flex-1 flex-col">
-					{bot.setUp ? null : (
+					{bot.setUp ? null : <SetUpOrchestratorDialog bot={bot} projectId={projectId} hostId={hostId} />}
+					{noRepos && !reposLater ? (
 						<div className="shrink-0 px-6 pt-6">
-							<NameYourBotCard bot={bot} projectId={projectId} hostId={hostId} />
+							<ProjectRepoSetupCard projectId={projectId} hostId={hostId} hostLabel={host?.label} onLater={() => setReposLater(true)} />
 						</div>
-					)}
+					) : null}
 					<div className="relative min-h-0 min-w-0 flex-1">{chat}</div>
 				</div>
 				<SessionInspectorRail
@@ -228,7 +262,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 					splitRef={splitRef}
 				>
 					<aside aria-label={t("projectBots.panel")} className="h-full min-h-0 overflow-y-auto">
-						<ProjectBotPanel workspace={workspace} bot={bot} hostId={hostId} hostLabel={host?.label} homeSessionId={homeId} />
+						<ProjectBotPanel workspace={workspace} bot={bot} hostId={hostId} hostLabel={host?.label} />
 					</aside>
 				</SessionInspectorRail>
 			</div>
