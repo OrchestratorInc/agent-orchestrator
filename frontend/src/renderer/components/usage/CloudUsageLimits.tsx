@@ -13,8 +13,12 @@ import { AgentAvatar } from "../AgentAvatar";
 import { formatPlanName } from "../settings/AgentAccountsSection";
 import { usedTone } from "./UsageLimits";
 
-/** The agents whose plan usage AO Cloud reads, in the local Limits view's order. */
-const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy"] as const;
+/**
+ * The agents whose plan usage AO Cloud reads, in the local Limits view's order.
+ * AGY is left out for now: its per-model quota is not read yet everywhere, so it
+ * would show as "No reading yet". It returns behind a setting.
+ */
+const CLOUD_LIMIT_AGENTS = ["codex", "claude-code"] as const;
 
 /**
  * A reading older than this may no longer match the plan: Claude's arrives only

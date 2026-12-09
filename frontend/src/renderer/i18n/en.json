@@ -5267,7 +5267,7 @@
 	"usage.view.spend": "Spend",
 	"usage.view.aoCloud": "AO Cloud",
 	"usage.cloudLimits.empty.title": "No Cloud subscription logins",
-	"usage.cloudLimits.empty.body": "Add a Claude, Codex or AGY login as an AO Cloud account to see its plan limits here. API keys have no plan limits.",
+	"usage.cloudLimits.empty.body": "Add a Claude or Codex login as an AO Cloud account to see its 5-hour and weekly limits here. API keys have no plan limits.",
 	"usage.cloudLimits.unavailable.title": "Limits aren't available",
 	"usage.cloudLimits.unavailable.body": "This control plane doesn't report your Cloud accounts' plan limits yet.",
 	"usage.unit": "Measure",
