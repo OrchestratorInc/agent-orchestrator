@@ -2794,17 +2794,20 @@ function OrchestratorsSection({
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarSectionHeader>
-			{listed.map((project) => (
-				<OrchestratorListRow
-					activeSessionId={activeSessionId}
-					avatarUrl={avatars.get(projectAvatarKey(project))}
-					detailed={density === "detailed"}
-					key={project.id}
-					onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
-					openOnMount={openOnMount === project.id}
-					project={project}
-				/>
-			))}
+			{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
+			<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
+				{listed.map((project) => (
+					<OrchestratorListRow
+						activeSessionId={activeSessionId}
+						avatarUrl={avatars.get(projectAvatarKey(project))}
+						detailed={density === "detailed"}
+						key={project.id}
+						onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
+						openOnMount={openOnMount === project.id}
+						project={project}
+					/>
+				))}
+			</div>
 		</div>
 	);
 }
