@@ -633,6 +633,38 @@ func ResolveOpenCodeBinary(ctx context.Context) (string, error) {
 	return candidates[0], nil
 }
 
+var (
+	candidatesForTestMu sync.Mutex
+	candidatesForTest   *[]string
+)
+
+// SetBinaryCandidatesForTest makes BinaryCandidates return exactly paths until
+// the returned restore func runs. Tests in other packages use it so their fake
+// opencode is the only candidate: otherwise a real OpenCode on PATH or in a
+// well-known install location can satisfy the version probe, start a real
+// process, and outlive the test (#9601). Production code never calls it.
+func SetBinaryCandidatesForTest(paths ...string) (restore func()) {
+	pinned := append([]string(nil), paths...)
+	candidatesForTestMu.Lock()
+	previous := candidatesForTest
+	candidatesForTest = &pinned
+	candidatesForTestMu.Unlock()
+	return func() {
+		candidatesForTestMu.Lock()
+		candidatesForTest = previous
+		candidatesForTestMu.Unlock()
+	}
+}
+
+func binaryCandidatesOverride() ([]string, bool) {
+	candidatesForTestMu.Lock()
+	defer candidatesForTestMu.Unlock()
+	if candidatesForTest == nil {
+		return nil, false
+	}
+	return append([]string(nil), (*candidatesForTest)...), true
+}
+
 // BinaryCandidates returns every distinct opencode executable in
 // resolution order: the LookPath winner, other PATH entries, then well-known
 // install locations. OpenCode 1 and 2 share an executable name, so a machine can
@@ -640,6 +672,9 @@ func ResolveOpenCodeBinary(ctx context.Context) (string, error) {
 func BinaryCandidates(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if override, ok := binaryCandidatesOverride(); ok {
+		return override, nil
 	}
 	var found []string
 	seen := map[string]bool{}
