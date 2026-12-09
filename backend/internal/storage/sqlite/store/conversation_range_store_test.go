@@ -48,7 +48,7 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 	}
 	at = at.Add(10 * time.Second)
 	prompt("turn-peer", "From another session", domain.MessageOriginHuman, "peer-session", true)
-	if got := lastRequest(); got == nil || got.MessageID != "turn-brief-prompt" || !got.Opening {
+	if got := lastRequest(); got == nil || got.ID != "turn-brief-prompt" || got.Kind != "message" || !got.Opening {
 		t.Fatalf("last request = %+v, want the opening brief", got)
 	}
 
@@ -56,8 +56,39 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 	prompt("turn-continue", "Continue", domain.MessageOriginHuman, "", true)
 	prompt("turn-queued", "Still waiting in the queue", domain.MessageOriginHuman, "", false)
 	got := lastRequest()
-	if got == nil || got.MessageID != "turn-user-prompt" || got.Text != "Now make it collapsible" || got.Opening {
+	if got == nil || got.ID != "turn-user-prompt" || got.Text != "Now make it collapsible" || got.Opening {
 		t.Fatalf("last request = %+v, want the newest typed message", got)
+	}
+
+	at = at.Add(time.Second)
+	if _, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "turn-steered-prompt", Text: "Fix the e2e flake", Origin: domain.MessageOriginAutomation,
+	}, "turn-steered", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindTurnToProvider(ctx, "turn-steered", "provider-turn-steered", at); err != nil {
+		t.Fatal(err)
+	}
+	for _, steer := range []struct{ id, detail string }{
+		{"steer-mine", `{"event":"steer","text":"Also run the full suite","origin":"human"}`},
+		{"steer-peer", `{"event":"steer","text":"Peer guidance","origin":"human","senderSessionId":"peer-session"}`},
+		{"system-plain", "not json"},
+	} {
+		at = at.Add(time.Second)
+		if err := s.UpsertActivity(ctx, conversation, "provider-turn-steered", domain.ConversationActivity{
+			ID: steer.id, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "steer",
+			Detail: []byte(steer.detail), ProviderItemID: "steer:" + steer.id,
+		}, at); err != nil {
+			t.Fatalf("steer %s: %v", steer.id, err)
+		}
+	}
+	if err := s.SettleTurn(ctx, conversation, "provider-turn-steered", domain.TurnStateCompleted, "", at); err != nil {
+		t.Fatal(err)
+	}
+	seedToolTurn(t, s, conversation, session, "turn-ci-4", 1, at.Add(time.Second))
+	got = lastRequest()
+	if got == nil || got.ID != "steer-mine" || got.Kind != "steer" || got.Text != "Also run the full suite" || got.Opening {
+		t.Fatalf("last request = %+v, want the user's own steer", got)
 	}
 }
 

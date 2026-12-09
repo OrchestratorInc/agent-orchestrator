@@ -44,14 +44,14 @@ export function pickLastRequest({ sent, pendingEcho, server, wholeHistoryLoaded 
 			at: server.createdAt,
 			opening: Boolean(server.opening),
 			truncated: server.truncated,
-			target: { messageId: server.messageId },
+			target: server.kind === "steer" ? { activitySequence: server.sequence } : { messageId: server.id },
 		};
 	}
 	if (!loaded) return undefined;
 	return {
 		text: userRequestBody(sentItemText(loaded)),
 		at: loaded.createdAt,
-		opening: server ? server.messageId === loaded.id && Boolean(server.opening) : wholeHistoryLoaded && requests.length === 1 && loaded.kind === "message",
+		opening: server ? server.id === loaded.id && Boolean(server.opening) : wholeHistoryLoaded && requests.length === 1 && loaded.kind === "message",
 		target: loaded.kind === "message" ? { messageId: loaded.id } : { activitySequence: loaded.sequence },
 	};
 }

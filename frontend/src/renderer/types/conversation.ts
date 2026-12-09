@@ -1156,7 +1156,8 @@ export interface McpServer {
 }
 
 export interface ConversationLastRequest {
-	messageId: string;
+	id: string;
+	kind: "message" | "steer";
 	sequence: number;
 	text: string;
 	truncated?: boolean;

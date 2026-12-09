@@ -10787,7 +10787,9 @@ export interface components {
         ConversationLastRequestResponse: {
             /** Format: date-time */
             createdAt: string;
-            messageId: string;
+            id: string;
+            /** @enum {string} */
+            kind: "message" | "steer";
             opening?: boolean;
             /** Format: int64 */
             sequence: number;

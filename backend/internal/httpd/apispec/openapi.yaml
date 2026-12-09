@@ -31609,7 +31609,12 @@ components:
         createdAt:
           format: date-time
           type: string
-        messageId:
+        id:
+          type: string
+        kind:
+          enum:
+          - message
+          - steer
           type: string
         opening:
           type: boolean
@@ -31621,7 +31626,8 @@ components:
         truncated:
           type: boolean
       required:
-      - messageId
+      - id
+      - kind
       - sequence
       - text
       - createdAt
