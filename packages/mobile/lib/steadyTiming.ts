@@ -2,10 +2,10 @@ import { defineAnimation, Easing, type EasingFunction, type EasingFunctionFactor
 
 export const STEADY_STEP_MS = 1000 / 60;
 
-// A frame held up by a stall counts as one frame, so the motion pauses instead of jumping.
-export function steadyElapsed(elapsed: number, sincePrevious: number): number {
+// A frame much later than the one before counts as one frame: a stall pauses the motion instead of skipping it.
+export function steadyElapsed(elapsed: number, sincePrevious: number, previousGap: number): number {
 	"worklet";
-	return elapsed + Math.min(Math.max(sincePrevious, 0), STEADY_STEP_MS);
+	return elapsed + Math.min(Math.max(sincePrevious, 0), Math.max(STEADY_STEP_MS, previousGap));
 }
 
 type SteadyAnimation = {
@@ -14,6 +14,7 @@ type SteadyAnimation = {
 	startValue: number;
 	elapsed: number;
 	last: number;
+	gap: number;
 	ease: EasingFunction;
 	callback?: (finished?: boolean) => void;
 	onFrame: (animation: SteadyAnimation, now: number) => boolean;
@@ -30,7 +31,9 @@ export function withSteadyTiming(
 	return defineAnimation<SteadyAnimation>(toValue, () => {
 		"worklet";
 		const onFrame = (animation: SteadyAnimation, now: number) => {
-			animation.elapsed = steadyElapsed(animation.elapsed, now - animation.last);
+			const gap = now - animation.last;
+			animation.elapsed = steadyElapsed(animation.elapsed, gap, animation.gap);
+			animation.gap = gap;
 			animation.last = now;
 			if (duration <= 0 || animation.elapsed >= duration) {
 				animation.current = animation.toValue;
@@ -43,9 +46,10 @@ export function withSteadyTiming(
 			animation.startValue = value;
 			animation.current = value;
 			animation.elapsed = 0;
+			animation.gap = 0;
 			animation.last = now;
 			animation.ease = typeof easing === "object" ? easing.factory() : easing;
 		};
-		return { onFrame, onStart, callback, toValue, current: toValue, startValue: 0, elapsed: 0, last: 0, ease: (x: number) => x } as SteadyAnimation;
+		return { onFrame, onStart, callback, toValue, current: toValue, startValue: 0, elapsed: 0, last: 0, gap: 0, ease: (x: number) => x } as SteadyAnimation;
 	}) as unknown as number;
 }
