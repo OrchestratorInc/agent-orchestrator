@@ -727,7 +727,11 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 			<DialogContent
 				ref={share.contentRef}
 				showCloseButton={false}
-				className={cn(settingsDialogContentClass, "w-[min(560px,calc(100vw-24px))] rounded-lg border-(--color-border-overlay) bg-popover text-popover-foreground shadow-(--shadow-popover)")}
+				// The popover surface is the Settings card colour, so cards take the New
+				// project dialog's card fill to stand off it (`!` beats the unlayered
+				// settings-grouped-rows rule), and the dropdowns on them a translucent
+				// face, a step above the card. Inline Sharing in Settings keeps its cards.
+				className={cn(settingsDialogContentClass, "w-[min(560px,calc(100vw-24px))] rounded-lg border-(--color-border-overlay) bg-popover text-popover-foreground shadow-(--shadow-popover) [&_.settings-grouped-rows]:bg-(--color-bg-import-card)! [&_.settings-grouped-rows]:[--secondary:color-mix(in_oklch,var(--foreground)_6%,transparent)]")}
 				onClick={(event) => event.stopPropagation()}
 				// An Undo handed to the global toast keeps the dialog open when used.
 				onInteractOutside={(event) => {
