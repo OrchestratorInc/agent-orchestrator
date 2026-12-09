@@ -6479,6 +6479,15 @@ export interface components {
              * @enum {string}
              */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Interface the worker starts in (ao spawn --mode). Optional; omitted resolves it from the default interface the orchestrator was created with. chat needs a harness with a Chat controller, else the request is refused with 409 SESSION_MODE_UNSUPPORTED. */
+            interfaceMode?: components["schemas"]["SessionInterfaceMode"];
+            /**
+             * Format: uuid
+             * @description The orchestrator's creator's account the worker's harness runs on (ao spawn --account); the harness's default account when omitted. Accepted only by a control plane whose CurrentAccount reports agentAccounts.
+             */
+            agentAccountId?: string;
+            /** @description Starts the worker to review a pull request rather than work on it (ao spawn --review): automatic CI and review-comment fixing and AO's automatic review start off. Omitted or false keeps the project's defaults. */
+            review?: boolean;
         };
         ChatMessageInput: {
             /** @description The message. It may be empty only when attachmentIds names at least one file. */

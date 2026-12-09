@@ -13447,6 +13447,28 @@ components:
           description: >-
             Reasoning effort the worker's opening prompt runs with. Optional;
             empty uses the model's default.
+        interfaceMode:
+          $ref: "#/components/schemas/SessionInterfaceMode"
+          description: >-
+            Interface the worker starts in (ao spawn --mode). Optional;
+            omitted resolves it from the default interface the orchestrator
+            was created with. chat needs a harness with a Chat controller,
+            else the request is refused with 409 SESSION_MODE_UNSUPPORTED.
+        agentAccountId:
+          type: string
+          format: uuid
+          description: >-
+            The orchestrator's creator's account the worker's harness runs on
+            (ao spawn --account); the harness's default account when omitted.
+            Accepted only by a control plane whose CurrentAccount reports
+            agentAccounts.
+        review:
+          type: boolean
+          description: >-
+            Starts the worker to review a pull request rather than work on it
+            (ao spawn --review): automatic CI and review-comment fixing and
+            AO's automatic review start off. Omitted or false keeps the
+            project's defaults.
     ChatMessageInput:
       type: object
       additionalProperties: false
