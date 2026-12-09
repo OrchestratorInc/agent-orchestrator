@@ -122,8 +122,9 @@ function OrchestratorList({ first }: { first: { name: ReactNode; look: string } 
 
 /** Scene 2: opening one restarts it in Chat, its earlier conversation kept. */
 function RestartInChat() {
+	const { t } = useTranslation();
 	return (
-		<Window main={<><Line>earlier · opened "Fix login"</Line><div className="flex items-center gap-1.5"><Working />restarting in chat</div></>}>
+		<Window main={<><Line>{t("projectBots.intro.drawing.earlier")}</Line><div className="flex items-center gap-1.5"><Working />{t("projectBots.intro.drawing.restarting")}</div></>}>
 			<OrchestratorList first={{ name: "web-app", look: "blue" }} />
 		</Window>
 	);
@@ -131,6 +132,7 @@ function RestartInChat() {
 
 /** Scene 3: it is named and given a look once. */
 function SetUp({ reduce }: { reduce: boolean }) {
+	const { t } = useTranslation();
 	const target = "Shipper";
 	const [typed, setTyped] = useState(reduce ? target : "");
 	const [look, setLook] = useState(reduce ? "amber.singer" : "blue");
@@ -145,9 +147,9 @@ function SetUp({ reduce }: { reduce: boolean }) {
 		<Window
 			main={
 				<>
-					<Line strong>name · {typed}</Line>
-					<Line><span className="inline-flex items-center gap-1.5">look · <BotMascot color={look} baton={false} size="xs" className="size-icon-sm" /></span></Line>
-					<Line>objective · ship checkout</Line>
+					<Line strong>{`${t("projectBots.intro.drawing.name")} · ${typed}`}</Line>
+					<Line><span className="inline-flex items-center gap-1.5">{`${t("projectBots.intro.drawing.look")} · `}<BotMascot color={look} baton={false} size="xs" className="size-icon-sm" /></span></Line>
+					<Line>{t("projectBots.intro.drawing.objective")}</Line>
 				</>
 			}
 		>
@@ -158,9 +160,10 @@ function SetUp({ reduce }: { reduce: boolean }) {
 
 /** Scene 4: back to work, its sessions on the left. */
 function BackToWork() {
+	const { t } = useTranslation();
 	return (
-		<Window main={<><Line strong end>split checkout across two workers</Line><Line strong>started "Checkout tests"</Line></>}>
-			<SectionLabel>{useTranslation().t("shell.orchestrators")}</SectionLabel>
+		<Window main={<><Line strong end>{t("projectBots.intro.drawing.ask")}</Line><Line strong>{t("projectBots.intro.drawing.reply")}</Line></>}>
+			<SectionLabel>{t("shell.orchestrators")}</SectionLabel>
 			<Row selected name="Shipper" icon={<BotMascot color="amber.singer" baton={false} size="xs" className="size-icon-sm" />} />
 			<SessionLine label="Fix login" />
 			<SessionLine label="Checkout tests" />
