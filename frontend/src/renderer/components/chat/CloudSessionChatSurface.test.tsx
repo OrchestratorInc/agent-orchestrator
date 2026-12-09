@@ -1762,6 +1762,27 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
 	});
 
+	it("keeps a saved AGY account model when chat-models returns a release fallback", async () => {
+		window.localStorage.setItem(
+			`ao.cloud.turnSettings.org-1.${session.id}.agy`,
+			JSON.stringify({ model: "gemini-4-neon-high" }),
+		);
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [
+			{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+		] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(JSON.parse(window.localStorage.getItem(`ao.cloud.turnSettings.org-1.${session.id}.agy`) ?? "{}")).toEqual({
+			model: "gemini-4-neon-high",
+		});
+	});
+
 	it("leaves the Cloud model lists alone when the session's list is the CLI's built-in one", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [{ id: "gpt-6.1-sol", displayName: "GPT-6.1-Sol", default: true }] });
