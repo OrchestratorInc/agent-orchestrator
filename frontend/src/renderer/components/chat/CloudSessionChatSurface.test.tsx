@@ -1821,6 +1821,73 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "claude-code"] }));
 	});
 
+	it("asks an AGY worker for its chat models and invalidates the AGY catalog when accountListed is true", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, models: [
+			{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: true },
+		] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledWith("org-1", session.id, expect.any(Object)));
+		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
+	});
+
+	it("keeps a saved AGY account model on a release fallback only when the account catalog lists it", async () => {
+		const key = `cloud-chat-settings:org-1:${session.id}:agy`;
+		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };
+		const neon = { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false };
+		localStorage.setItem(key, JSON.stringify({ model: "gemini-4-neon-high" }));
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [hydrogen] });
+		let resolveCatalog!: (value: { models: typeof neon[] }) => void;
+		cloudMocks.listUserAgentModels.mockImplementationOnce(() => new Promise((resolve) => { resolveCatalog = resolve; }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const kept = render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(queryClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-neon-high" });
+		resolveCatalog({ models: [neon] });
+		await waitFor(() => expect(queryClient.getQueryState(["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"])?.status).toBe("success"));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-neon-high" });
+		const keptProps = cloudMocks.chatProps.mock.calls.at(-1)?.[0] as { models: { id: string }[]; snapshot: { settings: { model?: string } } };
+		expect(keptProps.snapshot.settings.model).toBe("gemini-4-neon-high");
+		expect(keptProps.models.map((model) => model.id)).toContain("gemini-4-neon-high");
+		kept.unmount();
+
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, model: "gemini-4-hydrogen-high", models: [hydrogen] });
+		const verifiedClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		verifiedClient.setQueryData(["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"], {
+			models: [{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false }],
+		});
+		const verified = render(
+			<QueryClientProvider client={verifiedClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(verifiedClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
+		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-hydrogen-high" }));
+		verified.unmount();
+
+		localStorage.setItem(key, JSON.stringify({ model: "gemini-4-neon-high" }));
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [hydrogen] });
+		const emptyClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={emptyClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(emptyClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
+		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({}));
+	});
+
 	it("leaves the Cloud model lists alone when the session's list is the CLI's built-in one", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [{ id: "gpt-6.1-sol", displayName: "GPT-6.1-Sol", default: true }] });
