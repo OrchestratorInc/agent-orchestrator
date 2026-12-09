@@ -237,7 +237,9 @@ func (c *conversation) noteAnnouncedLaunch(tool *toolState, turn string) {
 // startNamedChild follows the child a completed background launch names in
 // its result, for an agent that announces it nowhere else. The launch is
 // noted first (noteAnnouncedLaunch), and the child claims that launch only:
-// an earlier one whose result names the same child is another run's.
+// an earlier one whose result names the same child is another run's. A launch
+// whose run already ended, as the host replays one after a reattach, starts
+// nothing.
 func (c *conversation) startNamedChild(tool *toolState) {
 	if c.announcedSubagents == nil || c.announcedSubagents.Started == nil || tool.status != acpsdk.ToolCallStatusCompleted {
 		return
@@ -249,7 +251,7 @@ func (c *conversation) startNamedChild(tool *toolState) {
 	launch, _ := c.announcedLaunchOf(tool)
 	c.mu.Lock()
 	var events []ports.ChatEvent
-	if existing := c.announced[child]; existing == nil || existing.run != tool.id {
+	if existing := c.announced[child]; (existing == nil || existing.run != tool.id) && !c.announcedEndKeptLocked(child, tool.id) {
 		events = c.registerAnnouncedChildLocked(child, c.sessionID, nil, tool.id, child, launch.Title, tool.id)
 		c.watchNamedChildrenLocked()
 	}
@@ -345,6 +347,12 @@ func (c *conversation) keepAnnouncedEndLocked(end announcedEnd) {
 	if extra := len(c.announcedEnds) - maxAnnouncedChildren; extra > 0 {
 		c.announcedEnds = slices.Delete(c.announcedEnds, 0, extra)
 	}
+}
+
+// announcedEndKeptLocked reports whether the run launch started of child has
+// an end kept. The caller holds mu.
+func (c *conversation) announcedEndKeptLocked(child, launch string) bool {
+	return slices.ContainsFunc(c.announcedEnds, func(end announcedEnd) bool { return end.Session == child && end.Launch == launch })
 }
 
 // pruneAnnouncedEndsLocked drops the kept ends announcedResendFor has

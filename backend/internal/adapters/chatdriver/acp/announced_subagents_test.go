@@ -1349,6 +1349,18 @@ func TestNamedChildEndIsSentAgainAfterReattaching(t *testing.T) {
 	if kept := remembered(reattached); len(kept.AnnouncedEnds) != 1 {
 		t.Fatalf("ends remembered after sending again = %+v; want it kept for another reattach", kept.AnnouncedEnds)
 	}
+	// The host replays the ended run's launch: it starts nothing. A new launch
+	// of the same child starts a new run.
+	defer close(reattached.closing)
+	reattached.startNamedChild(&toolState{id: "call_bg", status: acpsdk.ToolCallStatusCompleted})
+	if sent := drain(reattached); len(sent) != 0 || reattached.announced["child-1"] != nil {
+		t.Fatalf("replayed launch sent %q and followed %+v; want nothing", sent, reattached.announced["child-1"])
+	}
+	reattached.announcedLaunches = append(reattached.announcedLaunches, &announcedLaunch{id: "call_new", turn: "turn-3", tool: &toolState{id: "call_new"}})
+	reattached.startNamedChild(&toolState{id: "call_new", status: acpsdk.ToolCallStatusCompleted})
+	if sent := drain(reattached); len(sent) != 1 || !strings.HasPrefix(sent[0], announcedRunTool+" ") || !strings.Contains(sent[0], " running ") {
+		t.Fatalf("new launch sent %q; want its run opened", sent)
+	}
 
 	mu.Lock()
 	readable = false
