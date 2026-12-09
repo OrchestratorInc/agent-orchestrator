@@ -1823,7 +1823,7 @@ function AutomationFormDialog({
 					</div>
 					</div>
 
-					<div className={cn(onboardingFooterActionsEndClass, "shrink-0 border-t border-border px-4 py-3")}>
+					<div className={cn(onboardingFooterActionsEndClass, "shrink-0 flex-wrap border-t border-border px-4 py-3")}>
 						<Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
 							{t("automations.cancel")}
 						</Button>
