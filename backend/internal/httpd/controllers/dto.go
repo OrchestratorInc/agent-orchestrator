@@ -4734,11 +4734,13 @@ type FinishConversationMCPSignInRequest struct {
 	CallbackURL string `json:"callbackUrl" maxLength:"4096"`
 }
 
-// ConversationLastRequestResponse is the newest message the user typed, so a
-// client can show it without paging back through history to find it.
+// ConversationLastRequestResponse is the newest message or steer the user typed, so
+// a client can show it without paging back through history to find it.
 type ConversationLastRequestResponse struct {
-	MessageID string `json:"messageId"`
-	Sequence  int64  `json:"sequence"`
+	// ID is the message's id, or the steer activity's when Kind is steer.
+	ID       string `json:"id"`
+	Kind     string `json:"kind" enum:"message,steer"`
+	Sequence int64  `json:"sequence"`
 	// Text is cut at a bound; Truncated says the message itself is longer.
 	Text      string `json:"text"`
 	Truncated bool   `json:"truncated,omitempty"`

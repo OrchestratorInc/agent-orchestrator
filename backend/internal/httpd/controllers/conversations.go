@@ -1878,7 +1878,8 @@ func lastRequestPayload(request *domain.ConversationLastRequest) *ConversationLa
 		return nil
 	}
 	return &ConversationLastRequestResponse{
-		MessageID: request.MessageID,
+		ID:        request.ID,
+		Kind:      request.Kind,
 		Sequence:  request.Sequence,
 		Text:      request.Text,
 		Truncated: request.Truncated,

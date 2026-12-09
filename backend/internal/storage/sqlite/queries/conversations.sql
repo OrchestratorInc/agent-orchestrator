@@ -1807,7 +1807,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 ), user_requests AS (
-    SELECT conversation_messages.id, conversation_messages.sequence, conversation_messages.text, conversation_messages.created_at
+    SELECT conversation_messages.id, 'message' AS kind, conversation_messages.sequence, conversation_messages.text, conversation_messages.created_at
     FROM conversation_messages
     JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
     WHERE conversation_messages.conversation_id = sqlc.arg(conversation_id)
@@ -1825,8 +1825,27 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
               OR hidden.state IN ('cancelled', 'queued')
             )
       ))
+    UNION ALL
+    SELECT conversation_activities.id, 'steer' AS kind, conversation_activities.sequence,
+           COALESCE(CASE WHEN json_valid(conversation_activities.detail_json) THEN json_extract(conversation_activities.detail_json, '$.text') END, conversation_activities.summary) AS text,
+           conversation_activities.created_at
+    FROM conversation_activities
+    JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
+    WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+      AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+      AND conversation_activities.kind = 'system'
+      AND CASE WHEN json_valid(conversation_activities.detail_json) THEN
+            json_extract(conversation_activities.detail_json, '$.event') = 'steer'
+            AND COALESCE(json_extract(conversation_activities.detail_json, '$.origin'), 'human') = 'human'
+            AND COALESCE(json_extract(conversation_activities.detail_json, '$.senderSessionId'), '') = ''
+          ELSE 0 END
+      AND (conversation_activities.turn_id IS NULL OR conversation_activities.turn_id NOT IN (
+          SELECT hidden.id FROM conversation_turns AS hidden
+          WHERE hidden.conversation_id = sqlc.arg(conversation_id)
+            AND (hidden.rolled_back_at IS NOT NULL OR hidden.state = 'cancelled')
+      ))
 )
-SELECT id, sequence, CAST(substr(text, 1, sqlc.arg(text_limit)) AS TEXT) AS text,
+SELECT id, kind, sequence, CAST(substr(text, 1, sqlc.arg(text_limit)) AS TEXT) AS text,
        CAST(length(text) > sqlc.arg(text_limit) AS INTEGER) AS truncated,
        created_at,
        CAST((SELECT COUNT(*) FROM user_requests) = 1 AS INTEGER) AS opening

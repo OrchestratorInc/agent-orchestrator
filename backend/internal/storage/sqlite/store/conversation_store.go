@@ -4433,7 +4433,8 @@ func (s *Store) conversationLastUserRequest(ctx context.Context, conversationID 
 		return nil, errors.Errorf("select last user request: %w", err)
 	}
 	return &domain.ConversationLastRequest{
-		MessageID: row.ID,
+		ID:        row.ID,
+		Kind:      row.Kind,
 		Sequence:  row.Sequence,
 		Text:      row.Text,
 		Truncated: row.Truncated != 0,

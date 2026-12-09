@@ -680,7 +680,7 @@ describe("Last request header", () => {
 		view.rerender(<ChatWorkspace snapshot={snapshotOf(automated, {
 			hasMoreBefore: true,
 			oldestSequence: 5,
-			lastRequest: { messageId: "brief", sequence: 1, text: "Build the pinned header", createdAt: "2026-09-01T10:01:00Z", opening: true },
+			lastRequest: { id: "brief", kind: "message", sequence: 1, text: "Build the pinned header", createdAt: "2026-09-01T10:01:00Z", opening: true },
 		})} />);
 		expect(header()).toHaveTextContent(/^Started with · .+: Build the pinned header$/);
 	});
@@ -698,7 +698,7 @@ describe("Last request header", () => {
 		render(<ChatWorkspace snapshot={snapshotOf(automated, {
 			hasMoreBefore: true,
 			oldestSequence: 5,
-			lastRequest: { messageId: "brief", sequence: 1, text, truncated: true, createdAt: "2026-09-01T10:01:00Z" },
+			lastRequest: { id: "brief", kind: "message", sequence: 1, text, truncated: true, createdAt: "2026-09-01T10:01:00Z" },
 		})} />);
 		const toggle = within(header()).getByRole("button", { expanded: false });
 		const body = within(header()).getByTestId("last-request-text");

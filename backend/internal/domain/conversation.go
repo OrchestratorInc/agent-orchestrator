@@ -785,10 +785,11 @@ func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUse
 	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")
 }
 
-// ConversationLastRequest is the newest message the user typed into a conversation.
-// Opening means it is the only one, which is the brief the session started with.
+// ConversationLastRequest is the newest message or steer the user typed into a
+// conversation. Opening means it is the only one: the brief the session started with.
 type ConversationLastRequest struct {
-	MessageID string
+	ID        string
+	Kind      string
 	Sequence  int64
 	Text      string
 	Truncated bool
