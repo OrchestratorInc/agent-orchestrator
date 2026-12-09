@@ -672,7 +672,11 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 					return RestoreResult{}, relaunchFailed("system prompt file", errors.Errorf("%s %s: system prompt file: %w", operation, rec.ID, promptErr))
 				}
 			}
-			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, false)); err != nil {
+			restoreCtx := restoredWorkspaceContext(rec, false)
+			if rec.Harness == domain.HarnessKimi {
+				restoreCtx = workspaceRestoreContext{}
+			}
+			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoreCtx); err != nil {
 				return RestoreResult{}, relaunchFailed("workspace preparation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 			}
 			m.clearWorkspacePrepOwed(rec.ID)
