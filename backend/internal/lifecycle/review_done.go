@@ -287,6 +287,51 @@ func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id
 	return delivered, found && !delivered && turn == domain.TurnStateQueued, err
 }
 
+// chatRelayState is where AO's last relay of a review thread to a Chat session
+// stands, for the follow-up sweep.
+type chatRelayState int
+
+const (
+	chatRelayNone      chatRelayState = iota // none sent for this thread signature
+	chatRelayQueued                          // waiting for the agent to take it
+	chatRelayTaken                           // the agent took it
+	chatRelayCancelled                       // a person cancelled it before the agent took it
+)
+
+// chatReviewRelay reads where the last relay of a review thread (key, sig)
+// to rec's Chat session stands, and settles one the agent took as raised
+// (seen) when it is not yet (raised false), as the observer would.
+func (m *Manager) chatReviewRelay(ctx context.Context, rec domain.SessionRecord, prURL, key, sig string, raised bool) (chatRelayState, error) {
+	chat, ok := m.store.(reviewNoticeChatStore)
+	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return chatRelayNone, nil
+	}
+	m.react.mu.Lock()
+	attempts := m.react.attempts[key]
+	m.react.mu.Unlock()
+	if attempts == 0 {
+		return chatRelayNone, nil
+	}
+	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, rec.ID, reviewFeedbackClientID(key, sig, attempts-1))
+	switch {
+	case err != nil:
+		return chatRelayNone, err
+	case !found:
+		return chatRelayNone, nil
+	case turn == domain.TurnStateCancelled && !started:
+		return chatRelayCancelled, nil
+	case turn == domain.TurnStateQueued && !started:
+		return chatRelayQueued, nil
+	}
+	if !raised {
+		m.react.mu.Lock()
+		m.react.seen[key] = sig
+		err = m.persistPRSignaturesLocked(ctx, prURL)
+		m.react.mu.Unlock()
+	}
+	return chatRelayTaken, err
+}
+
 // Caller holds key's send lock, which serializes this key's
 // settle-send-record span. react.mu is taken only around the shared maps and
 // the persisted payload, so a slow Chat store read or relay never blocks
