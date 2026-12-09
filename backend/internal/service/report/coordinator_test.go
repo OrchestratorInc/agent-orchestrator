@@ -138,8 +138,8 @@ type fencedClaimStore struct {
 	*coordinatorStore
 }
 
-func (s *fencedClaimStore) ClaimPendingReportBatch(ctx context.Context, project domain.ProjectID, token string, at time.Time) ([]domain.ReportRecord, error) {
-	claimed, err := s.coordinatorStore.ClaimPendingReportBatch(ctx, project, token, at)
+func (s *fencedClaimStore) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportLane, token string, at time.Time) ([]domain.ReportRecord, error) {
+	claimed, err := s.coordinatorStore.ClaimPendingReportBatch(ctx, lane, token, at)
 	for i := range s.reports {
 		if s.reports[i].ClaimToken == token {
 			s.reports[i].ClaimToken = ""
@@ -151,24 +151,32 @@ func (s *fencedClaimStore) ClaimPendingReportBatch(ctx context.Context, project 
 func TestCoordinatorFencedOutDeferSurfacesError(t *testing.T) {
 	now := time.Date(2026, 10, 17, 11, 0, 0, 0, time.UTC)
 	store := &fencedClaimStore{newCoordinatorStore(now)}
-	store.add(reportAt("one", "worker", now, now, "unsupported"))
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, RetryDelay: time.Second})
+	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	stuck := reportAt("one", "worker", now, now, "cannot continue")
+	stuck.State = domain.ReportStuck
+	store.add(stuck)
+	delivery := &coordinatorDelivery{interruptErr: errors.New("interrupt failed")}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
 
-	if _, err := c.RunDue(context.Background()); err == nil || !strings.Contains(err.Error(), "has no active orchestrator") || !strings.Contains(err.Error(), "matched no claimed batch") {
-		t.Fatalf("err = %v, want the orchestrator cause joined with the fenced-out defer", err)
+	if _, err := c.RunDue(context.Background()); err == nil || !strings.Contains(err.Error(), "interrupt failed") || !strings.Contains(err.Error(), "matched no claimed batch") {
+		t.Fatalf("err = %v, want the interrupt cause joined with the fenced-out defer", err)
 	}
 	if rec := store.reports[0]; rec.DeliveryState != domain.ReportClaimed || rec.DeliveryAttempts != 1 {
 		t.Fatalf("report = %#v, want it to stay claimed with one attempt", rec)
 	}
 }
 
-func TestCoordinatorExpiredUndeliverableBatchFails(t *testing.T) {
+func TestCoordinatorExpiredInterruptFailureFails(t *testing.T) {
 	now := time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
 	store := newCoordinatorStore(now)
-	store.add(reportAt("stale", "worker", now.Add(-2*time.Hour), now, "cannot deliver"))
+	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	stuck := reportAt("stale", "worker", now.Add(-2*time.Hour), now, "cannot continue")
+	stuck.State = domain.ReportStuck
+	store.add(stuck)
+	delivery := &coordinatorDelivery{interruptErr: errors.New("interrupt failed")}
 	c := NewCoordinator(CoordinatorDeps{
 		Store:    store,
-		Delivery: &coordinatorDelivery{},
+		Delivery: delivery,
 		Now:      func() time.Time { return now },
 		Expiry:   time.Hour,
 	})

@@ -374,7 +374,10 @@ func (c *Coordinator) deliverLane(ctx context.Context, lane domain.ReportLane) e
 }
 
 func (c *Coordinator) awaitRecipient(ctx context.Context, lane domain.ReportLane, batch PreparedBatch) error {
-	return c.backOffBatch(ctx, batch, errors.Errorf("project %s has no active orchestrator", lane.ProjectID))
+	// No live recipient exists, so the claimed batch waits for one to appear:
+	// a done report is kept pending past expiry until an orchestrator starts.
+	_, err := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(c.backoffDelay(batch)), fmt.Sprintf("project %s has no active orchestrator", lane.ProjectID))
+	return err
 }
 
 func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, batch PreparedBatch, target domain.SessionRecord) error {
