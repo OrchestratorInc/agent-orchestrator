@@ -1808,7 +1808,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 ), user_requests AS (
-    SELECT conversation_messages.id, 'message' AS kind, conversation_messages.sequence, conversation_messages.text, conversation_messages.created_at
+    SELECT conversation_messages.id, 'message' AS kind, conversation_messages.sequence, conversation_messages.created_at
     FROM conversation_messages
     JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
     WHERE conversation_messages.conversation_id = sqlc.arg(conversation_id)
@@ -1828,9 +1828,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             )
       ))
     UNION ALL
-    SELECT conversation_activities.id, 'steer' AS kind, conversation_activities.sequence,
-           COALESCE(CASE WHEN json_valid(conversation_activities.detail_json) THEN json_extract(conversation_activities.detail_json, '$.text') END, conversation_activities.summary) AS text,
-           conversation_activities.created_at
+    SELECT conversation_activities.id, 'steer' AS kind, conversation_activities.sequence, conversation_activities.created_at
     FROM conversation_activities
     JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
     WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
@@ -1856,11 +1854,22 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             AND (hidden.rolled_back_at IS NOT NULL OR hidden.state = 'cancelled')
       ))
 )
-SELECT id, kind, sequence, CAST(text AS TEXT) AS text, created_at,
+, newest AS (
+    SELECT id, kind, sequence, created_at
+    FROM user_requests
+    ORDER BY sequence DESC
+    LIMIT sqlc.arg(candidate_limit)
+)
+SELECT newest.id, newest.kind, newest.sequence,
+       CAST(CASE newest.kind
+           WHEN 'message' THEN (SELECT message.text FROM conversation_messages AS message WHERE message.id = newest.id)
+           ELSE (SELECT COALESCE(CASE WHEN json_valid(steer.detail_json) THEN json_extract(steer.detail_json, '$.text') END, steer.summary)
+                 FROM conversation_activities AS steer WHERE steer.id = newest.id)
+       END AS TEXT) AS text,
+       newest.created_at,
        CAST((SELECT COUNT(*) FROM user_requests) AS INTEGER) AS total
-FROM user_requests
-ORDER BY sequence DESC
-LIMIT sqlc.arg(candidate_limit);
+FROM newest
+ORDER BY newest.sequence DESC;
 
 -- name: InsertConversationActivity :exec
 INSERT INTO conversation_activities (

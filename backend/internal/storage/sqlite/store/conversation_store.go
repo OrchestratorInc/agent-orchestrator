@@ -4435,22 +4435,25 @@ func (s *Store) conversationLastUserRequest(ctx context.Context, conversationID 
 	}
 	var newest *domain.ConversationLastRequest
 	typed := 0
+	allRead := len(rows) > 0 && rows[0].Total <= int64(len(rows))
 	for _, row := range rows {
 		text := domain.UserVisibleText(row.Text)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
 		typed++
-		if newest != nil {
-			continue
+		if newest == nil {
+			newest = &domain.ConversationLastRequest{ID: row.ID, Kind: row.Kind, Sequence: row.Sequence, Text: text, CreatedAt: row.CreatedAt}
+			if runes := []rune(text); len(runes) > conversationLastRequestTextLimit {
+				newest.Text, newest.Truncated = string(runes[:conversationLastRequestTextLimit]), true
+			}
 		}
-		newest = &domain.ConversationLastRequest{ID: row.ID, Kind: row.Kind, Sequence: row.Sequence, Text: text, CreatedAt: row.CreatedAt}
-		if runes := []rune(text); len(runes) > conversationLastRequestTextLimit {
-			newest.Text, newest.Truncated = string(runes[:conversationLastRequestTextLimit]), true
+		if typed > 1 || !allRead {
+			break
 		}
 	}
 	if newest != nil {
-		newest.Opening = typed == 1 && rows[0].Total <= int64(len(rows))
+		newest.Opening = typed == 1 && allRead
 	}
 	return newest, nil
 }

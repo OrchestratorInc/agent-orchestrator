@@ -645,7 +645,7 @@ describe("Last request header", () => {
 	const message = (id: string, sequence: number, turnId: string, role: "user" | "assistant", origin: ConversationMessage["origin"], text: string): ConversationMessage => ({
 		kind: "message", id, sequence, revision: 1, role, origin, text, streaming: false, turnId, createdAt: `2026-09-01T10:0${sequence}:00Z`,
 	});
-	const snapshotOf = (items: ConversationMessage[], extra: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
+	const snapshotOf = (items: ConversationItem[], extra: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 		...chatFixtureEmpty,
 		items,
 		turns: [...new Set(items.map((item) => item.turnId!))].map((id) => ({ id, state: "completed", requestedAt: "2026-09-01T10:00:00Z", completedAt: "2026-09-01T10:00:00Z" })),
@@ -671,6 +671,24 @@ describe("Last request header", () => {
 		expect(header()).toHaveTextContent("Your last request");
 		expect(header()).toHaveTextContent("Fix the flaky login test");
 		expect(header()).not.toHaveTextContent("CI failed");
+	});
+
+	it("shows a steer in the chat from the strip", async () => {
+		const steer: ConversationActivity = {
+			kind: "activity", id: "steer-1", turnId: "turn-2", sequence: 4, revision: 1, activityKind: "system", status: "completed",
+			summary: "Also cover the logout flow", detail: { event: "steer", text: "Also cover the logout flow", origin: "human" }, createdAt: "2026-09-01T10:04:00Z",
+		};
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("start", 1, "turn-1", "user", "human", "Start on the login work"),
+			message("ask", 3, "turn-2", "user", "human", "Fix the flaky login test"),
+			steer,
+			...automated,
+		])} />);
+		expect(header()).toHaveTextContent("Also cover the logout flow");
+		await userEvent.click(within(header()).getByRole("button", { name: "Show in chat" }));
+		const log = screen.getByRole("log", { name: "Conversation" });
+		await waitFor(() => expect(log.querySelector('[data-chat-focus-id="steer-1"]')).toHaveClass("chat-annotation-target"));
+		expect(screen.queryByText("The referenced message is no longer available in this chat.")).not.toBeInTheDocument();
 	});
 
 	it("keeps the typed request over a newer one that is only attachments", () => {

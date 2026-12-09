@@ -3708,7 +3708,7 @@ const selectConversationLastUserRequests = `-- name: SelectConversationLastUserR
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
     FROM conversations
-    WHERE conversations.id = ?2
+    WHERE conversations.id = ?1
     UNION ALL
     SELECT branch.parent_branch_id,
            CASE
@@ -3720,19 +3720,19 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 ), user_requests AS (
-    SELECT conversation_messages.id, 'message' AS kind, conversation_messages.sequence, conversation_messages.text, conversation_messages.created_at
+    SELECT conversation_messages.id, 'message' AS kind, conversation_messages.sequence, conversation_messages.created_at
     FROM conversation_messages
     JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
-    WHERE conversation_messages.conversation_id = ?2
+    WHERE conversation_messages.conversation_id = ?1
       AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
-      AND conversation_messages.sequence > ?3
+      AND conversation_messages.sequence > ?2
       AND conversation_messages.role = 'user'
       AND conversation_messages.origin = 'human'
       AND conversation_messages.sender_session_id = ''
       AND conversation_messages.continuation = 0
       AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
           SELECT hidden.id FROM conversation_turns AS hidden
-          WHERE hidden.conversation_id = ?2
+          WHERE hidden.conversation_id = ?1
             AND (
               hidden.rolled_back_at IS NOT NULL
               OR (hidden.promoted_to_turn_id IS NOT NULL AND hidden.batched_input = 0)
@@ -3740,14 +3740,12 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             )
       ))
     UNION ALL
-    SELECT conversation_activities.id, 'steer' AS kind, conversation_activities.sequence,
-           COALESCE(CASE WHEN json_valid(conversation_activities.detail_json) THEN json_extract(conversation_activities.detail_json, '$.text') END, conversation_activities.summary) AS text,
-           conversation_activities.created_at
+    SELECT conversation_activities.id, 'steer' AS kind, conversation_activities.sequence, conversation_activities.created_at
     FROM conversation_activities
     JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
-    WHERE conversation_activities.conversation_id = ?2
+    WHERE conversation_activities.conversation_id = ?1
       AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
-      AND conversation_activities.sequence > ?3
+      AND conversation_activities.sequence > ?2
       AND conversation_activities.kind = 'system'
       AND CASE WHEN json_valid(conversation_activities.detail_json) THEN
             json_extract(conversation_activities.detail_json, '$.event') = 'steer'
@@ -3756,7 +3754,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.continuation'), 0) = 0
             AND NOT EXISTS (
                 SELECT 1 FROM conversation_messages AS source
-                WHERE source.conversation_id = ?2
+                WHERE source.conversation_id = ?1
                   AND source.turn_id = json_extract(conversation_activities.detail_json, '$.sourceTurnId')
                   AND source.role = 'user'
                   AND source.continuation = 1
@@ -3764,21 +3762,32 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
           ELSE 0 END
       AND (conversation_activities.turn_id IS NULL OR conversation_activities.turn_id NOT IN (
           SELECT hidden.id FROM conversation_turns AS hidden
-          WHERE hidden.conversation_id = ?2
+          WHERE hidden.conversation_id = ?1
             AND (hidden.rolled_back_at IS NOT NULL OR hidden.state = 'cancelled')
       ))
 )
-SELECT id, kind, sequence, CAST(text AS TEXT) AS text, created_at,
+, newest AS (
+    SELECT id, kind, sequence, created_at
+    FROM user_requests
+    ORDER BY sequence DESC
+    LIMIT ?3
+)
+SELECT newest.id, newest.kind, newest.sequence,
+       CAST(CASE newest.kind
+           WHEN 'message' THEN (SELECT message.text FROM conversation_messages AS message WHERE message.id = newest.id)
+           ELSE (SELECT COALESCE(CASE WHEN json_valid(steer.detail_json) THEN json_extract(steer.detail_json, '$.text') END, steer.summary)
+                 FROM conversation_activities AS steer WHERE steer.id = newest.id)
+       END AS TEXT) AS text,
+       newest.created_at,
        CAST((SELECT COUNT(*) FROM user_requests) AS INTEGER) AS total
-FROM user_requests
-ORDER BY sequence DESC
-LIMIT ?1
+FROM newest
+ORDER BY newest.sequence DESC
 `
 
 type SelectConversationLastUserRequestsParams struct {
-	CandidateLimit       int64
 	ConversationID       string
 	VisibleAfterSequence int64
+	CandidateLimit       int64
 }
 
 type SelectConversationLastUserRequestsRow struct {
@@ -3791,7 +3800,7 @@ type SelectConversationLastUserRequestsRow struct {
 }
 
 func (q *Queries) SelectConversationLastUserRequests(ctx context.Context, arg SelectConversationLastUserRequestsParams) ([]SelectConversationLastUserRequestsRow, error) {
-	rows, err := q.db.QueryContext(ctx, selectConversationLastUserRequests, arg.CandidateLimit, arg.ConversationID, arg.VisibleAfterSequence)
+	rows, err := q.db.QueryContext(ctx, selectConversationLastUserRequests, arg.ConversationID, arg.VisibleAfterSequence, arg.CandidateLimit)
 	if err != nil {
 		return nil, err
 	}

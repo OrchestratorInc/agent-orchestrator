@@ -5555,8 +5555,8 @@ export function Timeline({
 			// The panel's body exists only while its tab shows, so the row is looked for
 			// again once revealing the tab mounts it.
 			const rowRoot = inPanel ? subagentPanel?.container : scrollContent.current;
-			const row = Array.from(rowRoot?.querySelectorAll<HTMLElement>("[data-chat-activity-id]") ?? [])
-				.find((element) => element.dataset.chatActivityId === activity.id);
+			const row = Array.from(rowRoot?.querySelectorAll<HTMLElement>("[data-chat-activity-id], [data-chat-focus-id]") ?? [])
+				.find((element) => (element.dataset.chatActivityId ?? element.dataset.chatFocusId) === activity.id);
 			const range = row ? annotationReferenceRange(row, annotationTarget) : undefined;
 			// The row mounts once its folds open, and its output a moment later. Output
 			// shows only its tail, so a word earlier in a long log marks the whole row.
