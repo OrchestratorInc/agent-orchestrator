@@ -712,10 +712,16 @@ func (d *Driver) sessionPreamble(cfg LaunchConfig) []acpsdk.ContentBlock {
 // maxStartStageErrorBytes bounds the error text one start-stage line carries.
 const maxStartStageErrorBytes = 512
 
+// minRedactedValueBytes is the shortest env value the start-stage error
+// redacts by value. Shorter values are flags and IDs such as AO_DESKTOP_APP=1
+// or issue "1": swapping them out corrupts status codes, versions, and the
+// long tokens the opaque rule would otherwise mask whole.
+const minRedactedValueBytes = 8
+
 // startStageIdentityEnv names session env that identifies the session rather
-// than holding a secret. Redacting short values such as issue "1" or project
-// "ao" would corrupt status codes and paths, and the line prints the session
-// ID anyway. Other AO_* keys, such as browser tokens, are still redacted.
+// than holding a secret. Its values can be long paths or IDs, and the line
+// prints the session ID anyway. Other AO_* keys, such as browser tokens, are
+// still redacted.
 var startStageIdentityEnv = map[string]bool{
 	"AO_SESSION_ID": true,
 	"AO_PROJECT_ID": true,
@@ -790,13 +796,18 @@ func (s *launchSecrets) snapshot() map[string]string {
 func startStageError(err error, env, prepared map[string]string) string {
 	secrets := make(map[string]string, len(env)+len(prepared))
 	for key, value := range env {
-		if !startStageIdentityEnv[strings.ToUpper(key)] {
+		if len(value) >= minRedactedValueBytes && !startStageIdentityEnv[strings.ToUpper(key)] {
 			secrets[key] = value
 		}
 	}
 	for value := range prepared {
-		secrets["\x00prepared:"+value] = value
+		if len(value) >= minRedactedValueBytes {
+			secrets["\x00prepared:"+value] = value
+		}
 	}
+	// Values are swapped before the pattern rules run: scrubbing first could
+	// rewrite part of a secret (an opaque run or a URL inside it) so the
+	// literal swap would miss the pieces left over.
 	text := lifecyclelog.ScrubCredentials(agentlaunch.RedactValues(err.Error(), secrets))
 	if len(text) <= maxStartStageErrorBytes {
 		return text
