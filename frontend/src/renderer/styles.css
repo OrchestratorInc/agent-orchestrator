@@ -2456,10 +2456,12 @@ textarea,
    piece of the spine (bridging the gap above it) and its arm at its header's
    centre, and the last child turns the spine into its arm with one rounded
    elbow. The list sets where the spine sits (--chat-tree-x, from its left
-   edge), its children's header centre (--chat-tree-head) and their gap. */
+   edge), its children's header centre (--chat-tree-head) and their gap. The
+   spine drops from the centre of the parent's 14px mark (7px in), and each arm
+   meets the middle of its row's 28px header (min-h-7, items centred). */
 html[data-new-desktop-ui] .chat-tree {
-	--chat-tree-x: 4px;
-	--chat-tree-head: calc(var(--spacing) * 0.5 + var(--text-xs) * 2 / 3);
+	--chat-tree-x: 7px;
+	--chat-tree-head: calc(var(--spacing) * 3.5);
 	--chat-tree-gap: calc(var(--spacing) * 1);
 	--chat-tree-stroke: 1.5px;
 	--chat-tree-arm: 8px;
