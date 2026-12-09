@@ -1257,59 +1257,69 @@ func TestRecordedRunningChildKeepsConversationAwakeForABoundedTime(t *testing.T)
 	}
 }
 
-// The persistent host keeps a named child's run open until its hand-back is
-// out, so a daemon that stops in between reads the child's end again after it
-// reattaches and hands it back then.
-func TestNamedChildStaysRememberedUntilItsHandbackIsOut(t *testing.T) {
+// The persistent host keeps a named child whose end the agent's record gave
+// for announcedResendFor after its hand-back goes out. A controller that
+// reattaches in that time sends the end again under the same items, without
+// reopening the run, so a daemon that stopped before it saved the hand-back
+// still gets it. An older end is neither kept nor sent again.
+func TestNamedChildEndIsSentAgainAfterReattaching(t *testing.T) {
 	ended := func() (string, string, bool) { return "completed", "CHILD_DONE", true }
-	c := namedChildConversation(ended)
-	c.events = make(chan ports.ChatEvent)
+	drain := func(c *conversation) []string {
+		var sent []string
+		for len(c.events) > 0 {
+			e := <-c.events
+			sent = append(sent, fmt.Sprintf("%s %s %s %s %s", e.Summary, e.ProviderItemID, e.ProviderTurnID, e.ActivityStatus, e.Detail))
+		}
+		return sent
+	}
 	remembered := func(c *conversation) []rememberedChild {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		return c.rememberedAnnouncedLocked().AnnouncedSubagents
 	}
-	done := make(chan bool)
-	go func() { done <- c.finishEndedNamedChildren() }()
-	first := <-c.events
-	during := remembered(c)
-	if len(during) != 1 || during[0].Session != "child-1" || during[0].Finished || during[0].Started.IsZero() {
-		t.Fatalf("remembered while the hand-back is out = %+v; want child-1 still running", during)
-	}
-	var handback ports.ChatEvent
-	for event := first; ; event = <-c.events {
-		if event.Summary == announcedHandbackTool {
-			handback = event
-			break
+	reattach := func(kept []rememberedChild) (*conversation, []string) {
+		raw, err := json.Marshal(rememberedClientState{AnnouncedSubagents: kept})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if running := <-done; running {
-		t.Fatal("finishEndedNamedChildren reports a run still open; want none")
-	}
-	if after := remembered(c); len(after) != 0 {
-		t.Fatalf("remembered once the hand-back is out = %+v; want nothing", after)
+		c := namedChildConversation(ended)
+		c.announced = nil
+		c.restoreAnnouncedSubagents(raw)
+		if len(c.restoredRuns) != 0 {
+			t.Fatalf("restored runs = %v; want an ended run left closed", c.restoredRuns)
+		}
+		c.finishEndedNamedChildren()
+		return c, drain(c)
 	}
 
-	kept, err := json.Marshal(rememberedClientState{AnnouncedSubagents: during})
-	if err != nil {
-		t.Fatal(err)
+	c := namedChildConversation(ended)
+	if c.finishEndedNamedChildren() {
+		t.Fatal("finishEndedNamedChildren reports an end still to come; want none")
 	}
-	reattached := namedChildConversation(ended)
-	reattached.announced = nil
-	reattached.restoreAnnouncedSubagents(kept)
-	reattached.finishEndedNamedChildren()
-	for {
-		select {
-		case event := <-reattached.events:
-			if event.Summary != announcedHandbackTool {
-				continue
-			}
-			if event.ProviderItemID != handback.ProviderItemID || event.ProviderTurnID != "turn-1" || event.ActivityStatus != domain.ActivityStatusCompleted {
-				t.Fatalf("hand-back after reattaching = %+v; want %+v again", event, handback)
-			}
-			return
-		default:
-			t.Fatal("no hand-back after reattaching; want the child's end read again")
-		}
+	first := drain(c)
+	if len(first) != 2 || !strings.HasPrefix(first[0], announcedRunTool+" ") || !strings.HasPrefix(first[1], announcedHandbackTool+" ") {
+		t.Fatalf("sent = %q; want the run's end and its hand-back", first)
+	}
+	kept := remembered(c)
+	if len(kept) != 1 || kept[0].Session != "child-1" || !kept[0].Finished || kept[0].Ended.IsZero() {
+		t.Fatalf("remembered once the hand-back is out = %+v; want child-1, ended", kept)
+	}
+	reattached, again := reattach(kept)
+	if strings.Join(again, "\n") != strings.Join(first, "\n") {
+		t.Fatalf("sent after reattaching = %q; want %q again", again, first)
+	}
+	if ok, err := reattached.CanHibernate(context.Background()); err != nil || !ok {
+		t.Fatalf("CanHibernate after sending the end again = %v, %v; want true", ok, err)
+	}
+
+	kept[0].Ended = time.Now().Add(-announcedResendFor)
+	if _, again := reattach(kept); len(again) != 0 {
+		t.Fatalf("sent after reattaching past %v = %q; want nothing", announcedResendFor, again)
+	}
+	c.mu.Lock()
+	c.announced["child-1"].ended = kept[0].Ended
+	c.mu.Unlock()
+	if kept := remembered(c); len(kept) != 0 {
+		t.Fatalf("remembered past %v = %+v; want nothing", announcedResendFor, kept)
 	}
 }

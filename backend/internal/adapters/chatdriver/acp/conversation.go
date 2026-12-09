@@ -149,6 +149,9 @@ type conversation struct {
 	// under, and announcedWatching is set while children it may end run.
 	announcedEnv      map[string]string
 	announcedWatching bool
+	// resends are the children whose ends a reattached controller sends again
+	// (resendRestoredEnds).
+	resends []string
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
