@@ -1752,6 +1752,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 		Settings:                         turnSettingsPayload(s.Conversation.Settings),
 		Usage:                            usagePayload(s.Usage),
 		RateLimits:                       rateLimitsPayload(s.RateLimits),
+		LastRequest:                      lastRequestPayload(s.LastRequest),
 		CompactedAt:                      optionalTimestamp(s.Conversation.CompactedAt),
 		Title:                            s.Conversation.ProviderTitle,
 		ModelReroute:                     modelReroutePayload(s.Conversation.ModelReroute),
@@ -1915,6 +1916,20 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 		summaries = append(summaries, summary)
 	}
 	return summaries, true
+}
+
+func lastRequestPayload(request *domain.ConversationLastRequest) *ConversationLastRequestResponse {
+	if request == nil {
+		return nil
+	}
+	return &ConversationLastRequestResponse{
+		MessageID: request.MessageID,
+		Sequence:  request.Sequence,
+		Text:      request.Text,
+		Truncated: request.Truncated,
+		CreatedAt: request.CreatedAt.UTC().Format(time.RFC3339),
+		Opening:   request.Opening,
+	}
 }
 
 // usagePayload maps the conversation's token position onto the wire shape. A nil

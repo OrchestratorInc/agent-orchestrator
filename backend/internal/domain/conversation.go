@@ -821,6 +821,17 @@ func PRFeedbackClientID(id string) bool {
 		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
 }
 
+// ConversationLastRequest is the newest message the user typed into a conversation.
+// Opening means it is the only one, which is the brief the session started with.
+type ConversationLastRequest struct {
+	MessageID string
+	Sequence  int64
+	Text      string
+	Truncated bool
+	CreatedAt time.Time
+	Opening   bool
+}
+
 // ConversationMessage is one readable block of text.
 type ConversationMessage struct {
 	ExpectedOwnerID string `json:"-"`

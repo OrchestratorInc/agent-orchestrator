@@ -641,6 +641,78 @@ describe("Chat message timestamps", () => {
 	});
 });
 
+describe("Last request header", () => {
+	const message = (id: string, sequence: number, turnId: string, role: "user" | "assistant", origin: ConversationMessage["origin"], text: string): ConversationMessage => ({
+		kind: "message", id, sequence, revision: 1, role, origin, text, streaming: false, turnId, createdAt: `2026-09-01T10:0${sequence}:00Z`,
+	});
+	const snapshotOf = (items: ConversationMessage[], extra: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
+		...chatFixtureEmpty,
+		items,
+		turns: [...new Set(items.map((item) => item.turnId!))].map((id) => ({ id, state: "completed", requestedAt: "2026-09-01T10:00:00Z", completedAt: "2026-09-01T10:00:00Z" })),
+		latestSequence: items.at(-1)?.sequence ?? 0,
+		...extra,
+	});
+	const automated = [
+		message("ci", 5, "turn-ci", "user", "automation", "CI failed on #42: lint"),
+		message("ci-reply", 6, "turn-ci", "assistant", "provider", "Fixed the lint error."),
+		message("review", 7, "turn-review", "user", "daemon", "Review comments arrived on #42"),
+		message("review-reply", 8, "turn-review", "assistant", "provider", "Addressed the review."),
+	];
+	const header = () => screen.getByTestId("last-request");
+
+	it("pins the user's latest typed message over later automated ones", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("start", 1, "turn-1", "user", "human", "Start on the login work"),
+			message("start-reply", 2, "turn-1", "assistant", "provider", "Started."),
+			message("ask", 3, "turn-2", "user", "human", "Fix the flaky login test"),
+			message("ask-reply", 4, "turn-2", "assistant", "provider", "Fixed it."),
+			...automated,
+		])} />);
+		expect(header()).toHaveTextContent("Your last request");
+		expect(header()).toHaveTextContent("Fix the flaky login test");
+		expect(header()).not.toHaveTextContent("CI failed");
+	});
+
+	it("falls back to the brief the session started with, loaded or not", () => {
+		const view = render(<ChatWorkspace snapshot={snapshotOf([message("brief", 1, "turn-brief", "user", "human", "Build the pinned header"), ...automated])} />);
+		expect(header()).toHaveTextContent(/^Started with · .+: Build the pinned header$/);
+
+		view.rerender(<ChatWorkspace snapshot={snapshotOf(automated, {
+			hasMoreBefore: true,
+			oldestSequence: 5,
+			lastRequest: { messageId: "brief", sequence: 1, text: "Build the pinned header", createdAt: "2026-09-01T10:01:00Z", opening: true },
+		})} />);
+		expect(header()).toHaveTextContent(/^Started with · .+: Build the pinned header$/);
+	});
+
+	it("shows a message the moment it is sent", () => {
+		const snapshot = snapshotOf([message("brief", 1, "turn-brief", "user", "human", "Build the pinned header"), ...automated]);
+		const view = render(<ChatWorkspace snapshot={snapshot} />);
+		const localEchos = [{ clientMessageId: "send-next", text: "Now make it collapsible", createdAt: "2026-09-01T11:00:00Z" }];
+		view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
+		expect(header()).toHaveTextContent(/^Your last request · .+: Now make it collapsible$/);
+	});
+
+	it("clamps a long request to two lines and opens it in full", async () => {
+		const text = `Build the pinned header. ${"Keep it compact. ".repeat(40)}`.trim();
+		render(<ChatWorkspace snapshot={snapshotOf(automated, {
+			hasMoreBefore: true,
+			oldestSequence: 5,
+			lastRequest: { messageId: "brief", sequence: 1, text, truncated: true, createdAt: "2026-09-01T10:01:00Z" },
+		})} />);
+		const toggle = within(header()).getByRole("button", { expanded: false });
+		const body = within(header()).getByTestId("last-request-text");
+		expect(body).toHaveClass("line-clamp-2");
+		expect(body.textContent?.endsWith("Keep it compact.…")).toBe(true);
+		expect(within(header()).getByRole("button", { name: "Show in chat" })).toBeInTheDocument();
+
+		await userEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(body).not.toHaveClass("line-clamp-2");
+		expect(body).toHaveClass("max-h-48", "overflow-y-auto");
+	});
+});
+
 describe("ChatWorkspace timeline", () => {
 	it("brings the reader to their prompt when they send after scrolling away", () => {
 		const snapshot = chatFixtureLongHistory(8);
