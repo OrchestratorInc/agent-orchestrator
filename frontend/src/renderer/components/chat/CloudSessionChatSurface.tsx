@@ -2130,9 +2130,12 @@ export function CloudSessionChatSurface({
 		// A model picked from the local list before the catalog arrived is kept
 		// only if this worker can run it; otherwise the worker's own model applies.
 		const catalog = native.models ?? [];
+		const accountCatalog = queryClient.getQueryData<{ models?: { id: string }[] }>(
+			["cloud-agent-models", baseUrl, userId, cloud?.orgId ?? "", session.provider],
+		)?.models ?? [];
 		const runnable = !current.model || catalog.length === 0 ||
-			(session.provider === "agy" && !native.accountListed) ||
-			catalog.some((model) => model.id === current.model);
+			catalog.some((model) => model.id === current.model) ||
+			(session.provider === "agy" && !native.accountListed && accountCatalog.some((model) => model.id === current.model));
 		// The worker's own model applies where nothing is picked, and when it
 		// changed since it was last seen (the TUI's /model); a refetch that
 		// reports the same one again leaves a pick made since then alone.

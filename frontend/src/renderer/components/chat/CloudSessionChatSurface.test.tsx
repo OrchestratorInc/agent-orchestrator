@@ -1762,14 +1762,17 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
 	});
 
-	it("keeps a saved AGY account model when chat-models returns a release fallback", async () => {
+	it("keeps a saved AGY account model on a release fallback only when the account catalog lists it", async () => {
 		const key = `cloud-chat-settings:org-1:${session.id}:agy`;
 		localStorage.setItem(key, JSON.stringify({ model: "gemini-4-neon-high" }));
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [
 			{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
 		] });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(
+		queryClient.setQueryData(["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"], {
+			models: [{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false }],
+		});
+		const { unmount } = render(
 			<QueryClientProvider client={queryClient}>
 				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
 			</QueryClientProvider>,
@@ -1779,6 +1782,16 @@ describe("CloudSessionChatSurface", () => {
 		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({
 			model: "gemini-4-neon-high",
 		});
+		unmount();
+
+		const emptyClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={emptyClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(emptyClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
+		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({}));
 	});
 
 	it("leaves the Cloud model lists alone when the session's list is the CLI's built-in one", async () => {
