@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import type { PullRequestFacts } from "../types/workspace";
@@ -25,7 +26,9 @@ describe("sessionPRLine", () => {
 		expect(sessionPRLine([pr(7, { mergeability: "conflicting", ci: "failing" })])).toMatchObject({ key: "shell.prLine.conflicts" });
 		expect(sessionPRLine([pr(7, { review: "changes_requested" })])).toMatchObject({ key: "shell.prLine.changesRequested" });
 		expect(sessionPRLine([pr(7, { ci: "pending" })])).toMatchObject({ key: "shell.prLine.checksRunning" });
-		expect(sessionPRLine([pr(7, { review: "approved" })])).toMatchObject({ key: "shell.prLine.ready" });
+		expect(sessionPRLine([pr(7, { review: "approved", mergeability: "mergeable" })])).toMatchObject({ key: "shell.prLine.ready" });
+		// Approved but still blocked (a required check or rule) is not ready to merge.
+		expect(sessionPRLine([pr(7, { review: "approved" })])).toMatchObject({ key: "shell.prLine.inReview" });
 		expect(sessionPRLine([pr(7)])).toMatchObject({ key: "shell.prLine.inReview" });
 		expect(sessionPRLine([pr(7, { state: "draft" })])).toMatchObject({ key: "shell.prLine.draft" });
 	});

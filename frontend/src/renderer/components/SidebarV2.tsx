@@ -4020,7 +4020,6 @@ function ProjectlessMark({ className }: { className?: string }) {
  */
 function SessionRowDetail({ session, project, cloud, hostLabel }: { session: WorkspaceSession; project?: SessionRowProject; cloud: boolean; hostLabel?: string }) {
 	const { t } = useTranslation();
-	// The session's PRs say more than its branch, so they take the branch's place.
 	const prLine = sessionPRLine(session.prs ?? []);
 	let label: string;
 	if (prLine?.key === "shell.prLine.allMerged") label = t(prLine.key, { total: prLine.total });
