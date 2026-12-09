@@ -17,6 +17,7 @@ import { sessionUiKey } from "../../lib/hosts";
 import type { ChatConfigOption, ChatModel, ConversationActivity, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
+import { workerUpdatesOf } from "./WorkerUpdates";
 import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal } from "./CloudSessionChatSurface";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
@@ -1155,6 +1156,36 @@ describe("CloudSessionChatSurface", () => {
 		// On a page holding only the outcome too.
 		const partial = toSnapshot(session, steered, undefined, { partial: true });
 		expect(partial.turns.find((turn) => turn.id === "turn-orch")?.state).toBe("cancelled");
+	});
+
+	it("reads a worker's report as a local report batch: its state, name and artifacts", () => {
+		const report = (payload: Record<string, unknown>) => toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
+			payload: { text: '[from worker 7f3c2a10 "Builder [ui]"] [done] Menus fixed', turnId: "turn-r", origin: "automation", senderLabel: "Worker · Builder [ui]",
+				displayText: "Menus fixed", senderSessionId: "child-1", senderProjectId: "proj-1", senderDisplayName: "Builder [ui]", ...payload },
+		}]).items.find((item) => item.kind === "message");
+		const structured = report({ reportState: "done", reportArtifacts: ["notes/summary.md"] });
+		expect(structured).toMatchObject({ origin: "automation", text: "Reports since your previous turn:\n\n[done] [Builder \\[ui\\]](ao://sessions/proj-1/child-1)\nMenus fixed\nartifact: notes/summary.md" });
+		expect(structured?.kind === "message" ? structured.senderSessionId : "set").toBeUndefined();
+		expect(workerUpdatesOf(structured!)).toEqual([expect.objectContaining({ state: "done", name: "Builder [ui]", sessionId: "child-1", projectId: "proj-1", body: "Menus fixed\nartifact: notes/summary.md" })]);
+		// A report from a control plane that predates states reads as local's free-form report.
+		expect(workerUpdatesOf(report({}))).toEqual([expect.objectContaining({ state: "information", name: "Builder [ui]", body: "Menus fixed" })]);
+		// The orchestrator's own message to a worker is not a report.
+		const relayed = toSnapshot(session, [{ sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
+			payload: { text: "go", origin: "automation", senderLabel: "Orchestrator", displayText: "go", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Orchestrator" } }]).items[0];
+		expect(relayed).toMatchObject({ text: "go", senderSessionId: "orch-1" });
+	});
+
+	it("keeps the orchestrator's session on its steered message, so the steer draws as the orchestrator's row", () => {
+		const { queued, steered } = steerEvents();
+		const sender = { senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Orchestrator" };
+		const named = steered.map((event) => event.type === "chat.turn_steered" ? { ...event, payload: { ...event.payload, ...sender } } : event);
+		const steer = toSnapshot(session, [...queued, ...named]).items.find((item) => item.kind === "activity" && item.detail?.event === "steer");
+		expect(steer?.kind === "activity" ? steer.detail : undefined).toMatchObject({ origin: "automation", ...sender });
+		// An orchestrator's message the control plane named draws as its row while still queued, too.
+		const message = toSnapshot(session, queued.map((event) => event.sequence === 4 ? { ...event, payload: { ...event.payload, ...sender } } : event))
+			.items.find((item) => item.kind === "message" && item.turnId === "turn-orch");
+		expect(message).toMatchObject({ origin: "automation", ...sender });
 	});
 
 	it("puts a message whose steer failed back in the queue, in its place, saying why", () => {

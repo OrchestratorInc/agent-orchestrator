@@ -159,6 +159,8 @@ type EventPayload = {
 	senderSessionId?: unknown;
 	senderProjectId?: unknown;
 	senderDisplayName?: unknown;
+	reportState?: unknown;
+	reportArtifacts?: unknown;
 	displayText?: unknown;
 	/** chat.user_message with origin automation: the pull request event it reports. */
 	automation?: unknown;
@@ -344,8 +346,42 @@ function queuedSteerTurnID(event: CloudCpClientEvent): string | undefined {
 	return typeof queuedTurnID === "string" && queuedTurnID ? queuedTurnID : undefined;
 }
 
+const WORKER_REPORT_STATES = new Set(["checkpoint", "needs_input", "stuck", "done"]);
+
+/**
+ * A worker's report to this orchestrator as the local daemon renders a report
+ * batch (report.PreparedBatch.Render), so it draws the same row: its state,
+ * the worker's name linking to its chat, and a line per artifact. Undefined for
+ * any other message. A control plane that predates report states marks a
+ * report only by its sender label.
+ */
+export function cloudWorkerReport(payload: EventPayload): string | undefined {
+	const sessionId = typeof payload.senderSessionId === "string" ? payload.senderSessionId : "";
+	const projectId = typeof payload.senderProjectId === "string" ? payload.senderProjectId : "";
+	const state = typeof payload.reportState === "string" && WORKER_REPORT_STATES.has(payload.reportState) ? payload.reportState : undefined;
+	const artifacts = Array.isArray(payload.reportArtifacts) ? payload.reportArtifacts.filter((path): path is string => typeof path === "string" && path !== "") : [];
+	const isReport = state !== undefined || artifacts.length > 0 || (typeof payload.senderLabel === "string" && payload.senderLabel.startsWith("Worker · "));
+	if (!sessionId || !projectId || !isReport) return undefined;
+	const name = typeof payload.senderDisplayName === "string" && payload.senderDisplayName.trim() ? payload.senderDisplayName : sessionId;
+	const label = name.replace(/[\\[\]]/g, "\\$&").replace(/\n/g, " ");
+	const body = typeof payload.displayText === "string" ? payload.displayText.trim() : "";
+	const lines = [`[${state ?? "information"}] [${label}](ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)})`];
+	if (body) lines.push(body);
+	for (const path of artifacts) lines.push(`artifact: ${path}`);
+	return `Reports since your previous turn:\n\n${lines.join("\n")}`;
+}
+
 /** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */
-function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string; pullRequestEvent?: PullRequestAutomation } {
+function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string; senderSessionId?: string; senderProjectId?: string; pullRequestEvent?: PullRequestAutomation } {
+	if (payload.origin === "automation" && typeof payload.senderSessionId === "string" && payload.senderSessionId) {
+		// Another agent's message (the orchestrator's, a worker's report) steered in: drawn as that agent's row.
+		return {
+			origin: "automation",
+			senderSessionId: payload.senderSessionId,
+			...(typeof payload.senderProjectId === "string" && payload.senderProjectId ? { senderProjectId: payload.senderProjectId } : {}),
+			...(typeof payload.senderDisplayName === "string" && payload.senderDisplayName ? { senderDisplayName: payload.senderDisplayName } : {}),
+		};
+	}
 	if (payload.origin === "automation") {
 		// Pull request feedback steered into the running turn draws as its event.
 		const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
@@ -1526,6 +1562,17 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (event.type === "chat.user_message") {
 			const payload = eventPayload(event);
 			const automation = payload.origin === "automation";
+			const report = automation ? cloudWorkerReport(payload) : undefined;
+			if (report) {
+				// A worker's report reads as a local daemon's report batch: one row with its state, name and artifacts.
+				const message: ConversationMessage = {
+					kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1,
+					turnId: turnID, role: "user", origin: "automation", text: report,
+					streaming: false, delivery: "accepted", createdAt: event.createdAt,
+				};
+				items.push(message);
+				continue;
+			}
 			// A person's message with quotes or file captures reads as they typed it,
 			// with the captures beside it; the agent got them inlined.
 			const content = automation ? undefined : eventContent(payload);

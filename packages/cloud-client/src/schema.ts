@@ -6555,6 +6555,17 @@ export interface components {
              */
             composerEpoch?: number;
         };
+        /** @description A worker's report: free-form text, or a state with its note. Either may list artifacts. A control plane that predates states takes only text. */
+        ReportToParentInput: {
+            /** @description Free-form report. Not with state. */
+            text?: string;
+            /** @enum {string} */
+            state?: "checkpoint" | "needs_input" | "stuck" | "done";
+            /** @description Required with state, and only with it. */
+            note?: string;
+            /** @description Paths in the worker's own artifact directory the report delivers. */
+            artifacts?: string[];
+        };
         /** @description Guidance for the running turn. SendMessageInput with the mentions a message may carry. */
         SteerTurnInput: {
             text: string;
@@ -8426,6 +8437,25 @@ export interface components {
                 origin?: string;
                 /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With origin automation, the session of the agent that sent the message: the orchestrator relaying to its worker, or the worker reporting to its orchestrator. Absent for any other sender.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name when the message was sent. */
+                senderDisplayName?: string;
+                /**
+                 * @description A worker's report with a state (see ReportToParentInput). Absent for a free-form report.
+                 * @enum {string}
+                 */
+                reportState?: "checkpoint" | "needs_input" | "stuck" | "done";
+                /** @description The artifact paths a worker's report delivered, in the worker's own artifacts. */
+                reportArtifacts?: string[];
                 /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
                 displayText?: string;
                 automation?: components["schemas"]["ChatAutomation"];
@@ -8649,6 +8679,18 @@ export interface components {
                 origin?: string;
                 /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With queuedTurnId and origin automation, the session of the agent whose message it is (the orchestrator, or a reporting worker), as on its chat.user_message.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name. */
+                senderDisplayName?: string;
                 automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
@@ -16396,7 +16438,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SendMessageInput"];
+                "application/json": components["schemas"]["ReportToParentInput"];
             };
         };
         responses: {
