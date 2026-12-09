@@ -454,7 +454,7 @@ export function KeyboardShortcutsContent({
 										</div>
 									</div>
 									{isRecording ? <div ref={captureRef} className="shortcut-recorder" tabIndex={0} role="group" aria-label={t("shortcut.recordingAria", { name: label })} aria-describedby={`${contentId}-recording-help`} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) endRecording(false); }}>
-										<Keyboard className="size-5 shrink-0" aria-hidden="true" />
+										<Keyboard className="size-icon-lg shrink-0" aria-hidden="true" />
 										<div className="min-w-0 flex-1"><p>{recordingReady ? t("shortcut.pressRecording") : t("shortcut.preparing")}</p><p id={`${contentId}-recording-help`} className="shortcut-recording-help">{t("shortcut.recordingHelp")}</p>{recordingError ? <p role="alert" className="shortcut-error">{recordingError}</p> : null}</div>
 										<Button type="button" variant="secondary" onClick={() => endRecording()}>{t("confirm.cancel")}</Button>
 									</div> : null}
@@ -484,7 +484,7 @@ export function KeyboardShortcutsContent({
 					</section>;
 				})}
 						</> : null}
-				{filteredShortcuts.length === 0 ? <div className="shortcut-empty"><Search className="size-6" aria-hidden="true" /><p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
+				{filteredShortcuts.length === 0 ? <div className="shortcut-empty"><Search className="size-icon-display" aria-hidden="true" /><p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
 						</div>
 					</div>
 				</SettingsSection>

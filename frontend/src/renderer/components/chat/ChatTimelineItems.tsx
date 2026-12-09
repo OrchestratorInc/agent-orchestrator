@@ -161,7 +161,7 @@ import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
-import { CHAT_BUBBLE_SHAPE } from "./chatBubble";
+import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
 import { LatticeLoader } from "./LatticeLoader";
@@ -992,7 +992,7 @@ export function TurnOutcome({
 					<Button type="button" variant="primary" size="sm" onClick={onConfigure} className="ml-[22px] w-fit">Set up DeepSeek</Button>
 					{error ? (
 						<details className="pl-[22px] text-sm text-muted-foreground">
-							<summary className="cursor-pointer">Technical details</summary>
+							<summary>Technical details</summary>
 							<div className="whitespace-pre-wrap wrap-anywhere pt-1">{linkifiedProviderErrorText(error)}</div>
 						</details>
 					) : null}
@@ -1006,7 +1006,7 @@ export function TurnOutcome({
 					) : null}
 					{technicalDetails ? (
 						<details className="group/details pl-[22px] text-xs text-passive">
-							<summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+							<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
 								<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
 								<span>Technical details</span>
 							</summary>
@@ -1381,6 +1381,19 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
+
+/**
+ * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
+ * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
+ */
+export const BubbleReplies = createContext(false);
+
+/**
+ * In a bubbles chat, the reply that opens its turn's response. It carries the
+ * chat's face (LiveWorkingMarkOverride) beside its bubble; the turn's later
+ * bubbles line up under it without one, so a response shows one face.
+ */
+export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
@@ -1907,6 +1920,11 @@ export const AssistantMessage = memo(function AssistantMessage({
 	retry?: TurnOutcomeRetryControl;
 }) {
 	const visibleText = useSmoothStreamingText(message);
+	const bubble = useContext(BubbleReplies);
+	// A bubbles chat with a face of its own keeps a slot beside every bubble, filled on the response's first.
+	const face = useContext(LiveWorkingMarkOverride);
+	const leadReply = useContext(BubbleLeadReply);
+	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
@@ -1915,7 +1933,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const copyReady = showCopy && !message.streaming && !live;
 	const rollbackReady = Boolean(onRollback) && !live && !renderingStreaming;
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
-	const showActions = copyReady || rollbackReady || retryReady;
+	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
+	const rowCopy = copyReady && !bubble;
+	const showActions = rowCopy || rollbackReady || retryReady;
 	return (
 		<div
 			className="group/message relative"
@@ -1927,21 +1947,48 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
-			<div data-chat-message-body=""><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></div>
+			<div className={faceSlot ? "flex items-start gap-2" : "contents"}>
+			{faceSlot ? (
+				<span className="flex w-5 shrink-0 justify-center pt-2.5" data-bubble-face={leadReply === message.id ? "" : undefined}>
+					{leadReply === message.id ? face : null}
+				</span>
+			) : null}
+			<div className={faceSlot ? "min-w-0 flex-1" : "contents"}>
+			<div className={bubble ? "flex items-center gap-1" : "contents"}>
+			<div
+				data-chat-message-body=""
+				className={bubble ? REPLY_BUBBLE_CLASS : undefined}
+			>
+				<ChatMarkdown text={visibleText} streaming={renderingStreaming} />
+			</div>
+			{bubble && copyReady ? (
+				// Its time comes with it, as the row below shows it under an answer that is not a bubble.
+				<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+					<div className="size-7 shrink-0">
+						<CopyButton text={message.text} label="Copy message as markdown" compact />
+					</div>
+					<MessageTimestamp createdAt={message.createdAt} />
+				</div>
+			) : null}
+			</div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
 				// One action row for the completed answer, not one after every prose
 				// fragment the provider emitted while working. Copy and rollback stay
 				// visible; only the wall-clock time reveals on hover.
 				<TurnActions
-					className="mt-1"
+					// Under a bubble the row keeps the gap the user's own row has under theirs.
+					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
-					copyText={copyReady ? message.text : undefined}
+					copyText={rowCopy ? message.text : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
-					timestamp={message.createdAt}
+					// A bubble's time is beside its Copy, so the row does not repeat it.
+					timestamp={bubble && copyReady ? undefined : message.createdAt}
 				/>
 			) : null}
+			</div>
+			</div>
 		</div>
 	);
 });

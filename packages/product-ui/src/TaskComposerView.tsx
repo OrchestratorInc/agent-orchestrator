@@ -193,7 +193,7 @@ const TaskPrompt = memo(function TaskPrompt({
 			<textarea
 				ref={textareaRef}
 				id={id}
-				className="min-h-[calc(3lh+1.125rem)] max-h-[calc(8lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-4 pb-3 pt-1.5 text-md leading-relaxed text-foreground outline-none placeholder:text-passive disabled:cursor-not-allowed disabled:opacity-50"
+				className="min-h-[calc(3lh+1.125rem)] max-h-[calc(8lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-4 pb-3 pt-1.5 text-md leading-relaxed text-foreground outline-none placeholder:text-passive disabled:opacity-50"
 				disabled={disabled}
 				placeholder={placeholder}
 				value={value}
@@ -336,10 +336,9 @@ export function TaskComposerView({
 										</div>
 									) : (
 										<div className="relative flex h-14 min-w-36 max-w-48 items-center gap-2 rounded-lg border border-border bg-surface pl-2.5 pr-8 py-1.5 text-xs text-foreground group">
-											<FileText
-												className="size-7.5 shrink-0 rounded bg-input/60 p-1.5 text-muted-foreground"
-												aria-hidden="true"
-											/>
+											<span className="grid size-7.5 shrink-0 place-items-center rounded bg-input/60 text-muted-foreground">
+												<FileText className="size-icon-lg" aria-hidden="true" />
+											</span>
 											<div className="min-w-0 flex-1 flex flex-col justify-center">
 												<span className="truncate font-semibold leading-tight" title={attachment.name}>
 													{attachment.name}

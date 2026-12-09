@@ -3,9 +3,9 @@
 package datadirlock
 
 import (
-	"errors"
-	"fmt"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,7 +26,7 @@ func lockError(err error) error {
 	case errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN):
 		return ErrLocked
 	case errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.ENOLCK):
-		return fmt.Errorf("%w: %w", ErrUnsupported, err)
+		return errors.Errorf("%w: %w", ErrUnsupported, err)
 	}
 	return err
 }

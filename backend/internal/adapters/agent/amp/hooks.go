@@ -2,13 +2,13 @@ package amp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -35,24 +35,24 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if _, err := os.Stat(pluginPath); err == nil {
 		managed, err := isAOManagedAmpPlugin(pluginPath)
 		if err != nil {
-			return fmt.Errorf("amp.GetAgentHooks: %w", err)
+			return errors.Errorf("amp.GetAgentHooks: %w", err)
 		}
 		if !managed {
-			return fmt.Errorf("amp.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", pluginPath)
+			return errors.Errorf("amp.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", pluginPath)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("amp.GetAgentHooks: stat plugin: %w", err)
+		return errors.Errorf("amp.GetAgentHooks: stat plugin: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(pluginPath), 0o750); err != nil {
-		return fmt.Errorf("amp.GetAgentHooks: create plugin dir: %w", err)
+		return errors.Errorf("amp.GetAgentHooks: create plugin dir: %w", err)
 	}
 	source := ampSystemPromptPluginSource(cfg.SystemPrompt, cfg.SystemPromptFile)
 	if err := hookutil.AtomicWriteFile(pluginPath, []byte(source), 0o600); err != nil {
-		return fmt.Errorf("amp.GetAgentHooks: write plugin: %w", err)
+		return errors.Errorf("amp.GetAgentHooks: write plugin: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(pluginPath), ampPluginFileName); err != nil {
-		return fmt.Errorf("amp.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("amp.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -67,7 +67,7 @@ func isAOManagedAmpPlugin(path string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read plugin: %w", err)
+		return false, errors.Errorf("read plugin: %w", err)
 	}
 	return strings.Contains(string(data), ampPluginSentinel), nil
 }

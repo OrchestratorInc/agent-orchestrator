@@ -2,9 +2,9 @@ package sessionmove
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrDefaultBranch refuses a move of a worktree on the repository's default
@@ -40,7 +40,7 @@ func RefuseDefaultBranch(ctx context.Context, worktree, configured string) (stri
 		return def, nil
 	}
 	if branch == configured || branch == originDefault {
-		return def, fmt.Errorf("%w: %s", ErrDefaultBranch, branch)
+		return def, errors.Errorf("%w: %s", ErrDefaultBranch, branch)
 	}
 	return def, nil
 }

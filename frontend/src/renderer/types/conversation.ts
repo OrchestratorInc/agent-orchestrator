@@ -166,6 +166,8 @@ export interface ConversationTurn {
 	 */
 	rolledBack?: boolean;
 	providerTurnId?: string;
+	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
+	switchTo?: string;
 	/** Failed source whose durable prompt created this retry attempt. */
 	retryOfTurnId?: string;
 	/** A retry attempt exists, even if that child is outside the active branch. */
@@ -460,6 +462,7 @@ export interface CommandDetail {
 	 * child's, never its report or a sign it is working again.
 	 */
 	nestedChild?: boolean;
+	sentToChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
