@@ -56,6 +56,13 @@ describe("beforeOlderRowsMounted", () => {
 		expect(beforeOlderRowsMounted(landing, 12_566, 1_040)).toBe(true);
 	});
 
+	// Android sizes in whole pixels and reports in points: two reports of the
+	// same content can differ by a fraction of a point.
+	it("holds an event whose height differs from before only by rounding", () => {
+		expect(beforeOlderRowsMounted(landing, 12_566.4, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, 12_565.2, 1_040)).toBe(true);
+	});
+
 	it("passes the first event that reports the page's rows", () => {
 		expect(beforeOlderRowsMounted(landing, 57_330, 1_040)).toBe(false);
 	});

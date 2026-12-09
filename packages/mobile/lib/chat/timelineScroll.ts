@@ -53,10 +53,13 @@ export const OLDER_LANDING_STALE_MS = 500;
  * Whether a scroll event was sent before an older page's rows mounted. It
  * reports the content height from before they landed, and an offset from
  * before the list held its place below them: still near the top, it would ask
- * for the next page while the reader is a whole page away from it.
+ * for the next page while the reader is a whole page away from it. Heights
+ * are compared within a point: Android lays out in whole pixels and reports in
+ * points, so two reports of the same content can differ by a fraction, while a
+ * landed page adds far more.
  */
 export function beforeOlderRowsMounted(landing: OlderLanding | undefined, height: number, now: number): boolean {
-	return landing !== undefined && height === landing.height && now - landing.at < OLDER_LANDING_STALE_MS;
+	return landing !== undefined && Math.abs(height - landing.height) <= 1 && now - landing.at < OLDER_LANDING_STALE_MS;
 }
 
 /** Where a person's drag let go, and whether that was at the newest message. */
