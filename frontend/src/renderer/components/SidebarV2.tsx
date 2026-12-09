@@ -2358,7 +2358,6 @@ const ProjectItem = memo(function ProjectItem({
 										// The collapsed icon rail's project button; expanded, the
 										// shared group header below is the row.
 										"hidden! group-data-[collapsible=icon]:flex!",
-										!workspace.hostId && "cursor-grab active:cursor-grabbing",
 										"transition-none",
 										projectIsDragging && "!cursor-grabbing",
 										projectDragInProgress && "hover:text-sidebar-foreground active:text-sidebar-foreground",
@@ -2450,7 +2449,7 @@ const ProjectItem = memo(function ProjectItem({
 										: "group-hover/group-header:pr-sidebar-project-header-actions group-focus-within/group-header:pr-sidebar-project-header-actions [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions"}
 									active={projectActive}
 									actionsDisabled={projectDragInProgress}
-									buttonClassName={cn(!workspace.hostId && "cursor-grab active:cursor-grabbing", projectIsDragging && "!cursor-grabbing")}
+									buttonClassName={projectIsDragging ? "!cursor-grabbing" : undefined}
 									className="sidebar-expanded-chrome group-data-[collapsible=icon]:hidden"
 									count={sessions.length}
 									data-project-label-row=""
@@ -4607,7 +4606,6 @@ const SessionRow = memo(function SessionRow({
 									!reorder?.isDragging &&
 									!session.cloud?.shared &&
 									"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
-								reorder && "cursor-grab active:cursor-grabbing",
 								reorder?.isDragging && "!cursor-grabbing",
 							)}
 							{...(reorder?.listeners ?? {})}

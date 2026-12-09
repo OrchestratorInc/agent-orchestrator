@@ -139,7 +139,7 @@ import { ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
 import { agentLabel } from "../lib/agent-options";
 import type { AgentInfo } from "../lib/agent-select-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
 import type { MessageKey } from "../i18n";
@@ -877,8 +877,7 @@ export const SessionInspector = memo(function SessionInspector({
 					<DropdownMenu onOpenChange={setTabMenuOpen} open={tabMenuOpen}>
 						<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
 						{/* Marked so the shell is raised above a live Browser page while the menu is open. */}
-						<DropdownMenuContent align="start" className="min-w-52" data-browser-native-overlay="true" data-testid="inspector-tab-menu">
-							<DropdownMenuLabel>{t("inspector.launcherAria")}</DropdownMenuLabel>
+						<DropdownMenuContent align="start" aria-label={t("inspector.launcherAria")} className="min-w-52" data-browser-native-overlay="true" data-testid="inspector-tab-menu">
 							{launcherTabs.map((item) => (
 								// A panel already open is still listed: picking it goes to its tab.
 								<DropdownMenuItem data-testid={`inspector-launcher-item-${item.id}`} key={item.id} onSelect={() => openLauncherTab(item.id)}>
@@ -2949,7 +2948,7 @@ function CloudReviewsSection({
 }
 
 /** The reviewer agents AO Cloud can run. */
-const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor"] as const;
+const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor", "agy"] as const;
 
 /**
  * Cloud's reviewer agents in the readiness shape the reviewer picker ranks:
