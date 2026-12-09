@@ -102,7 +102,9 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
-import { isHostLocalWebLink } from "../lib/loopback";
+import { uiUsage } from "../lib/ui-usage-telemetry";
+import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // One-click viewport width presets for responsive testing — height is shown
 // for reference but not enforced (only width drives CSS breakpoints, and
@@ -444,6 +446,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		navState,
 		slotRef,
 		navigate,
+		navigateFromAddress = navigate,
 		goBack,
 		goForward,
 		reload,
@@ -476,8 +479,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const userBrowser = useUserBrowser();
 	const [urlInput, setUrlInput] = useState(navState.url);
 	// A popped-out panel is portaled outside #root; the popout flag covers that
-	// case, so this one marks only a live page docked inside the shell.
-	useDocumentFlag("data-browser-native-live", Boolean(navState.url) && !poppedOut);
+	// case, so this one marks only a live page actively docked inside the shell.
+	// Inactive panels stay mounted while the inspector is closed or covered by
+	// the launcher, so leaving this set would clear the session panel surface
+	// behind Quick Details.
+	useDocumentFlag("data-browser-native-live", active && Boolean(navState.url) && !poppedOut);
 	const [urlCopied, setUrlCopied] = useState(false);
 	const [historySuggestions, setHistorySuggestions] = useState<Array<{ url: string; title?: string }>>([]);
 	const historyMenuId = useId();
@@ -493,10 +499,15 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// An agent tab's localhost page is the host's: opened here it would be this
 	// computer's own. Before the viewer's first report the tab shows the viewer
 	// itself, an ao-preview-….localhost address, so that is held back too.
-	const agentPageOnHost = onAgentTab && isHostLocalWebLink(navState.url);
-	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { agentTab: onAgentTab }) && !browserUnavailable;
+	const pageOnHost = onAgentTab ? isHostLocalWebLink(navState.url) : Boolean(session?.hostId && hostLoopbackUrl(navState.url));
+	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) }) && !browserUnavailable;
 	const canRetryAnnotation = status === "error" && queuedCount > 0;
 	const [devicePreset, setDevicePreset] = useState<string | null>(null);
+	// Counts a person picking a different device frame, not re-picking the same one.
+	const chooseDevicePreset = (preset: string | null) => {
+		if (preset !== devicePreset) uiUsage.browserUsed("device_preset_change");
+		setDevicePreset(preset);
+	};
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
 	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles" | "approvals">("root");
@@ -850,7 +861,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setUrlInput(url);
 		setHistorySuggestions([]);
 		setActiveHistorySuggestion(-1);
-		void navigate(url);
+		uiUsage.browserUsed("addressbar_navigation");
+		void navigateFromAddress(url);
 	};
 
 	const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -912,7 +924,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	};
 
 	const openCurrentPageExternally = async () => {
-		if (!isWebLink(navState.url) || agentPageOnHost) return;
+		if (!isWebLink(navState.url) || pageOnHost) return;
 		await openLinkInSystemBrowser(await externalURL(navState.url));
 	};
 
@@ -950,6 +962,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// A blank new tab has nowhere to go on its own, so send focus straight to
 	// the URL bar afterward instead of leaving the user to click into it.
 	const handleOpenTab = useCallback(async () => {
+		uiUsage.browserUsed("tab_new");
 		await openTab();
 		urlInputRef.current?.focus();
 		urlInputRef.current?.select();
@@ -1067,18 +1080,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									type="button"
 									variant="quiet"
 								>
-									<span className="relative size-icon-base">
+									<span className="relative size-icon-md">
 										<Copy
 											aria-hidden="true"
 											className={cn(
-												"absolute inset-0 size-icon-base transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+												"absolute inset-0 size-icon-md transition-[opacity,transform] duration-normal motion-reduce:transition-none",
 												urlCopied ? "scale-75 opacity-0" : "scale-100 opacity-100",
 											)}
 										/>
 										<Check
 											aria-hidden="true"
 											className={cn(
-												"absolute inset-0 size-icon-base text-success transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+												"absolute inset-0 size-icon-md text-success transition-[opacity,transform] duration-normal motion-reduce:transition-none",
 												urlCopied ? "scale-100 opacity-100" : "scale-75 opacity-0",
 											)}
 										/>
@@ -1089,9 +1102,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						{/* On an agent's host page, aria-disabled rather than disabled: a
 						    disabled button would lose the tooltip that says why. */}
 						{currentURLIsWeb ? (
-							<BrowserControlTooltip label={agentPageOnHost ? t("browser.agentPageOnHost") : t("inspector.openInSystemBrowser")}>
+							<BrowserControlTooltip label={pageOnHost ? t("browser.agentPageOnHost") : t("inspector.openInSystemBrowser")}>
 									<Button
-										aria-disabled={agentPageOnHost || undefined}
+										aria-disabled={pageOnHost || undefined}
 										aria-label={t("inspector.openInSystemBrowser")}
 										className="browser-panel__url-external"
 										onClick={() => void openCurrentPageExternally()}
@@ -1099,7 +1112,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										type="button"
 										variant="quiet"
 									>
-										<ExternalLink aria-hidden="true" className={cn("size-icon-base", agentPageOnHost && "opacity-50")} />
+										<ExternalLink aria-hidden="true" className={cn("size-icon-md", pageOnHost && "opacity-50")} />
 									</Button>
 							</BrowserControlTooltip>
 						) : null}
@@ -1201,7 +1214,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						type="button"
 						variant="quiet"
 					>
-						<Plus aria-hidden="true" className="size-icon-md" />
+						<Plus aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</BrowserControlTooltip>
 			</div>
@@ -1222,7 +1235,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							type="button"
 							variant="destructive-ghost"
 						>
-							<Trash2 aria-hidden="true" className="size-icon-base" />
+							<Trash2 aria-hidden="true" className="size-icon-md" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent data-browser-native-overlay="true" side="bottom">
@@ -1254,7 +1267,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							type="button"
 							variant="quiet"
 						>
-							<Camera aria-hidden="true" className="size-icon-base" />
+							<Camera aria-hidden="true" className="size-icon-md" />
 							{annotationState.screenshotCount > 0 ? (
 								<span className="browser-panel__annotation-icon-count">{annotationState.screenshotCount}</span>
 							) : null}
@@ -1287,7 +1300,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							type="button"
 							variant="quiet"
 						>
-							<Eye aria-hidden="true" className="size-icon-base" />
+							<Eye aria-hidden="true" className="size-icon-md" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent data-browser-native-overlay="true" side="bottom">
@@ -1320,7 +1333,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				agentStatusLabel && "browser-panel--agent-active",
 			)}
 			data-browser-dock-target={poppedOut ? undefined : ""}
-			data-browser-native-page={navState.url ? "live" : "empty"}
+			data-browser-native-page={active && navState.url ? "live" : "empty"}
 			data-testid="browser-panel"
 			onBlurCapture={(event: FocusEvent<HTMLDivElement>) => {
 				if (!viewId || event.currentTarget.contains(event.relatedTarget)) return;
@@ -1358,7 +1371,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				{browserTabBar}
 				<div className="browser-panel__toolbar" data-testid="browser-toolbar">
 							{runtimeDisconnected ? (
-								<div className="flex min-w-0 items-center gap-1.5 text-2xs text-destructive" data-testid="browser-runtime-alert" role="alert">
+								<div className="flex min-w-0 items-center gap-1.5 text-caption text-destructive" data-testid="browser-runtime-alert" role="alert">
 									<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
 										{runtimeRejectedMessage ?? t("browser.runtimeDisconnected")}
 									</span>
@@ -1388,7 +1401,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								type="button"
 								variant="quiet"
 							>
-								<ArrowLeft aria-hidden="true" className="size-icon-base" />
+								<ArrowLeft aria-hidden="true" className="size-icon-md" />
 							</Button>
 					</span>
 				</BrowserControlTooltip>
@@ -1403,7 +1416,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								type="button"
 								variant="quiet"
 							>
-								<ArrowRight aria-hidden="true" className="size-icon-base" />
+								<ArrowRight aria-hidden="true" className="size-icon-md" />
 							</Button>
 					</span>
 				</BrowserControlTooltip>
@@ -1418,9 +1431,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							variant="quiet"
 						>
 							{navState.isLoading ? (
-								<X aria-hidden="true" className="size-icon-base" />
+								<X aria-hidden="true" className="size-icon-md" />
 							) : (
-								<RefreshCw aria-hidden="true" className="size-icon-base" />
+								<RefreshCw aria-hidden="true" className="size-icon-md" />
 							)}
 					</Button>
 				</BrowserControlTooltip>
@@ -1466,7 +1479,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								type="button"
 								variant="quiet"
 							>
-								<MousePointer2 aria-hidden="true" className="size-icon-base" />
+								<MousePointer2 aria-hidden="true" className="size-icon-md" />
 								{annotationStatusLabel ? (
 									<span
 										aria-hidden="true"
@@ -1497,7 +1510,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										type="button"
 										variant="quiet"
 									>
-										<Download aria-hidden="true" className="size-icon-base" />
+										<Download aria-hidden="true" className="size-icon-md" />
 										{hasActiveDownload ? <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-accent" /> : null}
 									</Button>
 							</DropdownMenuTrigger>
@@ -1530,7 +1543,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						type="button"
 						variant="quiet"
 					>
-						{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-base" /> : <Maximize2 aria-hidden="true" className="size-icon-base" />}
+						{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
 					</Button>
 				</BrowserControlTooltip>
 				<DropdownMenu
@@ -1547,7 +1560,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									type="button"
 									variant="quiet"
 								>
-									<MoreVertical aria-hidden="true" className="size-icon-base" />
+									<MoreVertical aria-hidden="true" className="size-icon-md" />
 								</Button>
 						</DropdownMenuTrigger>
 					</BrowserControlTooltip>
@@ -1565,11 +1578,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										setControlsView("root");
 									}}
 								>
-									<ChevronRight aria-hidden="true" className="size-3.5 rotate-180 text-passive" />
+									<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
 									{t("browser.devicePreset")}
 								</DropdownMenuItem>
 								<div className="my-1 h-px bg-border" role="separator" />
-						<DropdownMenuItem className="gap-1.5" onSelect={() => setDevicePreset(null)}>
+						<DropdownMenuItem className="gap-1.5" onSelect={() => chooseDevicePreset(null)}>
 							<span className="flex size-4 shrink-0 items-center justify-center">
 								{devicePreset === null ? <Check aria-hidden="true" className="text-accent" /> : null}
 							</span>
@@ -1583,12 +1596,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<DropdownMenuItem
 										className="gap-1.5"
 										key={preset.id}
-										onSelect={() => setDevicePreset(preset.id)}
+										onSelect={() => chooseDevicePreset(preset.id)}
 									>
 										<span className="flex size-4 shrink-0 items-center justify-center">
 											{devicePreset === preset.id ? <Check aria-hidden="true" className="text-accent" /> : null}
 										</span>
-										<PresetIcon aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+										<PresetIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 										<span className="flex-1 truncate">{preset.label}</span>
 										<span className="shrink-0 font-mono text-caption text-passive">
 											{preset.width}×{preset.height}
@@ -1622,7 +1635,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								min={MIN_DEVICE_FRAME_WIDTH}
 								onChange={(event) => {
 									setCustomDeviceWidth(event.target.value);
-									setDevicePreset(CUSTOM_DEVICE_PRESET_ID);
+									chooseDevicePreset(CUSTOM_DEVICE_PRESET_ID);
 								}}
 								onClick={(event) => event.stopPropagation()}
 								onKeyDown={(event) => {
@@ -1645,7 +1658,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										setControlsView("root");
 									}}
 								>
-									<ChevronRight aria-hidden="true" className="size-3.5 rotate-180 text-passive" />
+									<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
 									{t("browser.profile.label")}
 								</DropdownMenuItem>
 								<div className="my-1 h-px bg-border" role="separator" />
@@ -1674,7 +1687,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								)}
 								<div className="my-1 h-px bg-border" role="separator" />
 								<DropdownMenuItem onSelect={() => openGlobalSettings("browserProfiles")}>
-									<Settings2 aria-hidden="true" className="size-icon-base" />
+									<Settings2 aria-hidden="true" className="size-icon-md" />
 									{t("browser.profile.manage")}
 								</DropdownMenuItem>
 							</>
@@ -1687,10 +1700,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										setControlsView("devices");
 									}}
 								>
-									<Monitor aria-hidden="true" className="size-icon-base shrink-0" />
+									<Monitor aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.devicePreset")}</span>
 									{devicePreset !== null ? <span className="size-1.5 rounded-full bg-accent" /> : null}
-									<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									className="gap-2"
@@ -1699,12 +1712,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										setControlsView("profiles");
 									}}
 								>
-									<UserRound aria-hidden="true" className="size-icon-base shrink-0" />
+									<UserRound aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.profile.label")}</span>
 									<span className="max-w-20 truncate text-caption text-passive">
 										{profileState.profileName ?? t("browser.profile.temporary")}
 									</span>
-									<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 								</DropdownMenuItem>
 								{approvalSessionId ? (
 									<ApprovalModeMenuRow sessionId={approvalSessionId} hostId={session?.hostId} onOpen={() => setControlsView("approvals")} />
@@ -1714,25 +1727,25 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									disabled={!canUseDevTools}
 									onSelect={() => void (devtoolsState.open ? closeDevTools() : openDevTools())}
 								>
-									<Bug aria-hidden="true" className="size-icon-base shrink-0" />
+									<Bug aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t(devtoolsState.open ? "browser.closeDevTools" : "browser.openDevTools")}</span>
 									{devtoolsState.open ? <Check aria-hidden="true" className="text-accent" /> : null}
 								</DropdownMenuItem>
 								<DropdownMenuItem className="gap-2" disabled={!canTakeScreenshot} onSelect={() => void takeScreenshot()}>
-									<Camera aria-hidden="true" className="size-icon-base shrink-0" />
+									<Camera aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.takeScreenshot")}</span>
 								</DropdownMenuItem>
 								<DropdownMenuItem className="gap-2" disabled={!canOpenElsewhere} onSelect={() => void openPageElsewhere()}>
-									<ExternalLink aria-hidden="true" className="size-icon-base shrink-0" />
+									<ExternalLink aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{continueLabel(t, userBrowser, "open")}</span>
 								</DropdownMenuItem>
 								<DropdownMenuItem className="gap-2" onSelect={() => openGlobalSettings("browserProfiles")}>
-									<Download aria-hidden="true" className="size-icon-base shrink-0" />
+									<Download aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.downloads.title")}</span>
 								</DropdownMenuItem>
 								{closedTabs.length > 0 ? (
 									<DropdownMenuItem className="gap-2" onSelect={() => void reopenClosedTab()}>
-										<RotateCcw aria-hidden="true" className="size-icon-base shrink-0" />
+										<RotateCcw aria-hidden="true" className="size-icon-md shrink-0" />
 										<span className="flex-1">{t("browser.reopenClosedTab")}</span>
 									</DropdownMenuItem>
 								) : null}
@@ -1755,7 +1768,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						transition={
 							prefersReducedMotion
 								? { duration: 0 }
-								: { duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+								: { duration: MOTION_S.moderate, ease: EASE_OUT }
 						}
 					>
 						{annotationToolbar}
@@ -1764,7 +1777,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			</AnimatePresence>
 			{findOpen ? (
 				<div className="browser-panel__find-row" role="search" data-testid="browser-find-row">
-					<Search aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+					<Search aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 					<input
 						ref={findInputRef}
 						className="browser-panel__find-input"
@@ -1960,7 +1973,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 							<Pressable
 								aria-label={muteLabel}
 								aria-pressed={muted}
-								className={cn(terminalTabActionClassName, muted && "text-foreground")}
+								className={terminalTabActionClassName}
 								onClick={(event) => {
 									event.stopPropagation();
 									onMute(tab.id, !muted);
@@ -2149,12 +2162,12 @@ function BrowserSuggestionIcon({ cachedFavicon, url, viewId }: { cachedFavicon?:
 		};
 	}, [cachedFavicon, directFavicon, nativeCompositionEnabled, url, viewId]);
 	if (!favicon) {
-		return <BrowserIcon aria-hidden="true" className="size-icon-base shrink-0 text-settings-muted" />;
+		return <BrowserIcon aria-hidden="true" className="size-icon-md shrink-0 text-settings-muted" />;
 	}
 	return (
 		<img
 			alt=""
-			className="size-icon-base shrink-0 rounded-sm object-contain"
+			className="size-icon-md shrink-0 rounded-sm object-contain"
 			onError={() => setFavicon(undefined)}
 			src={favicon}
 		/>

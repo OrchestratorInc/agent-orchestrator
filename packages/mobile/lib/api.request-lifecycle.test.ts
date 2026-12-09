@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ApiError, apiRequest, getSessions } from "./api";
+import { ApiError, apiRequest, getSessions, restoreSession, SETUP_LIVENESS_INTERVAL_MS, SETUP_LIVENESS_MISSES } from "./api";
 import { UnreachableError } from "./connectionError";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
@@ -70,4 +70,22 @@ it("does not fan out board requests after the sessions body is cancelled", async
 	await vi.advanceTimersByTimeAsync(1);
 	expect(failure).toMatchObject({ name: "AbortError" });
 	expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+// Setup requests wait as long as the daemon does, but only while the machine
+// answers its liveness check: a Mac that went to sleep ends the request as
+// unreachable within seconds, through the request layer's own cancel, and is
+// reported as a timeout rather than as the caller leaving.
+it("ends a Setup request as unreachable once the machine stops answering", async () => {
+	vi.mocked(fetch).mockImplementation(((url: string, init?: RequestInit) => {
+		if (String(url).endsWith("/api/v1/identity")) return Promise.reject(new TypeError("Network request failed"));
+		return new Promise((_resolve, reject) => {
+			init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" })));
+		});
+	}) as typeof fetch);
+	let failure: unknown = "pending";
+	void restoreSession({ ...config, hostId: "h1" }, "s1").catch((error) => { failure = error; });
+	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_INTERVAL_MS * SETUP_LIVENESS_MISSES + 1_000);
+	expect(failure).toBeInstanceOf(UnreachableError);
+	expect(failure).toMatchObject({ reason: "timeout" });
 });

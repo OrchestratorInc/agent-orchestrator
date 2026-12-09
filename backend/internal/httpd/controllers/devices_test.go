@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -423,5 +424,144 @@ func TestDeviceAvailabilityFollowsDeveloperMode(t *testing.T) {
 	}
 	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/close", `{}`); code >= 300 {
 		t.Fatalf("close while unavailable = %d %s, want success", code, raw)
+	}
+}
+
+// countingProvider counts the calls that ask the device tools.
+type countingProvider struct {
+	hubOnlyProvider
+	asked *atomic.Int32
+}
+
+func (p countingProvider) Platforms(ctx context.Context) []ports.DevicePlatformAvailability {
+	p.asked.Add(1)
+	return p.hubOnlyProvider.Platforms(ctx)
+}
+func (p countingProvider) List(ctx context.Context) ([]ports.DeviceInfo, error) {
+	p.asked.Add(1)
+	return p.hubOnlyProvider.List(ctx)
+}
+
+// A viewer only needs to know device support is on before it reads a
+// session's devices: the summary answers without asking the device tools,
+// which take most of a second.
+func TestDeviceStatusSummarySkipsTheDeviceTools(t *testing.T) {
+	asked := &atomic.Int32{}
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: countingProvider{hubOnlyProvider{hub: "http://127.0.0.1:1"}, asked}})
+	svc.SetAvailable(true)
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	status := func(path string) controllers.DeviceStatusResponse {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		req.Header.Set("Cookie", "ao_conn=host-password")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var st controllers.DeviceStatusResponse
+		if raw, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusOK || json.Unmarshal(raw, &st) != nil {
+			t.Fatalf("GET %s = %d %s", path, res.StatusCode, raw)
+		}
+		return st
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for status("/api/v1/devices?summary=true").State != string(devices.SetupReady) {
+		if time.Now().After(deadline) {
+			t.Fatal("device support never became ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	before := asked.Load()
+	summary := status("/api/v1/devices?summary=true")
+	if n := asked.Load() - before; n != 0 {
+		t.Fatalf("summary asked the device tools %d times, want 0", n)
+	}
+	if !summary.Available || !summary.Enabled || len(summary.Platforms) != 0 || len(summary.Devices) != 0 {
+		t.Fatalf("summary = %+v, want available and enabled with no platforms or devices", summary)
+	}
+	full := status("/api/v1/devices")
+	if asked.Load() == before || len(full.Platforms) == 0 || len(full.Devices) == 0 {
+		t.Fatalf("full status = %+v, want platforms and devices from the device tools", full)
+	}
+}
+
+// dualProvider runs a simulator and an emulator.
+type dualProvider struct{ hubOnlyProvider }
+
+func (dualProvider) Platforms(context.Context) []ports.DevicePlatformAvailability {
+	return []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformIOS, Available: true}, {Platform: ports.DevicePlatformAndroid, Available: true}}
+}
+func (dualProvider) List(context.Context) ([]ports.DeviceInfo, error) {
+	return []ports.DeviceInfo{
+		{ID: "UDID-1", Name: "iPhone", Platform: ports.DevicePlatformIOS, Booted: true},
+		{ID: "emulator-5554", Name: "pixel", Platform: ports.DevicePlatformAndroid, Booted: true},
+	}, nil
+}
+
+// A session with a device per platform reads both, picks one with
+// ?platform=, and an agent call without one is refused.
+func TestDevicesAPI_TwoDevicesPerSession(t *testing.T) {
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: dualProvider{}})
+	svc.SetAvailable(true)
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	do := func(method, path, body string) (int, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.Header.Set("X-AO-Browser-Capability", "good")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		raw, _ := io.ReadAll(res.Body)
+		return res.StatusCode, raw
+	}
+	for _, platform := range []string{"ios", "android"} {
+		if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/open", `{"platform":"`+platform+`"}`); code != http.StatusOK {
+			t.Fatalf("open %s = %d %s", platform, code, raw)
+		}
+	}
+	read := func(query string) controllers.SessionDeviceResponse {
+		t.Helper()
+		code, raw := do(http.MethodGet, "/api/v1/sessions/ao-1/device"+query, "")
+		if code != http.StatusOK {
+			t.Fatalf("get%s = %d %s", query, code, raw)
+		}
+		var out controllers.SessionDeviceResponse
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	all := read("")
+	if len(all.Leases) != 2 || all.Lease == nil || all.Lease.Device.Platform != "android" {
+		t.Fatalf("bare read = lease %+v, %d leases; want the newest (android) and both", all.Lease, len(all.Leases))
+	}
+	if ios := read("?platform=ios"); ios.Lease == nil || ios.Lease.Device.ID != "UDID-1" {
+		t.Fatalf("ios read = %+v", ios.Lease)
+	}
+	if code, _ := do(http.MethodGet, "/api/v1/sessions/ao-1/device?platform=windows", ""); code != http.StatusBadRequest {
+		t.Fatalf("unknown platform = %d, want 400", code)
+	}
+	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/launch", `{"appId":"com.example"}`); code != http.StatusConflict || !strings.Contains(string(raw), "DEVICE_PLATFORM_REQUIRED") {
+		t.Fatalf("launch without a platform = %d %s, want 409 DEVICE_PLATFORM_REQUIRED", code, raw)
+	}
+	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/close", `{"platform":"ios"}`); code != http.StatusOK {
+		t.Fatalf("close ios = %d %s", code, raw)
+	}
+	if left := read(""); len(left.Leases) != 1 || left.Lease == nil || left.Lease.Device.Platform != "android" {
+		t.Fatalf("after closing ios = %+v, %d leases", left.Lease, len(left.Leases))
 	}
 }

@@ -63,9 +63,20 @@ Without the cask, call `ao` by its full path, or add an alias to your shell prof
 alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 ```
 
-To use the short `ao` name without the cask on macOS, or on Linux with a `.deb` or `.rpm` install, turn on **Developer mode** in **Settings → General** and choose **Link** beside **Global ao command**. AppImage installs cannot be linked. See [Run the CLI](/cli#run-the-cli).
+To use the short `ao` name without the cask on macOS, or on Linux with a `.deb` or `.rpm` install, open **Settings → General** and choose **Install** beside **ao command**. A new install makes this link by itself on first launch, when no `ao` is on your `PATH` yet and one of `/usr/local/bin`, `/opt/homebrew/bin` (macOS), `~/.local/bin` or `~/bin` is on your `PATH` and writable without a password. When none of those folders can be used, **Install** puts the link in `~/.local/bin` and offers **Add to PATH**, which adds one line to your shell startup file (`.zshrc`, fish's `config.fish`, or `.bashrc` on Linux). AppImage installs do not show this row. See [Run the CLI](/cli#run-the-cli).
 
 Run `ao status` to confirm it works. Commands that act on projects and sessions need the desktop app open, because the app runs the daemon they talk to. To drive Orchestrator from a coding agent, see [Use Orchestrator from your coding agent](/agent-setup).
+
+## Set up from a terminal or a coding agent
+
+Once `ao` works, one command gets a repository ready, and one more hands it a task:
+
+```bash
+ao setup --json
+ao task start "<brief>" --wait
+```
+
+`ao setup` starts or reuses the daemon, checks the coding agent and GitHub access, and registers the repository that contains the current directory. When a person must act first, such as signing in to GitHub, it exits `10` and lists the exact commands in `next_actions`. `ao task start --wait` sends the brief to the project's orchestrator and returns once the task has really started. Follow it with `ao task status <task-id>` or `ao task wait <task-id>`. See [Use Orchestrator from your coding agent](/agent-setup).
 
 ## Prerequisites
 
@@ -146,12 +157,7 @@ You can also start a projectless standalone task for work that needs no reposito
 
 `0.10.3` is the final npm release. The package remains a legacy bridge for existing users and will not receive new product features. Running `ao start` from that install fetches and opens the desktop build. The `ao` it leaves on your `PATH` is still `0.10.3` and doesn't match the current app, so prefer the [bundled `ao`](#where-ao-is).
 
-```bash
-npm install -g @aoagents/ao
-ao start
-```
-
-New users should install the desktop app directly instead.
+If you already have it installed, run `ao start` to fetch and open the desktop build. New users should install the desktop app directly instead.
 
 </div>
 </details>

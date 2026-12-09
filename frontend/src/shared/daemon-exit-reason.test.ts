@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { daemonExitReason } from "./daemon-exit-reason";
 
@@ -17,6 +18,10 @@ describe("daemonExitReason", () => {
 	it("knows the data-dir lock by its exit code or its message", () => {
 		expect(daemonExitReason("", 75)).toBe("data_dir_locked");
 		expect(daemonExitReason("data dir is in use by another Orchestrator process; waited 6m22s for it to exit, refusing to start", 1)).toBe("data_dir_locked");
+	});
+
+	it("knows a newer-schema refusal by its exit code", () => {
+		expect(daemonExitReason("open store: database schema is newer than this AO build", 65)).toBe("schema_newer");
 	});
 
 	it("knows a panic by its header, even with a stack after it", () => {

@@ -1,7 +1,17 @@
+import { SEND_MESSAGE_MAX_BYTES } from "../../../../packages/shared/review/review-messages";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { WorkspaceSession } from "../types/workspace";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
+
+/**
+ * The longest message useSendToSessionWorker can deliver to this session, in
+ * UTF-8 bytes: only a terminal session's /send has a limit. Cloud and chat
+ * messages have none, so this is undefined for them.
+ */
+export function sessionWorkerMessageMaxBytes(session: Pick<WorkspaceSession, "cloud" | "mode">): number | undefined {
+	return session.cloud || session.mode === "chat" ? undefined : SEND_MESSAGE_MAX_BYTES;
+}
 
 /**
  * Sends a message to the session's worker agent the way its mode takes one:

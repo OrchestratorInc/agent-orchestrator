@@ -1,4 +1,5 @@
 import { Check, ChevronDown, Eye, PencilLine, X } from "@/components/app-icons";
+import { createContext, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import type { CloudCpShareRole } from "../../lib/cloud-cp";
@@ -14,6 +15,9 @@ import { capLabel, roleLabel, type ShareModeCap, type ShareScope } from "./acces
 import { Button } from "../ui/button";
 
 const ALL_CAPS: readonly ShareModeCap[] = ["read-only", "standard", "trusted"];
+
+/** Set around a share surface whose session may only be watched (an AO Cloud automation run's): menus offer viewer access only. */
+export const ShareViewerOnlyContext = createContext(false);
 
 /**
  * One row's access, as a borderless trigger like the Settings selects: the
@@ -33,6 +37,7 @@ export function AccessMenu({
 	align = "end",
 	caps = ALL_CAPS,
 	describedBy,
+	viewerOnly,
 }: {
 	role: CloudCpShareRole;
 	modeCap: ShareModeCap;
@@ -49,8 +54,11 @@ export function AccessMenu({
 	caps?: readonly ShareModeCap[];
 	/** The id of text that explains this access, read with the trigger. */
 	describedBy?: string;
+	/** Offers viewer access only; defaults to ShareViewerOnlyContext. */
+	viewerOnly?: boolean;
 }) {
 	const { t } = useTranslation();
+	const onlyViewer = useContext(ShareViewerOnlyContext) || viewerOnly === true;
 	const level = roleLabel(t, role, scope);
 	const label = triggerLabel ?? level;
 	// Picking what is already set changes nothing, so it asks for nothing.
@@ -73,7 +81,7 @@ export function AccessMenu({
 					<span className="truncate">{label}</span>
 					{/* Standard is what writing means by default; only another cap is worth naming. */}
 					{showCap && role === "editor" && modeCap !== "standard" ? <span className="text-passive">· {capLabel(t, modeCap)}</span> : null}
-					<ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+					<ChevronDown className="size-icon-xs shrink-0" aria-hidden="true" />
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align={align} className="w-68">
@@ -84,14 +92,16 @@ export function AccessMenu({
 					selected={role === "viewer"}
 					onSelect={() => choose({ role: "viewer", modeCap: "read-only" })}
 				/>
-				<AccessOption
-					icon={<PencilLine />}
-					label={roleLabel(t, "editor", scope)}
-					description={scope === "project" ? t("share.accessStartSessionsDescription") : t("share.accessEditorDescription")}
-					selected={role === "editor"}
-					onSelect={() => choose({ role: "editor", modeCap: role === "editor" && caps.includes(modeCap) ? modeCap : "standard" })}
-				/>
-				{role === "editor" ? (
+				{onlyViewer ? null : (
+					<AccessOption
+						icon={<PencilLine />}
+						label={roleLabel(t, "editor", scope)}
+						description={scope === "project" ? t("share.accessStartSessionsDescription") : t("share.accessEditorDescription")}
+						selected={role === "editor"}
+						onSelect={() => choose({ role: "editor", modeCap: role === "editor" && caps.includes(modeCap) ? modeCap : "standard" })}
+					/>
+				)}
+				{role === "editor" && !onlyViewer ? (
 					<>
 						<DropdownMenuSeparator />
 						<DropdownMenuLabel>{t("share.modeCap")}</DropdownMenuLabel>
@@ -126,7 +136,7 @@ function AccessOption({ icon, label, description, selected, onSelect }: {
 }) {
 	return (
 		<DropdownMenuItem onSelect={onSelect} className={cn("items-start py-1.5", selected && "bg-interactive-active")} data-access-level={selected ? "selected" : ""}>
-			<span className="mt-0.5">{icon}</span>
+			<span className="mt-0.5 flex">{icon}</span>
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="text-foreground">{label}</span>
 				<span className="text-xs text-muted-foreground">{description}</span>
@@ -142,9 +152,9 @@ export function CapMenu({ value, onChange }: { value: ShareModeCap; onChange: (c
 	return (
 		<DropdownMenu modal={false}>
 			<DropdownMenuTrigger asChild>
-				<Button type="button" variant="ghost" size="none" className="h-7 gap-1 px-2 text-control text-foreground/80 hover:text-foreground" aria-label={t("share.modeCap")} data-cap-menu="">
+				<Button type="button" variant="ghost" size="none" className="h-7 gap-1 px-2 text-control text-foreground hover:text-foreground" aria-label={t("share.modeCap")} data-cap-menu="">
 					{capLabel(t, value)}
-					<ChevronDown className="size-3" aria-hidden="true" />
+					<ChevronDown className="size-icon-xs" aria-hidden="true" />
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="w-48">

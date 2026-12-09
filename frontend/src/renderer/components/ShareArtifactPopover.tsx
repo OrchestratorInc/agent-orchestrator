@@ -25,10 +25,11 @@ import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useSettings } from "../hooks/useSettings";
 import { aoBridge } from "../lib/bridge";
+import { useCloseWhenFrameFocused } from "./ui/menu-focus";
 import { publishResultEvent } from "../lib/artifact-telemetry";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
-import { clearSignInSource, noteSignInSource } from "../lib/cloud-telemetry";
+import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/cloud-telemetry";
 import { captureRendererEvent } from "../lib/telemetry";
 import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artifacts";
 import { cn } from "../lib/utils";
@@ -393,32 +394,6 @@ export const MAX_INVITES_PER_REQUEST = 50;
 
 /** What a failed change of who the link is shared with says. */
 type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.people.removeFailed" | "artifacts.share.people.teamsFailed" | "artifacts.share.access.changeFailed";
-
-/**
- * Closes an open popover when focus moves into a framed page. A click inside
- * an artifact preview lands in its iframe and never reaches this document, so
- * the popover's own click-outside cannot see it; the window's blur, with the
- * frame left as the active element, can. Read a tick later, once focus settles.
- */
-function useCloseWhenFrameFocused(open: boolean, close: () => void): void {
-	const closeRef = useRef(close);
-	closeRef.current = close;
-	useEffect(() => {
-		if (!open) return;
-		let timer: number | undefined;
-		const check = () => {
-			timer = window.setTimeout(() => {
-				const active = document.activeElement;
-				if (active instanceof HTMLIFrameElement || active?.tagName === "WEBVIEW") closeRef.current();
-			}, 0);
-		};
-		window.addEventListener("blur", check);
-		return () => {
-			window.removeEventListener("blur", check);
-			window.clearTimeout(timer);
-		};
-	}, [open]);
-}
 
 /**
  * The publish panel a menu's Publish or Unpublish item opens, anchored to the
@@ -1111,7 +1086,7 @@ function SharePanel({
 	);
 	/** Secondary footer text, such as the plan usage. */
 	const meta = (text: string) => <span className="block truncate text-caption text-muted-foreground tabular-nums">{text}</span>;
-	const spinner = <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />;
+	const spinner = <Loader2 aria-hidden="true" className="size-icon-xs animate-spin motion-reduce:animate-none" />;
 	const ownerIdentity = { name: owner?.displayName, email: owner?.email };
 	// Sharing a link with everyone at a workspace is off for now: the app
 	// cannot yet tell a workspace on a Cloud plan from a free one. Only a
@@ -1141,7 +1116,7 @@ function SharePanel({
 					{status(t("artifacts.share.limitReached", { limit: phase.limit }))}
 					{footer(
 						null,
-						<Button onClick={() => { onClose(); openSettings("billing"); }} size="sm" type="button" variant="primary">
+						<Button onClick={() => { onClose(); noteUpgradeSource("artifact_limit"); openSettings("billing"); }} size="sm" type="button" variant="primary">
 							{t("artifacts.share.upgrade")}
 						</Button>,
 					)}
@@ -1232,7 +1207,7 @@ function SharePanel({
 					{titled(t("artifacts.share.title.publishing"))}
 					<div className="mt-3.5 flex items-start gap-2.5 rounded-md bg-muted/40 py-2 pr-2 pl-2.5" data-share-uploading="">
 						<span className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted", iconClass)} aria-hidden="true">
-							<Icon className="size-3.5" />
+							<Icon className="size-icon-sm" />
 						</span>
 						<span className="flex min-w-0 flex-col">
 							<span className="text-control font-medium text-foreground">{accessName(t, phase.access, phase.invited)}</span>
@@ -1348,7 +1323,7 @@ function SharePanel({
 								type="button"
 								variant={phase.republish ? "secondary" : "primary"}
 							>
-								{copied ? <Check aria-hidden="true" className="size-3" /> : <Copy aria-hidden="true" className="size-3" />}
+								{copied ? <Check aria-hidden="true" className="size-icon-xs" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
 								{t(copied ? "artifacts.share.copied" : "artifacts.share.copyLink")}
 							</Button>
 							{/* The file changed since it was published here: put the newer version on the link. */}

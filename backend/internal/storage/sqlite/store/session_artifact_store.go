@@ -4,13 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -45,7 +44,7 @@ func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, re
 		return err
 	})
 	if err != nil {
-		return nil, false, fmt.Errorf("add session artifacts for %s: %w", id, err)
+		return nil, false, errors.Errorf("add session artifacts for %s: %w", id, err)
 	}
 	return registered, found, nil
 }
@@ -55,7 +54,7 @@ func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, re
 func (s *Store) ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error) {
 	rows, err := s.qr.ListSessionArtifacts(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list session artifacts for %s: %w", id, err)
+		return nil, errors.Errorf("list session artifacts for %s: %w", id, err)
 	}
 	out := make([]domain.SessionArtifactRecord, 0, len(rows))
 	for _, row := range rows {
@@ -76,11 +75,11 @@ func (s *Store) ListSessionArtifactsForSessions(ctx context.Context, ids []domai
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("marshal session ids: %w", err)
+		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
 	rows, err := s.qr.ListSessionArtifactsForSessions(ctx, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("list session artifacts: %w", err)
+		return nil, errors.Errorf("list session artifacts: %w", err)
 	}
 	for _, row := range rows {
 		record := sessionArtifactRecord(row.SessionArtifact)
@@ -178,7 +177,7 @@ func (s *Store) ApplySessionArtifactChanges(ctx context.Context, id domain.Sessi
 		if errors.Is(err, domain.ErrSessionArtifactsChanged) {
 			return nil, domain.ErrSessionArtifactsChanged
 		}
-		return nil, fmt.Errorf("apply session artifact changes for %s: %w", id, err)
+		return nil, errors.Errorf("apply session artifact changes for %s: %w", id, err)
 	}
 	return freed, nil
 }
@@ -234,7 +233,7 @@ func (s *Store) RemoveSessionArtifact(ctx context.Context, id domain.SessionID, 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path}); err != nil {
-		return fmt.Errorf("remove session artifact for %s: %w", id, err)
+		return errors.Errorf("remove session artifact for %s: %w", id, err)
 	}
 	return nil
 }
@@ -244,7 +243,7 @@ func (s *Store) ClearSessionArtifacts(ctx context.Context, id domain.SessionID) 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.DeleteSessionArtifacts(ctx, id); err != nil {
-		return fmt.Errorf("clear session artifacts for %s: %w", id, err)
+		return errors.Errorf("clear session artifacts for %s: %w", id, err)
 	}
 	return nil
 }

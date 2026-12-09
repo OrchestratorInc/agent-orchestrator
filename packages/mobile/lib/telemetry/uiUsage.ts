@@ -21,6 +21,7 @@ import {
 	recordResumeStale,
 	recordSessionOpen,
 	recordSessionOpenDropped,
+	recordLongTask,
 	recordStall,
 	restorePerf,
 	type PerfWindow,
@@ -59,6 +60,8 @@ export const ERROR_KINDS = [
 	"phone_offline",
 	"cloud_unavailable",
 	"action_failed",
+	// A link to a route the app does not have (see NotFoundScreen).
+	"route_not_found",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -154,8 +157,10 @@ export type UiUsageTracker = {
 	current(): Surface | null;
 	/** A daemon request's time to an answer (`null`: none came), over the connection kind it used. */
 	requestTimed(ms: number | null, transport: Transport, ok: boolean): void;
-	/** The JS thread ran a timer `lateMs` late. */
+	/** The stall probe's timer ran `lateMs` late (on Android a long UI frame delays it too). */
 	stalled(lateMs: number): void;
+	/** The JS thread ran one task for `durationMs` (50 ms or more). */
+	longTask(durationMs: number): void;
 	/** Back in front with a machine paired: times how long until fresh data. */
 	resumed(): void;
 	/** A machine's data was refreshed at `syncAt` (epoch ms). */
@@ -535,6 +540,9 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 		},
 		stalled(lateMs) {
 			if (enabled && foreground) recordStall(window.perf, lateMs);
+		},
+		longTask(durationMs) {
+			if (enabled && foreground) recordLongTask(window.perf, durationMs);
 		},
 		resumed() {
 			if (!enabled) return;

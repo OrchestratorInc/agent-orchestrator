@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentConnectionState, cloudTaskTitle, connectedAgents, defaultCloudAgent, isAgentConnected } from "./agents";
-import { cloudLifecycleStage, cloudSessionStatus, cloudStartupProblem } from "./lifecycle";
+import { cloudLifecycleStage, cloudSessionStatus, cloudStartupProblem, cloudWakeOnOpen } from "./lifecycle";
 import { defaultOrganizationName, resolveOrganization, selectActiveOrganization } from "./org";
 import type { CloudMe, CloudOrganization, CloudProviderConnection, CloudSession } from "./types";
 
@@ -60,10 +60,24 @@ describe("session lifecycle", () => {
 	});
 
 	it("reports a final start failure apart from one still being retried", () => {
-		expect(cloudStartupProblem(cloudSession({ runtimeConnected: false, runtimeState: "terminated", startupError: { code: "worker_never_started", message: "Gave up", at: "" } }))).toEqual({ phase: "failed", message: "Gave up", detail: undefined });
-		expect(cloudStartupProblem(cloudSession({ runtimeConnected: false, runtimeState: "failed", startupError: { code: "bootstrap_failed", message: "Retrying", at: "" } }))).toEqual({ phase: "retrying", message: "Retrying" });
+		expect(cloudStartupProblem(cloudSession({ runtimeConnected: false, runtimeState: "terminated", startupError: { code: "worker_never_started", message: "Gave up", at: "" } }))).toMatchObject({ kind: "startup_failed", message: "Gave up", detail: undefined });
+		expect(cloudStartupProblem(cloudSession({ runtimeConnected: false, runtimeState: "failed", startupError: { code: "bootstrap_failed", message: "Retrying", at: "" } }))).toMatchObject({ kind: "retrying", message: "Retrying" });
 		// A workspace error the worker reported after connecting is final even while connected.
-		expect(cloudStartupProblem(cloudSession({ startupError: { code: "project_setup_failed", message: "npm ci failed", at: "" } }))?.phase).toBe("failed");
+		expect(cloudStartupProblem(cloudSession({ startupError: { code: "project_setup_failed", message: "npm ci failed", at: "" } }))?.kind).toBe("workspace_failed");
+	});
+
+	// The desktop resumes every session it opens; a resume makes the control
+	// plane reconcile the sandbox now rather than after a failed start's backoff.
+	it("wakes a paused session on open and nudges one whose agent is not connected yet", () => {
+		expect(cloudWakeOnOpen(cloudSession({ desiredState: "paused", observedState: "stopped", runtimeConnected: false }))).toBe("wake");
+		expect(cloudWakeOnOpen(cloudSession({ desiredState: "running", observedState: "stopped", runtimeConnected: false }))).toBe("nudge");
+		expect(cloudWakeOnOpen(cloudSession({ desiredState: "running", observedState: "provisioning", runtimeConnected: false }))).toBe("nudge");
+		expect(cloudWakeOnOpen(cloudSession({ desiredState: "running", observedState: "bootstrapping", runtimeConnected: false }))).toBe("nudge");
+		expect(cloudWakeOnOpen(cloudSession({ desiredState: "running", observedState: "failed", runtimeConnected: false }))).toBe("nudge");
+		expect(cloudWakeOnOpen(cloudSession({ desiredState: "running", observedState: "running", runtimeConnected: false }))).toBe("nudge");
+		expect(cloudWakeOnOpen(cloudSession({ desiredState: "running", observedState: "running", runtimeConnected: true }))).toBeUndefined();
+		expect(cloudWakeOnOpen(cloudSession({ desiredState: "running", observedState: "bootstrapping", runtimeConnected: true }))).toBeUndefined();
+		expect(cloudWakeOnOpen(cloudSession({ isTerminated: true, runtimeConnected: false }))).toBeUndefined();
 	});
 
 	it("names the session's status for its header", () => {

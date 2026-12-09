@@ -2,9 +2,9 @@ package kimchiacp
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentversion"
@@ -21,16 +21,16 @@ const minimumKimchiVersion = "0.0.7"
 func versionProbe(ctx context.Context, bin string) error {
 	output, err := aoprocess.CommandContext(ctx, bin, "--version").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("read Kimchi version: %w", err)
+		return errors.Errorf("read Kimchi version: %w", err)
 	}
 	installed, ok := agentversion.Find(string(output))
 	if !ok {
-		return fmt.Errorf("unrecognized Kimchi version %q (Orchestrator requires %s or newer)",
+		return errors.Errorf("unrecognized Kimchi version %q (Orchestrator requires %s or newer)",
 			strings.TrimSpace(string(output)), minimumKimchiVersion)
 	}
 	minimum := agentversion.MustParse(minimumKimchiVersion)
 	if installed.Less(minimum) {
-		return fmt.Errorf("kimchi %s is older than Orchestrator's tested minimum %s",
+		return errors.Errorf("kimchi %s is older than Orchestrator's tested minimum %s",
 			installed, minimumKimchiVersion)
 	}
 	return nil

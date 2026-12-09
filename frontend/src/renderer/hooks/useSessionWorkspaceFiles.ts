@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
+import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
@@ -62,6 +63,8 @@ export type WorkspaceFilesResponse = Omit<components["schemas"]["ListWorkspaceFi
 export type WorkspaceFileDetail = Omit<components["schemas"]["WorkspaceFileResponse"], "editable" | "fileFingerprint" | "workspaceVersion"> & {
 	/** HTTP validator for streamed artifacts, so an unchanged refetch keeps playing. */
 	mediaVersion?: string;
+	/** Main-process token URL for a local outside-workspace media file. */
+	mediaUrl?: string;
 	editable?: boolean;
 	previousPath?: string;
 	compareMode?: WorkspaceCompareMode;
@@ -76,6 +79,10 @@ export type FilesSource =
 	| { kind: "workspace" }
  | { kind: "snapshot"; view?: WorkspaceViewParams; commitShas?: readonly string[]; label: string }
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
+	/** Session or project agent memory file (e.g. Claude Code memory/*.md). */
+	| { kind: "memory"; rootId?: string }
+	/** Local file outside the session workspace, read read-only through desktop IPC. */
+	| { kind: "local" }
 	/**
 	 * `readOnly` hides the edit action, as for a cloud session's artifacts.
 	 * `cloud` fetches rawUrl through the cloud control-plane bridge;
@@ -159,15 +166,18 @@ export class WorkspaceRequestError extends Error {
 		message: string,
 		readonly code?: string,
 		readonly status?: number,
+		options?: ErrorOptions,
 	) {
-		super(message);
+		super(message, options);
 		this.name = "WorkspaceRequestError";
 		this.expected = code !== undefined && status !== undefined && EXPECTED_WORKSPACE_ANSWERS.get(code) === status;
 	}
 }
 
+// The cause keeps API ownership: the API client already reported (or chose
+// not to report) this response, so the query cache must not report it again.
 function workspaceRequestError(error: unknown, response: Response | undefined, fallback: string): WorkspaceRequestError {
-	return new WorkspaceRequestError(apiErrorMessage(error, fallback), apiErrorCode(error), response?.status);
+	return new WorkspaceRequestError(apiErrorMessage(error, fallback), apiErrorCode(error), response?.status, error === undefined ? undefined : { cause: error });
 }
 
 export function workspaceErrorCode(error: unknown): string | undefined {
@@ -537,6 +547,106 @@ export function sessionWorkspaceFileQueryOptions(sessionId: string, path: string
 	};
 }
 
+export function sessionMemoryFileQueryKey(sessionId: string, path: string, hostId?: string, rootId?: string) {
+	return hostId
+		? ["session-memory-file", hostId, sessionId, rootId ?? "", path] as const
+		: ["session-memory-file", sessionId, rootId ?? "", path] as const;
+}
+
+async function fetchSessionMemoryFile(sessionId: string, path: string, errorMessage: string, hostId?: string, rootId?: string): Promise<WorkspaceFileDetail> {
+	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/memory/file", {
+		params: { path: { sessionId }, query: rootId ? { path, rootId } : { path } },
+	});
+	if (error) throw workspaceRequestError(error, response, errorMessage);
+	if (!data) throw new Error(errorMessage);
+	return data as WorkspaceFileDetail;
+}
+
+export function sessionMemoryFileQueryOptions(sessionId: string, path: string, errorMessage = "Unable to load workspace file", hostId?: string, rootId?: string): UseQueryOptions<WorkspaceFileDetail> {
+	return {
+		queryKey: sessionMemoryFileQueryKey(sessionId, path, hostId, rootId),
+		queryFn: () => fetchSessionMemoryFile(sessionId, path, errorMessage, hostId, rootId),
+		staleTime: 5_000,
+	};
+}
+
+export const sessionLocalFileQueryKey = (sessionId: string, path: string) =>
+	["session-local-file", sessionId, path] as const;
+
+export function localFileDetailFromInspect(sessionId: string, inspected: LocalFileInspectResult): WorkspaceFileDetail {
+	if (inspected.kind === "media") {
+		const version = `${inspected.mtimeMs}:${inspected.size}`;
+		return {
+			sessionId,
+			path: inspected.path,
+			content: "",
+			size: inspected.size,
+			binary: true,
+			deleted: false,
+			contentTruncated: false,
+			diff: "",
+			diffTruncated: false,
+			status: "unmodified",
+			additions: 0,
+			deletions: 0,
+			editable: false,
+			fileFingerprint: version,
+			mediaVersion: version,
+			mediaUrl: inspected.mediaUrl,
+		};
+	}
+	if (inspected.kind === "text") {
+		return {
+			sessionId,
+			path: inspected.path,
+			content: inspected.content,
+			size: inspected.size,
+			binary: false,
+			deleted: false,
+			contentTruncated: inspected.truncated,
+			diff: "",
+			diffTruncated: false,
+			status: "unmodified",
+			additions: 0,
+			deletions: 0,
+			editable: false,
+			fileFingerprint: `${inspected.mtimeMs}:${inspected.size}`,
+		};
+	}
+	return {
+		sessionId,
+		path: inspected.path,
+		content: "",
+		size: inspected.kind === "binary" ? inspected.size : 0,
+		binary: true,
+		deleted: false,
+		contentTruncated: false,
+		diff: "",
+		diffTruncated: false,
+		status: "unmodified",
+		additions: 0,
+		deletions: 0,
+		editable: false,
+	};
+}
+
+async function fetchSessionLocalFile(sessionId: string, path: string, errorMessage: string): Promise<WorkspaceFileDetail> {
+	try {
+		const inspected = await aoBridge.localFile.inspect({ sessionId, path });
+		return localFileDetailFromInspect(sessionId, inspected);
+	} catch (error) {
+		throw error instanceof Error && error.message.trim() ? error : new AoError("LOCAL_FILE_INSPECT_FAILED", errorMessage);
+	}
+}
+
+export function sessionLocalFileQueryOptions(sessionId: string, path: string, errorMessage = "Unable to load file"): UseQueryOptions<WorkspaceFileDetail> {
+	return {
+		queryKey: sessionLocalFileQueryKey(sessionId, path),
+		queryFn: () => fetchSessionLocalFile(sessionId, path, errorMessage),
+		staleTime: 5_000,
+	};
+}
+
 export function sessionSourceFileQueryOptions(
 	sessionId: string,
 	source: FilesSource,
@@ -564,6 +674,8 @@ export function sessionSourceFileQueryOptions(
 			staleTime: Infinity,
 		};
 	if (source.kind === "workspace") return sessionWorkspaceFileQueryOptions(sessionId, path, errorMessage, scope, commitSha, hostId);
+	if (source.kind === "memory") return sessionMemoryFileQueryOptions(sessionId, path, errorMessage, hostId, source.rootId);
+	if (source.kind === "local") return sessionLocalFileQueryOptions(sessionId, path, errorMessage);
 	if (source.kind === "artifact") return sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl, errorMessage, source.cloud);
 	return {
 		queryKey: hostId
@@ -782,6 +894,30 @@ export async function updateSessionWorkspaceFile({
 	});
 	if (error) throw apiErrorException(error, "Unable to save workspace file");
 	if (!data) throw new Error("Unable to save workspace file");
+	return data as WorkspaceFileDetail;
+}
+
+export async function updateSessionMemoryFile({
+	content,
+	expectedFileFingerprint,
+	path,
+	rootId,
+	sessionId,
+	hostId,
+}: {
+	content: string;
+	expectedFileFingerprint: string;
+	path: string;
+	rootId?: string;
+	sessionId: string;
+	hostId?: string;
+}): Promise<WorkspaceFileDetail> {
+	const { data, error } = await clientForSessionHost(hostId).PUT("/api/v1/sessions/{sessionId}/memory/file", {
+		params: { path: { sessionId } },
+		body: rootId ? { content, expectedFileFingerprint, path, rootId } : { content, expectedFileFingerprint, path },
+	});
+	if (error) throw apiErrorException(error, "Unable to save memory file");
+	if (!data) throw new Error("Unable to save memory file");
 	return data as WorkspaceFileDetail;
 }
 

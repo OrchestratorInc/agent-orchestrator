@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { CLOSE_SHELL_TERMINAL_SHORTCUT_CHANNEL, APP_SHORTCUT_CHANNEL, KEYBOARD_SHORTCUTS_HELP_CHANNEL, NEXT_SESSION_SHORTCUT_CHANNEL, NEXT_TAB_SHORTCUT_CHANNEL, NEW_SESSION_SHORTCUT_CHANNEL, NEW_SHELL_TERMINAL_SHORTCUT_CHANNEL, OPEN_SETTINGS_SHORTCUT_CHANNEL, PREVIOUS_SESSION_SHORTCUT_CHANNEL, PREVIOUS_TAB_SHORTCUT_CHANNEL, TERMINAL_FONT_SIZE_SHORTCUT_CHANNEL, ARTIFACT_ZOOM_SHORTCUT_CHANNEL } from "../shared/shortcuts";
+import { CLOSE_SHELL_TERMINAL_SHORTCUT_CHANNEL, APP_SHORTCUT_CHANNEL, KEYBOARD_SHORTCUTS_HELP_CHANNEL, NEXT_SESSION_SHORTCUT_CHANNEL, NEXT_TAB_SHORTCUT_CHANNEL, NEW_SESSION_SHORTCUT_CHANNEL, NEW_SHELL_TERMINAL_SHORTCUT_CHANNEL, OPEN_SETTINGS_SHORTCUT_CHANNEL, PREVIOUS_SESSION_SHORTCUT_CHANNEL, PREVIOUS_TAB_SHORTCUT_CHANNEL, TERMINAL_FONT_SIZE_SHORTCUT_CHANNEL, ARTIFACT_ZOOM_SHORTCUT_CHANNEL, ARTIFACT_ESCAPE_CHANNEL, defaultShortcutBindings, type AppShortcutId } from "../shared/shortcuts";
 import { attachAppShortcuts, attachShellReloadGuard } from "./app-shortcuts";
 import { toggleAppDevTools } from "./app-devtools";
 
@@ -14,6 +15,7 @@ type InputEvent = {
 	alt: boolean;
 	type: "keyDown" | "keyUp";
 	isAutoRepeat?: boolean;
+	isComposing?: boolean;
 };
 
 function fakeSource() {
@@ -390,6 +392,58 @@ describe("attachAppShortcuts", () => {
 		}
 	});
 
+	it("leaves a custom bare chord of a terminal-yielding command to the terminal, but forwards its Shift form (issue #8420)", () => {
+		const source = fakeSource();
+		const target = fakeTarget();
+		attachAppShortcuts(
+			source, false, target, false,
+			() => ({ "command-palette": [
+				{ key: "j", ctrl: true, meta: false, shift: false, alt: false },
+				{ key: "j", ctrl: true, meta: false, shift: true, alt: false },
+			] }),
+			() => false, () => true, undefined, () => true,
+		);
+
+		const bare = source.emit({ key: "j", control: true });
+		expect(bare.preventDefault).not.toHaveBeenCalled();
+		expect(target.send).not.toHaveBeenCalled();
+
+		const shifted = source.emit({ key: "J", control: true, shift: true });
+		expect(target.send).toHaveBeenCalledExactlyOnceWith(APP_SHORTCUT_CHANNEL, { id: "command-palette" });
+		expect(shifted.preventDefault).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		["add a binding to Quick open", "quick-open-file", { key: "p", control: true }, "add"],
+		["remove a binding from Command palette", "command-palette", { key: "k", control: true }, "remove"],
+		["add a binding to Back", "history-back", { key: "ArrowLeft", alt: true }, "add"],
+		["move Ctrl+Shift+P to another command", "command-palette", { key: "k", control: true }, "conflict"],
+	] satisfies [string, AppShortcutId, Partial<InputEvent> & { key: string }, string][])(
+		"keeps the retained shell binding when Settings would %s",
+		(_label, id, input, edit) => {
+			const source = fakeSource(), target = fakeTarget();
+			const defaults = defaultShortcutBindings(id, false);
+			const custom = { key: "o", ctrl: true, meta: false, shift: true, alt: true };
+			const overrides = {
+				[id]: edit === "add" ? [...defaults, custom] : defaults.filter((binding) => !binding.shift),
+				...(edit === "conflict" ? { "toggle-terminal": [{ key: "p", ctrl: true, meta: false, shift: true, alt: false }] } : {}),
+			};
+			attachAppShortcuts(source, false, target, false, () => overrides, () => false, () => true, undefined, () => true);
+			expect(source.emit(input).preventDefault).not.toHaveBeenCalled();
+			expect(target.send).not.toHaveBeenCalled();
+		},
+	);
+
+	it("leaves a custom bare readline chord to a focused terminal", () => {
+		const source = fakeSource(), target = fakeTarget();
+		const overrides = {
+			"toggle-sidebar": [...defaultShortcutBindings("toggle-sidebar", false), { key: "e", ctrl: true, meta: false, shift: false, alt: false }],
+		};
+		attachAppShortcuts(source, false, target, false, () => overrides, () => false, () => true, undefined, () => true);
+		expect(source.emit({ key: "e", control: true }).preventDefault).not.toHaveBeenCalled();
+		expect(target.send).not.toHaveBeenCalled();
+	});
+
 	it("still opens the palette from a focused terminal on macOS", () => {
 		const source = fakeSource();
 		const target = fakeTarget();
@@ -527,6 +581,33 @@ describe("attachAppShortcuts", () => {
 		const appZoomEvent = source.emit({ key: "=", code: "Equal", ...primary });
 		expect(appZoomEvent.preventDefault).not.toHaveBeenCalled();
 		expect(target.send).not.toHaveBeenCalled();
+	});
+
+	it("reports Escape, without consuming it, while a full-screen artifact viewer or preview is open", () => {
+		const source = fakeSource();
+		const target = fakeTarget();
+		let armed = true;
+		let recording = false;
+		attachAppShortcuts(source, false, target, false, () => ({}), () => recording, () => true, undefined, () => false, () => false, () => false, () => {}, () => armed);
+
+		// The framed page still receives the key.
+		expect(source.emit({ key: "Escape", code: "Escape" }).preventDefault).not.toHaveBeenCalled();
+		expect(target.send).toHaveBeenCalledExactlyOnceWith(ARTIFACT_ESCAPE_CHANNEL);
+
+		target.send.mockClear();
+		for (const modifier of [{ control: true }, { meta: true }, { shift: true }, { alt: true }]) {
+			source.emit({ key: "Escape", code: "Escape", ...modifier });
+		}
+		source.emit({ key: "Escape", code: "Escape", isAutoRepeat: true });
+		// Escape that cancels an IME composition in the page is the page's alone.
+		source.emit({ key: "Escape", code: "Escape", isComposing: true });
+		source.emit({ key: "Escape", code: "Escape", type: "keyUp" });
+		recording = true;
+		source.emit({ key: "Escape", code: "Escape" });
+		recording = false;
+		armed = false;
+		source.emit({ key: "Escape", code: "Escape" });
+		expect(target.send).not.toHaveBeenCalledWith(ARTIFACT_ESCAPE_CHANNEL);
 	});
 
 	it("lets a focused terminal without font resizing keep Ctrl+W while app zoom stays free", () => {

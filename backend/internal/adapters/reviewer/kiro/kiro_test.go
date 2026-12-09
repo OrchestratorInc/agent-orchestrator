@@ -107,6 +107,56 @@ func TestReviewCommandPreflightDoesNotCreateConfig(t *testing.T) {
 	}
 }
 
+func TestReviewCommandPassesCheckedEffort(t *testing.T) {
+	promptRoot := t.TempDir()
+	systemPath := filepath.Join(promptRoot, "system.md")
+	if err := os.WriteFile(systemPath, []byte("AO reviewer role\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argv := func(t *testing.T, effort string, probe func(context.Context, string) (bool, bool, string)) []string {
+		t.Helper()
+		r := &Reviewer{resolveBinary: func(context.Context) (string, error) { return "kiro-cli", nil }, effortProbe: probe}
+		inv := ports.ReviewInvocation{
+			WorkerSessionID: "worker-1", WorkspacePath: "/worktrees/worker-1", Prompt: "review",
+			SystemPromptFile: systemPath, TaskPromptRoot: promptRoot,
+			Config: ports.AgentConfig{Effort: effort},
+		}
+		spec, err := r.ReviewCommand(context.Background(), inv)
+		if err != nil {
+			t.Fatalf("ReviewCommand: %v", err)
+		}
+		restored, ok, err := r.ReviewRestoreCommand(context.Background(), inv)
+		if err != nil || !ok || !slices.Equal(restored.Argv, spec.Argv) {
+			t.Fatalf("restore argv = %#v, %v, %v; want %#v", restored.Argv, ok, err, spec.Argv)
+		}
+		return spec.Argv
+	}
+	current := func(context.Context, string) (bool, bool, string) { return true, true, "2.37.1" }
+	base := []string{"kiro-cli", "chat", "--agent", reviewerAgentName}
+
+	if got, want := argv(t, " High ", current), append(slices.Clone(base), "--effort", "high"); !slices.Equal(got, want) {
+		t.Fatalf("argv = %#v, want %#v", got, want)
+	}
+	// Saved or inherited levels Kiro lacks, an empty level and a CLI older
+	// than 2.6 all run at the model default.
+	for name, tc := range map[string]struct {
+		effort string
+		probe  func(context.Context, string) (bool, bool, string)
+	}{
+		"unknown level": {"minimal", current},
+		"empty":         {"", current},
+		"old CLI":       {"high", func(context.Context, string) (bool, bool, string) { return false, true, "2.5.0" }},
+	} {
+		if got := argv(t, tc.effort, tc.probe); !slices.Equal(got, base) {
+			t.Fatalf("%s: argv = %#v, want %#v", name, got, base)
+		}
+	}
+	unknown := func(context.Context, string) (bool, bool, string) { return false, false, "" }
+	if got, want := argv(t, "max", unknown), append(slices.Clone(base), "--effort", "max"); !slices.Equal(got, want) {
+		t.Fatalf("unknown version argv = %#v, want %#v", got, want)
+	}
+}
+
 func TestReviewMessageAndCancelUseInteractiveTUI(t *testing.T) {
 	r := &Reviewer{}
 	msg, err := r.ReviewMessage(context.Background(), ports.ReviewInvocation{Prompt: "next task file"})

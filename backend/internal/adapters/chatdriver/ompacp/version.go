@@ -2,9 +2,9 @@ package ompacp
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentversion"
@@ -18,7 +18,7 @@ const minimumOMPVersion = "15.0.0"
 func versionProbe(ctx context.Context, bin string) error {
 	output, err := aoprocess.CommandContext(ctx, bin, "--version").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("read OMP version: %w", err)
+		return errors.Errorf("read OMP version: %w", err)
 	}
 	return validateVersionOutput(string(output))
 }
@@ -26,12 +26,12 @@ func versionProbe(ctx context.Context, bin string) error {
 func validateVersionOutput(output string) error {
 	installed, ok := agentversion.Find(output)
 	if !ok {
-		return fmt.Errorf("unrecognized OMP version %q (Orchestrator requires %s or newer)",
+		return errors.Errorf("unrecognized OMP version %q (Orchestrator requires %s or newer)",
 			strings.TrimSpace(output), minimumOMPVersion)
 	}
 	minimum := agentversion.MustParse(minimumOMPVersion)
 	if installed.Less(minimum) {
-		return fmt.Errorf("OMP %s is older than Orchestrator's tested minimum %s",
+		return errors.Errorf("OMP %s is older than Orchestrator's tested minimum %s",
 			installed, minimumOMPVersion)
 	}
 	return nil

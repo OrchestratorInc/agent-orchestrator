@@ -1,6 +1,11 @@
 package domain
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
 
 // PermissionMode controls how much review an agent requires before acting. It
 // lives in domain (not ports) so the typed AgentConfig can carry it; ports
@@ -24,7 +29,11 @@ const (
 // real form rather than arbitrary JSON. An empty value (IsZero) means unset.
 type AgentConfig struct {
 	// Model overrides the agent's default model (e.g. claude-opus-4-5).
+	// An explicit empty JSON model selects the provider default instead of inheriting.
 	Model string `json:"model,omitempty"`
+	// DefaultModel retains an explicit empty model through storage and API JSON.
+	// It uses the existing model field, so the wire shape stays unchanged.
+	DefaultModel bool `json:"-"`
 	// Effort selects a model-advertised reasoning level. Empty defers to the
 	// provider/model default.
 	Effort string `json:"effort,omitempty"`
@@ -41,6 +50,39 @@ type AgentConfig struct {
 	// Launch carries one session's own launch choices to its adapter. It is
 	// never part of a saved or served project config.
 	Launch AgentLaunchOptions `json:"-"`
+}
+
+// MarshalJSON preserves the difference between an inherited model (omitted)
+// and a deliberate provider default ("model":"").
+func (c AgentConfig) MarshalJSON() ([]byte, error) {
+	type plain AgentConfig
+	var model *string
+	if c.Model != "" || c.DefaultModel {
+		model = &c.Model
+	}
+	return json.Marshal(struct {
+		plain
+		Model *string `json:"model,omitempty"`
+	}{plain: plain(c), Model: model})
+}
+
+// UnmarshalJSON retains explicit provider defaults while accepting unknown
+// settings from configs saved by other versions.
+func (c *AgentConfig) UnmarshalJSON(data []byte) error {
+	type plain AgentConfig
+	var wire struct {
+		plain
+		Model *string `json:"model,omitempty"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*c = AgentConfig(wire.plain)
+	if wire.Model != nil {
+		c.Model = *wire.Model
+		c.DefaultModel = c.Model == ""
+	}
+	return nil
 }
 
 // AgentLaunchOptions are choices a terminal agent only reads when it starts.
@@ -120,16 +162,27 @@ func (m PermissionMode) Valid() bool {
 	}
 }
 
+// PortablePermissionMode is the mode an agent's own mode means in AO's shared
+// vocabulary. Codex's default already grants full access (AO runs it with no
+// approvals and no sandbox, and shows it as Full access), so it is
+// bypass-permissions; every other mode means the same for every agent.
+func PortablePermissionMode(harness AgentHarness, mode PermissionMode) PermissionMode {
+	if harness == HarnessCodex && mode == PermissionModeDefault {
+		return PermissionModeBypassPermissions
+	}
+	return mode
+}
+
 // Validate rejects values outside the typed vocabulary so a bad config is
 // refused when it is set (CLI/API) rather than silently dropped at spawn.
 func (c AgentConfig) Validate() error {
 	switch c.Mode {
 	case "", "low", "medium", "high", "ultra":
 	default:
-		return fmt.Errorf("invalid mode %q: want one of low, medium, high, ultra", c.Mode)
+		return errors.Errorf("invalid mode %q: want one of low, medium, high, ultra", c.Mode)
 	}
 	if c.Permissions.Valid() {
 		return nil
 	}
-	return fmt.Errorf("invalid permissions %q: choose a supported permission mode", c.Permissions)
+	return errors.Errorf("invalid permissions %q: choose a supported permission mode", c.Permissions)
 }

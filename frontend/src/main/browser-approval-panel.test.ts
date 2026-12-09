@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { describePanelApprovalTarget, type PanelApprovalPage } from "./browser-approval-panel";
 
@@ -92,6 +93,43 @@ describe("describePanelApprovalTarget", () => {
 			action: "act", instruction: "place order", snapshot: async () => ({ refs }), page: fakePage(checkoutFacts),
 		});
 		expect(out.resolvedRef).toBe("e4");
+	});
+
+	it("reports an element as unreadable only when the page was read and nothing reachable matched", async () => {
+		// The snapshot names it but page scripts cannot reach it (a closed shadow root).
+		const unreachable = await describePanelApprovalTarget({ action: "click", ref: "@e4", snapshot: async () => ({ refs }), page: fakePage({ facts: null, matches: 0 }) });
+		expect(unreachable).toMatchObject({ partial: true, unreadable: true });
+		// Listed with neither role nor name: the element itself is unreadable.
+		const nameless = await describePanelApprovalTarget({
+			action: "click", ref: "@e9", snapshot: async () => ({ refs: { ...refs, e9: { role: "", name: "" } } }), page: fakePage(checkoutFacts),
+		});
+		expect(nameless.unreadable).toBe(true);
+	});
+
+	it("never calls a failed read, a stale ref or a duplicate name unreadable", async () => {
+		const refusing = fakePage(null);
+		refusing.evaluate.mockRejectedValue(new Error("page blocks scripts"));
+		const failed = await describePanelApprovalTarget({ action: "click", ref: "@e4", snapshot: async () => ({ refs }), page: refusing });
+		expect(failed.partial).toBe(true);
+		expect(failed.unreadable).toBeUndefined();
+		const stale = await describePanelApprovalTarget({ action: "click", ref: "@e77", snapshot: async () => ({ refs }), page: fakePage(checkoutFacts) });
+		expect(stale.unreadable).toBeUndefined();
+		const duplicates = await describePanelApprovalTarget({
+			action: "click", ref: "@e4", snapshot: async () => ({ refs: { ...refs, e5: { role: "button", name: "Place order" } } }), page: fakePage(checkoutFacts),
+		});
+		expect(duplicates.partial).toBe(true);
+		expect(duplicates.unreadable).toBeUndefined();
+	});
+
+	it("does not call an ambiguous page match unreadable, even when the snapshot listed one control", async () => {
+		// A second visible "Place order" hidden from the accessibility tree: the
+		// snapshot names one, the page finds two, so the DOM read picks neither.
+		const ambiguous = await describePanelApprovalTarget({ action: "click", ref: "@e4", snapshot: async () => ({ refs }), page: fakePage({ facts: null, matches: 2 }) });
+		expect(ambiguous.partial).toBe(true);
+		expect(ambiguous.unreadable).toBeUndefined();
+		// A read that does not say how many matched (an older script) is not unreadable either.
+		const uncounted = await describePanelApprovalTarget({ action: "click", ref: "@e4", snapshot: async () => ({ refs }), page: fakePage({ facts: null }) });
+		expect(uncounted.unreadable).toBeUndefined();
 	});
 
 	it("does not read DOM facts when several controls share the role and name", async () => {

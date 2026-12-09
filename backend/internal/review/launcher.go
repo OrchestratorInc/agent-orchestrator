@@ -2,17 +2,21 @@ package review
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -21,6 +25,23 @@ import (
 const cancelInterruptDelay = 150 * time.Millisecond
 
 const defaultReviewerInitialDelay = 500 * time.Millisecond
+
+// reviewerReadinessDeadlineReserve is the part of the caller's deadline a
+// readiness wait leaves for finishing the launch.
+const reviewerReadinessDeadlineReserve = 5 * time.Second
+
+// reviewerInlineReadinessBudget bounds how long a launch waits inline for the
+// reviewer's readiness marker, whatever the caller's deadline. The launch runs
+// under the worker's review lock, and auto-review calls it with no deadline, so
+// a slow reviewer start would otherwise hold the lock for the whole readiness
+// timeout. Past the budget the wait finishes in the background.
+var reviewerInlineReadinessBudget = 10 * time.Second
+
+// readinessOutputEscape strips CSI and OSC sequences so a marker drawn with
+// styling (rendered screens, colored footers) still matches as plain text. An
+// OSC payload stops at its first terminator, so text between two
+// ST-terminated sequences survives.
+var readinessOutputEscape = regexp.MustCompile(`\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
 
 const reviewerTaskMessagePrefix = "Read and follow the AO review task in `"
 
@@ -163,6 +184,25 @@ type agentLauncher struct {
 	chat       ReviewerChatController
 	forceStop  forceStopHooks
 	stops      forceStopState
+	// pending holds review tasks still waiting for their reviewer to become
+	// ready after the launch returned.
+	pending pendingDeliveries
+	// deliveryFailed reports a background task send that failed after the
+	// launch or Notify had already returned, naming the runs whose tasks were
+	// never typed (empty means every run of the launch). Set once by the
+	// engine.
+	deliveryFailed func(ctx context.Context, workerID domain.SessionID, launchID string, runIDs []string, err error)
+}
+
+// deliveryFailureReporter lets the engine fail the runs whose task a
+// background delivery could not type.
+type deliveryFailureReporter interface {
+	OnDeliveryFailure(func(ctx context.Context, workerID domain.SessionID, launchID string, runIDs []string, err error))
+}
+
+// OnDeliveryFailure registers the handler for background task send failures.
+func (l *agentLauncher) OnDeliveryFailure(fn func(ctx context.Context, workerID domain.SessionID, launchID string, runIDs []string, err error)) {
+	l.deliveryFailed = fn
 }
 
 type preLaunchReviewer interface {
@@ -230,17 +270,17 @@ func NewLauncher(reviewers ports.ReviewerResolver, rt reviewerRuntime, dataDir s
 func (l *agentLauncher) Preflight(ctx context.Context, harness domain.ReviewerHarness, workspacePath string, mode ...domain.ReviewerInterfaceMode) error {
 	reviewer, ok := l.reviewers.Reviewer(harness)
 	if !ok {
-		return fmt.Errorf("no reviewer adapter for harness %q", harness)
+		return errors.Errorf("no reviewer adapter for harness %q", harness)
 	}
 	if profile, ok := reviewer.(ports.ReviewerChatProfile); ok && (len(mode) == 0 || mode[0] != domain.ReviewerInterfaceTUI) && l.reviewChatSupported(profile) {
 		return l.chat.PreflightReviewChat(ctx, profile.ReviewChatHarness(), workspacePath)
 	}
 	cmd, err := reviewer.ReviewCommand(ctx, ports.ReviewInvocation{WorkspacePath: workspacePath})
 	if err != nil {
-		return fmt.Errorf("reviewer command: %w", err)
+		return errors.Errorf("reviewer command: %w", err)
 	}
 	if len(cmd.Argv) == 0 {
-		return fmt.Errorf("reviewer produced empty command")
+		return errors.Errorf("reviewer produced empty command")
 	}
 	// Unwrap any leading env KEY=value ... prefix so the real binary is
 	// validated. Mirrors launchBinary in the session manager, which already
@@ -255,14 +295,14 @@ func (l *agentLauncher) Preflight(ctx context.Context, harness domain.ReviewerHa
 		}
 	}
 	if _, err := exec.LookPath(bin); err != nil {
-		return fmt.Errorf("reviewer binary %q not found: %w", bin, err)
+		return errors.Errorf("reviewer binary %q not found: %w", bin, err)
 	}
 	authStatus, authKnown, err := l.agentAuthStatus(ctx, harness)
 	if err != nil {
 		return err
 	}
 	if authKnown && authStatus == ports.AgentAuthStatusUnauthorized {
-		return fmt.Errorf("reviewer harness %q: %w", harness, ports.ErrChatAuthRequired)
+		return errors.Errorf("reviewer harness %q: %w", harness, ports.ErrChatAuthRequired)
 	}
 	if pf, ok := reviewer.(preflightReviewer); ok {
 		if err := pf.ReviewPreflight(ctx, workspacePath); err != nil {
@@ -298,7 +338,7 @@ func (l *agentLauncher) agentAuthStatus(ctx context.Context, harness domain.Revi
 	}
 	status, ok, err := l.auth.AuthStatus(ctx, harness)
 	if err != nil {
-		return "", false, fmt.Errorf("agent auth catalog for reviewer harness %q: %w", harness, err)
+		return "", false, errors.Errorf("agent auth catalog for reviewer harness %q: %w", harness, err)
 	}
 	return status, ok, nil
 }
@@ -340,6 +380,25 @@ func (l *agentLauncher) invocation(spec LaunchSpec) ports.ReviewInvocation {
 	}
 }
 
+// endpointEnv resolves the custom endpoint a reviewer of spec's harness runs
+// on, with project overrides. For a supported harness, an empty map records
+// a completed lookup with no endpoint, so the command adapter need not reread.
+func (l *agentLauncher) endpointEnv(spec LaunchSpec) (map[string]string, error) {
+	harnessSpec, ok := harnessendpoint.Lookup(string(spec.Harness))
+	if !ok {
+		return nil, nil
+	}
+	// A project pointing the harness at another origin gets none of the saved
+	// endpoint, so its key never travels to a gateway it was not saved for:
+	// its own gateway and key apply instead, and a project gateway with no key
+	// of its own stops the launch, as an unreadable endpoint does.
+	stored, err := harnessendpoint.ForDataDir(l.dataDir).ProjectEnv(string(spec.Harness), spec.ProjectEnv, runtime.GOOS == "windows")
+	if err != nil {
+		return nil, errors.Errorf("load custom endpoint for %s reviewer: %w", spec.Harness, err)
+	}
+	return harnessSpec.WithProjectEnv(stored, spec.ProjectEnv, runtime.GOOS == "windows"), nil
+}
+
 // prepareInvocation stores the full reviewer instructions outside the
 // worktree, then replaces the terminal-visible prompt with a short file
 // reference.
@@ -352,22 +411,22 @@ func (l *agentLauncher) prepareInvocation(ctx context.Context, spec LaunchSpec) 
 	}
 	inv := l.invocation(spec)
 	if strings.TrimSpace(l.dataDir) == "" {
-		return ports.ReviewInvocation{}, fmt.Errorf("reviewer prompt data directory is required")
+		return ports.ReviewInvocation{}, errors.Errorf("reviewer prompt data directory is required")
 	}
 	if strings.TrimSpace(spec.BatchID) == "" || strings.TrimSpace(spec.RunID) == "" {
-		return ports.ReviewInvocation{}, fmt.Errorf("reviewer prompt batch and run ids are required")
+		return ports.ReviewInvocation{}, errors.Errorf("reviewer prompt batch and run ids are required")
 	}
 	promptRoot := filepath.Join(l.dataDir, "prompts", string(spec.WorkerID), "reviewer")
 	requestDir := filepath.Join(promptRoot, "requests", spec.BatchID, spec.RunID)
 	if err := os.MkdirAll(requestDir, 0o700); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("create reviewer prompt directory: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("create reviewer prompt directory: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ports.ReviewInvocation{}, err
 	}
 	taskPath := filepath.Join(requestDir, "task.md")
 	if err := os.WriteFile(taskPath, []byte(strings.TrimRight(inv.Prompt, "\n")+"\n"), 0o600); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("write reviewer task prompt: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("write reviewer task prompt: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ports.ReviewInvocation{}, err
@@ -377,7 +436,7 @@ func (l *agentLauncher) prepareInvocation(ctx context.Context, spec LaunchSpec) 
 		"Orchestrator stores each review task in an immutable file. Whenever Orchestrator asks you to start a review task, " +
 		"read the exact file path in that request first and follow it completely.\n"
 	if err := os.WriteFile(systemPath, []byte(systemPrompt), 0o600); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("write reviewer system prompt: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("write reviewer system prompt: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ports.ReviewInvocation{}, err
@@ -396,10 +455,10 @@ func (l *agentLauncher) prepareIdleInvocation(spec LaunchSpec) (ports.ReviewInvo
 	systemPrompt := reviewSystemPrompt() + "\n\n" +
 		"Orchestrator may restore your terminal before a new review task exists. In that state, wait for Orchestrator to send a review task file path before reviewing or submitting results.\n"
 	if err := os.MkdirAll(promptRoot, 0o700); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("create reviewer prompt directory: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("create reviewer prompt directory: %w", err)
 	}
 	if err := os.WriteFile(systemPath, []byte(systemPrompt), 0o600); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("write reviewer system prompt: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("write reviewer system prompt: %w", err)
 	}
 	prompt := fmt.Sprintf("Reviewer terminal restored for worker session %s.\n\n%s\n\nWait for Orchestrator to send the next review task file path before submitting a new review.", spec.WorkerID, previousReviewHistoryText(spec.PreviousRuns))
 	return ports.ReviewInvocation{
@@ -459,10 +518,15 @@ func truncateReviewHistoryBody(body string) string {
 }
 
 func (l *agentLauncher) Spawn(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+	endpointEnv, err := l.endpointEnv(spec)
+	if err != nil {
+		return LaunchResult{}, err
+	}
 	inv, err := l.prepareInvocation(ctx, spec)
 	if err != nil {
 		return LaunchResult{}, err
 	}
+	inv.EndpointEnv = endpointEnv
 	if reviewer, ok := l.reviewers.Reviewer(spec.Harness); ok {
 		if profile, ok := reviewer.(ports.ReviewerChatProfile); ok && spec.InterfaceMode != domain.ReviewerInterfaceTUI && l.reviewChatSupported(profile) {
 			return l.startReviewerChat(ctx, spec, inv, profile, false)
@@ -476,10 +540,15 @@ func (l *agentLauncher) Spawn(ctx context.Context, spec LaunchSpec) (LaunchResul
 }
 
 func (l *agentLauncher) RestoreTerminal(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+	endpointEnv, err := l.endpointEnv(spec)
+	if err != nil {
+		return LaunchResult{}, err
+	}
 	inv, err := l.prepareIdleInvocation(spec)
 	if err != nil {
 		return LaunchResult{}, err
 	}
+	inv.EndpointEnv = endpointEnv
 	if reviewer, ok := l.reviewers.Reviewer(spec.Harness); ok {
 		if profile, ok := reviewer.(ports.ReviewerChatProfile); ok && spec.InterfaceMode != domain.ReviewerInterfaceTUI && l.reviewChatSupported(profile) {
 			return l.startReviewerChat(ctx, spec, inv, profile, true)
@@ -491,7 +560,7 @@ func (l *agentLauncher) RestoreTerminal(ctx context.Context, spec LaunchSpec) (L
 func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, inv ports.ReviewInvocation, profile ports.ReviewerChatProfile, restore bool) (LaunchResult, error) {
 	systemPrompt, err := os.ReadFile(inv.SystemPromptFile)
 	if err != nil {
-		return LaunchResult{}, fmt.Errorf("read reviewer system prompt: %w", err)
+		return LaunchResult{}, errors.Errorf("read reviewer system prompt: %w", err)
 	}
 	providerID := strings.TrimSpace(spec.ProviderConversationID)
 	if providerID == "" {
@@ -501,7 +570,7 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 	if spec.DeferInitialMessage {
 		prompt = ""
 	}
-	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil), Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
+	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil, inv.EndpointEnv), Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
 	if restore {
 		providerID, err = l.chat.RestoreReviewChat(ctx, start)
 	} else {
@@ -516,7 +585,7 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec LaunchSpec, inv ports.ReviewInvocation, restoring bool) (LaunchResult, error) {
 	reviewer, ok := l.reviewers.Reviewer(spec.Harness)
 	if !ok {
-		return LaunchResult{}, fmt.Errorf("no reviewer adapter for harness %q", spec.Harness)
+		return LaunchResult{}, errors.Errorf("no reviewer adapter for harness %q", spec.Harness)
 	}
 	// Some adapters deliver the task in argv rather than InitialMessage.
 	// A replacement must start idle regardless of the delivery strategy.
@@ -525,7 +594,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	}
 	if pl, ok := reviewer.(preLaunchReviewer); ok {
 		if err := pl.PreLaunch(ctx, inv); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer pre-launch: %w", err)
+			return LaunchResult{}, errors.Errorf("reviewer pre-launch: %w", err)
 		}
 	}
 	var cmd ports.ReviewCommandSpec
@@ -534,7 +603,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		if restorer, ok := reviewer.(ports.ReviewerRestorer); ok {
 			restoreCmd, restoreOK, err := restorer.ReviewRestoreCommand(ctx, inv)
 			if err != nil {
-				return LaunchResult{}, fmt.Errorf("reviewer restore command: %w", err)
+				return LaunchResult{}, errors.Errorf("reviewer restore command: %w", err)
 			}
 			if restoreOK {
 				cmd = restoreCmd
@@ -549,10 +618,13 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		var err error
 		cmd, err = reviewer.ReviewCommand(ctx, inv)
 		if err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer command: %w", err)
+			return LaunchResult{}, errors.Errorf("reviewer command: %w", err)
 		}
 	}
 	handleID := reviewerHandleID(spec.WorkerID)
+	// A task still waiting for the previous reviewer on this handle belongs to
+	// work this launch replaces.
+	l.pending.dropReviewer(handleID)
 	// The reviewer handle is stable per worker, so a still-live pane from a
 	// previous pass would otherwise block `tmux new-session` (duplicate name) or,
 	// worse, keep serving under its old harness. Destroy any stale pane on this
@@ -560,18 +632,18 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	// sandbox/permissions/env — which are applied only here at Create, never by
 	// Notify. Destroy is idempotent when no pane exists (first spawn / dead pane).
 	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
-		return LaunchResult{}, fmt.Errorf("reviewer replace stale pane: %w", err)
+		return LaunchResult{}, errors.Errorf("reviewer replace stale pane: %w", err)
 	}
 	workingDirectory := cmd.WorkingDirectory
 	if workingDirectory == "" {
 		workingDirectory = spec.WorkspacePath
 	}
-	env := l.runtimeEnv(ctx, spec, cmd.Argv, cmd.Env)
+	env := l.runtimeEnv(ctx, spec, cmd.Argv, cmd.Env, inv.EndpointEnv)
 	argv := cmd.Argv
 	if strings.TrimSpace(spec.LaunchID) != "" {
 		executable, resolveErr := l.executable()
 		if resolveErr != nil {
-			return LaunchResult{}, fmt.Errorf("resolve Orchestrator executable: %w", resolveErr)
+			return LaunchResult{}, errors.Errorf("resolve Orchestrator executable: %w", resolveErr)
 		}
 		env[sessionmanager.EnvSupervisedProcess] = "1"
 		supervisorArgv := []string{executable, "agent-process", "supervise", "--session", handleID}
@@ -579,7 +651,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 			supervisorArgv = append(supervisorArgv, "--activity-review", reviewID)
 		}
 		supervisorArgv = append(supervisorArgv, "--launch", spec.LaunchID, "--")
-		argv = append(supervisorArgv, argv...)
+		argv = agentlaunch.WrapCommand(supervisorArgv, argv)
 	}
 	handle, err := l.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     domain.SessionID(handleID),
@@ -588,14 +660,15 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		Env:           env,
 	})
 	if err != nil {
-		return LaunchResult{}, fmt.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
+		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
 	}
-	if cmd.InitialMessage != "" && !spec.DeferInitialMessage {
-		if err := l.waitForPromptReadiness(ctx, reviewer, handle); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer prompt readiness: %w", err)
+	if spec.DeferInitialMessage {
+		if err := l.gateDeferredTask(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID)); err != nil {
+			return LaunchResult{}, err
 		}
-		if err := l.runtime.SendMessage(ctx, handle, cmd.InitialMessage); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer initial message: %w", err)
+	} else if cmd.InitialMessage != "" {
+		if err := l.deliverInitialMessage(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID), taskKey(spec), cmd.InitialMessage, taskRunIDs(spec)); err != nil {
+			return LaunchResult{}, err
 		}
 	}
 	agentSessionID := strings.TrimSpace(cmd.AgentSessionID)
@@ -605,27 +678,354 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	return LaunchResult{HandleID: handle.ID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: agentSessionID, NativeResumed: nativeResumed}, nil
 }
 
-func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle) error {
+// gateDeferredTask holds the task a deferred replacement receives later
+// through Notify until the reviewer shows its readiness marker, as an initial
+// task would be. The gate starts empty: Notify fills it while the reviewer is
+// still starting and sends directly once the gate has retired.
+func (l *agentLauncher) gateDeferredTask(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle, workerID domain.SessionID, launchID string) error {
+	provider, ok := reviewer.(ports.ReviewerPromptReadinessProvider)
+	if !ok {
+		return nil
+	}
+	hints, err := provider.ReviewPromptReadinessHints(ctx)
+	if err != nil {
+		return errors.Errorf("reviewer prompt readiness: %w", err)
+	}
+	if (len(hints.Patterns) == 0 && hints.MatchRenderedScreen == nil) || hints.Timeout <= 0 {
+		return nil
+	}
+	pendingCtx, delivery := l.pending.start(context.WithoutCancel(ctx), handle.ID, "", "", nil)
+	go l.deliverWhenReady(pendingCtx, delivery, handle, hints, hints.InitialDelay, hints.Timeout, workerID, launchID)
+	return nil
+}
+
+// deliverInitialMessage types the review task once the reviewer's readiness
+// marker shows. Readiness is best-effort unless the hints set RequireReady:
+// when the reviewer's own wait expires, the task is sent anyway, and a
+// reviewer that requires readiness fails the launch instead. When the inline
+// budget or the caller's deadline would end the wait first, the launch returns
+// and the wait continues in the background:
+// a task typed into a TUI that has not finished starting is silently lost.
+func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle, workerID domain.SessionID, launchID, prURL, message string, runIDs []string) error {
 	hints := ports.PromptReadinessHints{InitialDelay: defaultReviewerInitialDelay}
 	if provider, ok := reviewer.(ports.ReviewerPromptReadinessProvider); ok {
 		provided, err := provider.ReviewPromptReadinessHints(ctx)
 		if err != nil {
-			return err
+			return errors.Errorf("reviewer prompt readiness: %w", err)
 		}
 		hints = provided
 	}
-	if hints.InitialDelay > 0 {
-		timer := time.NewTimer(hints.InitialDelay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+	if err := sleepContext(ctx, hints.InitialDelay); err != nil {
+		return errors.Errorf("reviewer prompt readiness: %w", err)
+	}
+	if (len(hints.Patterns) > 0 || hints.MatchRenderedScreen != nil) && hints.Timeout > 0 {
+		started := time.Now()
+		wait := hints.Timeout
+		capped := false
+		if reviewerInlineReadinessBudget < wait {
+			wait, capped = reviewerInlineReadinessBudget, true
+		}
+		if callerDeadline, ok := ctx.Deadline(); ok {
+			if remaining := time.Until(callerDeadline) - reviewerReadinessDeadlineReserve; remaining < wait {
+				wait, capped = max(remaining, 0), true
+			}
+		}
+		ready, err := l.waitForPromptReadiness(ctx, handle, reviewerHandleID(workerID), hints, wait)
+		if err != nil && (!capped || !promptUndeliverable(err)) {
+			return errors.Errorf("reviewer prompt readiness: %w", err)
+		}
+		if !ready && capped {
+			pendingCtx, delivery := l.pending.start(context.WithoutCancel(ctx), handle.ID, prURL, message, runIDs)
+			go l.deliverWhenReady(pendingCtx, delivery, handle, hints, 0, hints.Timeout-time.Since(started), workerID, launchID)
+			return nil
 		}
 	}
-	if len(hints.Patterns) == 0 || hints.Timeout <= 0 {
-		return nil
+	if err := l.runtime.SendMessage(ctx, handle, message); err != nil {
+		return errors.Errorf("reviewer initial message: %w", err)
 	}
+	return nil
+}
+
+// deliverWhenReady finishes a readiness wait the caller's deadline cut short,
+// or gates a deferred replacement's task.
+// The reviewer handle is stable per worker and its pane outlives cancellation
+// and reuse, so the task is typed only while it is still the reviewer's
+// current work: Cancel, Destroy, or a new launch on the handle drops it, and
+// the pane must still run this launch. Notify replaces its message, so the
+// newest task still waits for readiness.
+func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingDelivery, handle ports.RuntimeHandle, hints ports.PromptReadinessHints, delay, wait time.Duration, workerID domain.SessionID, launchID string) {
+	defer l.pending.finish(handle.ID, delivery)
+	if err := sleepContext(ctx, delay); err != nil {
+		return
+	}
+	if _, err := l.waitForPromptReadiness(ctx, handle, reviewerHandleID(workerID), hints, wait); err != nil {
+		if promptUndeliverable(err) {
+			if unsent, held := l.pending.abandon(handle.ID, delivery); held && l.deliveryFailed != nil {
+				slog.Default().WarnContext(ctx, "reviewer review task not delivered", "handle", handle.ID, "launch", launchID, "err", err)
+				l.deliveryFailed(ctx, workerID, launchID, unsent, errors.Errorf("reviewer prompt readiness: %w", err))
+			}
+		}
+		return
+	}
+	alive, err := l.Alive(ctx, handle.ID, launchID)
+	if err != nil || !alive {
+		if ctx.Err() == nil {
+			slog.Default().WarnContext(ctx, "reviewer exited before its review task was delivered", "handle", handle.ID, "launch", launchID, "err", err)
+		}
+		return
+	}
+	sent, unsent, err := l.pending.deliver(handle.ID, delivery, func(message string) error {
+		return l.runtime.SendMessage(ctx, handle, message)
+	})
+	if sent && err != nil {
+		slog.Default().WarnContext(ctx, "deliver reviewer review task", "handle", handle.ID, "launch", launchID, "err", err)
+		// The caller already returned, so the runs whose tasks were not typed
+		// would otherwise stay running. Runs whose tasks were typed before the
+		// failure keep going.
+		if l.deliveryFailed != nil {
+			l.deliveryFailed(ctx, workerID, launchID, unsent, errors.Errorf("deliver reviewer review task: %w", err))
+		}
+	}
+}
+
+// pendingDeliveries tracks at most one background task delivery per
+// reviewer handle, keyed by the exact handle a launch returned.
+//
+// Two locks guard it. mu protects the map and each delivery's fields and is
+// held only briefly. A per-handle lock (handleLock) serializes everything that
+// may type into one handle's pane: a send holds it, not mu, so a slow terminal
+// write only delays that worker's reviewer, never another's. Handle locks are
+// always taken before mu.
+type pendingDeliveries struct {
+	mu         sync.Mutex
+	deliveries map[string]*pendingDelivery
+	handles    map[string]*sync.Mutex
+}
+
+type pendingDelivery struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	// tasks are typed in order once the reviewer is ready. Notify queues
+	// behind them, and a deferred launch's gate starts empty. Guarded by
+	// pendingDeliveries.mu.
+	tasks []pendingTask
+}
+
+// pendingTask is one review task waiting for its reviewer. key names the PR
+// it reviews: a newer task for the same PR supersedes the queued one, while a
+// task for another PR waits behind it.
+type pendingTask struct {
+	key     string
+	message string
+	// runIDs are the runs this task serves, failed if it is never typed.
+	runIDs []string
+}
+
+// taskKey is the PR a launch or Notify task may be superseded by. A task
+// that covers several PRs (one task file lists the whole queue) gets no key,
+// so a newer head on one of them queues behind it instead of replacing it and
+// dropping the other PRs' work.
+func taskKey(spec LaunchSpec) string {
+	if len(spec.ReviewQueue) > 1 {
+		return ""
+	}
+	return strings.TrimSpace(spec.PRURL)
+}
+
+// taskRunIDs lists the runs a launch or Notify task serves.
+func taskRunIDs(spec LaunchSpec) []string {
+	var ids []string
+	for _, task := range spec.ReviewQueue {
+		if id := strings.TrimSpace(task.RunID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		if id := strings.TrimSpace(spec.RunID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// reviewerHandleName drops a runtime prefix (ptyhost-v1:review-<worker>),
+// leaving the stable per-worker reviewer name.
+func reviewerHandleName(handleID string) string {
+	if i := strings.LastIndex(handleID, ":"); i >= 0 {
+		return handleID[i+1:]
+	}
+	return handleID
+}
+
+// handleLock returns the lock that serializes sends and changes for one
+// reviewer handle.
+func (p *pendingDeliveries) handleLock(handleID string) *sync.Mutex {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.handles == nil {
+		p.handles = map[string]*sync.Mutex{}
+	}
+	lock := p.handles[handleID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		p.handles[handleID] = lock
+	}
+	return lock
+}
+
+func (p *pendingDeliveries) start(parent context.Context, handleID, key, message string, runIDs []string) (context.Context, *pendingDelivery) {
+	ctx, cancel := context.WithCancel(parent)
+	delivery := &pendingDelivery{ctx: ctx, cancel: cancel}
+	if message != "" {
+		delivery.tasks = []pendingTask{{key: key, message: message, runIDs: runIDs}}
+	}
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deliveries == nil {
+		p.deliveries = map[string]*pendingDelivery{}
+	}
+	if previous := p.deliveries[handleID]; previous != nil {
+		previous.cancel()
+	}
+	p.deliveries[handleID] = delivery
+	return ctx, delivery
+}
+
+// drop abandons the handle's pending delivery. It waits for a send already in
+// flight on the handle, so a task is either typed before drop returns or
+// never.
+func (p *pendingDeliveries) drop(handleID string) {
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if delivery := p.deliveries[handleID]; delivery != nil {
+		delivery.cancel()
+		delete(p.deliveries, handleID)
+	}
+}
+
+// dropReviewer abandons every pending delivery for the worker's reviewer,
+// whichever runtime its earlier launch ran under.
+func (p *pendingDeliveries) dropReviewer(name string) {
+	p.mu.Lock()
+	var handleIDs []string
+	for handleID := range p.deliveries {
+		if reviewerHandleName(handleID) == name {
+			handleIDs = append(handleIDs, handleID)
+		}
+	}
+	p.mu.Unlock()
+	for _, handleID := range handleIDs {
+		p.drop(handleID)
+	}
+}
+
+// enqueue adds a task to a pending delivery, so it also waits for readiness.
+// A task for a PR already queued replaces that entry in place (a newer head
+// supersedes the older run); any other task waits behind the queued ones, so
+// every run's task is typed in order. It reports false when nothing is
+// pending, so the caller sends directly to a reviewer that already finished
+// starting; it first waits for a send in flight on the handle, so that direct
+// send lands after the queued tasks.
+func (p *pendingDeliveries) enqueue(handleID, key, message string, runIDs []string) bool {
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delivery := p.deliveries[handleID]
+	if delivery == nil || delivery.ctx.Err() != nil {
+		return false
+	}
+	if message == "" {
+		return true
+	}
+	if key != "" {
+		for i := range delivery.tasks {
+			if delivery.tasks[i].key == key {
+				delivery.tasks[i].message = message
+				delivery.tasks[i].runIDs = runIDs
+				return true
+			}
+		}
+	}
+	delivery.tasks = append(delivery.tasks, pendingTask{key: key, message: message, runIDs: runIDs})
+	return true
+}
+
+// deliver types the queued tasks in order only while delivery is still the
+// handle's current one, and retires it first so a later enqueue sends
+// directly. An empty gate retires without sending. The sends hold the
+// handle's lock, so drop and enqueue on this handle cannot interleave with
+// them, while other handles are unaffected; runtimes bound their writes, so a
+// stalled terminal host fails the send instead of holding the lock. A failed
+// send stops the rest, and unsent lists the runs of that task and the ones
+// after it.
+func (p *pendingDeliveries) deliver(handleID string, delivery *pendingDelivery, send func(string) error) (sent bool, unsent []string, err error) {
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
+	p.mu.Lock()
+	if p.deliveries[handleID] != delivery || delivery.ctx.Err() != nil {
+		p.mu.Unlock()
+		return false, nil, nil
+	}
+	delete(p.deliveries, handleID)
+	tasks := delivery.tasks
+	p.mu.Unlock()
+	if len(tasks) == 0 {
+		return false, nil, nil
+	}
+	for i, task := range tasks {
+		if err := send(task.message); err != nil {
+			return true, tasksRunIDs(tasks[i:]), err
+		}
+	}
+	return true, nil, nil
+}
+
+func tasksRunIDs(tasks []pendingTask) []string {
+	var ids []string
+	for _, task := range tasks {
+		ids = append(ids, task.runIDs...)
+	}
+	return ids
+}
+
+// abandon retires delivery without sending while it is still the handle's
+// current one, and reports whether it held a task the reviewer never got and
+// the runs those tasks served.
+func (p *pendingDeliveries) abandon(handleID string, delivery *pendingDelivery) ([]string, bool) {
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deliveries[handleID] != delivery || delivery.ctx.Err() != nil {
+		return nil, false
+	}
+	delete(p.deliveries, handleID)
+	return tasksRunIDs(delivery.tasks), len(delivery.tasks) > 0
+}
+
+func (p *pendingDeliveries) finish(handleID string, delivery *pendingDelivery) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deliveries[handleID] == delivery {
+		delete(p.deliveries, handleID)
+	}
+	delivery.cancel()
+}
+
+// waitForPromptReadiness polls for a readiness marker for at most wait and
+// reports whether it appeared. When the wait ends without it, a reviewer whose
+// hints set RequireReady gets errReviewerPromptNotReady instead of false.
+func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, handle ports.RuntimeHandle, reviewerID string, hints ports.PromptReadinessHints, wait time.Duration) (bool, error) {
 	poll := hints.PollInterval
 	if poll <= 0 {
 		poll = 200 * time.Millisecond
@@ -634,38 +1034,134 @@ func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, reviewer por
 	if lines <= 0 {
 		lines = 80
 	}
-	deadline := time.NewTimer(hints.Timeout)
+	deadline := time.NewTimer(max(wait, 0))
 	defer deadline.Stop()
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	blocked := false
 	for {
-		output, err := l.runtime.GetOutput(ctx, handle, lines)
-		if err == nil && outputContainsAny(output, hints.Patterns) {
-			return nil
+		output, err := l.readinessOutput(ctx, handle, lines, hints.RenderedScreen || hints.MatchRenderedScreen != nil, hints.MatchRenderedScreen != nil)
+		if err == nil {
+			blocked = outputContainsWrapped(output, hints.BlockingPatterns)
+			if !blocked {
+				if hints.MatchRenderedScreen != nil {
+					if hints.MatchRenderedScreen(reviewerID, readinessOutputEscape.ReplaceAllString(output, "")) {
+						return true, nil
+					}
+				} else if outputContainsAny(output, hints.Patterns) {
+					return true, nil
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-deadline.C:
-			// Readiness is best-effort: never block a review forever when a CLI
-			// changes its prompt marker. The startup delay still prevents an
-			// immediate write into process initialization.
-			return nil
+			if blocked {
+				// The terminal still shows a state where Enter does not send,
+				// such as OpenCode's connect dialog before a provider loads.
+				// Typing the task there would lose it.
+				return false, errReviewerPromptBlocked
+			}
+			if hints.RequireReady {
+				// The marker is the only proof the reviewer's configuration
+				// loaded; a task typed without it can run under the wrong
+				// agent, model, or permissions.
+				return false, errReviewerPromptNotReady
+			}
+			return false, nil
 		case <-ticker.C:
 		}
 	}
 }
 
-func outputContainsAny(output string, patterns []string) bool {
+// errReviewerPromptBlocked reports that a blocking pattern was still visible
+// when the readiness wait ended, so the task was not typed.
+var errReviewerPromptBlocked = errors.New("reviewer terminal is still blocked by a startup state")
+
+// errReviewerPromptNotReady reports that a reviewer requiring readiness never
+// showed its marker before the wait ended, so the task was not typed.
+var errReviewerPromptNotReady = errors.New("reviewer never showed its readiness marker")
+
+// promptUndeliverable reports a readiness outcome that withholds the task.
+func promptUndeliverable(err error) bool {
+	return errors.Is(err, errReviewerPromptBlocked) || errors.Is(err, errReviewerPromptNotReady)
+}
+
+// outputContainsWrapped matches patterns across the line wraps and dialog
+// borders a TUI may draw through them.
+func outputContainsWrapped(output string, patterns []string) bool {
+	if len(patterns) == 0 {
+		return false
+	}
+	screen := foldReadinessText(readinessOutputEscape.ReplaceAllString(output, ""))
 	for _, pattern := range patterns {
-		if pattern != "" && strings.Contains(output, pattern) {
+		if folded := foldReadinessText(pattern); folded != "" && strings.Contains(screen, folded) {
 			return true
 		}
 	}
 	return false
 }
 
-func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []string, base map[string]string) map[string]string {
+func foldReadinessText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r >= 0x2500 && r <= 0x257f { // Box Drawing block: dialog borders.
+			return ' '
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// readinessOutput reads the rendered viewport when the hints ask for it.
+// Full-screen TUIs rarely end a line, so their current screen never reaches
+// the raw ring's completed lines; runtimes without a rendered view fall back
+// to raw output.
+func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered, requireRendered bool) (string, error) {
+	if requireRendered {
+		if reader, ok := l.runtime.(ports.StyledTerminalViewportReader); ok {
+			return reader.GetStyledViewport(ctx, handle, lines)
+		}
+	}
+	if rendered {
+		if reader, ok := l.runtime.(ports.StyledTerminalOutputReader); ok {
+			output, err := reader.GetStyledOutput(ctx, handle, lines)
+			if !errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {
+				return output, err
+			}
+		}
+	}
+	if requireRendered {
+		return "", ports.ErrStyledTerminalOutputUnavailable
+	}
+	return l.runtime.GetOutput(ctx, handle, lines)
+}
+
+func outputContainsAny(output string, patterns []string) bool {
+	plain := readinessOutputEscape.ReplaceAllString(output, "")
+	for _, pattern := range patterns {
+		if pattern != "" && (strings.Contains(output, pattern) || strings.Contains(plain, pattern)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []string, base, endpointEnv map[string]string) map[string]string {
 	env := agentlaunch.MergeEnv(spec.ProjectEnv, base)
 	delete(env, sessionmanager.EnvSessionID)
 	env["AO_REVIEW_SESSION_ID"] = spec.ReviewSessionID
@@ -685,6 +1181,19 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 				env[key] = value
 			}
 		}
+	}
+	// Use the same endpoint snapshot that command construction received, as
+	// resolved, so the variables it clears stay blank even when the project
+	// sets them.
+	for key, value := range endpointEnv {
+		if runtime.GOOS == "windows" {
+			for existing := range env {
+				if existing != key && strings.EqualFold(existing, key) {
+					delete(env, existing)
+				}
+			}
+		}
+		env[key] = value
 	}
 	if strings.TrimSpace(l.runFile) != "" {
 		env[EnvRunFile] = l.runFile
@@ -718,31 +1227,31 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 
 func (l *agentLauncher) ensureAOShimDir() (string, error) {
 	if strings.TrimSpace(l.dataDir) == "" {
-		return "", fmt.Errorf("reviewer Orchestrator shim data directory is required")
+		return "", errors.Errorf("reviewer Orchestrator shim data directory is required")
 	}
 	exe, err := l.executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve Orchestrator executable: %w", err)
+		return "", errors.Errorf("resolve Orchestrator executable: %w", err)
 	}
 	if !filepath.IsAbs(exe) {
 		exe, err = filepath.Abs(exe)
 		if err != nil {
-			return "", fmt.Errorf("make Orchestrator executable absolute: %w", err)
+			return "", errors.Errorf("make Orchestrator executable absolute: %w", err)
 		}
 	}
 	shimDir := filepath.Join(l.dataDir, "reviewer-runtime", "bin")
 	if err := os.MkdirAll(shimDir, 0o700); err != nil {
-		return "", fmt.Errorf("create reviewer Orchestrator shim directory: %w", err)
+		return "", errors.Errorf("create reviewer Orchestrator shim directory: %w", err)
 	}
 	shimPath := filepath.Join(shimDir, "ao")
 	if runtime.GOOS == "windows" {
 		shimPath += ".cmd"
 	}
 	if err := os.WriteFile(shimPath, []byte(aoShimScript(exe)), 0o600); err != nil {
-		return "", fmt.Errorf("write reviewer Orchestrator shim: %w", err)
+		return "", errors.Errorf("write reviewer Orchestrator shim: %w", err)
 	}
 	if err := os.Chmod(shimPath, 0o700); err != nil { // #nosec G302 -- the reviewer shim must be executable by the AO user.
-		return "", fmt.Errorf("mark reviewer Orchestrator shim executable: %w", err)
+		return "", errors.Errorf("mark reviewer Orchestrator shim executable: %w", err)
 	}
 	return shimDir, nil
 }
@@ -768,7 +1277,7 @@ func prependPathDir(dir, path string) string {
 func (l *agentLauncher) Notify(ctx context.Context, handleID string, spec LaunchSpec) error {
 	reviewer, ok := l.reviewers.Reviewer(spec.Harness)
 	if !ok {
-		return fmt.Errorf("no reviewer adapter for harness %q", spec.Harness)
+		return errors.Errorf("no reviewer adapter for harness %q", spec.Harness)
 	}
 	inv, err := l.prepareInvocation(ctx, spec)
 	if err != nil {
@@ -776,13 +1285,36 @@ func (l *agentLauncher) Notify(ctx context.Context, handleID string, spec Launch
 	}
 	msg, err := reviewer.ReviewMessage(ctx, inv)
 	if err != nil {
-		return fmt.Errorf("reviewer message: %w", err)
+		return errors.Errorf("reviewer message: %w", err)
 	}
 	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
 		return l.chat.SendReviewChat(ctx, reviewID, msg, spec.BatchID)
 	}
-	if err := l.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, msg); err != nil {
-		return fmt.Errorf("notify reviewer: %w", err)
+	// A reviewer still starting would run the task before its configuration
+	// loads; the pending delivery types it, behind any earlier run's task,
+	// once the reviewer is ready.
+	if l.pending.enqueue(handleID, taskKey(spec), msg, taskRunIDs(spec)) {
+		return nil
+	}
+	handle := ports.RuntimeHandle{ID: handleID}
+	if provider, ok := reviewer.(ports.ReviewerPromptReadinessProvider); ok {
+		hints, err := provider.ReviewPromptReadinessHints(ctx)
+		if err != nil {
+			return errors.Errorf("reviewer prompt readiness: %w", err)
+		}
+		// An absent startup gate says nothing about the currently selected agent.
+		// In particular, an empty deferred gate can expire before Notify arrives.
+		if hints.RequireReady && hints.MatchRenderedScreen != nil {
+			lock := l.pending.handleLock(handleID)
+			lock.Lock()
+			defer lock.Unlock()
+			if _, err := l.waitForPromptReadiness(ctx, handle, reviewerHandleID(spec.WorkerID), hints, 0); err != nil {
+				return errors.Errorf("reviewer prompt readiness: %w", err)
+			}
+		}
+	}
+	if err := l.runtime.SendMessage(ctx, handle, msg); err != nil {
+		return errors.Errorf("notify reviewer: %w", err)
 	}
 	return nil
 }
@@ -846,23 +1378,25 @@ func (l *agentLauncher) Cancel(ctx context.Context, handleID string, harness dom
 		// Keep the controller and conversation usable; Archive owns teardown.
 		return l.chat.InterruptReviewChat(ctx, reviewID)
 	}
+	// Cancelling keeps the pane alive, so a task not yet typed must not be.
+	l.pending.drop(handleID)
 	reviewer, ok := l.reviewers.Reviewer(harness)
 	if !ok {
-		return fmt.Errorf("no reviewer adapter for harness %q", harness)
+		return errors.Errorf("no reviewer adapter for harness %q", harness)
 	}
 	canceller, ok := reviewer.(ports.ReviewerCanceller)
 	if !ok {
-		return fmt.Errorf("reviewer adapter %q does not support cancellation", harness)
+		return errors.Errorf("reviewer adapter %q does not support cancellation", harness)
 	}
 	spec, err := canceller.ReviewCancel(ctx)
 	if err != nil {
-		return fmt.Errorf("reviewer cancel: %w", err)
+		return errors.Errorf("reviewer cancel: %w", err)
 	}
 	switch spec.Mode {
 	case ports.ReviewCancelMessage:
 		message := strings.TrimSpace(spec.Message)
 		if message == "" {
-			return fmt.Errorf("reviewer adapter %q returned empty cancel message", harness)
+			return errors.Errorf("reviewer adapter %q returned empty cancel message", harness)
 		}
 		return l.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, message)
 	case ports.ReviewCancelInput:
@@ -871,11 +1405,11 @@ func (l *agentLauncher) Cancel(ctx context.Context, handleID string, harness dom
 			inputs = []string{spec.Input}
 		}
 		if len(inputs) == 0 {
-			return fmt.Errorf("reviewer adapter %q returned empty cancel input", harness)
+			return errors.Errorf("reviewer adapter %q returned empty cancel input", harness)
 		}
 		for i, input := range inputs {
 			if input == "" {
-				return fmt.Errorf("reviewer adapter %q returned empty cancel input", harness)
+				return errors.Errorf("reviewer adapter %q returned empty cancel input", harness)
 			}
 			if err := l.runtime.SendInput(ctx, ports.RuntimeHandle{ID: handleID}, input); err != nil {
 				return err
@@ -912,7 +1446,7 @@ func (l *agentLauncher) Cancel(ctx context.Context, handleID string, harness dom
 		}
 		return nil
 	default:
-		return fmt.Errorf("reviewer adapter %q returned unsupported cancel mode %q", harness, spec.Mode)
+		return errors.Errorf("reviewer adapter %q returned unsupported cancel mode %q", harness, spec.Mode)
 	}
 }
 
@@ -923,6 +1457,7 @@ func (l *agentLauncher) Destroy(ctx context.Context, handleID string) error {
 	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
 		return l.chat.StopReviewChat(ctx, reviewID)
 	}
+	l.pending.drop(handleID)
 	return l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID})
 }
 

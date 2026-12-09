@@ -219,6 +219,98 @@ describe("SessionInspectorShellView", () => {
     );
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
+
+  it("supports modular tabs with a pinned Summary tab, a host-wrapped + button, and closable added tabs", () => {
+    const onViewChange = vi.fn();
+    const onCloseTab = vi.fn();
+    const modularTabs = [
+      { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
+      { id: "files" as const, icon: <svg />, label: "Files", closable: true, count: 3, displayLabel: "3 Files" },
+    ];
+    const launcherTabs = [
+      { id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false },
+      { id: "files" as const, icon: <svg />, label: "Files", isOpen: true, shortcut: "⌥⇧D", count: 3 },
+    ];
+
+    render(
+      <SessionInspectorShellView
+        activeView="summary"
+        ariaLabel="Session inspector"
+        browserPoppedOut={false}
+        closeTabLabel={(label) => `Close ${label}`}
+        launcherTabs={launcherTabs}
+        addTabLabel="Open a panel"
+        onCloseTab={onCloseTab}
+        onViewChange={onViewChange}
+        renderAddTab={(button) => <span data-testid="host-add-tab">{button}</span>}
+        summaryView={<div role="tabpanel">summary slot</div>}
+        tabs={modularTabs}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("inspector-close-tab-summary")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inspector-close-tab-files")).toBeInTheDocument();
+    expect(screen.getByText("summary slot")).toBeInTheDocument();
+
+    // The host wraps +, and clicking it changes nothing in the shell itself.
+    const addTab = screen.getByTestId("inspector-add-tab");
+    expect(screen.getByTestId("host-add-tab")).toContainElement(addTab);
+    expect(addTab).toHaveAccessibleName("Open a panel");
+    fireEvent.click(addTab);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByText("summary slot")).toBeInTheDocument();
+    expect(onViewChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(onViewChange).toHaveBeenCalledWith("files");
+
+    // Closing a modular tab calls onCloseTab without selecting it.
+    onViewChange.mockClear();
+    fireEvent.click(screen.getByTestId("inspector-close-tab-files"));
+    expect(onCloseTab).toHaveBeenCalledWith("files");
+    expect(onViewChange).not.toHaveBeenCalled();
+  });
+
+  it("shows no + without a host menu to open", () => {
+    render(
+      <SessionInspectorShellView
+        activeView="summary"
+        ariaLabel="Session inspector"
+        browserPoppedOut={false}
+        launcherTabs={[{ id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false }]}
+        onViewChange={vi.fn()}
+        summaryView={<div role="tabpanel">summary slot</div>}
+        tabs={[{ id: "summary" as const, icon: <svg />, label: "Summary", closable: false }]}
+      />,
+    );
+    expect(screen.queryByTestId("inspector-add-tab")).not.toBeInTheDocument();
+  });
+
+  it("marks reorderable modular tabs no-drag", () => {
+    const modularTabs = [
+      { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
+      { id: "files" as const, icon: <svg />, label: "Files", closable: true },
+    ];
+
+    const { container } = render(
+      <SessionInspectorShellView
+        activeView="summary"
+        ariaLabel="Session inspector"
+        browserPoppedOut={false}
+        isVisible
+        launcherTabs={[{ id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false }]}
+        onReorderTabs={vi.fn()}
+        onViewChange={vi.fn()}
+        summaryView={<div role="tabpanel">summary slot</div>}
+        tabs={modularTabs}
+      />,
+    );
+
+    const summaryItem = container.querySelector('[data-terminal-tab-key="summary"]');
+    expect(summaryItem).toBeInTheDocument();
+    expect(summaryItem?.parentElement).toHaveClass("[-webkit-app-region:no-drag]");
+  });
 });
 
 describe("portable inspector presentations", () => {

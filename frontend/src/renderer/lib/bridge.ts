@@ -21,7 +21,7 @@ export const aoBridge: AoBridge =
 			onState: () => () => undefined,
 		},
 		dictation: {
-			start: async () => undefined,
+			start: async () => false,
 			stop: async () => undefined,
 			cancel: async () => undefined,
 			onEvent: () => () => undefined,
@@ -84,6 +84,10 @@ export const aoBridge: AoBridge =
 			setEngaged: () => undefined,
 			onShortcut: () => () => undefined,
 		},
+		artifactEscape: {
+			setArmed: () => undefined,
+			onEscape: () => () => undefined,
+		},
 		window: {
 			getZoomFactor: async () => 1,
 			onZoomFactor: () => () => undefined,
@@ -91,6 +95,18 @@ export const aoBridge: AoBridge =
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => (typeof document !== "undefined" ? document.hasFocus() : true),
+			onFocused: (listener: (focused: boolean) => void) => {
+				if (typeof window === "undefined") return () => undefined;
+				const onFocus = () => listener(true);
+				const onBlur = () => listener(false);
+				window.addEventListener("focus", onFocus);
+				window.addEventListener("blur", onBlur);
+				return () => {
+					window.removeEventListener("focus", onFocus);
+					window.removeEventListener("blur", onBlur);
+				};
+			},
 		},
 		theme: {
 			set: async () => undefined,
@@ -186,6 +202,9 @@ export const aoBridge: AoBridge =
 				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 				return new Uint8Array(await response.arrayBuffer());
 			},
+			fetchShared: async () => {
+				throw new AoError("SHARED_ARTIFACT_NEEDS_DESKTOP", "Reading a shared artifact needs the desktop app");
+			},
 			openFolder: async () => {
 				throw new Error("Opening a folder needs the desktop app");
 			},
@@ -238,6 +257,14 @@ export const aoBridge: AoBridge =
 				throw new Error("Desktop app is required to copy a workspace path.");
 			},
 		},
+		localFile: {
+			inspect: async () => {
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
+			},
+			openInDefaultApp: async () => {
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
+			},
+		},
 		telemetry: {
 			getBootstrap: async () => null,
 			getAnalyticsOptOut: async () => false,
@@ -247,6 +274,8 @@ export const aoBridge: AoBridge =
 			setPlan: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			getDaemonVersion: async () => null,
+			getSessionStates: async () => null,
 			takeLaunchStart: async () => null,
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
@@ -368,6 +397,7 @@ export const aoBridge: AoBridge =
 			selectProfile: async () => undefined,
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
+			onUsage: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -424,9 +454,14 @@ export const aoBridge: AoBridge =
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
 		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
+		},
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
+			keepAlertingInBackground: async () => undefined,
 			devBounce: async () => undefined,
 			onClick: () => () => undefined,
 			onPlaySound: () => () => undefined,
@@ -445,10 +480,10 @@ export const aoBridge: AoBridge =
 			markFirstRunProjectPromptSeen: async () => undefined,
 		},
 		cliLink: {
-			setEnabled: async () => undefined,
-			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
+			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
 		},
 		cliShadow: {
 			inspect: async () => ({ kind: "unknown" as const }),
@@ -459,6 +494,12 @@ export const aoBridge: AoBridge =
 			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
+		},
+		systemLoad: {
+			// The browser preview has no main process; cloud suggestions then read no load.
+			read: async () => {
+				throw new AoError("SYSTEM_LOAD_UNAVAILABLE", "System load requires the desktop app.");
+			},
 		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
@@ -477,6 +518,7 @@ export const aoBridge: AoBridge =
 			install: async () => undefined,
 			isPostUpdateRelaunch: async () => false,
 			relaunch: async () => undefined,
+			shellShown: () => undefined,
 			onStatus: () => () => undefined,
 			onTelemetry: () => () => undefined,
 		},
@@ -500,15 +542,18 @@ export const aoBridge: AoBridge =
 			checkHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			startHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			computerName: async () => { throw new Error("remote hosts need the desktop app"); },
+			setComputerUseTarget: async () => { throw new Error("remote hosts need the desktop app"); },
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
+			loopbackReach: async () => false,
 		},
 		cloud: {
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => {
 				throw new Error("Cloud provider sign-in requires the desktop app.");

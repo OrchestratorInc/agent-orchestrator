@@ -2,11 +2,10 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -113,11 +112,14 @@ func (m *Manager) updateBlocker(ctx context.Context, rec domain.SessionRecord) (
 // provider keys and the session's account. It issues no browser capability,
 // for callers that only look the session up through the agent CLI.
 func (m *Manager) SessionRuntimeEnv(ctx context.Context, rec domain.SessionRecord) (map[string]string, error) {
+	if m.isBotSession(rec) {
+		return m.botSessionRuntimeEnv(ctx, rec)
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return nil, err
 	}
-	return m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness), nil
+	return m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
 }
 
 // terminalResumesNatively reports whether a terminal stopped for an update
@@ -141,7 +143,10 @@ func (m *Manager) terminalResumesNatively(ctx context.Context, rec domain.Sessio
 	// Adapters that look the conversation up through the CLI need the
 	// session's environment: a project-level credential or profile reaches the
 	// session, not the daemon. No browser capability is issued for a probe.
-	probeEnv := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	probeEnv, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	if err != nil {
+		return false
+	}
 	_, ok, err = agent.GetRestoreCommand(ctx, ports.RestoreConfig{
 		Session: ref, Kind: rec.Kind, DataDir: m.dataDir, Config: agentConfig, Permissions: agentConfig.Permissions,
 		Env: probeEnv,
@@ -175,7 +180,7 @@ func (m *Manager) StopHarnessSessions(ctx context.Context, harness domain.AgentH
 			ids = append(ids, rec.ID)
 		}
 		if err != nil {
-			return ids, fmt.Errorf("stop %s for update: %w", rec.ID, err)
+			return ids, errors.Errorf("stop %s for update: %w", rec.ID, err)
 		}
 	}
 	return ids, nil
@@ -246,7 +251,7 @@ func (m *Manager) stopForUpdate(ctx context.Context, rec domain.SessionRecord) (
 	// Exited, the session neither counts as live while the update installs nor
 	// is reaped; resumeAfterUpdate starts it again.
 	if err := m.recordAgentExited(ctx, current); err != nil {
-		return true, fmt.Errorf("record exit: %w", err)
+		return true, errors.Errorf("record exit: %w", err)
 	}
 	return true, m.versionMoveStage(ctx, rec.ID, domain.VersionMoveRetry)
 }
@@ -261,7 +266,7 @@ func (m *Manager) ResumeHarnessSessions(ctx context.Context, ids []domain.Sessio
 			// a transient failure does not leave the session stopped.
 			m.versionRetries.note(id)
 			m.logger.Warn("could not resume a session after a harness update; retrying", "sessionID", id, "error", err)
-			errs = append(errs, fmt.Errorf("resume %s after update: %w", id, err))
+			errs = append(errs, errors.Errorf("resume %s after update: %w", id, err))
 		} else if err := m.completeVersionMove(ctx, id); err != nil {
 			errs = append(errs, err)
 		}

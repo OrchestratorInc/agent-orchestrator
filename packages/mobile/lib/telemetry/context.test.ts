@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMobileContext, MOBILE_TELEMETRY_SCHEMA_VERSION } from "./context";
+import { buildMobileContext, memoryClassOf, MOBILE_TELEMETRY_SCHEMA_VERSION } from "./context";
 
 describe("buildMobileContext", () => {
 	it("tags the native app as client=mobile with the OS platform", () => {
@@ -53,5 +53,32 @@ describe("buildMobileContext", () => {
 		const ctx = buildMobileContext({ platformOS: "ios", isPhysicalDevice: false, dev: true, appVersion: "2.4.0" });
 		expect(ctx).not.toHaveProperty("update_id");
 		expect(ctx).not.toHaveProperty("update_channel");
+	});
+});
+
+describe("memoryClassOf", () => {
+	const GIB = 1024 ** 3;
+
+	// The OS reports less than the RAM a phone was sold with.
+	it("rounds the reported RAM up to the size the phone shipped with", () => {
+		expect(memoryClassOf(5.43 * GIB)).toBe(6);
+		expect(memoryClassOf(7.49 * GIB)).toBe(8);
+		expect(memoryClassOf(11.2 * GIB)).toBe(12);
+		expect(memoryClassOf(4 * GIB)).toBe(4);
+		expect(memoryClassOf(1.8 * GIB)).toBe(2);
+	});
+
+	it("reports anything above the largest size as the largest", () => {
+		expect(memoryClassOf(31 * GIB)).toBe(24);
+	});
+
+	it("leaves out a missing or nonsense amount", () => {
+		for (const value of [null, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(memoryClassOf(value)).toBeUndefined();
+	});
+
+	it("rides on the context only when known", () => {
+		const base = { platformOS: "android", isPhysicalDevice: true, dev: false, appVersion: "2.4.0" };
+		expect(buildMobileContext({ ...base, totalMemoryBytes: 7.49 * GIB }).device_memory_gb).toBe(8);
+		expect(buildMobileContext({ ...base, totalMemoryBytes: null })).not.toHaveProperty("device_memory_gb");
 	});
 });

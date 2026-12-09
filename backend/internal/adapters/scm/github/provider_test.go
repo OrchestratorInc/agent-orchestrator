@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -883,7 +884,7 @@ func TestListPRsByRepoReusesOneCacheEntryAcrossPolls(t *testing.T) {
 
 	cursor := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	for poll := range 3 {
-		pulls, err := p.ListPRsByRepo(ctx(), repo, cursor.Add(time.Duration(poll)*time.Minute))
+		pulls, err := p.ListPRsByRepo(ctx(), repo, cursor.Add(-time.Duration(poll)*time.Minute))
 		if err != nil {
 			t.Fatalf("poll %d: %v", poll, err)
 		}
@@ -1513,6 +1514,158 @@ func TestCISummaryUnknownConclusionBlocksPassing(t *testing.T) {
 	}
 }
 
+// Skipped checks count as success, as they do in GitHub's rollup. A head whose
+// current checks were all skipped (a draft PR, path filters, a guard job) used
+// to fall through to CIUnknown, which the PR view shows as "Checks unknown".
+func TestCISummarySkippedChecks(t *testing.T) {
+	inProgress := actionsCheckRun("CI", "build", "", 7)
+	inProgress["status"] = "IN_PROGRESS"
+	cases := []struct {
+		name       string
+		rollup     string
+		nodes      []any
+		hasNext    bool
+		wantLegacy domain.CIState
+		wantSCM    domain.CIState
+		wantChecks int
+	}{
+		{
+			name:       "a single skipped check is passing",
+			rollup:     "SUCCESS",
+			nodes:      []any{actionsCheckRun("CI", "rerun", "SKIPPED", 1)},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 1,
+		},
+		{
+			name:   "several skipped checks are passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Frontend", "vitest", "SKIPPED", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			// STALE means the check never finished, so it is not a success.
+			name:       "a stale-only head stays unknown",
+			rollup:     "SUCCESS",
+			nodes:      []any{actionsCheckRun("Go", "lint", "STALE", 1)},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 1,
+		},
+		{
+			name:   "a stale check beside a passed check does not block passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "STALE", 1),
+				actionsCheckRun("Go", "test", "SUCCESS", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			name:   "a stale check beside a skipped check is passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "STALE", 1),
+				actionsCheckRun("Go", "test", "SKIPPED", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			name:   "skipped and passed checks are passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "test", "SUCCESS", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			// The rollup still counts the superseded failure, so it must not
+			// decide the verdict for a head whose current run only skipped.
+			name:   "a skipped rerun of a superseded failure is passing",
+			rollup: "FAILURE",
+			nodes: []any{
+				actionsCheckRunAt("CI", "rerun", "FAILURE", 10, 1, 1),
+				actionsCheckRunAt("CI", "rerun", "SKIPPED", 20, 2, 1),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 1,
+		},
+		{
+			name:   "skipped beside a running check is pending",
+			rollup: "PENDING",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				inProgress,
+			},
+			wantLegacy: domain.CIPending, wantSCM: domain.CIPending, wantChecks: 2,
+		},
+		{
+			name:   "skipped beside a failed check is failing",
+			rollup: "FAILURE",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "test", "FAILURE", 2),
+			},
+			wantLegacy: domain.CIFailing, wantSCM: domain.CIFailing, wantChecks: 2,
+		},
+		{
+			name:   "skipped beside a check without a conclusion stays unknown",
+			rollup: "PENDING",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "build", "", 2),
+			},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 2,
+		},
+		{
+			// A later page could still hold a failure; the observer then reads
+			// GitHub's aggregate state instead.
+			name:       "a paginated skipped page is not decided from the visible checks",
+			rollup:     "FAILURE",
+			nodes:      []any{actionsCheckRun("Go", "lint", "SKIPPED", 1)},
+			hasNext:    true,
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIFailing, wantChecks: 1,
+		},
+		{
+			name:       "no contexts falls back to the rollup state",
+			rollup:     "SUCCESS",
+			nodes:      []any{},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 0,
+		},
+		{
+			name:       "no contexts and no rollup state is unknown",
+			rollup:     "",
+			nodes:      []any{},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var pr map[string]any
+			basePRFixture().prData(func(m map[string]any) {
+				pr = m
+				roll := statusRollup(m)
+				roll["state"] = tc.rollup
+				roll["contexts"] = map[string]any{"nodes": tc.nodes, "pageInfo": map[string]any{"hasNextPage": tc.hasNext}}
+			})
+			if got := ciSummaryFromGraphQL(pr); got != tc.wantLegacy {
+				t.Fatalf("ciSummaryFromGraphQL = %q, want %q", got, tc.wantLegacy)
+			}
+			obs := scmObservationFromGraphQL(ports.SCMPRRef{Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello"}, Number: 42}, pr)
+			if obs.CI.Summary != string(tc.wantSCM) {
+				t.Fatalf("observer CI summary = %q, want %q", obs.CI.Summary, tc.wantSCM)
+			}
+			if len(obs.CI.Checks) != tc.wantChecks {
+				t.Fatalf("observer checks = %#v, want %d", obs.CI.Checks, tc.wantChecks)
+			}
+			for _, ch := range obs.CI.FailedChecks {
+				if ch.Status == string(domain.PRCheckSkipped) {
+					t.Fatalf("skipped check %q reported as failed", ch.Name)
+				}
+			}
+		})
+	}
+}
+
 func TestCISummaryPreservesDifferentEventsOnSameHead(t *testing.T) {
 	for _, conclusion := range []string{"FAILURE", "CANCELLED"} {
 		t.Run(conclusion, func(t *testing.T) {
@@ -2062,6 +2215,137 @@ func TestFetchPullRequestsMarksMissingPRNotFound(t *testing.T) {
 	}
 }
 
+func TestFetchPullRequestsKeepsBatchWhenOneAliasNotFound(t *testing.T) {
+	fake := newFakeGH(t)
+	var pr map[string]any
+	basePRFixture().prData(func(m map[string]any) { pr = m })
+	repo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello", Repo: "octocat/hello"}
+	const missing = 12
+	refs := make([]ports.SCMPRRef, 25)
+	data := map[string]any{}
+	for i := range refs {
+		refs[i] = ports.SCMPRRef{Repo: repo, Number: 100 + i}
+		alias := fmt.Sprintf("pr%d", i)
+		if i == missing {
+			refs[i].Number = 99999999
+			data[alias] = map[string]any{"pullRequest": nil}
+			continue
+		}
+		healthy := maps.Clone(pr)
+		healthy["number"] = 100 + i
+		data[alias] = map[string]any{"pullRequest": healthy}
+	}
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": data,
+			"errors": []any{map[string]any{
+				"type":    "NOT_FOUND",
+				"path":    []any{fmt.Sprintf("pr%d", missing), "pullRequest"},
+				"message": "Could not resolve to a PullRequest with the number of 99999999.",
+			}},
+		})
+	})
+	p := newProviderForTest(t, fake)
+
+	obs, err := p.FetchPullRequests(ctx(), refs)
+	if err != nil {
+		t.Fatalf("FetchPullRequests: %v", err)
+	}
+	if got := fake.callsTo(http.MethodPost, "/graphql"); got != 1 {
+		t.Fatalf("graphql calls = %d, want 1", got)
+	}
+	if len(obs) != len(refs) {
+		t.Fatalf("observations = %d, want %d", len(obs), len(refs))
+	}
+	for i, o := range obs {
+		if i == missing {
+			if o.Fetched || !errors.Is(o.Error, ports.ErrSCMNotFound) || o.PR.Number != 99999999 {
+				t.Fatalf("missing observation = %+v, want Fetched=false ErrSCMNotFound for #99999999", o)
+			}
+			continue
+		}
+		if !o.Fetched || o.Error != nil || o.PR.Number != 100+i {
+			t.Fatalf("observation %d = %+v, want fetched PR %d", i, o, 100+i)
+		}
+	}
+}
+
+func TestFetchPullRequestsKeepsBatchWhenOneRepositoryNotFound(t *testing.T) {
+	fake := newFakeGH(t)
+	var pr map[string]any
+	basePRFixture().prData(func(m map[string]any) { pr = m })
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"pr0": map[string]any{"pullRequest": pr}, "pr1": nil},
+			"errors": []any{map[string]any{
+				"type":    "NOT_FOUND",
+				"path":    []any{"pr1"},
+				"message": "Could not resolve to a Repository with the name 'octocat/gone'.",
+			}},
+		})
+	})
+	p := newProviderForTest(t, fake)
+	repo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello", Repo: "octocat/hello"}
+	gone := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "gone", Repo: "octocat/gone"}
+
+	obs, err := p.FetchPullRequests(ctx(), []ports.SCMPRRef{{Repo: repo, Number: 42}, {Repo: gone, Number: 7}})
+	if err != nil {
+		t.Fatalf("FetchPullRequests: %v", err)
+	}
+	if !obs[0].Fetched || obs[0].PR.Number != 42 {
+		t.Fatalf("first observation = %+v, want fetched PR 42", obs[0])
+	}
+	if obs[1].Fetched || !errors.Is(obs[1].Error, ports.ErrSCMNotFound) {
+		t.Fatalf("missing observation = %+v, want Fetched=false ErrSCMNotFound", obs[1])
+	}
+}
+
+func TestFetchPullRequestsFailsOnOtherGraphQLErrors(t *testing.T) {
+	notFound := map[string]any{"type": "NOT_FOUND", "path": []any{"pr1", "pullRequest"}, "message": "Could not resolve to a PullRequest with the number of 404."}
+	cases := []struct {
+		name   string
+		errors []any
+		noData bool
+	}{
+		{name: "forbidden", errors: []any{map[string]any{"type": "FORBIDDEN", "path": []any{"pr1"}, "message": "Resource not accessible by integration"}}},
+		{name: "internal", errors: []any{map[string]any{"type": "INTERNAL", "path": []any{"pr1"}, "message": "Something went wrong"}}},
+		{name: "not found then forbidden", errors: []any{notFound, map[string]any{"type": "FORBIDDEN", "path": []any{"pr0"}, "message": "Resource not accessible by integration"}}},
+		{name: "not found without path", errors: []any{map[string]any{"type": "NOT_FOUND", "message": "Could not resolve to a node."}}},
+		{name: "not found with numeric path", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{float64(0)}, "message": "Could not resolve to a node."}}},
+		{name: "not found without type", errors: []any{map[string]any{"path": []any{"pr1"}, "message": "Could not resolve to a PullRequest."}}},
+		{name: "not found inside a pull request", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{"pr0", "pullRequest", "mergeQueueEntry"}, "message": "Could not resolve to a MergeQueueEntry."}}},
+		{name: "not found outside the batch", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{"viewer"}, "message": "Could not resolve to a User."}}},
+		{name: "not found without data", errors: []any{notFound}, noData: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeGH(t)
+			var pr map[string]any
+			basePRFixture().prData(func(m map[string]any) { pr = m })
+			body := map[string]any{"errors": tc.errors}
+			if !tc.noData {
+				body["data"] = map[string]any{
+					"pr0": map[string]any{"pullRequest": pr},
+					"pr1": map[string]any{"pullRequest": nil},
+				}
+			}
+			fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(body)
+			})
+			p := newProviderForTest(t, fake)
+			repo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello", Repo: "octocat/hello"}
+
+			obs, err := p.FetchPullRequests(ctx(), []ports.SCMPRRef{{Repo: repo, Number: 42}, {Repo: repo, Number: 404}})
+			if err == nil || obs != nil {
+				t.Fatalf("FetchPullRequests = %+v, %v; want nil observations and an error", obs, err)
+			}
+		})
+	}
+}
+
 func TestFetchPullRequestsDoesNotFallbackWhenContextPageComplete(t *testing.T) {
 	fake := newFakeGH(t)
 	fx := basePRFixture()
@@ -2069,8 +2353,8 @@ func TestFetchPullRequestsDoesNotFallbackWhenContextPageComplete(t *testing.T) {
 	fx.prData(func(m map[string]any) { pr = m })
 	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), "contexts(first:20)") {
-			t.Fatalf("batch query should request 20 contexts, body=%s", body)
+		if !strings.Contains(string(body), "contexts(first:100)") {
+			t.Fatalf("batch query should request 100 contexts, body=%s", body)
 		}
 		if !strings.Contains(string(body), "pageInfo{ hasNextPage endCursor }") {
 			t.Fatalf("batch query should request endCursor for fallback, body=%s", body)
@@ -2627,6 +2911,82 @@ func TestMergeabilityObservation_UnstableOutranksBlockers(t *testing.T) {
 	}
 }
 
+// The pulls endpoint ignores since, so an incremental listing pages
+// newest-updated first and stops at the first PR updated before the cursor.
+func TestListPRsByRepoStopsAtUpdatedAfter(t *testing.T) {
+	const total = 102
+	newest := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	updatedAt := func(number int) time.Time { return newest.Add(-time.Duration(number) * time.Minute) }
+	for _, tc := range []struct {
+		name         string
+		after        time.Time
+		wantPRs      int
+		wantRequests int
+	}{
+		{name: "full listing", wantPRs: total, wantRequests: 2},
+		{name: "cursor on the first page keeps the PR updated at it", after: updatedAt(3), wantPRs: 3, wantRequests: 1},
+		{name: "cursor past a full page", after: updatedAt(101), wantPRs: 101, wantRequests: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeGH(t)
+			f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if q.Has("since") || q.Get("state") != "open" || q.Get("sort") != "updated" || q.Get("direction") != "desc" {
+					t.Errorf("query = %v, want state=open sort=updated direction=desc and no since", q)
+				}
+				page, _ := strconv.Atoi(q.Get("page"))
+				pulls := []map[string]any{}
+				for n := (page-1)*100 + 1; n <= min(page*100, total); n++ {
+					pulls = append(pulls, map[string]any{"number": n, "state": "open", "updated_at": updatedAt(n).Format(time.RFC3339)})
+				}
+				_ = json.NewEncoder(w).Encode(pulls)
+			})
+			p := newProviderForTest(t, f)
+
+			prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(prs) != tc.wantPRs || prs[len(prs)-1].Number != tc.wantPRs {
+				t.Fatalf("listed %d PRs, want #1..#%d", len(prs), tc.wantPRs)
+			}
+			if n := f.callsTo(http.MethodGet, "/repos/acme/repo/pulls"); n != tc.wantRequests {
+				t.Fatalf("list requests = %d, want %d", n, tc.wantRequests)
+			}
+		})
+	}
+}
+
+// A missing or malformed updated_at parses to zero. The incremental listing
+// keeps that PR and reads on to the valid rows after it, instead of reading
+// zero as older than the cursor and dropping the rest of the listing.
+func TestListPRsByRepoKeepsUnparseableUpdatedAt(t *testing.T) {
+	after := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	f := newFakeGH(t)
+	f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"number": 1, "state": "open", "updated_at": "not-a-time"},
+			{"number": 2, "state": "open"},
+			{"number": 3, "state": "open", "updated_at": after.Add(time.Minute).Format(time.RFC3339)},
+			{"number": 4, "state": "open", "updated_at": after.Add(-time.Minute).Format(time.RFC3339)},
+			{"number": 5, "state": "open", "updated_at": after.Add(-2 * time.Minute).Format(time.RFC3339)},
+		})
+	})
+	p := newProviderForTest(t, f)
+
+	prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]int, 0, len(prs))
+	for _, pr := range prs {
+		got = append(got, pr.Number)
+	}
+	if fmt.Sprint(got) != "[1 2 3]" {
+		t.Fatalf("listed PRs %v, want [1 2 3]: keep the unparseable rows, then stop at the first older one", got)
+	}
+}
+
 // A branch lookup asks GitHub to filter by head owner:branch in one request,
 // so a repository's other open PRs are never paged through. It keeps each
 // PR's author, which decides whether AO may attach it.
@@ -2656,5 +3016,80 @@ func TestListOpenPRsByBranchFiltersOnTheServer(t *testing.T) {
 	}
 	if n := f.callsTo(http.MethodGet, "/repos/acme/repo/pulls"); n != 1 {
 		t.Fatalf("list requests = %d, want 1", n)
+	}
+}
+
+// A repository moved to another owner still answers under its old name
+// through GitHub's redirect, but the head filter matches only the current
+// owner. An empty answer is asked again once under the owner GitHub reports.
+func TestListOpenPRsByBranchFollowsATransferredRepositorysOwner(t *testing.T) {
+	f := newFakeGH(t)
+	var heads []string
+	f.on(http.MethodGet, "/repos/oldorg/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
+		head := r.URL.Query().Get("head")
+		heads = append(heads, head)
+		if head != "neworg:ao/x/fix" {
+			_ = json.NewEncoder(w).Encode([]any{})
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"number": 7, "html_url": "https://github.com/neworg/repo/pull/7", "state": "open",
+			"user": map[string]any{"login": "alice"},
+			"head": map[string]any{"ref": "ao/x/fix", "repo": map[string]any{"full_name": "neworg/repo"}},
+			"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "neworg/repo"}},
+		}})
+	})
+	f.on(http.MethodGet, "/repos/oldorg/repo", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"full_name": "neworg/repo", "owner": map[string]any{"login": "neworg"}})
+	})
+	p := newProviderForTest(t, f)
+
+	prs, err := p.ListOpenPRsByBranch(ctx(), ports.SCMRepo{Provider: "github", Owner: "oldorg", Name: "repo", Repo: "oldorg/repo"}, "ao/x/fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(heads, ",") != "oldorg:ao/x/fix,neworg:ao/x/fix" {
+		t.Fatalf("head filters = %v, want the old owner then the current one", heads)
+	}
+	if len(prs) != 1 || prs[0].HTMLURL != "https://github.com/neworg/repo/pull/7" || prs[0].Author != "alice" {
+		t.Fatalf("prs = %+v", prs)
+	}
+}
+
+// A branch with no PR yet costs no second listing when the owner has not
+// changed. The owner is remembered, so a repeat lookup does not read the
+// repository again, while a failed read keeps the empty answer and is retried.
+func TestListOpenPRsByBranchEmptyWithoutATransfer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		repoHandler http.HandlerFunc
+		repoReads   int
+	}{
+		"same owner": {repoHandler: func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"owner": map[string]any{"login": "Acme"}})
+		}, repoReads: 1},
+		"read fails": {repoHandler: func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+		}, repoReads: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeGH(t)
+			f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode([]any{})
+			})
+			f.on(http.MethodGet, "/repos/acme/repo", tc.repoHandler)
+			p := newProviderForTest(t, f)
+			for range 2 {
+				prs, err := p.ListOpenPRsByBranch(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, "ao/x/fix")
+				if err != nil || len(prs) != 0 {
+					t.Fatalf("prs=%+v err=%v", prs, err)
+				}
+			}
+			if n := f.callsTo(http.MethodGet, "/repos/acme/repo/pulls"); n != 2 {
+				t.Fatalf("list requests = %d, want one per lookup", n)
+			}
+			if n := f.callsTo(http.MethodGet, "/repos/acme/repo"); n != tc.repoReads {
+				t.Fatalf("repository reads = %d, want %d", n, tc.repoReads)
+			}
+		})
 	}
 }

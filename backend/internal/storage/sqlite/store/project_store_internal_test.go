@@ -22,3 +22,15 @@ func TestUnmarshalProjectConfigDegradesGracefully(t *testing.T) {
 		t.Fatalf("corrupt config = %#v, want zero (degraded)", got)
 	}
 }
+
+func TestUnmarshalProjectConfigStrictRejectsCorruptJSON(t *testing.T) {
+	if got, err := unmarshalProjectConfigStrict(sql.NullString{}); err != nil || !got.IsZero() {
+		t.Fatalf("NULL config = %#v, %v; want zero, nil", got, err)
+	}
+	if got, err := unmarshalProjectConfigStrict(sql.NullString{String: `{"defaultBranch":"develop"}`, Valid: true}); err != nil || got.DefaultBranch != "develop" {
+		t.Fatalf("valid config = %#v, %v; want develop, nil", got, err)
+	}
+	if _, err := unmarshalProjectConfigStrict(sql.NullString{String: `{not json`, Valid: true}); err == nil {
+		t.Fatal("expected error for corrupt JSON config")
+	}
+}

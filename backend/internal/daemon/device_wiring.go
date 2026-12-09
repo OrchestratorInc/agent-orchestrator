@@ -3,25 +3,34 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"os"
 
 	localdevice "github.com/aoagents/agent-orchestrator/backend/internal/adapters/device/local"
 	"github.com/aoagents/agent-orchestrator/backend/internal/devices"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
 // deviceSessions is the slice of the session service the device service
-// reads: workspace paths for platform detection and termination for freeing
-// leases.
+// reads: workspace paths for platform detection, termination for freeing
+// leases, and every session's worktree for the storage sweep.
 type deviceSessions interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
+	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
 }
 
 // newDeviceService builds the simulator and emulator service with the local
 // provider. Nothing installs or starts until the user opts in.
 func newDeviceService(dataDir string, sessions deviceSessions, log *slog.Logger) *devices.Service {
+	// The daemon is the ao binary: a lease's command runs it to start a device
+	// that was shut down for going unused.
+	aoCommand, err := os.Executable()
+	if err != nil {
+		aoCommand = ""
+	}
 	return devices.New(devices.Config{
 		DataDir:  dataDir,
-		Provider: localdevice.New(localdevice.Config{DataDir: dataDir, Log: log}),
+		Provider: localdevice.New(localdevice.Config{DataDir: dataDir, Log: log, AOCommand: aoCommand}),
 		Sessions: func(ctx context.Context, id domain.SessionID) (devices.SessionInfo, error) {
 			sess, err := sessions.Get(ctx, id)
 			if err != nil {
@@ -29,6 +38,32 @@ func newDeviceService(dataDir string, sessions deviceSessions, log *slog.Logger)
 			}
 			return devices.SessionInfo{WorkspacePath: sess.Metadata.WorkspacePath, Terminated: sess.IsTerminated}, nil
 		},
-		Log: log,
+		Workspaces: deviceWorkspaces(sessions),
+		Log:        log,
 	})
+}
+
+// deviceWorkspaces lists every session's worktree for the storage sweep,
+// archived sessions included: their worktrees can outlive them. A session is
+// last touched at its last event (agent activity, a PR, CI or review change),
+// and busy while its agent works.
+func deviceWorkspaces(sessions deviceSessions) devices.WorkspaceLister {
+	return func(ctx context.Context) ([]devices.WorkspaceInfo, error) {
+		list, err := sessions.List(ctx, sessionsvc.ListFilter{})
+		if err != nil {
+			return nil, err
+		}
+		out := make([]devices.WorkspaceInfo, 0, len(list))
+		for _, sess := range list {
+			if sess.Metadata.WorkspacePath == "" {
+				continue
+			}
+			out = append(out, devices.WorkspaceInfo{
+				Path:       sess.Metadata.WorkspacePath,
+				LastActive: sess.LastEventAt(),
+				Busy:       !sess.IsTerminated && sess.Activity.State == domain.ActivityActive,
+			})
+		}
+		return out, nil
+	}
 }

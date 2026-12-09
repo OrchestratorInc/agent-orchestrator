@@ -40,7 +40,7 @@ type importEnvAccounts struct {
 	calls int
 }
 
-func (a *importEnvAccounts) SessionLaunchEnv(context.Context, domain.SessionID) (map[string]string, error) {
+func (a *importEnvAccounts) SessionLaunchEnv(context.Context, domain.SessionID, domain.AgentHarness) (map[string]string, error) {
 	a.calls++
 	return map[string]string{"SYNTHETIC_WORKSPACE_ID": "selected-account", "SYNTHETIC_ACCOUNT_SECRET": "synthetic-account-secret-value"}, nil
 }
@@ -142,7 +142,7 @@ func TestImportedPreparationEnvironmentIsClonedAndErrorsRedacted(t *testing.T) {
 
 func TestChatImportPreparationReusesEnvironmentThroughControllerGate(t *testing.T) {
 	launcher := &recordingLauncher{}
-	manager, store, _ := newChatManager(launcher)
+	manager, store, _ := newChatManager(t, launcher)
 	manager.dataDir = t.TempDir()
 	seedChatResumeSession(store, domain.ActivityExited)
 	root := t.TempDir()
@@ -207,7 +207,7 @@ func TestLegacyImportRelocationGetsEnvironmentClone(t *testing.T) {
 
 func TestNonImportChatLaunchEnvironmentRemainsIdentical(t *testing.T) {
 	launcher := &recordingLauncher{}
-	manager, store, _ := newChatManager(launcher)
+	manager, store, _ := newChatManager(t, launcher)
 	manager.dataDir = t.TempDir()
 	seedChatResumeSession(store, domain.ActivityExited)
 	record := store.sessions["mer-1"]

@@ -16,6 +16,11 @@ function nameList(names: string[]): string {
  * writing to the agent, and the person's own place in line, with the actions
  * that change it. Nothing shows while nobody else has the session open.
  */
+/** Whether SharedComposerNotice draws anything: someone else is here, writing or waiting. */
+export function sharedComposerNoticeShows(live: CloudCpSessionLive, lease: Pick<ComposerLeaseState, "holder">, userId: string): boolean {
+	return live.viewers.some((viewer) => viewer.userId !== userId) || Boolean(lease.holder) || live.composer.waitlist.some((waiter) => waiter.userId !== userId);
+}
+
 export function SharedComposerNotice({ live, lease, userId }: {
 	live: CloudCpSessionLive;
 	lease: ComposerLeaseState;
@@ -26,7 +31,7 @@ export function SharedComposerNotice({ live, lease, userId }: {
 	const others = live.viewers.filter((viewer) => viewer.userId !== userId);
 	const waiting = live.composer.waitlist.filter((waiter) => waiter.userId !== userId);
 	const readOnly = live.viewers.find((viewer) => viewer.userId === userId)?.role === "viewer";
-	if (others.length === 0 && !lease.holder && waiting.length === 0) return null;
+	if (!sharedComposerNoticeShows(live, lease, userId)) return null;
 
 	let status: string;
 	if (lease.holding) {
@@ -50,7 +55,7 @@ export function SharedComposerNotice({ live, lease, userId }: {
 			className="flex min-w-0 flex-col rounded-t-(--radius-chat-composer) border-b border-border bg-surface text-xs"
 		>
 			<div role="status" className="flex min-w-0 items-center gap-2 px-3 py-1.5">
-				<Users aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<Users aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<p className="min-w-0 flex-1 truncate">
 					<span className="text-foreground">{status}</span>
 					{detail ? <span className="text-muted-foreground"> · {detail}</span> : null}
@@ -92,7 +97,7 @@ export function RemoteDraft({ text, cursor, name }: { text: string; cursor: numb
 				<span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] rounded-full bg-foreground motion-safe:animate-pulse" />
 				<span
 					aria-hidden="true"
-					className="absolute bottom-full left-0 mb-0.5 rounded-xs bg-foreground px-1 text-[10px] leading-4 font-medium whitespace-nowrap text-background"
+					className="absolute bottom-full left-0 mb-0.5 rounded-xs bg-foreground px-1 text-caption leading-4 font-medium whitespace-nowrap text-background"
 				>
 					{name}
 				</span>

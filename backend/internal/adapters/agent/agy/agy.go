@@ -114,6 +114,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 
 	cmd = []string{binary}
+	appendGeminiDirFlag(&cmd, cfg.Env)
 
 	if cfg.WorkspacePath != "" {
 		cmd = append(cmd, "--add-dir", cfg.WorkspacePath)
@@ -184,7 +185,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		if err := validatePreparedImport(ctx, ref, launch, nil); err != nil {
 			return nil, false, err
 		}
-		cmd = append(cmd, "--gemini-dir", root)
+		cmd = append(cmd, GeminiDirFlag(root))
+	} else {
+		appendGeminiDirFlag(&cmd, cfg.Env)
 	}
 
 	if cfg.Session.WorkspacePath != "" {
@@ -363,6 +366,20 @@ func (p *Plugin) agyBinary(ctx context.Context) (string, error) {
 func appendModelFlag(cmd *[]string, cfg ports.AgentConfig) {
 	if model := strings.TrimSpace(cfg.Model); model != "" {
 		*cmd = append(*cmd, "--model", model)
+	}
+}
+
+// GeminiDirFlag names dir as agy's folder on its top-level command (the TUI,
+// `models`). That command takes only this hidden `--gemini_dir=` spelling and
+// refuses `--gemini-dir`, which only `agy acp` accepts (agy 1.5.18).
+func GeminiDirFlag(dir string) string { return "--gemini_dir=" + dir }
+
+// appendGeminiDirFlag passes the launch's GEMINI_HOME as agy's folder flag:
+// agy reads its folder from the flag only. A session on a saved Antigravity
+// account has the account's folder here.
+func appendGeminiDirFlag(cmd *[]string, env map[string]string) {
+	if home := strings.TrimSpace(env[GeminiHomeEnv]); home != "" {
+		*cmd = append(*cmd, GeminiDirFlag(home))
 	}
 }
 

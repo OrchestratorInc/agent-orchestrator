@@ -1,4 +1,5 @@
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
+import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import type { SessionMode } from "../api";
 
 export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
@@ -72,7 +73,9 @@ export type ConversationTurn = {
 	/**
 	 * Where the turn sorts when its prompt is above the loaded history (a Cloud
 	 * chat read newest first): just before the loaded events, which its first
-	 * loaded item would otherwise place it among.
+	 * loaded item would otherwise place it among. The daemon sets it for a message
+	 * a provider switch released from a held queue: its prompt was recorded before
+	 * the "Switched" row, but it ran on the new agent after it.
 	 */
 	anchorSequence?: number;
 };
@@ -106,12 +109,18 @@ export type ConversationMessage = {
 	streaming: boolean;
 	delivery?: DeliveryState;
 	senderLabel?: string;
+	/** Who in a shared Cloud session sent this prompt, when it wasn't the reader. */
+	authorName?: string;
 	/** The AO session that sent this message (`ao send`), when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
+	pullRequestEvent?: PullRequestAutomation;
 	/** The daemon can branch before this human prompt and resend it edited. */
 	editAvailable?: boolean;
+	/** The idempotency key the sender gave a human message. */
+	clientMessageId?: string;
 	createdAt: string;
 };
 
@@ -200,6 +209,8 @@ export type ActivityDetail = {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
+	pullRequestEvent?: PullRequestAutomation;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	fromModel?: string;
@@ -347,6 +358,34 @@ export type ChatResource = { uri: string; name: string; mimeType?: string; text?
 
 export function activeTurn(snapshot: ConversationSnapshot): ConversationTurn | undefined {
 	return snapshot.turns.find((turn) => turn.state === "running") ?? snapshot.turns.find((turn) => turn.state === "queued");
+}
+
+/**
+ * Whether a message sent now waits in the queue behind work under way: the
+ * agent is busy, or a turn is running or queued. Such a send has nothing to
+ * show until the daemon has queued it (ChatComposer, ChatSessionScreen).
+ */
+export function sendWaitsInQueue(snapshot: ConversationSnapshot | undefined): boolean {
+	return snapshot?.controller.state === "busy" || Boolean(snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"));
+}
+
+/**
+ * Whether queued messages wait only because a failed turn (a usage limit, an
+ * outage) holds the queue: nothing runs, the agent is not busy, and the latest
+ * settled turn failed. That is not the agent working, so the agent picker stays
+ * open to move off the agent that failed; the daemon keeps the queued messages
+ * through the switch (desktop's `queueHeldByFailure`, #9387).
+ */
+export function queueHeldByFailure(snapshot: ConversationSnapshot | undefined): boolean {
+	if (!snapshot || snapshot.controller.state === "busy") return false;
+	if (!snapshot.turns.some((turn) => turn.state === "queued")) return false;
+	if (snapshot.turns.some((turn) => turn.state === "running")) return false;
+	for (let index = snapshot.turns.length - 1; index >= 0; index -= 1) {
+		const turn = snapshot.turns[index]!;
+		if (turn.rolledBack || turn.state === "queued" || turn.state === "cancelled") continue;
+		return turn.state === "failed";
+	}
+	return false;
 }
 
 export function can(snapshot: ConversationSnapshot | undefined, capability: string): boolean {

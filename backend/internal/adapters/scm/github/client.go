@@ -61,6 +61,22 @@ func (e *RateLimitError) Error() string {
 // Is lets errors.Is match a *RateLimitError against ErrRateLimited.
 func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
 
+// GetRetryAfter returns the Retry-After hint for observer cooldowns.
+func (e *RateLimitError) GetRetryAfter() time.Duration {
+	if e == nil {
+		return 0
+	}
+	return e.RetryAfter
+}
+
+// GetResetAt returns the rate-limit reset time for observer cooldowns.
+func (e *RateLimitError) GetResetAt() time.Time {
+	if e == nil {
+		return time.Time{}
+	}
+	return e.ResetAt
+}
+
 // ClientOptions configures a Client. Production code sets Token alone;
 // tests inject HTTPClient and the URL fields to point at an httptest fake.
 type ClientOptions struct {
@@ -272,6 +288,29 @@ type graphQLError struct {
 	Path    []any  `json:"path"`
 }
 
+// notFoundError is a GraphQL response whose every error is NOT_FOUND at a
+// path, so the data outside those paths is still valid.
+type notFoundError struct {
+	paths [][]any
+	err   error
+}
+
+func (e *notFoundError) Error() string { return e.err.Error() }
+func (e *notFoundError) Unwrap() error { return e.err }
+
+// notFoundPaths returns the path of each error, or false when any error is
+// not NOT_FOUND or has no path.
+func notFoundPaths(errs []graphQLError) ([][]any, bool) {
+	paths := make([][]any, 0, len(errs))
+	for _, e := range errs {
+		if e.Type != "NOT_FOUND" || len(e.Path) == 0 {
+			return nil, false
+		}
+		paths = append(paths, e.Path)
+	}
+	return paths, true
+}
+
 // doGraphQL posts one GraphQL request and returns the decoded data map
 // (the "data" field). Top-level GraphQL errors are surfaced as Go errors
 // classified by the same sentinels as REST.
@@ -335,7 +374,11 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 			c.invalidateToken()
 			return decoded.Data, fmt.Errorf("%w: %s", ErrAuthFailed, msg)
 		case strings.Contains(low, "could not resolve") || strings.Contains(low, "not found"):
-			return decoded.Data, fmt.Errorf("%w: %s", ErrNotFound, msg)
+			err := fmt.Errorf("%w: %s", ErrNotFound, msg)
+			if paths, ok := notFoundPaths(decoded.Errors); ok {
+				return decoded.Data, &notFoundError{paths: paths, err: err}
+			}
+			return decoded.Data, err
 		default:
 			return decoded.Data, fmt.Errorf("%w: %s", errGraphQL, msg)
 		}

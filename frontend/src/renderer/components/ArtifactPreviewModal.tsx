@@ -1,5 +1,5 @@
 import { ArrowUpRight, ExternalLink, MessageSquarePlus } from "@/components/app-icons";
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
@@ -7,6 +7,7 @@ import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { useArtifactFrameEscape } from "../lib/artifact-escape";
 import { artifactKey, type ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
@@ -19,23 +20,34 @@ import { ShareArtifactButton, useArtifactShareFile } from "./ShareArtifactPopove
 import { ArtifactFileView } from "./ArtifactFileView";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
-import { SharedArtifactFrame } from "./SharedArtifactFrame";
+import { SharedArtifactFrame, type SharedViewAccount } from "./SharedArtifactFrame";
+import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, settingsDialogContentClass } from "./ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
+import { ArtifactFindScope } from "./ArtifactFindScope";
+
+export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedFailed, onSharedViewed, sharedUnavailableAction }: {
 	artifact: ArtifactRow | null;
 	projectName: string;
 	onClose: () => void;
+	/** Someone else's link opened for this account (see SharedArtifactFrame's onViewed). */
+	onSharedViewed?: (view: CloudCpArtifactShareView, account: SharedViewAccount) => void;
+	/** Someone else's link did not open. */
+	onSharedFailed?: (reason: "not_found" | "error") => void;
+	/** Shown when someone else's link is no longer shared. */
+	sharedUnavailableAction?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const navigateToSession = useNavigateToSession();
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const restoreFocusOnClose = useRestoreFocusOnClose(Boolean(artifact));
 	const titleRef = useRef<HTMLHeadingElement>(null);
+	// Escape pressed in the previewed page never reaches the dialog's own handler.
+	useArtifactFrameEscape(Boolean(artifact), () => titleRef.current?.closest("[role='dialog']") ?? null, onClose);
 	const id = artifact ? artifactKey(artifact) : "";
 	const pinned = useArtifactsViewStore((state) => state.pinnedArtifactIds.includes(id));
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
@@ -118,9 +130,11 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 						</div>}
 					</header>
 					<div className="min-h-0 flex-1 overflow-hidden">
-						{artifact.shared
-							? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} title={artifact.name} />
-							: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} />}
+						<ArtifactFindScope identity={artifactKey(artifact)} enabled={!artifact.cloud && !artifact.hostId && !artifact.shared}>
+							{artifact.shared
+								? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} onFailed={onSharedFailed} onViewed={onSharedViewed} title={artifact.name} unavailableAction={sharedUnavailableAction} />
+								: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} />}
+						</ArtifactFindScope>
 					</div>
 				</DialogContent>
 			) : null}
