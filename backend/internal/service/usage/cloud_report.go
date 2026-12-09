@@ -86,6 +86,11 @@ func cloudProvider(snapshot *pricing.Snapshot, upstream, model string) (domain.U
 		return domain.UsageProviderAnthropic, "anthropic"
 	case "openai", "chatgpt":
 		return domain.UsageProviderOpenAI, "openai"
+	case "google", "gemini":
+		// agy's Cloud Code calls: priced from the Gemini catalog, as the local
+		// agy reader bills them. Gemini is not a required catalog, so
+		// ProviderForModel below would never find these models.
+		return "", "gemini"
 	}
 	billing := snapshot.ProviderForModel(model)
 	switch billing {
