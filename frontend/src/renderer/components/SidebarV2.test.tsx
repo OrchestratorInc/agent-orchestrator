@@ -625,7 +625,6 @@ describe("Sessions view menu (group by, density, folders)", () => {
 
 		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
 		expect(detail?.querySelector("[data-session-detail-text]")).toHaveTextContent("#7 CI failing · 2 PRs");
-		// The agent's logo still ends the line.
 		expect(detail?.querySelector('[data-session-agent="claude-code"]')).not.toBeNull();
 	});
 
