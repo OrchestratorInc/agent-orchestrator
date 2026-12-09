@@ -278,6 +278,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       # golangci-lint type-checks against compiled dependencies, so a warm Go
       # build cache saves it most of its run.
@@ -285,8 +287,9 @@ jobs:
         with:
           name: lint
 
-      # Format, build and vet run here rather than in a test shard: the lint
-      # job finishes well inside the test jobs' time.
+      # Format, build and vet run across the full module so cross-package compile
+      # and vet regressions are always caught even when golangci-lint is scoped
+      # to affected packages on PRs.
       - name: Check formatting
         working-directory: backend
         run: |
@@ -305,6 +308,93 @@ jobs:
         working-directory: backend
         run: go vet ./...
 
+      - name: Pick lint targets
+        id: lint-targets
+        env:
+          FULL_RUN: ${{ inputs.windows }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          out_path = os.environ["GITHUB_OUTPUT"]
+          def emit(val):
+              with open(out_path, "a") as f:
+                  f.write(f"args={val}\n")
+              sys.exit(0)
+
+          if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or os.environ.get("FULL_RUN") == "true":
+              emit("./...")
+          if subprocess.run(["git", "rev-parse", "--verify", "-q", "HEAD^1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+              emit("./...")
+
+          changed = subprocess.check_output(
+              ["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--name-only", "HEAD^1", "HEAD"],
+              text=True,
+          ).splitlines()
+
+          if any(re.match(r"^(backend/(\.golangci\.yml|go\.mod|go\.sum)|go\.work(\.sum)?|\.github/workflows/go\.yml)$", p) for p in changed):
+              emit("./...")
+
+          mod = subprocess.check_output(["go", "list", "-m"], cwd="backend", text=True).strip()
+          raw = subprocess.check_output(["go", "list", "-json", "./..."], cwd="backend", text=True)
+          dec = json.JSONDecoder()
+          pkgs = []
+          idx = 0
+          while idx < len(raw):
+              while idx < len(raw) and raw[idx].isspace():
+                  idx += 1
+              if idx >= len(raw):
+                  break
+              obj, idx = dec.raw_decode(raw, idx)
+              pkgs.append(obj)
+
+          known = {p["ImportPath"] for p in pkgs}
+          rev_prod = {}
+          rev_test = {}
+          for p in pkgs:
+              ip = p["ImportPath"]
+              for imp in p.get("Imports") or []:
+                  if imp in known and imp != ip:
+                      rev_prod.setdefault(imp, set()).add(ip)
+              for imp in (p.get("TestImports") or []) + (p.get("XTestImports") or []):
+                  if imp in known and imp != ip:
+                      rev_test.setdefault(imp, set()).add(ip)
+
+          prod_seeds = set()
+          test_seeds = set()
+          for path in changed:
+              if not (path.startswith("backend/") and path.endswith(".go")):
+                  continue
+              rel_dir = os.path.dirname(path[len("backend/"):])
+              ip = f"{mod}/{rel_dir}" if rel_dir else mod
+              if ip not in known:
+                  continue
+              if path.endswith("_test.go"):
+                  test_seeds.add(ip)
+              else:
+                  prod_seeds.add(ip)
+
+          prod_aff = set(prod_seeds)
+          stack = list(prod_seeds)
+          while stack:
+              cur = stack.pop()
+              for importer in rev_prod.get(cur, ()):
+                  if importer not in prod_aff:
+                      prod_aff.add(importer)
+                      stack.append(importer)
+
+          affected = set(prod_aff) | set(test_seeds)
+          for p in prod_aff:
+              affected.update(rev_test.get(p, ()))
+
+          if not affected or len(affected) > 80:
+              emit("./...")
+
+          rels = sorted("." if p == mod else f"./{p[len(mod) + 1:]}" for p in affected)
+          print(f"Linting {len(rels)} affected package(s): {' '.join(rels)}")
+          emit(" ".join(rels))
+          PY
+
       - name: golangci-lint
         # v8 of the action drives golangci-lint v2 (the schema this config uses);
         # the v6 action speaks v1 CLI flags and errors against a v2 binary.
@@ -317,6 +407,7 @@ jobs:
           # v2.13.2 cannot read packages compiled by Go 1.27.3 or later.
           version: v2.14.0
           working-directory: backend
+          args: ${{ steps.lint-targets.outputs.args }}
           # Blocking on the full ruleset: the tree is clean at zero findings, so
           # any new issue fails CI rather than being grandfathered.
 

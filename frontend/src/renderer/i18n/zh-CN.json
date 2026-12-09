@@ -1005,6 +1005,7 @@
 	"command.group.attention": "需要关注",
 	"command.group.current": "操作",
 	"command.group.files": "Files",
+	"command.group.artifacts": "产物",
 	"command.group.projects": "项目",
 	"command.group.prs": "拉取请求",
 	"command.group.sessions": "会话",
