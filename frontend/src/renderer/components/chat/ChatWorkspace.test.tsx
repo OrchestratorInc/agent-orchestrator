@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { Activity, Profiler, useState } from "react";
 import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activityRevealScrollDelta, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
+import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
 import { AssistantMessage, HumanMessage, OriginMessage } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
@@ -56,6 +56,12 @@ vi.mock("../../hooks/useAgentAccounts", async (importOriginal) => ({
 
 const renameSessionMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 let restoreTimelineGeometry: (() => void) | undefined;
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const chatWelcomeHeadingPattern = () =>
+	new RegExp(`^(${CHAT_WELCOME_HEADINGS.map((key) => escapeRegExp(appI18n.t(key))).join("|")})$`);
+const orchestratorWelcomeHeadingPattern = () =>
+	new RegExp(`^(${ORCHESTRATOR_WELCOME_HEADINGS.map((key) => escapeRegExp(appI18n.t(key))).join("|")})$`);
 
 /** Emulate browser geometry and scroll range without mocking the virtualizer. */
 function stubVirtualTimelineGeometry(rowHeight: (index: number) => number = () => 600) {
@@ -1911,7 +1917,7 @@ describe("ChatWorkspace timeline", () => {
 
 		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText("Built project")).not.toBeInTheDocument();
-		expect(screen.getByText("search_issues")).toBeInTheDocument();
+		expect(screen.getByText("Search issues")).toBeInTheDocument();
 	});
 
 	it("names the running step once, on the live row under the steps, with the plan under it", async () => {
@@ -1950,7 +1956,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} />);
 
-		const done = screen.getByRole("button", { name: /^git status/ });
+		const done = screen.getByRole("button", { name: /^Checked git status/ });
 		const live = screen.getByTestId("live-working-row");
 		const plan = screen.getByRole("region", { name: "Agent plan" });
 		// The running step is on the live row only, not also as a row of its own.
@@ -2209,7 +2215,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} />);
 
-		expect(screen.getByRole("button", { name: /^go build \.\/\.\.\./ })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /^Built project/ })).toBeInTheDocument();
 		expect(screen.queryByTestId("live-working-row")).toBeNull();
 	});
 
@@ -2261,8 +2267,8 @@ describe("ChatWorkspace timeline", () => {
 					])}
 				/>,
 			);
-			// The row is the command itself, which claims nothing about the result.
-			expect(screen.getByRole("button", { name: /^rm -rf build/ })).toBeInTheDocument();
+			// Present tense while pending approval, never claiming "Deleted build".
+			expect(screen.getByRole("button", { name: /^Deleting build/ })).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: /^Deleted build/ })).toBeNull();
 
 			// Of two reads at once, the newest is on the live row, and the other's own row
@@ -2315,7 +2321,7 @@ describe("ChatWorkspace timeline", () => {
 				<ChatWorkspace snapshot={live([command("test", 2, "npm test", "completed", { output: "42 passed" })])} />,
 			);
 			// Once its moment on the live row is over, its own row is still open on the output.
-			const landed = await waitFor(() => screen.getByRole("button", { name: /^npm test/ }), { timeout: 2_000 });
+			const landed = await waitFor(() => screen.getByRole("button", { name: /^Ran tests/ }), { timeout: 2_000 });
 			expect(landed).toHaveAttribute("aria-expanded", "true");
 			// The live row's copy fades out as the row lands; one copy stays.
 			await waitFor(() => expect(screen.getAllByText("42 passed")).toHaveLength(1), { timeout: 2_000 });
@@ -2326,7 +2332,7 @@ describe("ChatWorkspace timeline", () => {
 			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Running tests$/);
 
 			view.rerender(<ChatWorkspace snapshot={live([command("test", 2, "npm test", "failed", { exitCode: 1 })])} />);
-			expect(screen.getByRole("button", { name: /^npm test/ })).toHaveTextContent("exit 1");
+			expect(screen.getByRole("button", { name: /^Ran tests/ })).toHaveTextContent("exit 1");
 			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Thinking$/);
 		});
 
@@ -2345,7 +2351,7 @@ describe("ChatWorkspace timeline", () => {
 				/>,
 			);
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent("Reconnecting… 2/10");
-			expect(screen.getByRole("button", { name: /^go build \.\/\.\.\./ })).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Building project/ })).toBeInTheDocument();
 		});
 	});
 
@@ -3625,11 +3631,25 @@ describe("ChatWorkspace timeline", () => {
 		);
 
 		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
+		// It hangs on the chat box, where the user was about to write, not across the top.
+		expect(screen.getByRole("alert").closest(".chat-composer-band-tray")).not.toBeNull();
 		expect(screen.getByText("The controller is not connected")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Resume agent" }));
 		await user.click(screen.getByRole("button", { name: "Open shell" }));
 		expect(resume).toHaveBeenCalledOnce();
 		expect(openShell).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the stopped notice when the chat box is hidden", async () => {
+		const user = userEvent.setup();
+		const resume = vi.fn();
+		render(<ChatWorkspace snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }} onResumeAgent={resume} hideComposer />);
+
+		// A bot's setup hides the chat box; the notice and its Resume stay reachable.
+		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
+		expect(screen.getByRole("alert").closest(".chat-composer-band-tray")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Resume agent" }));
+		expect(resume).toHaveBeenCalledOnce();
 	});
 
 	// #7759: the controller died mid-turn, so the durable turn is still "running" — but
@@ -4129,7 +4149,7 @@ describe("ChatWorkspace timeline", () => {
 		);
 		expect(screen.getByText("Fix clicking attachments")).toBeInTheDocument();
 		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Getting Codex ready$/);
-		expect(screen.queryByText("What do you want to work on?")).not.toBeInTheDocument();
+		expect(screen.queryByText(chatWelcomeHeadingPattern())).not.toBeInTheDocument();
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		expect(screen.queryByText("The controller is not connected")).not.toBeInTheDocument();
 	});
@@ -4253,7 +4273,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByLabelText("Message the agent").closest("form")).toHaveAttribute("data-starting", "true");
 		expect(screen.queryByTestId("orchestrator-startup-status")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("session-startup")).not.toBeInTheDocument();
-		expect(screen.getByText("What should your agents work on?")).toBeInTheDocument();
+		expect(screen.getByText(orchestratorWelcomeHeadingPattern())).toBeInTheDocument();
 		const composer = screen.getByLabelText("Message the agent");
 		expect(screen.getByText("Starting your orchestrator")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
@@ -4324,7 +4344,7 @@ describe("ChatWorkspace timeline", () => {
 		const onLoadOlder = vi.fn();
 		// A Cloud chat whose newest page held only pull request updates: not a new chat.
 		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} hasOlder onLoadOlder={onLoadOlder} />);
-		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: chatWelcomeHeadingPattern() })).not.toBeInTheDocument();
 		expect(screen.getByLabelText("Message the agent").closest("[data-composer-placement]")).toHaveAttribute("data-composer-placement", "dock");
 		fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
 		expect(onLoadOlder).toHaveBeenCalledTimes(1);
@@ -4333,16 +4353,16 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
 		view.unmount();
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
 	});
 
 	it("uses the report heading only while the welcome override is supplied", () => {
 		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading={appI18n.t("report.heading")} />);
 		expect(screen.getByRole("heading", { name: "What went wrong?" })).toBeInTheDocument();
-		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: chatWelcomeHeadingPattern() })).not.toBeInTheDocument();
 		view.rerender(<ChatWorkspace snapshot={chatFixtureEmpty} />);
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
 		expect(screen.queryByRole("heading", { name: "What went wrong?" })).not.toBeInTheDocument();
 	});
 
@@ -4370,7 +4390,7 @@ describe("ChatWorkspace timeline", () => {
 		const user = userEvent.setup();
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
 
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
 		expect(screen.queryByRole("list", { name: "Sample artifact requests" })).not.toBeInTheDocument();
 		const prompts = within(screen.getByRole("list", { name: "Sample requests" })).getAllByRole("button");
 		expect(prompts.map((prompt) => prompt.textContent)).toEqual([
@@ -4389,7 +4409,7 @@ describe("ChatWorkspace timeline", () => {
 		const view = render(<ChatWorkspace sessionRole="orchestrator" snapshot={{ ...chatFixtureEmpty, controller: { state: "connecting" } }} newWorkDisabled />);
 
 		const prompts = within(screen.getByRole("list", { name: "Sample tasks" })).getAllByRole("button");
-		expect(prompts).toHaveLength(3);
+		expect(prompts).toHaveLength(4);
 		for (const prompt of prompts) expect(prompt).toBeDisabled();
 		view.unmount();
 
@@ -4402,12 +4422,43 @@ describe("ChatWorkspace timeline", () => {
 		const user = userEvent.setup();
 		render(<ChatWorkspace sessionRole="orchestrator" snapshot={chatFixtureEmpty} session={{ ...chatSession, kind: "orchestrator" }} />);
 
-		expect(screen.getByRole("heading", { name: "What should your agents work on?" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: orchestratorWelcomeHeadingPattern() })).toBeInTheDocument();
 		expect(screen.queryByRole("list", { name: "Sample requests" })).not.toBeInTheDocument();
 		const tasks = within(screen.getByRole("list", { name: "Sample tasks" })).getAllByRole("button");
-		expect(tasks.map((task) => task.textContent)).toEqual(["Refine", "Fix a bug", "Add tests"]);
-		await user.click(tasks[0]!);
-		await waitFor(() => expect(screen.getByLabelText("Message the agent")).toHaveTextContent("Find three rough spots in this project worth refining, then start a worker on each one."));
+		expect(tasks.map((task) => task.textContent)).toEqual(["Refine", "Fix a bug", "Add tests", "Audit code"]);
+		await user.click(tasks[3]!);
+		await waitFor(() => expect(screen.getByLabelText("Message the agent")).toHaveTextContent("Audit this project for security or reliability issues, then start workers to fix the biggest ones."));
+	});
+
+	it("picks welcome headings once on mount from separate chat and orchestrator bags without re-rolling on rerender", () => {
+		const randomSpy = vi.spyOn(Math, "random");
+		try {
+			randomSpy.mockReturnValue(0.5);
+			const chatView = render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
+			const expectedChat = appI18n.t(CHAT_WELCOME_HEADINGS[7]);
+			expect(screen.getByRole("heading", { name: expectedChat })).toBeInTheDocument();
+
+			// Changing Math.random() before rerendering proves rerenders never re-roll the heading.
+			randomSpy.mockReturnValue(0.95);
+			chatView.rerender(<ChatWorkspace snapshot={{ ...chatFixtureEmpty }} session={{ ...chatSession }} settingsReady />);
+			expect(screen.getByRole("heading", { name: expectedChat })).toBeInTheDocument();
+			chatView.unmount();
+
+			const orchestratorView = render(
+				<ChatWorkspace sessionRole="orchestrator" snapshot={chatFixtureEmpty} session={{ ...chatSession, kind: "orchestrator" }} />,
+			);
+			const expectedOrchestrator = appI18n.t(ORCHESTRATOR_WELCOME_HEADINGS[14]);
+			expect(screen.getByRole("heading", { name: expectedOrchestrator })).toBeInTheDocument();
+			expect(expectedOrchestrator).not.toBe(expectedChat);
+
+			randomSpy.mockReturnValue(0.1);
+			orchestratorView.rerender(
+				<ChatWorkspace sessionRole="orchestrator" snapshot={{ ...chatFixtureEmpty }} session={{ ...chatSession, kind: "orchestrator" }} settingsReady />,
+			);
+			expect(screen.getByRole("heading", { name: expectedOrchestrator })).toBeInTheDocument();
+		} finally {
+			randomSpy.mockRestore();
+		}
 	});
 
 	it("offers sample artifact requests to artifact sessions outside Scratchpad too", () => {
@@ -4509,7 +4560,7 @@ describe("ChatWorkspace timeline", () => {
 		);
 		expect(screen.queryByRole("separator")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("chat-timeline")).not.toBeInTheDocument();
-		expect(screen.getByText("What should your agents work on?")).toBeInTheDocument();
+		expect(screen.getByText(orchestratorWelcomeHeadingPattern())).toBeInTheDocument();
 	});
 
 	it("shows startup failure and retry for an orchestrator with no messages or turns", async () => {
@@ -4525,7 +4576,7 @@ describe("ChatWorkspace timeline", () => {
 		);
 		expect(screen.getByRole("alert")).toHaveTextContent("Session setup failed");
 		expect(screen.getByTestId("orchestrator-startup-status")).toHaveTextContent("branch already checked out in another worktree");
-		expect(screen.getByText("What should your agents work on?")).toBeInTheDocument();
+		expect(screen.getByText(orchestratorWelcomeHeadingPattern())).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Retry start" }));
 		expect(resume).toHaveBeenCalledOnce();
 	});
@@ -4690,7 +4741,7 @@ describe("ChatWorkspace timeline", () => {
 	it("opens a chat whose history is still being read as one with messages, not as a new chat", () => {
 		const loaded = { ...chatFixtureEmpty, items: [humanMessage("hello")] };
 		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} session={{ ...chatSession, lastUserMessageAt: undefined }} historyPending />);
-		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: chatWelcomeHeadingPattern() })).not.toBeInTheDocument();
 		const placement = document.querySelector("[data-composer-placement]");
 		expect(placement).toHaveAttribute("data-composer-placement", "dock");
 		expect(placement).toHaveClass("justify-end");
@@ -4703,7 +4754,7 @@ describe("ChatWorkspace timeline", () => {
 		view.unmount();
 		// Read and empty, it is a new chat after all.
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={{ ...chatSession, lastUserMessageAt: undefined }} />);
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
 	});
 
 	it("opens an existing session docked while its history is read, and keeps it there", () => {
@@ -4720,7 +4771,7 @@ describe("ChatWorkspace timeline", () => {
 		view.rerender(<ChatWorkspace snapshot={chatFixtureEmpty} session={session} />);
 		expect(placement()).toHaveAttribute("data-composer-placement", "dock");
 		expect(placement()).toHaveClass("justify-end");
-		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: chatWelcomeHeadingPattern() })).not.toBeInTheDocument();
 		// Read with messages, the composer is where it already was.
 		view.rerender(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [humanMessage("hello")] }} session={session} />);
 		expect(placement()).toHaveAttribute("data-composer-placement", "dock");
@@ -5713,21 +5764,22 @@ describe("ChatWorkspace timeline", () => {
 		try {
 			const snapshot = idleSnapshot(chatFixtureEmpty);
 			const view = render(<ChatWorkspace snapshot={snapshot} />);
-			expect(screen.getAllByText("What do you want to work on?")).toHaveLength(1);
+			const headingText = screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }).textContent!;
+			expect(screen.getAllByText(headingText)).toHaveLength(1);
 
 			const localEchos = [{ clientMessageId: "first", text: "hello", createdAt: "2026-09-09T00:00:00Z" }];
 			view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
 
 			// The real heading is gone, a hidden copy fades where it stood, and then it is removed.
-			expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
-			const leaving = screen.getByText("What do you want to work on?");
+			expect(screen.queryByRole("heading", { name: headingText })).not.toBeInTheDocument();
+			const leaving = screen.getByText(headingText);
 			expect(leaving).toHaveAttribute("aria-hidden", "true");
 			expect(leaving).toHaveClass("chat-welcome-leaving");
 
 			act(() => {
 				vi.advanceTimersByTime(200);
 			});
-			expect(screen.queryByText("What do you want to work on?")).not.toBeInTheDocument();
+			expect(screen.queryByText(headingText)).not.toBeInTheDocument();
 		} finally {
 			vi.useRealTimers();
 		}
@@ -5736,7 +5788,7 @@ describe("ChatWorkspace timeline", () => {
 	it("centers an empty-chat welcome heading above the shortcut hint", () => {
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} />);
 		expect(screen.queryByRole("log")).not.toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toHaveClass("font-normal");
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toHaveClass("font-normal");
 		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
 		expect(
 			screen
@@ -5757,7 +5809,7 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} />);
 		const composerBox = screen.getByLabelText("Message the agent").closest("[data-chat-composer-box]");
 		expect(composerBox).not.toBeNull();
-		expect(composerBox).toContainElement(screen.getByRole("heading", { name: "What do you want to work on?" }));
+		expect(composerBox).toContainElement(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }));
 		expect(composerBox).toContainElement(screen.getByRole("list", { name: "Sample requests" }));
 		// The dock keeps the stack's room above the composer, at least the one-row height.
 		expect(composerBox?.closest(".cursor-chat-composer-dock")).toHaveStyle({ paddingTop: "max(6.5rem, 0px)" });

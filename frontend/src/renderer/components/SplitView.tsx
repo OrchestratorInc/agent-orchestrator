@@ -373,8 +373,8 @@ export function SplitPaneHeader({
 				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4"
 				data-pane-drag-chip
 			>
-				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 opacity-50" />
-				<span className="grid size-icon-base shrink-0 place-items-center">{shown.icon}</span>
+				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="grid size-icon-md shrink-0 place-items-center">{shown.icon}</span>
 				<span className="truncate">{shown.label}</span>
 			</span>
 			<span className="min-w-1 flex-1" />
@@ -471,7 +471,7 @@ export function SplitGroupTab({
 						tabIndex={active && focused ? 0 : -1}
 						type="button"
 					>
-						<span className="pointer-events-none grid size-icon-base shrink-0 place-items-center">{member.icon}</span>
+						<span className="pointer-events-none grid size-icon-md shrink-0 place-items-center">{member.icon}</span>
 						<span className="truncate">{member.label}</span>
 					</Pressable>
 				);
@@ -487,7 +487,7 @@ export function SplitGroupTab({
 								    the group is selected, on hover otherwise. */}
 								<span
 									className={cn(
-										"absolute right-2 top-1/2 grid size-icon-base -translate-y-1/2 place-items-center",
+										"absolute right-2 top-1/2 grid size-icon-md -translate-y-1/2 place-items-center",
 										!active && tabHoverRevealClassName,
 									)}
 									data-terminal-tab-action

@@ -59,6 +59,8 @@ export type UpdateAutomationInput = Schemas["UpdateAutomationInput"];
 export type ServiceKey = Schemas["ServiceKey"];
 export type ServiceKeyLevel = Schemas["ServiceKeyLevel"];
 export type ServiceKeyList = Schemas["ServiceKeyList"];
+export type ServiceKeyComputer = Schemas["ServiceKeyComputer"];
+export type SetServiceKeyComputersInput = Schemas["SetServiceKeyComputersInput"];
 export type CreateServiceKeyInput = Schemas["CreateServiceKeyInput"];
 export type CreatedServiceKey = Schemas["CreatedServiceKey"];
 

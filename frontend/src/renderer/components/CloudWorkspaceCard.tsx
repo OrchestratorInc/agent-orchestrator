@@ -394,7 +394,7 @@ export function CloudWorkspaceCard({
 					) : null}
 					{checking.map((path) => (
 						<p key={path} className={cn(onboardingFieldHintClass, "flex items-center gap-2")} role="status">
-							<LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" />
+							<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin" />
 							{t("cloudWorkspace.checkingFolder", { defaultValue: "Checking {{folder}}", folder: folderLabel(path) })}
 						</p>
 					))}
@@ -517,7 +517,7 @@ function WorkspaceMemberRow({ member, owner, progress, disabled, onRename, onRem
 	return (
 		<li className="flex min-w-0 items-center gap-3 px-3 py-2">
 			<span className="grid size-6 shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
-				{member.kind === "repository" ? <GitHubIcon className="size-4" /> : <Folder className="size-4" />}
+				{member.kind === "repository" ? <GitHubIcon className="size-icon-md" /> : <Folder className="size-icon-md" />}
 			</span>
 			<span className="min-w-0 flex-1">
 				<span className="block text-control font-medium text-foreground [overflow-wrap:anywhere]" title={member.kind === "folder" ? member.path : undefined}>{label}</span>
@@ -576,10 +576,10 @@ function MemberProgressIcon({ progress }: { progress?: MemberProgress }) {
 		case "uploading":
 			// The words sit under the folder's name (WorkspaceMemberRow), so the
 			// name keeps its width while the folder uploads.
-			return <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
+			return <LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-muted-foreground" />;
 		case "done":
-			return <CheckCircle2 aria-label={t("cloudWorkspace.uploaded", { defaultValue: "Uploaded" })} className="size-4 shrink-0 text-success" />;
+			return <CheckCircle2 aria-label={t("cloudWorkspace.uploaded", { defaultValue: "Uploaded" })} className="size-icon-md shrink-0 text-success" />;
 		case "failed":
-			return <XCircle aria-label={t("cloudWorkspace.uploadFailed", { defaultValue: "Upload failed" })} className="size-4 shrink-0 text-destructive" />;
+			return <XCircle aria-label={t("cloudWorkspace.uploadFailed", { defaultValue: "Upload failed" })} className="size-icon-md shrink-0 text-destructive" />;
 	}
 }

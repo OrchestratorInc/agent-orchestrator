@@ -33,7 +33,7 @@ export function ComposerTileRemove({ label, disabled, onRemove }: { label: strin
 			onClick={onRemove}
 			className="composer-tile-remove absolute -right-1.5 -top-1.5 z-10 flex size-5 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
 		>
-			<X aria-hidden="true" className="size-3" strokeWidth={2.25} />
+			<X aria-hidden="true" className="size-icon-xs" strokeWidth={2.25} />
 		</Pressable>
 	);
 }
@@ -161,11 +161,11 @@ function VideoTile({ src, name, details, children }: { src?: string; name: strin
 				)}
 				<span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
 					<span className="flex size-6 items-center justify-center rounded-full bg-black/55 text-white">
-						<Play className="size-3 translate-x-px fill-current" />
+						<Play className="size-icon-xs translate-x-px fill-current" />
 					</span>
 				</span>
 				{duration === undefined ? null : (
-					<span className="pointer-events-none absolute bottom-1 left-1 rounded-xs bg-black/60 px-1 font-mono text-micro leading-4 text-white tabular-nums">
+					<span className="pointer-events-none absolute bottom-1 left-1 rounded-xs bg-black/60 px-1 font-mono text-caption leading-4 text-white tabular-nums">
 						{formatDuration(duration)}
 					</span>
 				)}
@@ -194,7 +194,7 @@ function FileCard({ name, bytes, children }: { name: string; bytes?: number; chi
 			</span>
 			<span className="flex min-w-0 flex-col gap-0.5 leading-tight">
 				<span className="truncate text-control text-foreground">{name}</span>
-				{details ? <span className="truncate text-sm-md text-muted-foreground tabular-nums">{details}</span> : null}
+				{details ? <span className="truncate text-label text-muted-foreground tabular-nums">{details}</span> : null}
 			</span>
 			{children}
 		</li>
@@ -248,7 +248,7 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
 	return (
 		<ThumbnailPage>
 			{/* Drawn at a readable size and scaled down, so it reads as a page in miniature. */}
-			<pre className="absolute left-0 top-0 m-0 w-[275%] origin-top-left scale-[0.364] overflow-hidden whitespace-pre-wrap break-all p-2.5 font-mono text-micro leading-snug text-black/75">
+			<pre className="absolute left-0 top-0 m-0 w-[275%] origin-top-left scale-[0.364] overflow-hidden whitespace-pre-wrap break-all p-2.5 font-mono text-caption leading-snug text-black/75">
 				{text}
 			</pre>
 		</ThumbnailPage>
@@ -307,11 +307,11 @@ export function CanvasCommentTile({
 	return (
 		<li className={cn(TILE_CLASS, "flex w-56 items-center gap-2.5 p-1.5 pr-4")} title={`${text}\n${where}`}>
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-surface text-(--color-brand-logo-text)")}>
-				<MessageSquarePlus className="size-4" />
+				<MessageSquarePlus className="size-icon-md" />
 			</span>
 			<span className="flex min-w-0 flex-1 flex-col gap-1">
 				<span className="truncate text-sm text-foreground">{text}</span>
-				<span className="truncate text-micro text-muted-foreground">{where}</span>
+				<span className="truncate text-caption text-muted-foreground">{where}</span>
 			</span>
 			{onRemove && removeLabel ? <ComposerTileRemove label={removeLabel} onRemove={onRemove} /> : null}
 		</li>

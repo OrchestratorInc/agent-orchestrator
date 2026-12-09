@@ -1,4 +1,6 @@
 import { uiUsage } from "../lib/ui-usage-telemetry";
+import * as telemetry from "../lib/telemetry";
+import { toastMessageKey } from "../lib/toast-message-key";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
@@ -343,6 +345,8 @@ export type UiState = {
 	prView: boolean;
 	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default off. */
 	modularSidebar: boolean;
+	/** Developer Mode preview of the redesigned left sidebar. Off by default; see lib/left-sidebar-v2. */
+	leftSidebarV2: boolean;
 	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
 	projectInstructions: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
@@ -418,6 +422,8 @@ export type UiState = {
 	// re-fires. Consumed by the same CreateProjectFlow instance that owns
 	// openSignal for ⌘N (Sidebar's CreateProjectButton).
 	folderDropRequest: { path: string; nonce: number } | null;
+	/** Nonce of the last drop a create-project flow took; that request is spent. */
+	folderDropHandledNonce: number;
 	// Bumps to ask for a new standalone shell terminal. Like newTaskRequest this
 	// is a one-shot signal, not state: the tab-strip + button and Ctrl+Shift+` both
 	// raise it so they cannot drift apart, and a repeat press re-fires because
@@ -447,6 +453,7 @@ export type UiState = {
 	setNewDesktopUi: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
+	setLeftSidebarV2: (enabled: boolean) => void;
 	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
@@ -557,6 +564,8 @@ export type UiState = {
 	/** Opens Add Project on its Cloud step (Try Cloud): sign-in and the first Cloud project are part of that flow. */
 	requestCreateCloudProject: () => void;
 	requestCreateProjectFromPath: (path: string) => void;
+	/** The create-project flow took this drop, so a later mount does not replay it. */
+	consumeFolderDropRequest: (nonce: number) => void;
 	requestNewShellTerminal: () => void;
 	setActiveShellTerminal: (handleId: string | null) => void;
 	setVisibleTerminalKind: (sessionId: string, kind: TerminalTarget["kind"]) => void;
@@ -578,6 +587,7 @@ const diagnosticsStorageKey = "ao.diagnostics";
 const splitPanesStorageKey = "ao.splitPanes";
 const prViewStorageKey = "ao.prView";
 const modularSidebarStorageKey = "ao.modularSidebar";
+export const leftSidebarV2StorageKey = "ao.leftSidebarV2";
 const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
@@ -785,6 +795,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
+	leftSidebarV2: getLocalStorage()?.getItem(leftSidebarV2StorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
@@ -819,6 +830,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	createProjectNonce: 0,
 	createCloudProjectNonce: 0,
 	folderDropRequest: null,
+	folderDropHandledNonce: 0,
 	newShellTerminalNonce: 0,
 	activeShellTerminalHandleId: null,
 	visibleTerminalKindBySession: {},
@@ -943,6 +955,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(modularSidebarStorageKey, String(modularSidebar));
 		set({ modularSidebar });
 	},
+	setLeftSidebarV2: (leftSidebarV2) => {
+		// Best effort: a full or blocked store must not stop the switch itself.
+		try {
+			getLocalStorage()?.setItem(leftSidebarV2StorageKey, String(leftSidebarV2));
+		} catch {
+			// The choice still applies for this run.
+		}
+		set({ leftSidebarV2 });
+	},
 	setProjectInstructions: (projectInstructions) => {
 		getLocalStorage()?.setItem(projectInstructionsStorageKey, String(projectInstructions));
 		set({ projectInstructions });
@@ -961,6 +982,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		} catch {
 			// Persistence is best-effort; always apply the choice in memory so the modal can dismiss.
 		}
+		telemetry.setProjectClickOpensOrchestratorSnapshot?.(openOrchestratorOnProjectClick);
 		set({ openOrchestratorOnProjectClick });
 	},
 	markProjectClickOrchestratorNoticeSeen: () => {
@@ -1541,7 +1563,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return { globalToast: toast, globalToasts: [...globalToasts, toast], globalToastSequence: nonce };
 		});
 		// Every error toast in the app passes through here, so this one line counts them all.
-		if (get().globalToast?.tone === "error") uiUsage.errorShown("toast", "toast");
+		// It is named by the catalog key of its title, never by what it says.
+		if (get().globalToast?.tone === "error") uiUsage.errorShown("toast", "toast", undefined, undefined, toastMessageKey(title));
 	},
 	dismissGlobalToast: (nonce) =>
 		set((state) => ({
@@ -1601,7 +1624,13 @@ export const useUiStore = create<UiState>((set, get) => ({
 	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
 	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: state.createCloudProjectNonce + 1 })),
 	requestCreateProjectFromPath: (path) =>
-		set((state) => ({ folderDropRequest: { path, nonce: (state.folderDropRequest?.nonce ?? 0) + 1 } })),
+		set((state) => ({
+			folderDropRequest: { path, nonce: (state.folderDropRequest?.nonce ?? 0) + 1 },
+			// Nonces restart with the request, so the handled mark does too.
+			folderDropHandledNonce: state.folderDropRequest ? state.folderDropHandledNonce : 0,
+		})),
+	consumeFolderDropRequest: (nonce) =>
+		set((state) => (state.folderDropHandledNonce === nonce ? state : { folderDropHandledNonce: nonce })),
 	requestNewShellTerminal: () => set((state) => ({ newShellTerminalNonce: state.newShellTerminalNonce + 1 })),
 	setActiveShellTerminal: (activeShellTerminalHandleId) => set({ activeShellTerminalHandleId }),
 	setVisibleTerminalKind: (sessionId, kind) =>

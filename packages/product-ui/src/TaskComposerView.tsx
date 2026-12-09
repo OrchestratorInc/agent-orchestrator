@@ -331,20 +331,19 @@ export function TaskComposerView({
 													if (!submission.isSubmitting) attachments.onRemove(attachment.id);
 												}}
 											>
-												<X className="size-3" aria-hidden="true" />
+												<X className="size-icon-xs" aria-hidden="true" />
 											</button>
 										</div>
 									) : (
 										<div className="relative flex h-14 min-w-36 max-w-48 items-center gap-2 rounded-lg border border-border bg-surface pl-2.5 pr-8 py-1.5 text-xs text-foreground group">
-											<FileText
-												className="size-7.5 shrink-0 rounded bg-input/60 p-1.5 text-muted-foreground"
-												aria-hidden="true"
-											/>
+											<span className="grid size-7.5 shrink-0 place-items-center rounded bg-input/60 text-muted-foreground">
+												<FileText className="size-icon-lg" aria-hidden="true" />
+											</span>
 											<div className="min-w-0 flex-1 flex flex-col justify-center">
 												<span className="truncate font-semibold leading-tight" title={attachment.name}>
 													{attachment.name}
 												</span>
-												<span className="text-micro text-muted-foreground leading-normal mt-0.5 truncate">
+												<span className="text-caption text-muted-foreground leading-normal mt-0.5 truncate">
 													File
 												</span>
 											</div>
@@ -357,7 +356,7 @@ export function TaskComposerView({
 													if (!submission.isSubmitting) attachments.onRemove(attachment.id);
 												}}
 											>
-												<X className="size-3" aria-hidden="true" />
+												<X className="size-icon-xs" aria-hidden="true" />
 											</button>
 										</div>
 									)}
@@ -453,7 +452,7 @@ export function TaskComposerView({
 						if (!submission.isSubmitting) fileInputRef.current?.click();
 					}}
 				>
-					<Paperclip className="size-icon-base" aria-hidden="true" />
+					<Paperclip className="size-icon-md" aria-hidden="true" />
 				</button>
 
 				<button
@@ -462,7 +461,7 @@ export function TaskComposerView({
 					disabled={submission.isSubmitting || !canSubmit}
 					className="inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50"
 				>
-					{submission.isSubmitting ? <Loader2 className="size-icon-base animate-spin" aria-hidden="true" /> : null}
+					{submission.isSubmitting ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : null}
 					{submission.isSubmitting ? labels.starting : labels.start}
 				</button>
 			</div>

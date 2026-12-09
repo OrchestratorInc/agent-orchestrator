@@ -62,7 +62,7 @@ describe("parseArtifacts", () => {
 		]);
 	});
 
-	it("keeps a published file's http(s) link and drops anything else", () => {
+	it("keeps a machine's http(s) link as an unshown claim and drops anything else", () => {
 		const link = "https://orchestrator.inc/s/3f2a9c";
 		expect(parseArtifacts([
 			{ path: "report.html", kind: "html", shareUrl: link },
@@ -71,13 +71,13 @@ describe("parseArtifacts", () => {
 			{ path: "relative.html", kind: "html", shareUrl: "/s/abc" },
 			{ path: "long.html", kind: "html", shareUrl: `https://orchestrator.inc/s/${"a".repeat(600)}` },
 			{ path: "empty.html", kind: "html", shareUrl: "" },
-		]).map(({ path, shareUrl }) => ({ path, shareUrl }))).toEqual([
-			{ path: "report.html", shareUrl: link },
-			{ path: "local.html", shareUrl: "http://localhost:8787/s/abc" },
-			{ path: "script.html", shareUrl: undefined },
-			{ path: "relative.html", shareUrl: undefined },
-			{ path: "long.html", shareUrl: undefined },
-			{ path: "empty.html", shareUrl: undefined },
+		]).map(({ path, shareUrl, reportedShareUrl }) => ({ path, shareUrl, reportedShareUrl }))).toEqual([
+			{ path: "report.html", shareUrl: undefined, reportedShareUrl: link },
+			{ path: "local.html", shareUrl: undefined, reportedShareUrl: "http://localhost:8787/s/abc" },
+			{ path: "script.html", shareUrl: undefined, reportedShareUrl: undefined },
+			{ path: "relative.html", shareUrl: undefined, reportedShareUrl: undefined },
+			{ path: "long.html", shareUrl: undefined, reportedShareUrl: undefined },
+			{ path: "empty.html", shareUrl: undefined, reportedShareUrl: undefined },
 		]);
 	});
 });
@@ -343,6 +343,11 @@ describe("artifactMenuActions", () => {
 		const shareUrl = "https://orchestrator.inc/s/3f2a9c";
 		expect(artifactMenuActions({ path: "report.html", kind: "html", size: 10, shareUrl })).toEqual(["open", "share-link", "copy-link", "ask", "copy", "history", "delete"]);
 		expect(artifactMenuActions({ path: "chart.png", kind: "file", size: 10, shareUrl }, { inViewer: true })).toEqual(["share-link", "copy-link", "ask", "delete"]);
+	});
+
+	it("offers the publish page after the link, where the screen can open it", () => {
+		expect(artifactMenuActions({ path: "report.html", kind: "html", size: 10 }, { canPublish: true })).toEqual(["open", "publish", "ask", "copy", "history", "delete"]);
+		expect(artifactMenuActions({ path: "chart.png", kind: "file", size: 10, shareUrl: "https://orchestrator.inc/s/3f2a9c" }, { inViewer: true, canPublish: true })).toEqual(["share-link", "copy-link", "publish", "ask", "delete"]);
 	});
 });
 
