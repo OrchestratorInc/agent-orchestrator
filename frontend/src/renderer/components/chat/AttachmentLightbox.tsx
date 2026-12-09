@@ -128,8 +128,8 @@ export function AttachmentLightbox({
 						{wrapMedia ? wrapMedia(bare) : bare}
 					</div>
 					<div className="pointer-events-none flex max-w-[calc(100vw-8rem)] flex-col items-center gap-0.5 text-center leading-tight">
-						<DialogPrimitive.Title className="max-w-full truncate text-control font-normal text-white/90">{name}</DialogPrimitive.Title>
-						{details ? <span className="max-w-full truncate text-label text-white/75 tabular-nums">{details}</span> : null}
+						<DialogPrimitive.Title className="max-w-full truncate text-control font-normal text-foreground">{name}</DialogPrimitive.Title>
+						{details ? <span className="max-w-full truncate text-label text-muted-foreground tabular-nums">{details}</span> : null}
 					</div>
 				</DialogPrimitive.Content>
 			</DialogPrimitive.Portal>
