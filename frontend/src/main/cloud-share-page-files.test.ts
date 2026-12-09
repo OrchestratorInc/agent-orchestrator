@@ -11,6 +11,7 @@ import { CloudShareError, MAX_SCANNED_PAGE } from "./cloud-share";
 import {
 	collectPageFiles,
 	findPageFiles,
+	importMapFiles,
 	isSharePage,
 	MAX_PAGE_FILES,
 	MAX_PAGE_LOOKUPS,
@@ -59,6 +60,23 @@ describe("pageFileReferences", () => {
 			"js/app.js", "./js/a.mjs", "data/rows.json",
 			"css/site.css", "js/util.mjs", "fonts/a.woff2", "embed/chart.html", "about.html#team", "docs/guide.htm?x=1", "map.html",
 		]);
+	});
+
+	it("finds the files an import map names, in its imports and scopes", () => {
+		const html = `<script type="importmap">{
+	"imports": { "helper": "./lib/helper.js", "app/": "./src/app/", "chart": "https://cdn.jsdelivr.net/npm/chart.js", "root": "/abs.js", "proto": "//x.test/a.js" },
+	"scopes": { "./vendor/": { "helper": "../lib/helper-v2.js", "same": "./lib/helper.js" } }
+}</script><script type="module">import { hi } from "helper";</script>`;
+		// Paths only: a folder for a prefix, another site's URL and a bare import are not files of the page.
+		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual(["./lib/helper.js", "/abs.js", "../lib/helper-v2.js"]);
+	});
+});
+
+describe("importMapFiles", () => {
+	it("is nothing for a map that is not JSON or names no paths", () => {
+		expect(importMapFiles("{ not json")).toEqual([]);
+		expect(importMapFiles(`{"imports": {"a": 1, "b": "https://x.test/b.js"}}`)).toEqual([]);
+		expect(importMapFiles("[]")).toEqual([]);
 	});
 });
 
@@ -328,6 +346,27 @@ describe("findPageFiles following what the page's files use", () => {
 		expect(read.mock.calls.map(([file]) => file.relativePath).sort()).toEqual([
 			"site/about.html", "site/css/site.css", "site/css/theme.css", "site/embed/chart.html", "site/js/app.mjs", "site/js/util.mjs",
 		]);
+	});
+
+	it("includes the files an import map names, and what they import", async () => {
+		const files: Record<string, string> = {
+			"site/lib/helper.js": `import "./dep.js"; export const hi = 1;`,
+			"site/lib/dep.js": "export {}",
+		};
+		const page = `<script type="importmap">{"imports": {"helper": "./lib/helper.js", "gone": "./lib/gone.js"}}</script>
+<script type="module">import { hi } from "helper";</script>`;
+		const found = await findPageFiles(
+			"site/index.html",
+			page,
+			async (relative) => {
+				if (!(relative in files)) throw new CloudShareError("file_missing", "gone");
+				return { relativePath: relative, size: files[relative].length };
+			},
+			async (file) => (file.relativePath in files ? { text: files[file.relativePath] } : null),
+		);
+		expect(found.files.map((file) => file.path)).toEqual(["lib/helper.js", "lib/dep.js"]);
+		// A mapped file that is not there is listed, as any other is.
+		expect(found.skipped).toEqual([{ reference: "./lib/gone.js", reason: "missing", relativePath: "site/lib/gone.js" }]);
 	});
 
 	it("reads only the page without a way to read its files", async () => {
