@@ -4834,9 +4834,10 @@ const SessionActions = memo(function SessionActions({
 
 	return (
 		<div
-			// Detailed rows keep the time and the hover buttons on the second line,
-			// centred on it: the lines start 5px down and the second is 22px below.
-			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-6.25 h-5" : "bottom-0")}
+			// Detailed rows keep the hover buttons at the second line's end, 4px
+			// in from the row's bottom as from its right, so their 6px corners
+			// nest in the row's 10px one (outer radius less the gap).
+			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-auto bottom-1 h-6" : "bottom-0")}
 			data-session-actions=""
 			onPointerDown={(event) => event.stopPropagation()}
 		>
