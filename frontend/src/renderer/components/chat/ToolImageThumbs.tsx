@@ -116,7 +116,7 @@ export function ToolImageThumbsRow({
 	return (
 		// The line past the pictures is the row's too, as it is for a row without them.
 		<div
-			className="group/cmdrow flex min-h-7 min-w-0 cursor-pointer items-center"
+			className="group/cmdrow flex min-h-7 min-w-0 items-center"
 			onClick={(event) => {
 				if (event.target === event.currentTarget) onToggle?.();
 			}}

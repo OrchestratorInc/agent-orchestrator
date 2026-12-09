@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
 import { newDesktopUiStorageKey } from "../lib/new-desktop-ui";
+import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
@@ -353,6 +354,7 @@ export type UiState = {
 	splitPanes: boolean;
 	/** Interface v2 (shell, surfaces, motion). Appearance preference, on by default. */
 	newDesktopUi: boolean;
+	pointerCursor: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
 	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default off. */
@@ -466,6 +468,7 @@ export type UiState = {
 	setDiagnostics: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
 	setNewDesktopUi: (enabled: boolean) => void;
+	setPointerCursor: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
 	setLeftSidebarV2: (enabled: boolean) => void;
@@ -827,6 +830,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	diagnostics: initialDiagnostics(),
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
 	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
+	pointerCursor: readStoredPointerCursor(),
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
 	leftSidebarV2: getLocalStorage()?.getItem(leftSidebarV2StorageKey) === "true",
@@ -982,6 +986,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setNewDesktopUi: (newDesktopUi) => {
 		getLocalStorage()?.setItem(newDesktopUiStorageKey, String(newDesktopUi));
 		set({ newDesktopUi });
+	},
+	setPointerCursor: (pointerCursor) => {
+		try {
+			getLocalStorage()?.setItem(pointerCursorStorageKey, String(pointerCursor));
+		} catch {
+			// Best effort: the choice still applies for this run.
+		}
+		applyPointerCursor(pointerCursor);
+		set({ pointerCursor });
 	},
 	setPRView: (prView) => {
 		getLocalStorage()?.setItem(prViewStorageKey, String(prView));

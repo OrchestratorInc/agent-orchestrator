@@ -3663,6 +3663,8 @@
 	"settings.canvasSaveFailed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
 	"settings.newDesktopUi": "Oberfläche v2",
 	"settings.newDesktopUiHint": "Ein dunklerer mittlerer Bereich, flache Tabs und Dropdowns, ein umrandeter Eingabebereich sowie sofortige Hover-Effekte und Menüs.",
+	"settings.pointerCursor": "Zeiger-Cursor",
+	"settings.pointerCursorHint": "Zeigt über Schaltflächen, Tabs und Zeilen eine Zeigehand statt des Desktop-Pfeils an.",
 	"settings.prView": "PR-Ansicht",
 	"settings.prViewHint": "Einen Pull Request in einem eigenen Tab öffnen, mit Beschreibung, Kommentaren, Checks und Stack.",
 	"settings.modularSidebar": "Modulare Seitenleiste",

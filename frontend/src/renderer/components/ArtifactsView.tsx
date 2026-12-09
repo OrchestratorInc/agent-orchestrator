@@ -973,10 +973,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						/>
 					) : null}
 					<Pressable
-						className={cn(
-							"flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60",
-							selection?.disabledReason && "cursor-not-allowed",
-						)}
+						className="flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60"
 						data-telemetry-id={selection ? undefined : "artifacts.open"}
 						onClick={selection ? toggle : open}
 						title={selection?.disabledReason ?? `${projectName} · ${row.sessionTitle} · ${row.path}`}

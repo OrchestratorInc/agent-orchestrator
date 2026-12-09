@@ -933,7 +933,7 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 		open?.();
 	};
 	return (
-		<div onClick={open ? openFromRow : undefined} className={cn("min-w-0 p-2", open && "cursor-pointer hover:bg-interactive-hover")}>
+		<div onClick={open ? openFromRow : undefined} className={cn("min-w-0 p-2", open && "hover:bg-interactive-hover")}>
 			<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
 				<PRAvatar name={comment.author} bot={isBot(comment.author)} size="sm" />
 				<span className="shrink-0 font-medium text-foreground">{loginName(comment.author)}</span>

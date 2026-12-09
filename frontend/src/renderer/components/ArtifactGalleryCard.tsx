@@ -57,7 +57,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} panelVisible={panelVisible} row={row} previewLive={previewLive} />}
 			</span>
 			<Pressable
-				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "cursor-not-allowed hover:bg-transparent")}
+				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "hover:bg-transparent")}
 				data-telemetry-id={selection ? undefined : "artifacts.open"}
 				onClick={selection ? toggle : onPreview}
 				title={selection?.disabledReason ?? `${row.sessionTitle} · ${row.path}`}

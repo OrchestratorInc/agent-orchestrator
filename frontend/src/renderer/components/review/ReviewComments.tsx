@@ -615,7 +615,7 @@ function ReviewCommentRow({
 
 	return (
 		<div
-			className={cn("group/review-row relative min-w-0 select-none px-3 py-2 text-xs transition-colors", expanded ? "bg-interactive-hover/40" : "cursor-pointer hover:bg-interactive-hover/30")}
+			className={cn("group/review-row relative min-w-0 select-none px-3 py-2 text-xs transition-colors", expanded ? "bg-interactive-hover/40" : "hover:bg-interactive-hover/30")}
 			data-kind={comment.kind}
 			data-testid="review-comment"
 			onClick={openFromRow}
