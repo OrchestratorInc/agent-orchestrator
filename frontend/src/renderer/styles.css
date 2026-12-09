@@ -5149,7 +5149,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* Windows custom title bar (WindowTitlebar): the app paints the sidebar toggle,
- * menus, drag region, and window controls. Interactive children opt out of the
+ * menus and drag region. Electron owns the caption buttons. Interactive children opt out of the
  * drag region with -webkit-app-region: no-drag. */
 .window-titlebar {
 	position: relative;
@@ -5226,58 +5226,11 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	min-width: 200px;
 }
 
-.platform-windows .window-titlebar__spacer {
-	min-width: 0;
-	flex: 1 1 auto;
-	align-self: stretch;
-}
-
-.platform-windows .window-titlebar__controls {
-	display: flex;
-	height: 100%;
-	flex: 0 0 auto;
-	align-items: stretch;
-	-webkit-app-region: no-drag;
-}
-
-.platform-windows .window-titlebar__control {
-	display: grid;
-	width: 46px;
-	height: 100%;
-	place-items: center;
-	color: var(--fg-muted);
-	transition:
-		background-color var(--duration-fast) var(--ease-out),
-		color var(--duration-fast) var(--ease-out);
-}
-
-.platform-windows .window-titlebar__control:hover {
-	background: color-mix(in srgb, var(--fg) 8%, transparent);
-	color: var(--fg);
-}
-
-.platform-windows .window-titlebar__control:active {
-	background: color-mix(in srgb, var(--fg) 12%, transparent);
-}
-
-.platform-windows .window-titlebar__control--close:hover {
-	background: #c42b1c;
-	color: white;
-}
-
-.platform-windows .window-titlebar__control--close:active {
-	background: #a92015;
-	color: white;
-}
-
-.platform-windows .window-titlebar__control-icon {
-	width: 14px;
-	height: 14px;
-}
-
-.platform-windows .window-titlebar__control-icon--maximize {
-	width: 12px;
-	height: 12px;
+.platform-windows .window-titlebar {
+	/* BaseWindow shells without overlay geometry still reserve the three native buttons. */
+	margin-left: env(titlebar-area-x, 0px);
+	margin-right: auto;
+	width: env(titlebar-area-width, calc(100% - 138px / var(--ao-window-zoom, 1)));
 }
 
 .topbar-project-pills-group {
