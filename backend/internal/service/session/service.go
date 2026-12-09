@@ -2254,6 +2254,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,
 		NextStep:         presentation.NextStep,
+		NextStepLinks:    presentation.NextStepLinks,
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,

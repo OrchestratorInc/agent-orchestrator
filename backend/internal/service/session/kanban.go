@@ -111,6 +111,8 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 				FixPR:   pr.FollowUp.BaseFailure.FixPR,
 				Pending: pr.FollowUp.BaseFailure.Pending,
 			},
+			WaitingOn:          kanbanDependencies(pr.FollowUp.WaitingOn),
+			Blocks:             kanbanPRRefs(pr.FollowUp.Blocks),
 			FollowUpsExhausted: pr.FollowUpsExhausted,
 			HasChecks:          pr.HasChecks,
 			UpdatedAt:          pr.UpdatedAt,
@@ -123,6 +125,22 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			},
 			StackParent: pr.StackParent,
 		}
+	}
+	return out
+}
+
+func kanbanDependencies(deps []domain.PRDependency) []contract.KanbanDependency {
+	out := make([]contract.KanbanDependency, len(deps))
+	for i, d := range deps {
+		out[i] = contract.KanbanDependency{Number: d.Number, URL: d.URL, Session: string(d.SessionID), Blocker: d.Blocker}
+	}
+	return out
+}
+
+func kanbanPRRefs(refs []domain.PRRef) []contract.KanbanPRRef {
+	out := make([]contract.KanbanPRRef, len(refs))
+	for i, r := range refs {
+		out[i] = contract.KanbanPRRef{Number: r.Number, URL: r.URL}
 	}
 	return out
 }

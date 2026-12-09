@@ -9468,6 +9468,10 @@ export interface components {
         ContainerReapConfig: {
             disabled?: boolean;
         };
+        ContractKanbanLink: {
+            text: string;
+            url: string;
+        };
         ControllersAddAgentAccountAPIKeyRequest: {
             apiKey: string;
             /** @enum {string} */
@@ -9898,6 +9902,8 @@ export interface components {
             needsResume: boolean;
             /** @description What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say. */
             nextStep?: string;
+            /** @description The PRs nextStep names by number, as their "#N" text and URL, so a client can link them. */
+            nextStepLinks?: components["schemas"]["ContractKanbanLink"][];
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
             ownerName?: string;

@@ -48,6 +48,12 @@ type FollowUpPlan struct {
 	// BaseFailure is set when the PR's CI fails only on checks its base
 	// branch fails too: not the PR's to fix, so AO does not follow it up.
 	BaseFailure BaseFailure
+	// WaitingOn are the unmerged PRs this one waits on to merge (its body's
+	// "Depends on #N", its agent's "waiting on #N"): AO does not follow it up
+	// meanwhile.
+	WaitingOn []PRDependency
+	// Blocks are the open PRs waiting on this one to merge.
+	Blocks []PRRef
 }
 
 // BaseFailure is a PR's CI failure that its base branch's current head fails

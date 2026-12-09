@@ -27802,6 +27802,16 @@ components:
         disabled:
           type: boolean
       type: object
+    ContractKanbanLink:
+      properties:
+        text:
+          type: string
+        url:
+          type: string
+      required:
+      - text
+      - url
+      type: object
     ControllersAddAgentAccountAPIKeyRequest:
       properties:
         apiKey:
@@ -28784,6 +28794,12 @@ components:
             is not working, and when; renderable as-is. Absent when the agent is working
             or there is nothing to say.
           type: string
+        nextStepLinks:
+          description: The PRs nextStep names by number, as their "#N" text and URL,
+            so a client can link them.
+          items:
+            $ref: '#/components/schemas/ContractKanbanLink'
+          type: array
         outputType:
           enum:
           - none

@@ -114,6 +114,7 @@ export function toBoardSessionPresentation(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt,
 		nextStep: session.nextStep,
+		nextStepLinks: session.nextStepLinks,
 	};
 }
 

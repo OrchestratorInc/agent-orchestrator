@@ -805,8 +805,11 @@ type Session struct {
 	// working, what happens next and when ("Follow-up due 11:16", "Waiting on
 	// CI since 10:52", "Reminded 3 times, needs you"), so a person can tell work
 	// a loop will pick up from work that waits on them. Renderable as-is.
-	NextStep         string `json:"nextStep,omitempty" description:"What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say."`
-	TerminalHandleID string `json:"terminalHandleId,omitempty"`
+	NextStep string `json:"nextStep,omitempty" description:"What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say."`
+	// NextStepLinks are the PRs NextStep names by number ("#11855"), each
+	// with its URL, so a client can link them.
+	NextStepLinks    []NextStepLink `json:"nextStepLinks,omitempty" description:"The PRs nextStep names by number, as their \"#N\" text and URL, so a client can link them."`
+	TerminalHandleID string         `json:"terminalHandleId,omitempty"`
 	// TerminalTitle is the title the session's terminal program set, present
 	// only when it should label the session: it is meaningful and no explicit
 	// name outranks it. It never replaces the session's id or stored name.
