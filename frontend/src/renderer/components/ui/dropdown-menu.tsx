@@ -270,3 +270,58 @@ export function DropdownMenuSubContent({
 		</DropdownMenuPrimitive.Portal>
 	);
 }
+
+/**
+ * A view choice as one row: a muted label, then the options side by side as
+ * segments in a track, the chosen one filled. The segments are the menu's own
+ * radio items, so arrow keys reach them and Enter picks one; callers keep the
+ * menu open with `onSelect={(event) => event.preventDefault()}` on each.
+ */
+export function DropdownMenuSegmentedRow({
+	label,
+	value,
+	onValueChange,
+	children,
+	className,
+	...props
+}: {
+	label: string;
+	value: string;
+	onValueChange: (value: string) => void;
+	children: React.ReactNode;
+	className?: string;
+} & Omit<React.ComponentProps<typeof DropdownMenuPrimitive.RadioGroup>, "value" | "onValueChange" | "children">) {
+	return (
+		<div className={cn("flex h-8 items-center gap-2 px-2", className)}>
+			<span aria-hidden="true" className="w-14 shrink-0 truncate text-xs text-muted-foreground">
+				{label}
+			</span>
+			<DropdownMenuPrimitive.RadioGroup
+				aria-label={label}
+				className="flex min-w-0 flex-1 gap-0.5 rounded-md bg-interactive-hover p-0.5"
+				onValueChange={onValueChange}
+				value={value}
+				{...props}
+			>
+				{children}
+			</DropdownMenuPrimitive.RadioGroup>
+		</div>
+	);
+}
+
+/** One option in a `DropdownMenuSegmentedRow`. */
+export function DropdownMenuSegment({ className, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+	return (
+		<DropdownMenuPrimitive.RadioItem
+			className={cn(
+				// ! on the padding and line: the menu's row rules give every radio row
+				// 4px of padding on a 20px line, which would not fit a 24px segment.
+				"flex h-6 min-w-0 flex-1 cursor-default select-none items-center justify-center truncate rounded-sm px-1.5 py-0! text-xs leading-6! text-muted-foreground outline-none",
+				// Arrow keys mark the focused segment highlighted; the chosen one is filled.
+				"data-[highlighted]:text-foreground data-[state=checked]:bg-interactive-active data-[state=checked]:text-foreground",
+				className,
+			)}
+			{...props}
+		/>
+	);
+}

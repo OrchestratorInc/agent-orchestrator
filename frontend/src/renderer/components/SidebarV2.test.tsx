@@ -545,6 +545,10 @@ describe("Sessions view menu (group by, density, folders)", () => {
 
 		// The menu stays open, so the next choice needs no reopening.
 		expect(screen.getByRole("menuitemradio", { name: "None" })).toHaveAttribute("aria-checked", "true");
+		// Each view choice is one segmented row: its options sit side by side in it.
+		const groupRow = screen.getByRole("menuitemradio", { name: "None" }).closest("[data-sessions-group-by]")!;
+		expect(within(groupRow as HTMLElement).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["None", "Projects", "Folders"]);
+		expect(screen.getByRole("menuitemradio", { name: "Compact" }).closest("[data-sessions-density]")).not.toBeNull();
 		await user.click(screen.getByRole("menuitemradio", { name: "Detailed" }));
 		expect(useSidebarViewStore.getState().density).toBe("detailed");
 		expect(screen.getByRole("menu")).toBeInTheDocument();
@@ -703,6 +707,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(document.querySelector("[data-orchestrator-detail]")).toBeNull();
 
 		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
+		expect((await screen.findByRole("menuitemradio", { name: "Detailed" })).closest("[data-orchestrators-density]")).not.toBeNull();
 		await user.click(await screen.findByRole("menuitemradio", { name: "Detailed" }));
 		// The menu stays open for the next choice.
 		await user.click(screen.getByRole("menuitemradio", { name: "Name" }));

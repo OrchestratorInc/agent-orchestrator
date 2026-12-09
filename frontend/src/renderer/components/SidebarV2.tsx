@@ -129,8 +129,8 @@ import {
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
+	DropdownMenuSegment,
+	DropdownMenuSegmentedRow,
 	DropdownMenuSeparator,
 	DropdownMenuShortcut,
 	DropdownMenuSub,
@@ -2788,24 +2788,22 @@ function OrchestratorsSection({
 						</TooltipTrigger>
 						<TooltipContent>{t("shell.orchestratorsOptions")}</TooltipContent>
 					</Tooltip>
-					<DropdownMenuContent align="end" className="min-w-44" data-orchestrators-menu="">
-						<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.density")}</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
+					<DropdownMenuContent align="end" className="min-w-56" data-orchestrators-menu="">
+						{/* One row per choice, segments side by side, as in the Sessions ⋯ menu. */}
+						<DropdownMenuSegmentedRow data-orchestrators-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 							{(["compact", "detailed"] as const).map((value) => (
-								<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 									{densityLabel[value]}
-								</DropdownMenuRadioItem>
+								</DropdownMenuSegment>
 							))}
-						</DropdownMenuRadioGroup>
-						<DropdownMenuSeparator />
-						<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.sortBy")}</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={sort} onValueChange={(value) => setSort(value as SidebarOrchestratorSort)}>
+						</DropdownMenuSegmentedRow>
+						<DropdownMenuSegmentedRow data-orchestrators-sort="" label={t("shell.sortBy")} onValueChange={(value) => setSort(value as SidebarOrchestratorSort)} value={sort}>
 							{(["recent", "name"] as const).map((value) => (
-								<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 									{sortLabel[value]}
-								</DropdownMenuRadioItem>
+								</DropdownMenuSegment>
 							))}
-						</DropdownMenuRadioGroup>
+						</DropdownMenuSegmentedRow>
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarSectionHeader>
@@ -3556,25 +3554,22 @@ function SessionsViewMenu({
 				<DropdownMenuItem onSelect={onNewFolder}>{t("shell.newFolder")}</DropdownMenuItem>
 				<DropdownMenuItem onSelect={onNewProject}>{t("shell.newProject")}</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				{/* View choices sit inline and keep the menu open, so the list can be
-				    tried both ways without reopening it. */}
-				<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.density")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
+				{/* View choices are one row each, segments side by side, and keep the
+				    menu open, so the list can be tried both ways without reopening it. */}
+				<DropdownMenuSegmentedRow data-sessions-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 					{(["compact", "detailed"] as const).map((value) => (
-						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 							{densityLabel[value]}
-						</DropdownMenuRadioItem>
+						</DropdownMenuSegment>
 					))}
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.groupBy")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={groupBy} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)}>
+				</DropdownMenuSegmentedRow>
+				<DropdownMenuSegmentedRow data-sessions-group-by="" label={t("shell.groupBy")} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)} value={groupBy}>
 					{(["none", "projects", "folders"] as const).map((value) => (
-						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 							{groupByLabel[value]}
-						</DropdownMenuRadioItem>
+						</DropdownMenuSegment>
 					))}
-				</DropdownMenuRadioGroup>
+				</DropdownMenuSegmentedRow>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
 				{archiveHosts.length > 0 ? (
