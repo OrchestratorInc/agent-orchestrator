@@ -9117,6 +9117,23 @@ html[data-new-desktop-ui] .menu-search-input {
 	border-radius: var(--radius-overlay-row);
 }
 
+/* The composer's `/` and `@` menu is a listbox in a plain panel rather than a
+ * role="menu", so it opts into the overlay family by name: the panel's nested
+ * corner and 5% edge, menu-row corners and the menus' 12% highlight. Its rows
+ * stay 32px tall. */
+html[data-new-desktop-ui] [data-composer-suggest-menu] {
+	border-radius: var(--radius-overlay);
+	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+
+html[data-new-desktop-ui] [data-composer-suggest-menu] [role="option"] {
+	border-radius: var(--radius-overlay-row);
+}
+
+html[data-new-desktop-ui] [data-composer-suggest-menu] [role="option"][aria-selected="true"] {
+	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+
 /* Option-menu rows draw their highlight on ::before, so the row box itself
  * stays square: a row that opens a group draws the divider as its top edge,
  * which a rounded box would curl at both ends. Rows without a ::before box
