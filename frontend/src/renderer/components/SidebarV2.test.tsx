@@ -607,13 +607,63 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(within(folder).getByRole("button", { name: "Open baby" })).toBeInTheDocument();
 	});
 
-	it("adds the project and agent on a second line in the Detailed density", () => {
+	it("adds the project, not the agent, on a second line in the Detailed density", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const row = screen.getByRole("button", { name: "Open fix login" });
 		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
-		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
+		// The agent is not named on the row: its time or activity ends the line.
+		expect(row.querySelector("[data-session-agent]")).toBeNull();
+		// The title has the first line to itself; the time or activity ends the second.
+		expect(row.querySelector("[data-session-detail] [data-session-activity]")).not.toBeNull();
+		expect(row.querySelectorAll("[data-session-activity]")).toHaveLength(1);
+	});
+
+	it("keeps a pinned detailed row's pin after its activity", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const pinned = { ...session, isPinned: true, status: "needs_input" as const };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
+
+		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
+		// The activity says what it needs, and the pin still shows the row is pinned.
+		expect(detail?.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
+	});
+
+	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const activeProject: WorkspaceSummary = {
+			...workspace,
+			sessions: [
+				{
+					...session,
+					id: "proj-1-work",
+					title: "build feature",
+					activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
+				},
+				{
+					...session,
+					id: "proj-1-ci",
+					title: "repair checks",
+					scmStatus: "ci_failed",
+					kanbanColumn: "validating",
+					displayStatus: "Fixing CI failures",
+					activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
+				},
+			],
+		};
+		renderSidebar({ workspaces: [activeProject] });
+
+		const workingActivity = screen.getByRole("button", { name: "Open build feature" }).querySelector("[data-session-activity]");
+		expect(workingActivity).toHaveAttribute("data-session-activity", "working");
+		expect(workingActivity).toHaveClass("text-status-working");
+		expect(workingActivity).toHaveTextContent("Working");
+
+		const fixingActivity = screen.getByRole("button", { name: "Open repair checks" }).querySelector("[data-session-activity]");
+		expect(fixingActivity).toHaveAttribute("data-session-activity", "fixing_ci");
+		expect(fixingActivity).toHaveClass("text-status-validating");
+		expect(fixingActivity).toHaveTextContent("Fixing CI");
+		expect(fixingActivity?.querySelector("[data-session-spinner]")).toHaveClass("session-spinner", "text-status-validating");
 	});
 
 	it("marks a projectless session's second line with the dashed tile and its label", () => {
