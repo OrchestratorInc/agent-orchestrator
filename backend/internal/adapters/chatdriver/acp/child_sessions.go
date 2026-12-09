@@ -464,7 +464,16 @@ func (c *conversation) adoptChild(child string) (string, bool) {
 // busy counts the launches being looked up and the children mid-run: a child
 // that has reported or gone idle leaves room for a new one, and keeps its
 // launch for when its parent sends it more work.
-func (s *childSessionState) busy() int { return len(s.looking) + len(s.run) }
+func (s *childSessionState) busy() int {
+	busy := len(s.looking) + len(s.run)
+	for child := range s.run {
+		// Adopted while its own launch is still looked up.
+		if _, looking := s.looking[s.launchOf[child]]; looking {
+			busy--
+		}
+	}
+	return busy
+}
 
 func (s *childSessionState) doneAdopting(child string) {
 	s.adopting[child]--

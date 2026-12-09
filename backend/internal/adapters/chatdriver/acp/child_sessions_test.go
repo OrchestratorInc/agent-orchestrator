@@ -907,7 +907,8 @@ func TestChildSessionReportedChildrenMakeRoomForNewLaunches(t *testing.T) {
 }
 
 // A child that streams while its own launch is being looked up takes the place
-// that lookup holds, so it is filed even with every other place taken.
+// that lookup holds, so it is filed even with every other place taken, and its
+// run does not take a second place from the next launch.
 func TestChildSessionStreamingDuringItsLookupTakesTheLookupsPlace(t *testing.T) {
 	records := newChildSessionRecords()
 	agent, conv, _ := startWithChildSessions(t, records.sessions())
@@ -926,13 +927,35 @@ func TestChildSessionStreamingDuringItsLookupTakesTheLookupsPlace(t *testing.T) 
 	childSessionEvents(t, conv)
 	childSessionUpdate(t, agent, "late", childRead("call-read"))
 	step := conv.childItemID("late", "call-read")
+	filed := false
 	for _, event := range childSessionEvents(t, conv) {
 		if event.ProviderItemID == step {
 			if parent := childDetail(t, event)["parentProviderItemId"]; parent != conv.providerItemID("call-late") {
 				t.Fatalf("the child's step files under %v", parent)
 			}
-			return
+			filed = true
 		}
 	}
-	t.Fatal("the child's step was dropped")
+	if !filed {
+		t.Fatal("the child's step was dropped")
+	}
+
+	conv.mu.Lock()
+	delete(s.run, "working-0")
+	conv.mu.Unlock()
+	records.record(childTestParent, "call-next", "next")
+	childSessionUpdate(t, agent, childTestParent, invokeSubagentCall("call-next", acpsdk.ToolCallStatusCompleted))
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conv.mu.Lock()
+		_, followed := conv.childStateLocked().launchOf["next"]
+		conv.mu.Unlock()
+		if followed {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the next launch was refused while a place was free")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
