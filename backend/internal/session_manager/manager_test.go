@@ -6836,13 +6836,14 @@ func TestSpawn_SkipsFetchWhenResolutionAlreadyFetched(t *testing.T) {
 		t.Fatalf("fetches = %#v, want none after a resolution that fetched", ws.fetches)
 	}
 
-	// The resolution's fetch also counts for the next start in the window.
+	// A subsequent start whose resolution did not fetch must fetch synchronously
+	// rather than relying on a previous start's fetch window.
 	ws.resolved["/repo/mer"] = ports.WorkspaceDefaultBranch{Remote: "origin", Branch: "main", BaseRef: "refs/remotes/origin/main"}
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
 		t.Fatal(err)
 	}
-	if len(ws.fetches) != 0 {
-		t.Fatalf("fetches = %#v, want none within the fetch window", ws.fetches)
+	if len(ws.fetches) != 1 {
+		t.Fatalf("fetches = %#v, want 1 synchronous fetch on second start", ws.fetches)
 	}
 	if got, want := ws.lastCfg.BaseRef, "refs/remotes/origin/main"; got != want {
 		t.Fatalf("create base ref = %q, want %q", got, want)
@@ -6890,13 +6891,12 @@ func TestRefreshDefaultBranchesSharesOneBudgetAcrossResolution(t *testing.T) {
 	}
 }
 
-func TestSpawn_FreshBaseIsRefreshedInBackground(t *testing.T) {
+func TestSpawn_ConsecutiveSpawnsFetchSynchronously(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Config: testRoleAgents()}
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	m.clock = func() time.Time { return now }
 
-	// No fetch has succeeded yet, so the first start waits for one.
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
 		t.Fatal(err)
 	}
@@ -6904,45 +6904,29 @@ func TestSpawn_FreshBaseIsRefreshedInBackground(t *testing.T) {
 		t.Fatalf("fetches = %d, want the first start to fetch", len(ws.fetches))
 	}
 
-	// Past the skip window but inside the fresh window: the start goes ahead
-	// with the local base while the fetch is still running.
+	// A subsequent start 1 minute later (previously within defaultBranchFreshWindow)
+	// must still wait for the synchronous fetch before creating the worktree.
 	now = now.Add(time.Minute)
-	release := make(chan struct{})
-	var finished atomic.Bool
-	ws.fetchFunc = func(fetchCtx context.Context, _ string, _ ports.WorkspaceDefaultBranch) error {
-		defer finished.Store(true)
-		select {
-		case <-release:
-			return nil
-		case <-fetchCtx.Done():
-			return fetchCtx.Err()
-		}
+	var fetchedBeforeCreate atomic.Bool
+	var sawFetchDuringCreate bool
+	ws.fetchFunc = func(_ context.Context, _ string, _ ports.WorkspaceDefaultBranch) error {
+		fetchedBeforeCreate.Store(true)
+		return nil
 	}
+	var calls []string
+	ws.sharedLog = &calls
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
 		t.Fatal(err)
 	}
-	if finished.Load() {
-		t.Fatal("the start waited for a fetch of a base fetched a minute ago")
-	}
-	if got, want := ws.lastCfg.BaseRef, "refs/remotes/origin/main"; got != want {
-		t.Fatalf("create base ref = %q, want %q", got, want)
-	}
-	close(release)
-	if err := m.WaitBackgroundWorkers(ctx); err != nil {
-		t.Fatal(err)
+	sawFetchDuringCreate = fetchedBeforeCreate.Load()
+	if !sawFetchDuringCreate {
+		t.Fatal("second start did not complete synchronous fetch before returning")
 	}
 	if len(ws.fetches) != 2 {
-		t.Fatalf("fetches = %d, want the background refresh too", len(ws.fetches))
+		t.Fatalf("fetches = %d, want second start to fetch synchronously", len(ws.fetches))
 	}
-
-	// A base last fetched longer ago than the fresh window is waited for again.
-	ws.fetchFunc = nil
-	now = now.Add(defaultBranchFreshWindow + time.Second)
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
-		t.Fatal(err)
-	}
-	if len(ws.fetches) != 3 {
-		t.Fatalf("fetches = %d, want a start after the fresh window to fetch", len(ws.fetches))
+	if got, want := calls[:2], []string{"FetchDefaultBranch:origin/main", "Create"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("workspace call order = %#v, want %#v", calls, want)
 	}
 }
 
@@ -6977,6 +6961,97 @@ func TestSpawn_DefaultBranchFetchFailureDoesNotBlockWorkerSpawn(t *testing.T) {
 	}
 	if ws.lastCfg.Branch != "orchestrator/mer-1/root" {
 		t.Fatalf("created branch = %q, want orchestrator/mer-1/root", ws.lastCfg.Branch)
+	}
+}
+
+func TestSpawn_SecondSpawnFetchesAdvancedRemoteWithoutStaleCache(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		defaultBranch string
+	}{
+		{name: "explicit base branch", defaultBranch: "main"},
+		{name: "automatic default branch", defaultBranch: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			origin := filepath.Join(tmp, "origin.git")
+			seed := filepath.Join(tmp, "seed")
+			repo := filepath.Join(tmp, "repo")
+			runManagerGit(t, tmp, "init", "--bare", origin)
+			runManagerGit(t, tmp, "init", seed)
+			runManagerGit(t, seed, "config", "user.email", "ao@example.com")
+			runManagerGit(t, seed, "config", "user.name", "AO Tests")
+			if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("c1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runManagerGit(t, seed, "add", "README.md")
+			runManagerGit(t, seed, "commit", "-m", "c1")
+			runManagerGit(t, seed, "branch", "-M", "main")
+			runManagerGit(t, seed, "remote", "add", "origin", origin)
+			runManagerGit(t, seed, "push", "-u", "origin", "main")
+			runManagerGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/main")
+			runManagerGit(t, tmp, "clone", origin, repo)
+			runManagerGit(t, repo, "config", "user.email", "ao@example.com")
+			runManagerGit(t, repo, "config", "user.name", "AO Tests")
+			c1 := strings.TrimSpace(runManagerGit(t, repo, "rev-parse", "refs/remotes/origin/main"))
+
+			gw, err := gitworktree.New(gitworktree.Options{
+				ManagedRoot:  filepath.Join(tmp, "managed"),
+				RepoResolver: gitworktree.StaticRepoResolver{"mer": repo},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := newFakeStore()
+			cfg := testRoleAgents()
+			cfg.DefaultBranch = tc.defaultBranch
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: repo, Config: cfg}
+			m := New(Deps{
+				Runtime:   &fakeRuntime{},
+				Agents:    fakeAgents{},
+				Workspace: gw,
+				Store:     st,
+				Messenger: &fakeMessenger{},
+				Lifecycle: &fakeLCM{store: st},
+				LookPath:  func(string) (string, error) { return "/bin/true", nil },
+			})
+
+			first, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+			if err != nil {
+				t.Fatalf("first spawn: %v", err)
+			}
+			if got := strings.TrimSpace(runManagerGit(t, first.Metadata.WorkspacePath, "rev-parse", "HEAD")); got != c1 {
+				t.Fatalf("first worktree HEAD = %s, want %s", got, c1)
+			}
+
+			// Advance the isolated remote from C1 to C2 while the local repo's
+			// origin/main tracking ref remains at C1.
+			updater := filepath.Join(tmp, "updater")
+			runManagerGit(t, tmp, "clone", origin, updater)
+			runManagerGit(t, updater, "config", "user.email", "ao@example.com")
+			runManagerGit(t, updater, "config", "user.name", "AO Tests")
+			runManagerGit(t, updater, "checkout", "-B", "main", "origin/main")
+			if err := os.WriteFile(filepath.Join(updater, "c2.txt"), []byte("c2\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runManagerGit(t, updater, "add", "c2.txt")
+			runManagerGit(t, updater, "commit", "-m", "c2")
+			c2 := strings.TrimSpace(runManagerGit(t, updater, "rev-parse", "HEAD"))
+			runManagerGit(t, updater, "push", "origin", "HEAD:main")
+			if c1 == c2 {
+				t.Fatal("test setup did not advance remote")
+			}
+
+			// Second spawn immediately after the first must fetch C2 synchronously
+			// rather than skipping fetch via a warm cache window.
+			second, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+			if err != nil {
+				t.Fatalf("second spawn: %v", err)
+			}
+			if got := strings.TrimSpace(runManagerGit(t, second.Metadata.WorkspacePath, "rev-parse", "HEAD")); got != c2 {
+				t.Fatalf("second worktree HEAD = %s, want latest remote %s (stale was %s)", got, c2, c1)
+			}
+		})
 	}
 }
 
