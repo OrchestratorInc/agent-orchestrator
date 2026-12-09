@@ -64,9 +64,12 @@ describe("render-frame helpers", () => {
 		expect(mediaFileName({ id: "m2.png", title: "Before / After", filename: "shot.png" })).toBe("Before After.png");
 	});
 
-	it("reads a cloud session's render route and nothing that only resembles it", () => {
+	it("reads a cloud session's render route, only for a cloud chat, and nothing that only resembles it", () => {
 		const path = "/api/cloud/v1/orgs/org-1/sessions/s-1/renders/r1";
-		expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path } })).toMatchObject({ path });
+		expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path } }, "cloud")).toMatchObject({ path });
+		// A daemon or remote host's chat never frames a cloud page, nor a cloud chat a daemon one.
+		expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path } })).toBeUndefined();
+		expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path: "/api/v1/sessions/s-1/renders/r1" } }, "cloud")).toBeUndefined();
 		expect(cloudRenderTarget(path)).toEqual({ orgId: "org-1", sessionId: "s-1", renderId: "r1" });
 		expect(cloudRenderTarget("/api/v1/sessions/s-1/renders/r1")).toBeUndefined();
 		for (const bad of [
@@ -74,7 +77,7 @@ describe("render-frame helpers", () => {
 			"/api/cloud/v1/render-pages/token",
 			"https://evil.example/api/cloud/v1/orgs/o/sessions/s/renders/r",
 		]) {
-			expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path: bad } }), bad).toBeUndefined();
+			expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path: bad } }, "cloud"), bad).toBeUndefined();
 		}
 	});
 

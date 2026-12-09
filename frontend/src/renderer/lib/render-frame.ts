@@ -13,7 +13,13 @@ export function clampRenderHeight(height: number): number {
 }
 
 /** The page a `render` activity points at, or undefined for anything malformed. */
-export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef | undefined {
+/**
+ * The page a `render` row points at, or undefined for anything malformed. A
+ * daemon route by default; a cloud route only for a cloud session's chat
+ * ("cloud"), whose surface keeps only rows naming that session's own pages
+ * (readCloudRenderRef). A cloud path in any other chat is not framed.
+ */
+export function readRenderRef(detail: ConversationActivity["detail"], source: "daemon" | "cloud" = "daemon"): RenderRef | undefined {
 	const render = detail?.event === "render" ? detail.render : undefined;
 	if (
 		!render ||
@@ -22,7 +28,7 @@ export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef
 		typeof render.height !== "number" ||
 		!Number.isFinite(render.height) ||
 		typeof render.path !== "string" ||
-		!(RENDER_PATH.test(render.path) || CLOUD_RENDER_PATH.test(render.path))
+		!(source === "cloud" ? CLOUD_RENDER_PATH : RENDER_PATH).test(render.path)
 	) {
 		return undefined;
 	}
@@ -107,7 +113,7 @@ export function cloudRenderTarget(path: string): CloudRenderTarget | undefined {
  * daemon route on this computer, is never framed.
  */
 export function readCloudRenderRef(detail: ConversationActivity["detail"], orgId: string, sessionId: string): RenderRef | undefined {
-	const ref = readRenderRef(detail);
+	const ref = readRenderRef(detail, "cloud");
 	const target = ref ? cloudRenderTarget(ref.path) : undefined;
 	return target && target.orgId === orgId && target.sessionId === sessionId && target.renderId === ref!.id ? ref : undefined;
 }

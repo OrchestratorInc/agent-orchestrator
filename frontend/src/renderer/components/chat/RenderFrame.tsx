@@ -251,6 +251,8 @@ function useRemoteRenderUrl(path: string | undefined): string | null | undefined
 const CLOUD_RENDER_ACCESS_MARGIN_MS = 2 * 60_000;
 /** The shortest wait between renewals, should the control plane grant a very short path. */
 const CLOUD_RENDER_MIN_RENEW_MS = 30_000;
+/** A path closer than this to expiring is not framed: the page might not load in time. */
+const CLOUD_RENDER_MIN_LIFE_MS = 10_000;
 
 type CloudRenderAccess = { url: string; expiresAt: number };
 
@@ -293,14 +295,18 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
 		queryFn,
 	});
 	const fresh = async (): Promise<string> => (await queryClient.fetchQuery({ queryKey, queryFn, staleTime })).url;
-	const state: CloudRenderUrl["state"] = query.data
+	// A path a remounted row finds in the cache may have expired: it is not
+	// framed (a loaded frame keeps the page it loaded), and the stale query asks
+	// for a new one on mount.
+	const usable = query.data && query.data.expiresAt - Date.now() > CLOUD_RENDER_MIN_LIFE_MS ? query.data : undefined;
+	const state: CloudRenderUrl["state"] = usable
 		? "ready"
 		: !target || (!ready && !loading)
 			? "signedOut"
 			: query.isError
 				? "error"
 				: "loading";
-	return { url: query.data?.url, state, fresh, retry: () => void query.refetch() };
+	return { url: usable?.url, state, fresh, retry: () => void query.refetch() };
 }
 
 /**
