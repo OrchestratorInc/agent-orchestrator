@@ -981,6 +981,18 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	}
 	// Fingerprints the same inputs the discovery run would read, so a change to
 	// either the executable or the configuration behind it invalidates the cache.
+	//
+	// configVersion is the same snapshot without the executable, used to tell an
+	// agent CLI self-update apart from a credential or configuration change. It
+	// is read once, before version and before discovery, and that one value is
+	// stored with any models this load saves: reading it after a discovery that
+	// can take seconds would pair models found under one account with another
+	// account's fingerprint if the configuration changed meanwhile. Reading it
+	// before version makes a change between the two reads err safe: the stored
+	// value then belongs to the older configuration and never matches later.
+	// Cache-first reads return before loadModels, so this runs on discovery
+	// paths, and claude-code skips it (see catalogConfigFingerprint).
+	configVersion, hasConfigVersion := s.catalogConfigFingerprint(ctx, request)
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
@@ -1047,7 +1059,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// so the saved models are still valid. Keep them rather than replacing
 		// the picker with an empty fallback because the new binary's model
 		// command failed (signed out, offline, timed out).
-		binaryOnlyChange := inputsChanged && s.onlyBinaryChanged(ctx, cached.Catalog, request)
+		binaryOnlyChange := inputsChanged && onlyBinaryChanged(cached.Catalog, configVersion, hasConfigVersion)
 		cacheMatchesInputs := hasCached && (cached.BinaryVersion == version || binaryOnlyChange)
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
 			// Build the stale catalog on a copy: saveFailedCatalog reads the
@@ -1078,7 +1090,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 				previous.Catalog.Metadata = catalogMetadata(request)
 				// These partial models came from the current inputs, so record
 				// them for the binary-only check like a successful discovery.
-				if configVersion, ok := s.catalogConfigFingerprint(ctx, request); ok {
+				if hasConfigVersion {
 					previous.Catalog.Metadata[catalogConfigFingerprintKey] = configVersion
 				}
 			}
@@ -1127,7 +1139,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	discovered.LastSuccessAt = &now
 	discovered.InputFingerprint = version
 	discovered.Metadata = catalogMetadata(request)
-	if configVersion, ok := s.catalogConfigFingerprint(ctx, request); ok {
+	if hasConfigVersion {
 		discovered.Metadata[catalogConfigFingerprintKey] = configVersion
 	}
 	discovered.RefreshState = "idle"
@@ -1354,13 +1366,9 @@ func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.Ag
 // gain it on their next discovery that returns models. Paths that save no
 // models (the manual fallback, a first-load sign-in placeholder) do not record
 // it, as there is nothing to keep.
-func (s *Service) onlyBinaryChanged(ctx context.Context, cached ports.AgentModelCatalog, request ports.AgentModelDiscoveryRequest) bool {
+func onlyBinaryChanged(cached ports.AgentModelCatalog, configVersion string, hasConfigVersion bool) bool {
 	stored, recorded := cached.Metadata[catalogConfigFingerprintKey]
-	if !recorded {
-		return false
-	}
-	current, ok := s.catalogConfigFingerprint(ctx, request)
-	return ok && stored == current
+	return recorded && hasConfigVersion && stored == configVersion
 }
 
 func catalogMetadata(request ports.AgentModelDiscoveryRequest) map[string]string {

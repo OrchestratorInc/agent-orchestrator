@@ -181,8 +181,9 @@ func TestClaudeCodeNeverReusesModelsAcrossBinaryChanges(t *testing.T) {
 	if _, ok := svc.catalogConfigFingerprint(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "claude-code", Binary: "claude"}); ok {
 		t.Fatal("claude-code reads its provider through the binary; a binary-less fingerprint must not be trusted")
 	}
-	cached := ports.AgentModelCatalog{Metadata: map[string]string{catalogConfigFingerprintKey: catalogConfigFingerprintVersion + "v1"}}
-	if svc.onlyBinaryChanged(context.Background(), cached, ports.AgentModelDiscoveryRequest{AgentID: "claude-code", Binary: "claude"}) {
+	configVersion, ok := svc.catalogConfigFingerprint(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "claude-code", Binary: "claude"})
+	cached := ports.AgentModelCatalog{Metadata: map[string]string{catalogConfigFingerprintKey: configVersion}}
+	if onlyBinaryChanged(cached, configVersion, ok) {
 		t.Fatal("claude-code catalog treated as binary-only change")
 	}
 }
@@ -214,5 +215,48 @@ func TestPartialDiscoveryRecordsConfigFingerprintForLaterSelfUpdate(t *testing.T
 	}
 	if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
 		t.Fatalf("catalog = %#v, want the partial catalog kept across the self-update", got)
+	}
+}
+
+// switchingDiscoverer changes the account while a discovery is running, as a
+// sign-in or provider switch can during a model command that takes seconds.
+type switchingDiscoverer struct {
+	*binaryAwareDiscoverer
+	duringDiscover func()
+}
+
+func (d *switchingDiscoverer) Discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
+	catalog, err := d.binaryAwareDiscoverer.Discover(ctx, request)
+	if d.duringDiscover != nil {
+		d.duringDiscover()
+		d.duringDiscover = nil
+	}
+	return catalog, err
+}
+
+func TestConfigChangeDuringDiscoveryNeverPairsModelsWithTheNewAccount(t *testing.T) {
+	cache := &fakeModelCache{}
+	discoverer := &switchingDiscoverer{binaryAwareDiscoverer: &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "opencode-1",
+		configVersion:       "account-a",
+	}}
+	// Account A's models are discovered while the user switches to account B.
+	discoverer.duringDiscover = func() { discoverer.configVersion = "account-b" }
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode", "OpenCode", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "opencode", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rediscovery under account B fails. Account A's models must not be kept:
+	// only the configuration changed, not the binary alone.
+	discoverer.err = errors.New("opencode model discovery: exit status 1")
+	discoverer.catalog.Models = nil
+	got, err := svc.RevalidateModels(context.Background(), "opencode", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 0 {
+		t.Fatalf("catalog = %#v, want account A's models dropped under account B", got)
 	}
 }
