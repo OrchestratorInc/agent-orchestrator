@@ -295,6 +295,11 @@ import {
 
 const NO_SKILLS: ChatSkill[] = [];
 
+/** A request asked between turns is answerable only while the agent's process is. */
+function providerLive(snapshot: ConversationSnapshot): boolean {
+	return snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
+}
+
 /**
  * The newest pending approval or question the live turn is waiting on.
  *
@@ -309,14 +314,14 @@ function latestPendingInteraction(
 	items: ConversationItem[],
 	activityKind: "approval" | "user_input",
 	turn: ConversationTurn | undefined,
-	providerLive: boolean,
+	live: boolean,
 ): ConversationActivity | undefined {
 	return items.reduce<ConversationActivity | undefined>((latest, item) => {
 		if (
 			item.kind !== "activity" ||
 			item.activityKind !== activityKind ||
 			item.status !== "pending" ||
-			(item.turnId ? item.turnId !== turn?.id : !turn && !providerLive)
+			(item.turnId ? item.turnId !== turn?.id : !turn && !live)
 		) {
 			return latest;
 		}
@@ -2075,15 +2080,14 @@ function ChatWorkspaceContent({
 
 	const brokenServers = useMemo(() => brokenMcpServers(snapshot), [snapshot]);
 	const editHumanMessage = onEditMessage;
-	// A request asked between turns is answerable only while the agent's process is.
-	const providerLive = snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
+	const live = providerLive(snapshot);
 	const pendingApproval = useMemo(
-		() => latestPendingInteraction(snapshot.items, "approval", turn, providerLive),
-		[snapshot.items, turn, providerLive],
+		() => latestPendingInteraction(snapshot.items, "approval", turn, live),
+		[snapshot.items, turn, live],
 	);
 	const pendingUserInput = useMemo(
-		() => latestPendingInteraction(snapshot.items, "user_input", turn, providerLive),
-		[snapshot.items, turn, providerLive],
+		() => latestPendingInteraction(snapshot.items, "user_input", turn, live),
+		[snapshot.items, turn, live],
 	);
 	const stableSettings = useStableValue(snapshot.settings);
 	// Claude Code compacts at the window picked for it, well before its model's full context.
@@ -3421,10 +3425,12 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 		if (item.turnId && spanningTurns.has(item.turnId)) lastSpanningTurnSequence = Math.max(lastSpanningTurnSequence, item.sequence);
 	}
 	// Keyed by turn, with "" for a question asked between turns: its tool call
-	// carries no turn either.
+	// carries no turn either. That question docks only while the agent's process
+	// is alive, so once it is gone its tool row stays to keep the question readable.
+	const live = providerLive(snapshot);
 	const pendingQuestionTurns = new Set(
 		snapshot.items
-			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending")
+			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" && (item.turnId || live))
 			.map((item) => item.turnId || ""),
 	);
 	return snapshot.items.filter((item) => {

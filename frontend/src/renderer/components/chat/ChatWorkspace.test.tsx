@@ -3354,12 +3354,14 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	// The agent's process holding the question is gone; the next start closes it.
-	it.each(["stopped", "hibernated"] as const)("does not dock a question asked between turns once the agent is %s", (state) => {
+	// Its tool row stays, so the question is still readable.
+	it.each(["stopped", "hibernated"] as const)("does not dock a question asked between turns once the agent is %s", async (state) => {
 		const snapshot = questionBetweenTurns();
 		snapshot.controller = { state };
 		render(<ChatWorkspace snapshot={snapshot} onResolveInput={vi.fn()} />);
 
 		expect(screen.queryByTestId("elicitation-composer-dock")).not.toBeInTheDocument();
+		await waitFor(() => expect(within(screen.getByRole("log", { name: "Conversation" })).getByText(codexInput.detail.message)).toBeVisible());
 	});
 
 	it("does not interrupt while an elicitation is open", () => {
