@@ -8805,8 +8805,8 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-composer {
  * composer's bottom edge, set in from its corners, and the composer's own
  * hairline divides the two. */
 html[data-new-desktop-ui]:not([data-theme="light"]) :is([data-composer-tray], .chat-composer-tray) {
-	/* One very light edge shared by the composer and the tray. */
-	--composer-merge-edge: color-mix(in srgb, var(--color-text-primary) 4%, transparent);
+	/* One light edge shared by the composer and the tray. */
+	--composer-merge-edge: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 	/* The composer's own fill, so the tray continues it instead of stepping darker. */
 	--composer-merge-fill: var(--color-bg-secondary);
 }
