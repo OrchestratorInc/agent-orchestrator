@@ -607,10 +607,10 @@ index 8484690..6bc9a3d 100644
  /**
   * Aligns the view within its container.
 diff --git a/node_modules/@expo/ui/ios/Modifiers/ViewModifierRegistry.swift b/node_modules/@expo/ui/ios/Modifiers/ViewModifierRegistry.swift
-index 343c07e..746f1fa 100644
+index 343c07e..63befbc 100644
 --- a/node_modules/@expo/ui/ios/Modifiers/ViewModifierRegistry.swift
 +++ b/node_modules/@expo/ui/ios/Modifiers/ViewModifierRegistry.swift
-@@ -882,6 +882,45 @@ internal struct FixedSizeModifier: ViewModifier, Record {
+@@ -882,6 +882,62 @@ internal struct FixedSizeModifier: ViewModifier, Record {
    }
  }
  
@@ -630,33 +630,50 @@ index 343c07e..746f1fa 100644
 +  }
 +}
 +
++/// Whether the keyboard is up, followed from the app's start (ExpoUIModule's
++/// OnCreate), so a form that appears over a raised keyboard knows it is up.
++internal final class KeyboardVisibility: ObservableObject {
++  static let shared = KeyboardVisibility()
++  @Published private(set) var shown = false
++  private var observers: [NSObjectProtocol] = []
++
++  func start() {
++#if os(iOS)
++    DispatchQueue.main.async {
++      guard self.observers.isEmpty else { return }
++      let center = NotificationCenter.default
++      self.observers = [
++        center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
++          self?.shown = true
++        },
++        center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
++          self?.shown = false
++        },
++      ]
++    }
++#endif
++  }
++}
++
 +private struct KeyboardClearance: ViewModifier {
 +  let height: CGFloat
-+  @State private var keyboardShown = false
++  @ObservedObject private var keyboard = KeyboardVisibility.shared
 +
 +  func body(content: Content) -> some View {
 +    content
 +      .safeAreaInset(edge: .bottom, spacing: 0) {
 +        Color.clear
-+          .frame(height: keyboardShown ? height : 0)
++          .frame(height: keyboard.shown ? height : 0)
 +          .allowsHitTesting(false)
 +          .accessibilityHidden(true)
 +      }
-+#if os(iOS)
-+      .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-+        keyboardShown = true
-+      }
-+      .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-+        keyboardShown = false
-+      }
-+#endif
 +  }
 +}
 +
  internal struct IgnoreSafeAreaModifier: ViewModifier, Record {
    @Field var regions: SafeAreaRegionOptions?
    @Field var edges: EdgeOptions?
-@@ -2188,6 +2227,10 @@ extension ViewModifierRegistry {
+@@ -2188,6 +2244,10 @@ extension ViewModifierRegistry {
        return try FixedSizeModifier(from: params, appContext: appContext)
      }
  
@@ -667,3 +684,18 @@ index 343c07e..746f1fa 100644
      register("ignoreSafeArea") { params, appContext, _ in
        return try IgnoreSafeAreaModifier(from: params, appContext: appContext)
      }
+diff --git a/node_modules/@expo/ui/ios/ExpoUIModule.swift b/node_modules/@expo/ui/ios/ExpoUIModule.swift
+index 1f16b30..b3d9dce 100644
+--- a/node_modules/@expo/ui/ios/ExpoUIModule.swift
++++ b/node_modules/@expo/ui/ios/ExpoUIModule.swift
+@@ -9,6 +9,10 @@ public final class ExpoUIModule: Module {
+ 
+     View(RNHostView.self)
+ 
++    OnCreate {
++      KeyboardVisibility.shared.start()
++    }
++
+     OnDestroy {
+       // Clear all registered content origins when the module is destroyed
+       ContentOriginRegistry.clearAll()
