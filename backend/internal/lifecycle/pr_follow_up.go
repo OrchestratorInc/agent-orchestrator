@@ -575,7 +575,20 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 		open[key] = true
 		if rec.AutoInjectReview && last.AutoInjectReview {
 			sig := reviewCommentsSignature(observed)
-			item, err := m.followUpItemFor(ctx, pr, key, sig, threadFollowUpText(last), m.seenSig(key) == sig, last.CreatedAt, last.ThreadID)
+			raised := m.seenSig(key) == sig
+			// A thread relayed to a Chat session is settled here first: one the
+			// agent has not taken yet, or a person cancelled, is not followed
+			// up, and one it took counts as raised even before the observer
+			// settles it.
+			switch relay, err := m.chatReviewRelay(ctx, rec, pr.URL, key, sig, raised); {
+			case err != nil:
+				return nil, nil, err
+			case relay == chatRelayQueued || relay == chatRelayCancelled:
+				continue
+			case relay == chatRelayTaken:
+				raised = true
+			}
+			item, err := m.followUpItemFor(ctx, pr, key, sig, threadFollowUpText(last), raised, last.CreatedAt, last.ThreadID)
 			if err != nil {
 				return nil, nil, err
 			}
