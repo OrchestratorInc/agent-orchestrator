@@ -1109,7 +1109,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create an Orchestrator V2 orchestrator: a project with no repository yet (standalone, its repositoryUrl a placeholder), private to the caller (privateOrchestrator) and with its look and name already set (bot). Only its owner lists it, is a member of it and starts sessions in it; anyone else reaches it only through a share. Repositories are added afterwards with POST .../repos. No session starts here: the orchestrator starts on POST .../orchestrator/ensure-chat. Offered when offering.features lists orchestrators. A name another orchestrator of the organization has, ignoring case, is refused with 409 and error code orchestrator_name_taken. name, color and objective set the identity; config may not carry bot (nor source, layout or repos), so there is one source for it (422 validation_error otherwise). */
+        /** @description Create an Orchestrator V2 orchestrator: a project with no repository yet (standalone, its repositoryUrl a placeholder), private to the caller (privateOrchestrator) and with its look and name already set (bot). Only its owner lists it, is a member of it and starts sessions in it; anyone else reaches it only through a share. Repositories are added afterwards with POST .../repos. No session starts here: the orchestrator starts on POST .../orchestrator/ensure-chat. Offered when offering.features lists orchestrators. A name another orchestrator of the organization has, ignoring case, is refused with 409 and error code orchestrator_name_taken. name, color and objective set the identity; config may not carry bot (nor source, layout, repos or the legacy coder.extraRepos), so there is one source for it and the project starts with no repository (422 validation_error otherwise). */
         post: operations["createOrchestrator"];
         delete?: never;
         options?: never;
@@ -5897,8 +5897,8 @@ export interface components {
             name: string;
             color: string;
             objective?: string;
-            /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only: a config carrying bot, source, layout or repos is refused with 422 validation_error. The project has no repository yet; add repositories with POST .../repos. */
-            config?: components["schemas"]["ProjectConfig"];
+            /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying bot, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
+            config?: components["schemas"]["ProjectConfig"] & unknown;
         };
         UpdateProjectBotInput: {
             name?: string | null;
