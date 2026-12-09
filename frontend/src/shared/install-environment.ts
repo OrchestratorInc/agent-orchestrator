@@ -35,6 +35,10 @@ export interface InstallProbe {
 // both named after the package.json name.
 const PACKAGE_NAME = "agent-orchestrator";
 
+// Where the cask installs the app: a bundle directly in /Applications, or in
+// ~/Applications for a cask installed with --appdir=~/Applications.
+const CASK_APP_PATH = /^(?:\/Users\/[^/]+)?\/Applications\/[^/]+\.app\/Contents\//;
+
 /**
  * Detects the installer format from the running bundle. Returns null when the
  * format cannot be told apart, so the caller keeps "unknown" instead of guessing.
@@ -44,9 +48,14 @@ export function detectInstallSource(probe: InstallProbe): InstallSource | null {
 	switch (probe.platform) {
 		case "darwin":
 			// A cask install leaves its receipt in the Caskroom; the app itself
-			// lands in /Applications exactly like a dmg drag-install.
-			for (const prefix of ["/opt/homebrew", "/usr/local"]) {
-				if (probe.exists(path.posix.join(prefix, "Caskroom", PACKAGE_NAME))) return "brew-cask";
+			// lands in /Applications exactly like a dmg drag-install. The receipt
+			// only counts for that copy: a bundle running from anywhere else (a
+			// copy `ao start` downloaded under ~/.ao, a dmg in Downloads) is not
+			// the cask's, even on a machine that also has the cask.
+			if (CASK_APP_PATH.test(probe.execPath)) {
+				for (const prefix of ["/opt/homebrew", "/usr/local"]) {
+					if (probe.exists(path.posix.join(prefix, "Caskroom", PACKAGE_NAME))) return "brew-cask";
+				}
 			}
 			return "dmg";
 		case "win32":
@@ -69,8 +78,15 @@ export function detectInstallSource(probe: InstallProbe): InstallSource | null {
  * kept, except "unknown", which a detected installer format refines: builds
  * before detection recorded every non-npm install as unknown. An
  * --installed-via value wins on first creation.
+ *
+ * A Homebrew cask receipt is the one detection that outranks npm-bootstrap.
+ * `ao start` used to pass --installed-via=npm-bootstrap for every app it
+ * opened (the frozen npm `ao` still does), so a cask install opened through
+ * `ao start` was recorded as npm. The Caskroom receipt, together with the
+ * running bundle being the one in /Applications, proves the cask.
  */
 export function resolveInstallSource(existing: string | undefined, installedVia: string | undefined, detected: InstallSource | null): string {
+	if (detected === "brew-cask" && (existing === "npm-bootstrap" || (!existing && installedVia === "npm-bootstrap"))) return detected;
 	if (existing && existing !== "unknown") return existing;
 	if (!existing && installedVia) return installedVia;
 	return detected ?? existing ?? "unknown";

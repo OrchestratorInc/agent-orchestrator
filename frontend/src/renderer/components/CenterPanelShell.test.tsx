@@ -64,20 +64,25 @@ describe("CenterPanelShell platform classes", () => {
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--tab-pills")).toBe(true);
 	});
 
-	it("keeps the windowed pill tabs in native fullscreen", () => {
+	it("keeps the floating top bar and pill tabs in native fullscreen", () => {
 		mockIsMac.mockReturnValue(true);
 		mockIsFullScreen.mockReturnValue(true);
 		const { container } = render(<CenterPanelShell>x</CenterPanelShell>);
+		expect(container.firstElementChild!.classList.contains("center-panel-shell--floating-topbar")).toBe(true);
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--fullscreen")).toBe(true);
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--tab-pills")).toBe(true);
 	});
 
-	it("does not float the top bar in native fullscreen", () => {
+	it("keeps the bare panel behavior in native fullscreen", () => {
 		mockIsMac.mockReturnValue(true);
 		mockIsFullScreen.mockReturnValue(true);
-		const { container } = render(<CenterPanelShell topbar={false}>x</CenterPanelShell>);
+		const { container, rerender } = render(<CenterPanelShell topbar={false}>x</CenterPanelShell>);
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--floating-topbar")).toBe(false);
-		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(false);
+		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(true);
+		uiState.newDesktopUi = true;
+		rerender(<CenterPanelShell topbar={false}>x</CenterPanelShell>);
+		expect(container.firstElementChild!.classList.contains("center-panel-shell--floating-topbar")).toBe(true);
+		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(true);
 	});
 
 	it("lets a page without a top bar take the band back", () => {
@@ -98,11 +103,12 @@ describe("CenterPanelShell platform classes", () => {
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(true);
 	});
 
-	it("ignores a saved Interface v2 switch while Developer mode is off", () => {
+	it("applies Interface v2 even while Developer mode is off", () => {
 		mockIsMac.mockReturnValue(true);
+		uiState.developerMode = false;
 		uiState.newDesktopUi = true;
 		const { container } = render(<CenterPanelShell topbar={false}>x</CenterPanelShell>);
-		expect(container.firstElementChild!.classList.contains("center-panel-shell--floating-topbar")).toBe(false);
+		expect(container.firstElementChild!.classList.contains("center-panel-shell--floating-topbar")).toBe(true);
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(true);
 	});
 

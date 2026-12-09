@@ -11,6 +11,7 @@ import { I18nextProvider } from "react-i18next";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { ArtifactThumbnail } from "./components/ArtifactThumbnail";
+import { TooltipProvider } from "./components/ui/tooltip";
 import { preloadMarkdownFonts } from "./hooks/useMarkdownFontsReady";
 import { appI18n } from "./i18n";
 import { refreshDaemonStatus } from "./lib/daemon-status";
@@ -93,9 +94,12 @@ async function start(job: ArtifactSnapshotJob): Promise<void> {
 	reactRoot.render(
 		<I18nextProvider i18n={appI18n}>
 			<QueryClientProvider client={queryClient}>
-				<div className="relative overflow-hidden bg-[var(--solid-muted,var(--muted))]" style={{ width, height }}>
-					<ArtifactThumbnail pageHeight={pageHeight} row={row} />
-				</div>
+				{/* A thumbnail is inert, but anything it draws may carry a tooltip. */}
+				<TooltipProvider>
+					<div className="relative overflow-hidden bg-[var(--solid-muted,var(--muted))]" style={{ width, height }}>
+						<ArtifactThumbnail pageHeight={pageHeight} row={row} />
+					</div>
+				</TooltipProvider>
 			</QueryClientProvider>
 		</I18nextProvider>,
 	);

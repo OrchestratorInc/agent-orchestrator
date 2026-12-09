@@ -18,6 +18,8 @@ export const MOTION_MS = {
 	slow: 250,
 	/** Sidebar and shell layout settling. */
 	panel: 280,
+	/** Interface v2's sidebars sliding open or closed (SHELL_SPRING), and the chrome that follows them. */
+	shell: 200,
 } as const;
 
 /** MOTION_MS in seconds, for framer-motion. */
@@ -28,6 +30,7 @@ export const MOTION_S = {
 	moderate: MOTION_MS.moderate / 1000,
 	slow: MOTION_MS.slow / 1000,
 	panel: MOTION_MS.panel / 1000,
+	shell: MOTION_MS.shell / 1000,
 } as const;
 
 /** Entry and exit: starts at once, settles softly. Never ease-in. */
@@ -44,12 +47,17 @@ export function cssEase(curve: readonly [number, number, number, number]): strin
 
 /**
  * Both sidebars' open/close under Interface v2: a critically damped spring
- * (no overshoot) that settles in about MOTION_MS.panel. Unlike a duration and
+ * (no overshoot) that settles in about MOTION_MS.shell. Unlike a duration and
  * a curve, a spring keeps its velocity when a toggle reverses it mid-flight,
  * so it slows, turns and lands instead of snapping back or speeding up (a
  * reversed CSS transition replays in a fraction of its duration).
  */
-export const SHELL_SPRING = { stiffness: 430, damping: 41.5, mass: 1 } as const;
+// Critically damped: damping = 2 * sqrt(stiffness * mass). ω = sqrt(850) ≈ 29.2/s,
+// so a sweep is 98% of the way there (ωt ≈ 5.8) at about 200ms.
+export const SHELL_SPRING = { stiffness: 850, damping: 58.3, mass: 1 } as const;
+
+/** The classic layout's inspector sweep: critically damped, settling in about MOTION_MS.panel. */
+export const CLASSIC_INSPECTOR_SPRING = { stiffness: 430, damping: 41.5, mass: 1 } as const;
 
 export type SpringState = { x: number; v: number };
 

@@ -259,7 +259,7 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
         </TooltipTrigger>
         <TooltipContent shortcut="history-forward" side="bottom">{t("titlebar.goForward")}</TooltipContent>
       </Tooltip>
-      <nav className="window-titlebar__menus">
+      <nav aria-label={t("titlebar.menuBar")} className="window-titlebar__menus">
         <TopMenu
           id="view"
           label={t("titlebar.view")}
