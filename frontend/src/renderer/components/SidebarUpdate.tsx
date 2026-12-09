@@ -278,7 +278,7 @@ export function SidebarUpdateRow({
 
 	const content = (
 		<>
-			<span className="relative z-[1] min-w-0 flex-[1_1_min-content] wrap-break-word text-[length:var(--font-size-base)] font-medium tracking-tight text-foreground">
+			<span className="relative z-[1] min-w-0 flex-[1_1_min-content] wrap-break-word text-control font-medium tracking-tight text-foreground">
 				{title}
 				{versionNote ? (
 					<span className="ml-1.5 text-xs font-normal tabular-nums text-passive">{versionNote}</span>

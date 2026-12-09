@@ -882,7 +882,7 @@ export const SessionInspector = memo(function SessionInspector({
 							{launcherTabs.map((item) => (
 								// A panel already open is still listed: picking it goes to its tab.
 								<DropdownMenuItem data-testid={`inspector-launcher-item-${item.id}`} key={item.id} onSelect={() => openLauncherTab(item.id)}>
-									<span className="inline-flex size-icon-md shrink-0 items-center justify-center [&_svg]:size-icon-md">{item.icon}</span>
+									<span className="inline-flex size-icon-sm shrink-0 items-center justify-center [&_svg]:size-icon-sm">{item.icon}</span>
 									<span className="truncate">{item.label}</span>
 									{item.badge ? <span aria-hidden="true" className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary" /> : null}
 									{item.shortcut || item.count ? (
