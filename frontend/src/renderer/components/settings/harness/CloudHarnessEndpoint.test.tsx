@@ -1,0 +1,207 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
+import { useState, type ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { appI18n } from "../../../i18n";
+import type { CloudCpCustomModelConnection } from "../../../lib/cloud-cp";
+import { TooltipProvider } from "../../ui/tooltip";
+import type { AgentId } from "../../../lib/agent-options";
+import { CloudEndpointMethod, CloudEndpointModels, CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
+
+const cloud = vi.hoisted(() => ({
+	listCustomModelConnections: vi.fn(),
+	createCustomModelConnection: vi.fn(),
+	updateCustomModelConnection: vi.fn(),
+	deleteCustomModelConnection: vi.fn(),
+	refreshCustomModelConnection: vi.fn(),
+	verifyCustomModel: vi.fn(),
+}));
+
+vi.mock("../../../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cloud.example.test" }),
+}));
+
+// Claude Code's endpoint: the connection named after the harness, speaking its API.
+const connection = (overrides: Partial<CloudCpCustomModelConnection> = {}): CloudCpCustomModelConnection => ({
+	id: "c-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", hasApiKey: true,
+	listStatus: "unsupported", listError: "The endpoint has no model list.",
+	models: [], manualModels: [], harnesses: ["claude-code"], capabilities: { responses: null },
+	createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", ...overrides,
+});
+
+function renderWith(ui: ReactNode) {
+	render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<TooltipProvider>{ui}</TooltipProvider>
+		</QueryClientProvider>,
+	);
+}
+
+// The Account tab's two parts: the saved row (Edit) and the sign-in options' row.
+function EndpointHarness({ agentId }: { agentId: AgentId }) {
+	const [open, setOpen] = useState(false);
+	return <>
+		<CloudEndpointSavedRow agentId={agentId} orgId="org-1" disabled={false} onEdit={() => setOpen(true)} />
+		<CloudEndpointMethod agentId={agentId} orgId="org-1" open={open} onToggle={() => setOpen((value) => !value)} onChanged={() => setOpen(false)} />
+	</>;
+}
+
+const modelRow = (id: string) => document.querySelector(`[data-endpoint-model="${id}"]`) as HTMLElement;
+
+describe("Cloud custom base URL in the Account tab", () => {
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		for (const mock of Object.values(cloud)) mock.mockReset();
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [], harnessDefaults: [] });
+	});
+
+	it("shows the local Custom base URL row and saves the first endpoint with the harness's API", async () => {
+		cloud.createCustomModelConnection.mockResolvedValue({ connection: connection() });
+		renderWith(<EndpointHarness agentId="claude-code" />);
+		const row = await screen.findByRole("button", { name: "Custom base URL" });
+		expect(screen.getByText("Not set")).toBeInTheDocument();
+		await userEvent.click(row);
+		expect(screen.getByText(/Stored encrypted in AO Cloud/)).toBeInTheDocument();
+		await userEvent.type(screen.getByLabelText("Base URL"), "https://api.moonshot.ai/anthropic");
+		await userEvent.type(screen.getByLabelText("API key"), "sk-kimi");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(cloud.createCustomModelConnection).toHaveBeenCalledWith("org-1", {
+			name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", apiKey: "sk-kimi",
+		}));
+		expect(await screen.findByText("Using api.moonshot.ai")).toBeInTheDocument();
+	});
+
+	it("keeps the saved key when only the path changes, and removes the endpoint", async () => {
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection()], harnessDefaults: [] });
+		cloud.updateCustomModelConnection.mockResolvedValue({ connection: connection({ baseUrl: "https://api.moonshot.ai/anthropic/v2" }) });
+		cloud.deleteCustomModelConnection.mockResolvedValue(undefined);
+		renderWith(<EndpointHarness agentId="claude-code" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Custom base URL" }));
+		const url = screen.getByLabelText("Base URL");
+		expect(url).toHaveValue("https://api.moonshot.ai/anthropic");
+		await userEvent.type(url, "/v2");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1", { baseUrl: "https://api.moonshot.ai/anthropic/v2" }));
+		await userEvent.click(screen.getByRole("button", { name: "Custom base URL" }));
+		await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(cloud.deleteCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1"));
+	});
+
+	it("leads the account card with the saved endpoint, and Edit opens it", async () => {
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection()], harnessDefaults: [] });
+		renderWith(<EndpointHarness agentId="claude-code" />);
+		expect(await screen.findByText("Every Claude Code session uses this endpoint.")).toBeInTheDocument();
+		expect(screen.queryByLabelText("Base URL")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+		expect(screen.getByLabelText("Base URL")).toHaveValue("https://api.moonshot.ai/anthropic");
+		expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "Leave blank to keep the saved key");
+	});
+
+	it("asks for a new key when the endpoint refused the saved one", async () => {
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection({ listStatus: "auth_failed", listError: "401 Unauthorized" })], harnessDefaults: [] });
+		renderWith(<EndpointHarness agentId="claude-code" />);
+		expect(await screen.findByText("Saved endpoint can't be used")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Custom base URL" }));
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	});
+
+	it("gives Codex its own OpenAI endpoint, never Claude Code's", async () => {
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection()], harnessDefaults: [] });
+		cloud.createCustomModelConnection.mockResolvedValue({ connection: connection({ id: "c-2", name: "codex", protocol: "openai", baseUrl: "https://api.example.test/v1" }) });
+		renderWith(<EndpointHarness agentId="codex" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Custom base URL" }));
+		expect(screen.getByText("Not set")).toBeInTheDocument();
+		await userEvent.type(screen.getByLabelText("Base URL"), "https://api.example.test/v1");
+		await userEvent.type(screen.getByLabelText("API key"), "sk-test");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(cloud.createCustomModelConnection).toHaveBeenCalledWith("org-1", expect.objectContaining({ name: "codex", protocol: "openai" })));
+	});
+
+	it("shows nothing for a harness that takes no custom base URL", async () => {
+		renderWith(<EndpointHarness agentId="cursor" />);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(screen.queryByRole("button", { name: "Custom base URL" })).not.toBeInTheDocument();
+		expect(cloud.listCustomModelConnections).not.toHaveBeenCalled();
+	});
+});
+
+describe("CloudEndpointModels", () => {
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		for (const mock of Object.values(cloud)) mock.mockReset();
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection()], harnessDefaults: [] });
+	});
+
+	it("explains an endpoint that lists no models and offers the local Add a model ID field", async () => {
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
+		expect(await screen.findByText("This endpoint doesn't list its models. Add the model IDs from your provider's docs.")).toBeInTheDocument();
+		expect(screen.getByText("Using api.moonshot.ai")).toBeInTheDocument();
+		expect(screen.getByLabelText("Add a model ID")).toBeInTheDocument();
+	});
+
+	it("adds a typed model ID as the default when there is none, then checks it", async () => {
+		const added = connection({ defaultModelId: "kimi-k3", manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "unchecked" }] });
+		cloud.updateCustomModelConnection.mockResolvedValue({ connection: added });
+		cloud.verifyCustomModel.mockResolvedValue({
+			connection: { ...added, manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok", checkedAt: "2026-12-01T00:01:00Z" }] },
+			result: { check: "ok" },
+		});
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
+		const field = await screen.findByLabelText("Add a model ID");
+		// Spaces and commas never reach the field.
+		await userEvent.type(field, " kimi-k3, {Enter}");
+		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1", { manualModels: [{ id: "kimi-k3" }], defaultModelId: "kimi-k3" }));
+		await waitFor(() => expect(cloud.verifyCustomModel).toHaveBeenCalledWith("org-1", "c-1", { modelId: "kimi-k3", probe: "chat" }));
+		await waitFor(() => expect(within(modelRow("kimi-k3")).getByText("Works")).toBeInTheDocument());
+		expect(within(modelRow("kimi-k3")).getByText("Default")).toBeInTheDocument();
+		expect(field).toHaveValue("");
+	});
+
+	it("makes another model the default and removes an added ID, never the default", async () => {
+		const both = connection({
+			defaultModelId: "kimi-k3",
+			manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok" }, { id: "kimi-k3.1-pro", displayName: "kimi-k3.1-pro", check: "unchecked" }],
+		});
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [both], harnessDefaults: [] });
+		cloud.updateCustomModelConnection.mockResolvedValue({ connection: both });
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
+		await screen.findByText("kimi-k3.1-pro");
+		expect(within(modelRow("kimi-k3")).queryByRole("button", { name: "Remove kimi-k3" })).not.toBeInTheDocument();
+		await userEvent.click(within(modelRow("kimi-k3.1-pro")).getByRole("button", { name: "Make kimi-k3.1-pro the default model" }));
+		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1", { defaultModelId: "kimi-k3.1-pro" }));
+		await userEvent.click(within(modelRow("kimi-k3.1-pro")).getByRole("button", { name: "Remove kimi-k3.1-pro" }));
+		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1", { manualModels: [{ id: "kimi-k3" }] }));
+	});
+
+	it("lists a listing endpoint's models with no add field", async () => {
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection({
+			listStatus: "ok", listError: undefined, defaultModelId: "MiniMax-M3",
+			models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" }, { id: "MiniMax-M3-fast", displayName: "MiniMax-M3-fast", check: "unchecked" }],
+		})], harnessDefaults: [] });
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
+		await screen.findByText("MiniMax-M3-fast");
+		expect(within(modelRow("MiniMax-M3")).getByText("Default")).toBeInTheDocument();
+		expect(screen.queryByLabelText("Add a model ID")).not.toBeInTheDocument();
+		expect(screen.queryByText(/doesn't list its models/)).not.toBeInTheDocument();
+	});
+
+	it("replaces Cloud's list and its login prompt once an endpoint is saved", async () => {
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={<p>Log in to Claude Code to load its models.</p>} />);
+		await screen.findByLabelText("Add a model ID");
+		expect(screen.queryByText("Log in to Claude Code to load its models.")).not.toBeInTheDocument();
+	});
+
+	it("shows Cloud's list when the harness has no endpoint", async () => {
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection({ name: "Kimi" })], harnessDefaults: [] });
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={<p>Log in to Claude Code to load its models.</p>} />);
+		expect(await screen.findByText("Log in to Claude Code to load its models.")).toBeInTheDocument();
+		expect(document.querySelector("[data-cloud-endpoint-models]")).toBeNull();
+	});
+
+	it("says why listing failed", async () => {
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection({ listStatus: "unreachable", listError: "timed out" })], harnessDefaults: [] });
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Unreachable: timed out");
+	});
+});

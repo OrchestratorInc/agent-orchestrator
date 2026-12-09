@@ -426,7 +426,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 /** The saved custom base URL. Every session of the harness sends its requests
  * there instead of an account's sign-in, so it leads the list; Edit reopens it
  * in the sign-in options, where it is also removed. */
-function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEndpointStatus; agent: string; disabled: boolean; onEdit: () => void }) {
+export function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEndpointStatus; agent: string; disabled: boolean; onEdit: () => void }) {
 	const { t } = useTranslation();
 	const unusable = Boolean(endpoint.error);
 	return <div className="px-3 py-2.5" data-custom-endpoint-row="">

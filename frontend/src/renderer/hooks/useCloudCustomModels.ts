@@ -1,0 +1,134 @@
+/**
+ * The signed-in user's custom model connections in the active Cloud
+ * organization (GET /orgs/{orgId}/custom-model-connections), when its
+ * offering.features lists custom-model-endpoints: model APIs the user runs or
+ * rents, each with the models it listed and the model IDs added by hand.
+ * Every change answers with the connection, which replaces the cached copy.
+ */
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type {
+	CloudCpCreateCustomModelConnectionRequest,
+	CloudCpCustomModelCheckResult,
+	CloudCpCustomModelConnection,
+	CloudCpCustomModelConnectionList,
+	CloudCpCustomModelProtocol,
+	CloudCpUpdateCustomModelConnectionRequest,
+} from "../lib/cloud-cp";
+import type { AgentEndpointStatus, SetAgentEndpointRequest } from "./useAgentEndpoint";
+import { useCloudCp } from "./useCloudCp";
+
+export const CUSTOM_MODEL_ENDPOINTS_FEATURE = "custom-model-endpoints";
+export const cloudCustomModelsQueryKey = ["cloud-custom-model-connections"] as const;
+
+/** A model ID is one word: spaces and commas never belong in it. */
+export function cleanCustomModelId(value: string): string {
+	return value.replace(/[\s,]+/g, "");
+}
+
+/** The models a connection offers: the ones it listed, then the ones added by hand. */
+export function customConnectionModels(connection: CloudCpCustomModelConnection) {
+	const listed = connection.models.map((model) => ({ ...model, manual: false }));
+	const seen = new Set(listed.map((model) => model.id));
+	return [...listed, ...connection.manualModels.filter((model) => !seen.has(model.id)).map((model) => ({ ...model, manual: true }))];
+}
+
+export function useCloudCustomModels(orgId: string | undefined, enabled = true) {
+	const { client, ready, baseUrl } = useCloudCp(enabled);
+	const queryClient = useQueryClient();
+	const queryKey = [...cloudCustomModelsQueryKey, baseUrl, orgId ?? ""] as const;
+	const query = useQuery({
+		queryKey,
+		enabled: ready && enabled && Boolean(orgId),
+		staleTime: 30_000,
+		queryFn: ({ signal }) => client.listCustomModelConnections(orgId ?? "", { signal }),
+	});
+	const put = (connection: CloudCpCustomModelConnection) => queryClient.setQueryData<CloudCpCustomModelConnectionList>(queryKey, (list) => list && ({
+		...list,
+		connections: list.connections.some((item) => item.id === connection.id)
+			? list.connections.map((item) => item.id === connection.id ? connection : item)
+			: [...list.connections, connection],
+	}));
+	const org = orgId ?? "";
+	return {
+		...query,
+		create: async (body: CloudCpCreateCustomModelConnectionRequest) => {
+			const { connection } = await client.createCustomModelConnection(org, body);
+			put(connection);
+			return connection;
+		},
+		update: async (connectionId: string, body: CloudCpUpdateCustomModelConnectionRequest) => {
+			const { connection } = await client.updateCustomModelConnection(org, connectionId, body);
+			put(connection);
+			return connection;
+		},
+		remove: async (connectionId: string) => {
+			await client.deleteCustomModelConnection(org, connectionId);
+			await queryClient.invalidateQueries({ queryKey });
+		},
+		refresh: async (connectionId: string) => {
+			const { connection } = await client.refreshCustomModelConnection(org, connectionId);
+			put(connection);
+			return connection;
+		},
+		/** Asks the endpoint to run the model once; the outcome is recorded on the model. */
+		verify: async (connectionId: string, modelId: string): Promise<CloudCpCustomModelCheckResult> => {
+			const { connection, result } = await client.verifyCustomModel(org, connectionId, { modelId, probe: "chat" });
+			put(connection);
+			return result;
+		},
+	};
+}
+
+/** The cloud harnesses that take a custom base URL, and the API each speaks. */
+export const CLOUD_ENDPOINT_PROTOCOLS: Readonly<Partial<Record<string, CloudCpCustomModelProtocol>>> = {
+	"claude-code": "anthropic",
+	codex: "openai",
+};
+
+/** A harness's own endpoint: the connection named after it, speaking its API. */
+export function harnessConnection(connections: readonly CloudCpCustomModelConnection[] | undefined, agentId: string): CloudCpCustomModelConnection | undefined {
+	const protocol = CLOUD_ENDPOINT_PROTOCOLS[agentId];
+	return protocol ? connections?.find((connection) => connection.name === agentId && connection.protocol === protocol) : undefined;
+}
+
+/** The connection as the local endpoint row reads a daemon endpoint. A key the
+ * endpoint refused makes it unusable: it needs a new key, as locally. */
+export function cloudEndpointStatus(connection: CloudCpCustomModelConnection | undefined): AgentEndpointStatus {
+	const refused = connection?.listStatus === "auth_failed";
+	return {
+		configured: Boolean(connection) && !refused,
+		...(refused ? { error: connection?.listError || "The endpoint refused the API key." } : {}),
+		...(connection ? { baseUrl: connection.baseUrl } : {}),
+		hasApiKey: connection?.hasApiKey ?? false,
+		authStyles: [],
+		defaultAuthStyle: "bearer",
+		supportsModel: true,
+		...(connection?.defaultModelId ? { model: connection.defaultModelId } : {}),
+		...(connection ? { models: connection.manualModels.map((model) => model.id) } : {}),
+	};
+}
+
+/** One cloud harness's custom base URL, kept in the control plane as a
+ * connection named after the harness. Saving the first one creates it. */
+export function useCloudHarnessEndpoint(orgId: string | undefined, agentId: string, enabled = true) {
+	const protocol = CLOUD_ENDPOINT_PROTOCOLS[agentId];
+	const custom = useCloudCustomModels(orgId, enabled && Boolean(protocol));
+	const connection = harnessConnection(custom.data?.connections, agentId);
+	return {
+		custom,
+		protocol,
+		connection,
+		status: cloudEndpointStatus(connection),
+		save: async (body: SetAgentEndpointRequest) => {
+			const apiKey = body.apiKey?.trim();
+			if (connection) return custom.update(connection.id, { baseUrl: body.baseUrl, ...(apiKey ? { apiKey } : {}) });
+			if (!protocol) throw new AoError("CLOUD_ENDPOINT_HARNESS_UNSUPPORTED", "This harness takes no custom base URL in AO Cloud.");
+			return custom.create({ name: agentId, baseUrl: body.baseUrl, protocol, authStyle: "auto", ...(apiKey ? { apiKey } : {}) });
+		},
+		remove: async () => {
+			if (connection) await custom.remove(connection.id);
+		},
+	};
+}
