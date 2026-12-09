@@ -2,11 +2,13 @@ package session
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -348,5 +350,84 @@ func TestEnsureChatGivesTheOrchestratorItsID(t *testing.T) {
 	}
 	if len(store.ensured) != 1 || store.ensured[0] != "mer" {
 		t.Fatalf("ensured ids for %v, want mer", store.ensured)
+	}
+}
+
+type orchestratorV2MarkerStore struct {
+	*fakeStore
+	conversation *domain.ConversationRecord
+	written      []domain.ConversationActivity
+	marked       []string
+}
+
+func (s *orchestratorV2MarkerStore) ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error) {
+	if s.conversation == nil {
+		return domain.ConversationRecord{}, errors.New("no conversation yet")
+	}
+	return *s.conversation, nil
+}
+
+func (s *orchestratorV2MarkerStore) UpsertActivity(_ context.Context, _, _ string, activity domain.ConversationActivity, _ time.Time) error {
+	s.written = append(s.written, activity)
+	return nil
+}
+
+func (s *orchestratorV2MarkerStore) MarkProjectOrchestratorV2(_ context.Context, id string) (bool, error) {
+	s.marked = append(s.marked, id)
+	p := s.projects[id]
+	identity := domain.OrchestratorIdentity{}
+	if p.Config.Identity != nil {
+		identity = *p.Config.Identity
+	}
+	identity.V2Marked = true
+	p.Config.Identity = &identity
+	s.projects[id] = p
+	return true, nil
+}
+
+// The first time a project's orchestrator is ready in V2, its V1 history gets
+// one "V1 → V2" line; a conversation with no history, or one already marked,
+// gets none.
+func TestEnsureChatMarksTheMoveToV2Once(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name         string
+		marked       bool
+		conversation *domain.ConversationRecord
+		wantWritten  bool
+		wantMarked   bool
+	}{
+		{name: "V1 history gets the marker", conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}, wantWritten: true, wantMarked: true},
+		{name: "a marked project gets none", marked: true, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}},
+		{name: "no history needs none", conversation: &domain.ConversationRecord{ID: "c1"}, wantMarked: true},
+		{name: "a conversation not written yet waits", conversation: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", V2Marked: tc.marked}}}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+			store := &orchestratorV2MarkerStore{fakeStore: st, conversation: tc.conversation}
+			svc := &Service{manager: &ensureChatCommander{fakeCommander: &fakeCommander{}}, store: store}
+
+			for range 2 {
+				got, err := svc.EnsureChatOrchestrator(ctx, "mer")
+				if err != nil || got.State != EnsureChatReady {
+					t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
+				}
+			}
+			if tc.wantWritten != (len(store.written) == 1) || len(store.written) > 1 {
+				t.Fatalf("written = %+v, want one marker: %v", store.written, tc.wantWritten)
+			}
+			if tc.wantWritten {
+				marker := store.written[0]
+				if marker.Kind != domain.ActivityKindSystem || marker.ProviderItemID != domain.OrchestratorV2ProviderItemID ||
+					!strings.Contains(string(marker.Detail), domain.OrchestratorV2Event) {
+					t.Fatalf("marker = %+v", marker)
+				}
+			}
+			if tc.wantMarked != (len(store.marked) == 1) || len(store.marked) > 1 {
+				t.Fatalf("marked = %v, want the project marked once: %v", store.marked, tc.wantMarked)
+			}
+		})
 	}
 }

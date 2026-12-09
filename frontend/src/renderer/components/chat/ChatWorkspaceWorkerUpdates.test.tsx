@@ -1471,3 +1471,21 @@ describe("messages an outside tool relayed", () => {
 		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
 	});
 });
+
+describe("the V1 → V2 marker", () => {
+	it("draws the move to Orchestrator V2 as one line between the V1 history and what follows", () => {
+		const marker: ConversationActivity = {
+			kind: "activity", id: "ao-orchestrator-v2", sequence: 10, revision: 0, activityKind: "system",
+			status: "completed", summary: "V1 → V2", createdAt: at(5), detail: { event: "orchestrator.v2" },
+		};
+		renderOrchestrator([
+			automation("t1", 1, "Check usage."), { ...reply("t1", 1, "Usage is fine."), sequence: 3 },
+			marker,
+			{ ...automation("t2", 6, "What next?"), sequence: 11 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 12 },
+		]);
+		const line = screen.getByText("V1 → V2");
+		expect(screen.getAllByText("V1 → V2")).toHaveLength(1);
+		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(line.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+});

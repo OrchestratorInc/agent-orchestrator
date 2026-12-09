@@ -672,6 +672,41 @@ func (s *Store) ReplaceProjectConfig(ctx context.Context, id string, config doma
 	return updated, err
 }
 
+// MarkProjectOrchestratorV2 sets only the orchestrator identity's V2Marked
+// flag, against the config stored at the time of the write.
+func (s *Store) MarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "mark project orchestrator v2", func(q *gen.Queries) error {
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		config, err := unmarshalProjectConfigStrict(row.Config)
+		if err != nil {
+			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+		}
+		identity := domain.OrchestratorIdentity{}
+		if config.Identity != nil {
+			identity = *config.Identity
+		}
+		identity.V2Marked = true
+		config.Identity = &identity
+		encoded, err := encodeConfigOver(row.Config, config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		return err
+	})
+	return updated, err
+}
+
 // SetProjectOrchestratorAgent saves only a project's orchestrator agent,
 // clearing its agent-specific settings, against the config stored at the time
 // of the write.

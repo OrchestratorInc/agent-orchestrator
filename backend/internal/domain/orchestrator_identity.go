@@ -42,7 +42,18 @@ type OrchestratorIdentity struct {
 	Objective string `json:"objective,omitempty"`
 	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
+	// V2Marked records that the orchestrator's conversation has its one
+	// "V1 → V2" marker, or needed none (it had no V1 history).
+	V2Marked bool `json:"v2Marked,omitempty"`
 }
+
+// OrchestratorV2Event is the system activity event that marks where a
+// project's orchestrator conversation moved from Orchestrator V1 to V2.
+const OrchestratorV2Event = "orchestrator.v2"
+
+// OrchestratorV2ProviderItemID keys a conversation's one "V1 → V2" marker, so
+// a repeated write finds the marker already there.
+const OrchestratorV2ProviderItemID = "ao-orchestrator-v2"
 
 // Validate checks the identity against the limits shared with Cloud.
 func (i OrchestratorIdentity) Validate() error {

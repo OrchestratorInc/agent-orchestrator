@@ -4192,6 +4192,8 @@
 	"chat.background.tally.stopped_other": "{{count}} Agents beendet",
 	"chat.background.tally.reset_one": "Kontext zurückgesetzt",
 	"chat.background.tally.reset_other": "{{count}}× Kontext zurückgesetzt",
+	"chat.background.tally.v2_one": "V1 → V2",
+	"chat.background.tally.v2_other": "V1 → V2",
 	"chat.reports.count_one": "{{count}} Agent-Bericht",
 	"chat.reports.count_other": "{{count}} Agent-Berichte",
 	"chat.reports.needsYou_one": "{{count}} braucht dich",

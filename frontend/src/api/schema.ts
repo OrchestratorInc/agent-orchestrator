@@ -11407,6 +11407,7 @@ export interface components {
             name?: string;
             objective?: string;
             setUp?: boolean;
+            v2Marked?: boolean;
         };
         OrchestratorIdentityView: {
             color: string;

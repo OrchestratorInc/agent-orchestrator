@@ -648,6 +648,7 @@ export interface SystemEventDetail {
 		| "steer"
 		| "plan"
 		| "context.reset"
+		| "orchestrator.v2"
 		| "context.boundary"
 		| "provider_switch"
 		| "render"

@@ -225,6 +225,14 @@ func (m *Service) createOwnedProject(ctx context.Context, in AddInput, id domain
 		RootManaged:  true,
 		Config:       cfg,
 	}
+	// Only V2 makes a project without a folder: its orchestrator has no V1
+	// history, so its conversation needs no "V1 → V2" marker.
+	identity := domain.OrchestratorIdentity{}
+	if row.Config.Identity != nil {
+		identity = *row.Config.Identity
+	}
+	identity.V2Marked = true
+	row.Config.Identity = &identity
 	repos := make([]domain.WorkspaceRepoRecord, 0, len(in.Repos))
 	for _, input := range in.Repos {
 		repo, err := m.prepareAddedRepo(ctx, row, input, now)
