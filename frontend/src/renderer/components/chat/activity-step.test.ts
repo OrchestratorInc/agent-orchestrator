@@ -251,6 +251,17 @@ describe("describeCommandStep", () => {
 		expect(done("env -u DEBUG node server.js")).toBe("Ran server.js");
 	});
 
+	it("reads timeout's options and duration as timeout does", () => {
+		expect(live("timeout .2s npm test")).toBe("Running tests");
+		expect(done("timeout -- 1d npm test")).toBe("Ran tests");
+		expect(done("timeout -k5 1.5m npm test")).toBe("Ran tests");
+		expect(done("timeout 1e2 npm test")).toBe("Ran tests");
+		expect(done("gtimeout --signal=TERM 1s npm test")).toBe("Ran tests");
+		// A bundled or abbreviated option that takes a value takes the next word.
+		expect(done("timeout -vs TERM 30 npm test")).toBe("Ran tests");
+		expect(done("timeout --sig TERM 30 npm test")).toBe("Ran tests");
+	});
+
 	it("looks past shell grammar to the program it runs", () => {
 		expect(done('for f in src/*.ts; do wc -l "$f"; done')).toBe("Read file");
 		const lookup = 'for p in AGENTS.md ../AGENTS.md; do if [ -f "$p" ]; then printf "\\n%s\\n" "$p"; cat "$p"; fi; done';

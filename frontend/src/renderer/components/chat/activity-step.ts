@@ -2090,6 +2090,33 @@ function splitSegments(words: Word[]): Word[][] {
 	return segments.filter((segment) => segment.length > 0);
 }
 
+/**
+ * Where the program starts after `timeout`'s arguments, read as its getopt (`+k:s:fpv`)
+ * does: `-vs TERM` and `--sig TERM` take the next word, `-k5` and `--signal=TERM` do
+ * not, `--` ends the options, and one duration follows.
+ */
+function timeoutCommandIndex(words: string[], index: number): number {
+	while (index < words.length) {
+		const word = words[index]!;
+		if (word === "--") {
+			index += 1;
+			break;
+		}
+		if (word.startsWith("--")) {
+			const name = word.slice(2);
+			index += !name.includes("=") && ["kill-after", "signal"].some((option) => option.startsWith(name)) ? 2 : 1;
+			continue;
+		}
+		if (word.startsWith("-") && word.length > 1) {
+			// The first `k` or `s` takes the rest of the word, or the next word when it is last.
+			index += word.slice(1).search(/[ks]/) === word.length - 2 ? 2 : 1;
+			continue;
+		}
+		break;
+	}
+	return TIMEOUT_DURATION.test(words[index] ?? "") ? index + 1 : index;
+}
+
 function toSegment(segmentWords: Word[]): Segment | undefined {
 	const words = segmentWords.map((word) => word.text);
 	let index = 0;
@@ -2104,12 +2131,16 @@ function toSegment(segmentWords: Word[]): Segment | undefined {
 			index += 1;
 			continue;
 		}
+		if (TIMEOUTS.has(word)) {
+			index = timeoutCommandIndex(words, index + 1);
+			continue;
+		}
 		if (WRAPPERS.has(word)) {
 			const valueFlags = WRAPPER_VALUE_FLAGS[word];
 			index += 1;
-			// `env -i FOO=1 cmd`, `timeout -s KILL 30 cmd`, `sudo -u postgres psql`: skip the
-			// wrapper's own flags, the values they take, and a duration.
-			while (index < words.length && (words[index]!.startsWith("-") || /^\d+[smh]?$/.test(words[index]!))) {
+			// `env -i FOO=1 cmd`, `sudo -u postgres psql`: skip the wrapper's own flags and the
+			// values they take.
+			while (index < words.length && words[index]!.startsWith("-")) {
 				index += valueFlags?.has(words[index]!) ? 2 : 1;
 			}
 			continue;
@@ -2286,11 +2317,13 @@ const NAVIGATION = new Set(["cd", "pushd", "popd", "export", "set", "source", ".
 const SHELL_SYNTAX = new Set(["for", "case", "select", "function", "fi", "done", "esac", "}", "[", "[[", "test", "break", "continue", "return", "exit", "shift", "local", "readonly", "declare", "typeset"]);
 const SHELL_KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
 const PROBES = new Set(["which", "type", "hash", "whereis"]);
-const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "exec", "timeout", "nice"]);
-// The wrapper flags that take the next word as their value: `sudo -u postgres`, `timeout -s KILL`.
+const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "exec", "nice"]);
+const TIMEOUTS = new Set(["timeout", "gtimeout"]);
+// GNU timeout's duration: a strtod number, then an optional unit, as in `.2s`, `1.5m` or `1d`.
+const TIMEOUT_DURATION = /^\+?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|inf(?:inity)?)[smhd]?$/;
+// The wrapper flags that take the next word as their value: `sudo -u postgres`, `env -u DEBUG`.
 const WRAPPER_VALUE_FLAGS: Partial<Record<string, ReadonlySet<string>>> = {
 	sudo: new Set(["-u", "-g", "-U", "-C", "-D", "-p", "-r", "-t", "-T", "--user", "--group", "--other-user", "--chdir", "--prompt", "--role", "--type"]),
-	timeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
 	env: new Set(["-u", "-C", "--unset", "--chdir"]),
 	nice: new Set(["-n", "--adjustment"]),
 	time: new Set(["-f", "-o", "--format", "--output"]),
