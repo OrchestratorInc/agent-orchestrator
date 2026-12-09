@@ -125,17 +125,17 @@ func isUserQueuedTurn(turn domain.QueuedTurn) bool {
 }
 
 // drainRun is how many queued messages, from the front, the next turn takes.
-// User-queued messages each get their own turn; adjacent agent/Orchestrator
-// messages still batch (#6500), stopping before user messages or a provider switch.
+// A message the user typed gets a turn of its own; adjacent agent/Orchestrator
+// messages still batch (#6500), stopping before typed messages or a provider switch.
 func drainRun(queue []domain.QueuedTurn) int {
 	if len(queue) == 0 {
 		return 0
 	}
-	if isUserQueuedTurn(queue[0]) {
+	if queue[0].Origin == domain.MessageOriginHuman {
 		return 1
 	}
 	n := 1
-	for n < len(queue) && !isUserQueuedTurn(queue[n]) && queue[n].ProviderSwitchJSON == "" {
+	for n < len(queue) && queue[n].Origin != domain.MessageOriginHuman && queue[n].ProviderSwitchJSON == "" {
 		n++
 	}
 	return n
