@@ -197,17 +197,18 @@ export function FooterDevicesMenu({ onOpenConnectPage, tabIndex }: { onOpenConne
 					</>
 				) : listed.length === 0 ? (
 					<>
-						{/* A rendered phone, flush with the menu's padding like the QR. */}
-						<img
-							alt=""
-							className="block aspect-[496/360] w-full rounded-sm object-cover"
-							data-devices-empty=""
-							draggable={false}
-							src={devicesEmptyIphone}
-						/>
-						<DropdownMenuSeparator />
+						{/* A rendered phone, inset on the top and sides, closed off by a border at its foot. */}
+						<div className="px-1 pt-1">
+							<img
+								alt=""
+								className="block aspect-[496/360] w-full rounded-t-sm border-b border-border object-cover"
+								data-devices-empty=""
+								draggable={false}
+								src={devicesEmptyIphone}
+							/>
+						</div>
 						<DropdownMenuItem
-							className="justify-center bg-interactive-hover text-foreground [&_svg]:text-foreground"
+							className="mt-1 justify-center bg-interactive-hover text-foreground [&_svg]:text-foreground"
 							data-testid="devices-connect"
 							onSelect={startPairing}
 						>
