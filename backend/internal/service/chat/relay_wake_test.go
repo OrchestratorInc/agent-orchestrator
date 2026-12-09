@@ -153,3 +153,30 @@ func TestRelayToATerminatedChatSessionIsRefusedAndWakesNothing(t *testing.T) {
 		t.Fatalf("terminated session marker = %v, wakes = %d; want neither", rec.HibernatedAt, wakes.Load())
 	}
 }
+
+// A message queued for a sleeping agent during daemon startup waits there: the
+// wake resumes the agent, and a Codex resume holds the operation gate startup
+// takes exclusively (the 12:41 relaunch never bound its port). It is
+// delivered once startup ends.
+func TestBackgroundWakeWaitsForStartupToEnd(t *testing.T) {
+	_, relay, resumed, release, wakes := exitedRelayHarness(t)
+	close(release)
+	startup := make(chan struct{})
+	relay.SetStartupGate(startup)
+	ctx := context.Background()
+	if _, err := relay.RelaySessionChatTurn(ctx, testSession, "after startup", "", ports.MessageDeliveryOptions{WakeIfExited: true}); err != nil {
+		t.Fatalf("relay during startup = %v, want it queued", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if wakes.Load() != 0 {
+		t.Fatalf("wakes during startup = %d, want none until it ends", wakes.Load())
+	}
+	close(startup)
+	deadline := time.Now().Add(2 * time.Second)
+	for len(resumed.sentTexts()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := resumed.sentTexts(); len(got) != 1 || got[0] != "after startup" {
+		t.Fatalf("delivered = %v, want the queued message once startup ended", got)
+	}
+}

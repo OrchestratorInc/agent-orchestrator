@@ -652,6 +652,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			}
 		},
 	})
+	// Report delivery and background wakes wait until the daemon listens and
+	// its startup reconcile finishes. A wake resumes an agent, which holds the
+	// Codex operation gate that startup's account-switch reconcile takes
+	// exclusively: one begun before the listener bound kept the API down until
+	// the wake timed out.
+	startupComplete := make(chan struct{})
+	chatSvc.SetStartupGate(startupComplete)
 	chatSvc.SetRenderCheck(renderViaDesktop(browserBroker, "__render-check"))
 	chatSvc.SetRenderMeasure(renderViaDesktop(browserBroker, "__render-measure"))
 
@@ -1046,7 +1053,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.New("wire bots: session manager lacks bot home sync")
 	}
 	chatSvc.SetBotHomeSync(homeSync)
-	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
+	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator, startupComplete)
 	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
 	if !ok {
 		return errors.New("wire subagents: session manager cannot end them")
@@ -1810,6 +1817,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		go func() {
 			defer sentryobs.RecoverBackground()
 			defer close(done)
+			defer close(startupComplete)
 			defer lcStack.StartReaperLoop()
 			restore := newStartupSteps(time.Now(), time.Now)
 			if reconcileErr := reconcilePersistentChatHosts(ctx, cfg.DataDir, store, cfg.AppRunID); reconcileErr != nil {
