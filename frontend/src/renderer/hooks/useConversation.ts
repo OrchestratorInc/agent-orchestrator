@@ -94,6 +94,8 @@ export interface ConversationSendInput {
 
 type ConversationSendResponse = components["schemas"]["SendConversationMessageResponse"] & {
 	providerSwitchState?: components["schemas"]["ProviderSwitchState"];
+	/** The message queued behind the agent still working; the switch runs when its turn comes. */
+	providerSwitchPending?: boolean;
 	providerSwitchReadback?: Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
 	/** Reads the chat again after `providerSwitchReadback` found nothing. */
 	retryProviderSwitchReadback?: () => Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
@@ -1522,7 +1524,7 @@ export function useConversationCommands(
 					if (!refused) refresh();
 					throw refused ? new ProviderSwitchFailed(error) : error;
 				}
-				const accepted = data.message ?? { duplicate: true };
+				const accepted = { ...(data.message ?? { duplicate: true }), ...(data.switchPending ? { providerSwitchPending: true } : {}) };
 				if (data.state) {
 					refresh();
 					return { ...accepted, providerSwitchState: data.state };

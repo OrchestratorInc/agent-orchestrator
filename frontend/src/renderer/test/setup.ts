@@ -657,6 +657,10 @@ if (typeof window !== "undefined") {
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "not available in tests" }),
 			previewFolderUpload: async () => ({ status: "ok", source: "import", leftOut: [] }),
+			prepareBrowserSignins: async () => ({ token: "test", sites: [], warnings: [] }),
+			sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+			discardBrowserSignins: async () => undefined,
+			clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

@@ -7215,6 +7215,24 @@ func TestSpawnWorker_AppendsActiveOrchestratorContact(t *testing.T) {
 	}
 }
 
+func TestSpawnWorker_StartedByAWorkerReportsToThatWorker(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	st.num = 2
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker}
+	agent := &recordingAgent{}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Prompt: "review it", ParentSessionID: "mer-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "persist meaningful progress for the session that started you (`mer-2`)"; !strings.Contains(agent.lastLaunch.SystemPrompt, want) {
+		t.Fatalf("system prompt missing %q:\n%s", want, agent.lastLaunch.SystemPrompt)
+	}
+}
+
 func TestSpawnWorker_WritesSystemPromptFile(t *testing.T) {
 	st := newFakeStore()
 	st.num = 1

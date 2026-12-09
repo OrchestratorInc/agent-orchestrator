@@ -359,7 +359,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		if (this.__kind === "person" || this.__kind === "team") {
 			return (
 				<MentionChip
-					className="select-none"
+					className="align-middle select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
 					data-value={this.__value}
@@ -378,7 +378,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				data-value={this.__value}
 				contentEditable={false}
 				className={cn(
-					"mx-0.5 inline-flex items-center gap-1 rounded-md border border-border-strong bg-interactive-hover px-1.5 py-0.5 align-middle text-[0.9em] leading-none select-none",
+					"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap select-none",
 					this.__kind === "skill"
 						? "text-logo-accent-text"
 						: "text-foreground",
@@ -386,11 +386,9 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				)}
 			>
 				{this.__kind === "session"
-					? provider ? <AgentAvatar className="size-icon-xs! shrink-0" decorative provider={provider} /> : null
-					: <Icon aria-hidden="true" className="size-icon-xs shrink-0" />}
-				{this.__kind === "session"
-					? <span className="-my-[0.15em] truncate py-[0.15em]">{this.__display}</span>
-					: this.__display}
+					? provider ? <AgentAvatar className="size-icon-sm! shrink-0 self-center" decorative provider={provider} /> : null
+					: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
+				<span className="min-w-0 overflow-clip text-ellipsis">{this.__display}</span>
 			</span>
 		);
 	}
