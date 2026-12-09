@@ -229,7 +229,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					src={src}
 					name={media.title}
 					details={details}
-					onSaveAsArtifact={remote ? undefined : saveArtifact}
+					onSaveAsArtifact={remote || media.kind !== "image" ? undefined : saveArtifact}
 					artifactBusy={savingArtifact}
 					wrapMedia={media.kind === "image" ? wrapPhotoMenu : undefined}
 				/>
