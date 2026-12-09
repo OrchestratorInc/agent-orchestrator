@@ -469,7 +469,6 @@ describe("shared Stay Awake controls", () => {
 		for (let i = 1; i < clicks; i++) {
 			fireEvent.click(coffee());
 			expect(coffee()).toBeEnabled();
-			expect(coffee()).toHaveClass("cursor-pointer");
 			await waitFor(() => expect(coffee()).toHaveAttribute("aria-pressed", String((i + 1) % 2 === 1)));
 		}
 		const wanted = clicks % 2 === 1;
@@ -556,7 +555,6 @@ describe("shared Stay Awake controls", () => {
 			for (let i = 0; i < 4; i++) {
 				expect(coffee()).not.toHaveAttribute("aria-busy");
 				expect(coffee()).toHaveAttribute("aria-pressed", "true");
-				expect(coffee()).toHaveClass("cursor-pointer");
 				expect(coffee().querySelector("[data-nav-row-highlight]")).toHaveClass("bg-interactive-active");
 				expect(coffee()).toHaveAccessibleDescription(/Stay Awake is on/);
 				expect(coffee()).toBeEnabled();

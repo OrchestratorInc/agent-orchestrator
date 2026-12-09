@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	// AO Cloud automations (the cloud hooks below).
 	cloudAvailable: false,
+	cloudChatHarnesses: ["claude-code", "codex", "cursor"] as string[],
 	// Why AO Cloud gave no model list (unset: it lists the catalog below).
 	cloudCatalogGap: undefined as "failed" | "unavailable" | undefined,
 	cloudAutomations: [] as Array<Record<string, unknown>>,
@@ -117,7 +118,7 @@ vi.mock("../hooks/useCloudModelCatalog", async (importOriginal) => {
 			: undefined,
 	};
 });
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ chatHarnesses: ["claude-code", "codex", "cursor"] }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ chatHarnesses: mocks.cloudChatHarnesses }) }));
 vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useCloudAutomations")>(),
 	useCloudAutomations: () => ({ data: mocks.cloudAvailable ? mocks.cloudAutomations : undefined, available: mocks.cloudAvailable, orgId: "org-1", userId: mocks.cloudUserId, isLoading: false, error: null }),
@@ -131,6 +132,7 @@ vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 
 // Every test starts with AO Cloud automations off, as on a desktop signed out of AO Cloud.
 beforeEach(() => {
+	mocks.cloudChatHarnesses = ["claude-code", "codex", "cursor"];
 	mocks.cloudAvailable = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
 	mocks.createCloudError = null; mocks.createCloudVariables = undefined; mocks.updateCloudError = null;
 	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.runLocal, mocks.subscribe, mocks.navigate]) mock.mockReset();
@@ -1630,6 +1632,56 @@ describe("AO Cloud automations", () => {
 		expect(within(rail).queryByRole("radio", { name: /Claude Code|Cursor/ })).not.toBeInTheDocument();
 	});
 
+	it("offers Antigravity with Chat capability and a connected account, and creates with the existing account binding", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudChatHarnesses = ["codex", "agy"];
+		mocks.providerConnections = [{ provider: "codex", validationState: "valid" }, { provider: "agy", validationState: "valid" }];
+		mocks.createCloud.mockResolvedValue({});
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		await choose(user, dialog, "Agent", /AGY/);
+		expect(await chosenAgent(user, dialog)).toHaveAccessibleName(/AGY/);
+		// Close the picker before filling the form.
+		await user.keyboard("{Escape}");
+		await fillCloudForm(user, dialog, "Cloud app", "Antigravity triage", "Review open issues.");
+		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalledTimes(1));
+		// The control plane binds the caller's connected credential for this
+		// harness; the desktop uses the same request as every other Cloud agent.
+		expect(mocks.createCloud).toHaveBeenCalledWith({
+			projectId: "cloud-1", displayName: "Antigravity triage", prompt: "Review open issues.", harness: "agy",
+			rrule: "FREQ=DAILY;BYHOUR=7;BYMINUTE=0;BYSECOND=0", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: true, enabled: true,
+		});
+		expect(mocks.create).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ missing: "Chat capability", chatHarnesses: ["codex"], validationState: "valid" },
+		{ missing: "reported Chat capabilities", chatHarnesses: [], validationState: "valid" },
+		{ missing: "loaded accounts", chatHarnesses: ["codex", "agy"], validationState: "loading" },
+		{ missing: "connected account", chatHarnesses: ["codex", "agy"], validationState: undefined },
+		{ missing: "valid account", chatHarnesses: ["codex", "agy"], validationState: "invalid" },
+	])("hides Antigravity without $missing", async ({ chatHarnesses, validationState }) => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudChatHarnesses = chatHarnesses;
+		mocks.providerConnections = validationState === "loading" ? undefined : [
+			{ provider: "codex", validationState: "valid" },
+			...(validationState ? [{ provider: "agy", validationState }] : []),
+		];
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		await openPicker(user, dialog);
+		const rail = screen.getByRole("radiogroup", { name: "Agents" });
+		expect(within(rail).getByRole("radio", { name: /Codex/ })).toBeChecked();
+		expect(within(rail).queryByRole("radio", { name: /AGY/ })).not.toBeInTheDocument();
+	});
+
 	it("picks a cloud automation's model and effort from AO Cloud's list, in the local picker", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
@@ -1721,6 +1773,28 @@ describe("AO Cloud automations", () => {
 		expect(save).toBeEnabled();
 		await user.click(save);
 		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { displayName: "Nightly debt v2" } });
+	});
+
+	it.each([
+		{ when: "before Cloud reports Chat capabilities", chatHarnesses: [] as string[] },
+		{ when: "when Cloud's Chat capabilities omit it", chatHarnesses: ["codex"] },
+	])("keeps a saved Antigravity automation on Agy when a rename is saved $when", async ({ chatHarnesses }) => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudChatHarnesses = chatHarnesses;
+		mocks.providerConnections = [{ provider: "codex", validationState: "valid" }, { provider: "agy", validationState: "valid" }];
+		mocks.cloudAutomations = [{ ...cloudAutomation, harness: "agy", canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), " v2");
+		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		// No harness in the body: the save does not rebind it to the first other agent offered.
 		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { displayName: "Nightly debt v2" } });
 	});
 

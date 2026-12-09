@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
 	context: vi.fn(),
 	status: undefined as SessionInterfaceTransitionStatus | undefined,
 	settling: false,
+	starting: false,
+	startingPolicy: undefined as "drain" | "interrupt" | undefined,
 	meUserId: "user-1" as string | undefined,
 }));
 
@@ -31,8 +33,8 @@ vi.mock("./useSessionInterfaceTransition", async (importOriginal) => ({
 			isLoading: false,
 			statusError: undefined,
 			start: mocks.start,
-			starting: false,
-			startingPolicy: undefined,
+			starting: mocks.starting,
+			startingPolicy: mocks.startingPolicy,
 			settling: mocks.settling,
 			startError: undefined,
 			resetStartError: mocks.resetStartError,
@@ -79,6 +81,8 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		mocks.context.mockReset();
 		mocks.status = { supported: true, targetMode: "chat" };
 		mocks.settling = false;
+		mocks.starting = false;
+		mocks.startingPolicy = undefined;
 		mocks.meUserId = "user-1";
 	});
 
@@ -194,6 +198,42 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		expect(result.current.accountMoveTarget).toBe("acct-b");
 		// The stop between the two agents is still not a crash.
 		expect(result.current.controllerTransitioning).toBe(mode === "chat");
+	});
+
+	// A Cloud account move is shown as a local one is: the conversation or
+	// terminal stays, with the move's status (and cancel) in the header.
+	it.each([
+		["chat", "draining"],
+		["chat", "target_starting"],
+		["tui", "draining"],
+		["tui", "target_starting"],
+	] as const)("keeps a Cloud %s session on screen during an account move in %s", (mode, phase) => {
+		mocks.status = accountMove(mode, phase);
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", { ...cloudSession, mode }, { orgId: "org-1" }));
+		expect(result.current.cloudLoader).toBe(false);
+		expect(result.current.renderedMode).toBe(mode);
+		expect(result.current.accountMoveTarget).toBe("acct-b");
+		expect((result.current.switchControl as SwitchControl)?.props.children.props.transition).toBeDefined();
+	});
+
+	it("shows the loader for a new interface switch after a completed account move", () => {
+		mocks.status = accountMove("tui", "completed");
+		mocks.starting = true;
+		mocks.startingPolicy = "interrupt";
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", cloudSession, { orgId: "org-1" }));
+		expect(result.current.cloudLoader).toBe(true);
+	});
+
+	it("shows a shared Cloud session's guest a running account move, without cancel or a switch", () => {
+		mocks.status = accountMove("chat", "target_starting");
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", {
+			...cloudSession, mode: "chat", cloud: { orgId: "org-1", shared: true },
+		}, { orgId: "org-1" }));
+		const control = (result.current.switchControl as SwitchControl)?.props.children.props;
+		expect((control?.transition as SessionInterfaceTransition | undefined)?.targetAccountId).toBe("acct-b");
+		expect(control?.onCancel).toBeUndefined();
+		expect(result.current.switchAction).toBeFalsy();
+		expect(result.current.cloudLoader).toBe(false);
 	});
 
 	it("falls back to the source interface when a switch fails after it was shown", () => {

@@ -4536,6 +4536,10 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		(meta.Branch == "" && projectKindForSession(project, rec.ProjectID) != domain.ProjectKindScratch) {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
+	chatMode := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+	if chatMode && !forceFresh && strings.TrimSpace(meta.ProviderConversationID) == "" {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+	}
 	ws := ports.WorkspaceInfo{
 		Path:      meta.WorkspacePath,
 		RepoPath:  meta.WorkspaceRepoPath,
@@ -4543,7 +4547,42 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		SessionID: rec.ID,
 		ProjectID: rec.ProjectID,
 	}
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || meta.RuntimeHandleID == "" {
+	prepOwed := false
+	if chatMode && !rec.NeedsImportResume() {
+		var prepErr error
+		prepOwed, prepErr = m.workspacePrepOwed(rec.ID)
+		if prepErr != nil {
+			return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, prepErr))
+		}
+	}
+	if m.workspace != nil {
+		needsRestore, statErr := m.resumeNeedsWorkspaceRestore(ctx, project, rec)
+		if statErr != nil {
+			return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: inspect workspace: %w", operation, rec.ID, statErr))
+		}
+		if needsRestore {
+			if chatMode && !rec.NeedsImportResume() {
+				if err := m.noteWorkspacePrepOwed(rec.ID); err != nil {
+					return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, err))
+				}
+			}
+			restoredWS, restoreErr := m.restoreMissingResumeWorkspace(ctx, project, rec)
+			if restoreErr != nil {
+				return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, restoreErr))
+			}
+			ws = restoredWS
+			prepOwed = true
+		}
+	}
+	if chatMode {
+		if forceFresh {
+			rec.Metadata.ProviderConversationID = ""
+		}
+		return m.resumeChatControllerWithWorkspace(
+			ctx, operation, rec, project, ws, requireNativeHistory, false, prepOwed, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict,
+		)
+	}
+	if meta.RuntimeHandleID == "" {
 		return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, project, ws, nil, forceFresh, requireNativeHistory, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict, nil)
 	}
 	handle := ports.RuntimeHandle{ID: meta.RuntimeHandleID}
@@ -5936,6 +5975,39 @@ func workspacePathMissing(path string) (bool, error) {
 		return true, nil
 	}
 	return false, err
+}
+
+func (m *Manager) resumeNeedsWorkspaceRestore(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (bool, error) {
+	missing, err := workspacePathMissing(rec.Metadata.WorkspacePath)
+	if err != nil || missing {
+		return missing, err
+	}
+	if projectKindForSession(project, rec.ProjectID) == domain.ProjectKindWorkspace {
+		rows, err := m.workspaceProjectRestoreRows(ctx, project, rec)
+		if err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			missing, err := workspacePathMissing(row.Path)
+			if err != nil || missing {
+				return missing, err
+			}
+		}
+	}
+	return m.setupOwed(rec.ID, false)
+}
+
+func (m *Manager) restoreMissingResumeWorkspace(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
+	releaseWorkspaceGate := m.acquireWorkspaceGate(rec.ProjectID)
+	defer releaseWorkspaceGate()
+	ws, err := m.restoreSessionWorkspace(ctx, project, rec)
+	if err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
+	if ws.RepoPath == "" {
+		ws.RepoPath = rec.Metadata.WorkspaceRepoPath
+	}
+	return ws, nil
 }
 
 func (m *Manager) workspaceProjectRestoreRows(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) ([]ports.WorkspaceRepoInfo, error) {
