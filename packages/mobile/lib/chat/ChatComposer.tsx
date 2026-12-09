@@ -867,7 +867,9 @@ function Composer({
 	</Pressable> : null;
 	// A long draft opens full screen from the pill's top corner, over the field's
 	// first line, where the eye already is; the field keeps that column clear.
-	const showExpand = draftLong && Boolean(text.trim()) && !dictating;
+	// The expand column is cleared from the first word, so the button showing rewraps nothing.
+	const expandColumn = Boolean(text.trim()) && !dictating;
+	const showExpand = draftLong && expandColumn;
 	const expandAction = showExpand ? <ComposerExpandButton
 		disabled={locked || stopped || submitting}
 		onPress={() => {
@@ -915,13 +917,13 @@ function Composer({
 	// The corner controls stay where they are; the pill grows up around them. The
 	// field starts between them and is let out to the pill's full width, and the
 	// controls row opens under it, its settings rising into place.
-	const expandShown = useSharedValue(0);
-	useEffect(() => { expandShown.value = showExpand ? 1 : 0; }, [expandShown, showExpand]);
+	const expandColumnKept = useSharedValue(0);
+	useEffect(() => { expandColumnKept.value = expandColumn ? 1 : 0; }, [expandColumnKept, expandColumn]);
 	const fieldInsets = useAnimatedStyle(() => {
 		const open = shownOpenness(openness.value, keyboard.progress.value, closedByBlur.value && focusedInput.value === null && !heldOpen.value);
 		return {
 			paddingLeft: interpolate(micOpen.value, [0, 1], [interpolate(open, [0, 1], [CORNER_CONTROL, OPEN_FIELD_INSET]), DICTATION_INSET]),
-			paddingRight: interpolate(open, [0, 1], [CORNER_CONTROL, interpolate(expandShown.value, [0, 1], [OPEN_FIELD_INSET, CORNER_CONTROL])]),
+			paddingRight: interpolate(open, [0, 1], [CORNER_CONTROL, interpolate(expandColumnKept.value, [0, 1], [OPEN_FIELD_INSET, CORNER_CONTROL])]),
 		};
 	});
 	const controlsHeight = (open: number) => {

@@ -116,7 +116,9 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	const editor = useComposerEditor({ inputRef: field, pillRef: pill, allowed: pageFocused, onCursor: skills.onCursor });
 	const latest = useRef({ prompt, onChangePrompt, onSpawn });
 	latest.current = { prompt, onChangePrompt, onSpawn };
-	const showExpand = draftLong && !promptEmpty && !dictating;
+	// The expand column is cleared from the first word, so the button showing rewraps nothing.
+	const expandColumn = !promptEmpty && !dictating;
+	const showExpand = draftLong && expandColumn;
 
 	// One round button that follows the prompt, as the chat's: it stops the mic
 	// while it is open, starts the task once there is something written, and
@@ -165,7 +167,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 			<ComposerGlass radius={COMPOSER_RADIUS} />
 			<ComposerMenuAnchor>
 			{attachments}
-			<View style={[styles.composerRow, fieldSize.row, dictating ? styles.dictationInsets : styles.fieldInsets, showExpand && styles.expandInsets]}>
+			<View style={[styles.composerRow, fieldSize.row, dictating ? styles.dictationInsets : styles.fieldInsets, expandColumn && styles.expandInsets]}>
 				{/* While the mic is open the dictation takes the field's place, as
 				    in the chat's composer; the field waits hidden with the prompt. */}
 				{dictating ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={styles.dictation} waveformOnly /> : null}

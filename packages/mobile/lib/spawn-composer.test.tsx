@@ -153,18 +153,22 @@ describe("SpawnComposer", () => {
 		const update = (props: SpawnComposerProps) => act(async () => renderer!.update(<SpawnComposer {...props} />));
 
 		it("is offered once the prompt runs to three lines, and not while dictating", async () => {
-			const root = await render(baseProps());
+			const root = await render(baseProps({ prompt: "" }));
 			const rowInset = () => Number(flat(root.findByType("TextInput" as never).parent!.parent!.props.style).paddingRight ?? flat(root.findByType("TextInput" as never).parent!.parent!.props.style).paddingHorizontal);
-			const resting = rowInset();
+			const empty = rowInset();
+			// The column is clear from the first word, so the button showing moves no word.
+			await update(baseProps());
+			const column = rowInset();
+			expect(column).toBeGreaterThan(empty + 30);
 			expect(expand(root)).toHaveLength(0);
 			await grow(root, 80);
 			expect(expand(root)).toHaveLength(1);
-			// The field keeps the round button's column clear for it.
-			expect(rowInset()).toBeGreaterThan(resting + 30);
+			expect(rowInset()).toBe(column);
 			await update(baseProps({ voice: { state: "recording", partial: "", subscribeLevel: () => () => {}, onToggleLatched: vi.fn() } }));
 			expect(expand(root)).toHaveLength(0);
 			await update(baseProps({ prompt: "  " }));
 			expect(expand(root)).toHaveLength(0);
+			expect(rowInset()).toBe(empty);
 		});
 
 		it("opens on the prompt and starts the task from it as the page has it then", async () => {
