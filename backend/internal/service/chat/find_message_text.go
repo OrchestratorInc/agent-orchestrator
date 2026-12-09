@@ -97,7 +97,7 @@ func findMessageText(message domain.ConversationMessage) string {
 			source = source[:index]
 		}
 	}
-	if match := findAttachmentSuffix.FindStringSubmatchIndex(source); match != nil {
+	for match := findAttachmentSuffix.FindStringSubmatchIndex(source); match != nil; match = findAttachmentSuffix.FindStringSubmatchIndex(source) {
 		valid := true
 		for _, line := range strings.Split(strings.TrimRight(source[match[2]:match[3]], "\n"), "\n") {
 			if !findStagedPath.MatchString(strings.TrimPrefix(line, "- ")) {
@@ -105,9 +105,10 @@ func findMessageText(message domain.ConversationMessage) string {
 				break
 			}
 		}
-		if valid {
-			source = source[:match[0]]
+		if !valid {
+			break
 		}
+		source = source[:match[0]]
 	}
 	// Inline image paths are removed per block by FindUserBlocks, which knows
 	// which ones the bubble draws as image chips and which it shows as code.

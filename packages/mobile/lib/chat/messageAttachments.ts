@@ -17,13 +17,17 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
  * changes only the body; `withEditedBody` puts the same files back.
  */
 export function editableMessageText(text: string): { body: string; attachments: string[] } {
-	const match = ATTACHMENT_REFERENCE_BLOCK.exec(text);
-	if (!match?.[1]) return { body: text, attachments: [] };
-	const attachments = match[1].trimEnd().split("\n").map((line) => line.slice(2));
-	// Only reinterpret paths AO itself stages: prose quoting the same wording about
-	// docs/screenshot.png must stay readable text.
-	if (attachments.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) return { body: text, attachments: [] };
-	return { body: text.slice(0, match.index), attachments };
+	let body = text;
+	let attachments: string[] = [];
+	for (let match = ATTACHMENT_REFERENCE_BLOCK.exec(body); match?.[1]; match = ATTACHMENT_REFERENCE_BLOCK.exec(body)) {
+		const paths = match[1].trimEnd().split("\n").map((line) => line.slice(2));
+		// Only reinterpret paths AO itself stages: prose quoting the same wording about
+		// docs/screenshot.png must stay readable text.
+		if (paths.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) break;
+		attachments = [...paths, ...attachments];
+		body = body.slice(0, match.index);
+	}
+	return { body, attachments };
 }
 
 export function withEditedBody(body: string, attachments: string[]): string {
