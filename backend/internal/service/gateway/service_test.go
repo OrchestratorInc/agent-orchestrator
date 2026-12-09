@@ -14,7 +14,7 @@ func newTestService(t *testing.T, workDir string) *Service {
 	dir := filepath.Join(t.TempDir(), "claude-home")
 	return New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
 		return workDir, nil
-	}, func(string) bool { return true })
+	}, func(string, string) bool { return true })
 }
 
 func str(v string) *string { return &v }
@@ -300,6 +300,42 @@ func TestGetUnconfiguredScopesAreEmpty(t *testing.T) {
 	}
 }
 
+// Delivery is per file: a task runs with a delivered settings.json's URL but
+// without an undelivered settings.local.json's overlay, even though the
+// stored project view shows both.
+func TestEffectiveFollowsPerFileDelivery(t *testing.T) {
+	workDir := t.TempDir()
+	claudeDir := filepath.Join(workDir, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://main.example"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.local.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://local.example","ANTHROPIC_MODEL":"m1"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "claude-home")
+	// Only the tracked settings.json is included and ignored; the local
+	// credential file is not delivered.
+	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
+		return workDir, nil
+	}, func(_ string, rel string) bool { return rel == ".claude/settings.json" })
+	cfg, err := svc.Get(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cfg.Project == nil || cfg.Project.BaseURL != "https://local.example" || cfg.Project.Model != "m1" {
+		t.Fatalf("the stored view must show both files: %+v", cfg.Project)
+	}
+	if cfg.Effective.BaseURL != "https://main.example" || cfg.Effective.Model != "" {
+		t.Fatalf("effective must follow the delivered file only: %+v", cfg.Effective)
+	}
+	if cfg.Effective.Source != "project" {
+		t.Fatalf("source=%q, want the delivered project file", cfg.Effective.Source)
+	}
+}
+
 func TestProbeValidatesInputs(t *testing.T) {
 	svc := newTestService(t, t.TempDir())
 	ctx := context.Background()
@@ -367,7 +403,7 @@ func TestEffectiveDropsProjectWhenWorktreesCantReach(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "claude-home")
 	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
 		return workDir, nil
-	}, func(string) bool { return false })
+	}, func(string, string) bool { return false })
 	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, BaseURL: str("https://app.example")}); err != nil {
 		t.Fatalf("set app: %v", err)
 	}

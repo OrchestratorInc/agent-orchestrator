@@ -9,36 +9,24 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-// gatewayReachesWorktrees reports whether a project's gateway settings files
-// reach the worktrees its session tasks launch in. A checkout without Git
-// launches agents in the workspace itself, so its settings always apply. A
-// Git project's worktrees receive untracked workspace files only through the
-// project's .worktreeinclude (see session_manager.copyWorktreeInclude), so
-// each existing settings file must pass the copier's own two gates: listed
-// through the include file's ignore patterns and ignored by the checkout's
-// ordinary rules. The gates are asked of Git directly, not re-derived here,
-// so directory patterns like ".claude/" behave exactly as the copier sees
-// them.
-func gatewayReachesWorktrees(projectPath string) bool {
+// gatewayReachesWorktrees reports whether one project gateway settings file
+// reaches the worktrees its session tasks launch in. A checkout without Git
+// launches agents in the workspace itself, so its settings always apply, and
+// a file that does not exist there delivers nothing. A Git project's
+// worktrees receive untracked workspace files only through the project's
+// .worktreeinclude (see session_manager.copyWorktreeInclude), so the file
+// must pass the copier's own two gates: listed through the include file's
+// ignore patterns and ignored by the checkout's ordinary rules. The gates
+// are asked of Git directly, not re-derived here, so directory patterns like
+// ".claude/" behave exactly as the copier sees them.
+func gatewayReachesWorktrees(projectPath, rel string) bool {
 	if _, err := os.Stat(filepath.Join(projectPath, ".git")); err != nil {
 		return true
 	}
-	rels := []string{".claude/settings.json", ".claude/settings.local.json"}
-	var existing []string
-	for _, rel := range rels {
-		if _, err := os.Stat(filepath.Join(projectPath, filepath.FromSlash(rel))); err == nil {
-			existing = append(existing, rel)
-		}
-	}
-	if len(existing) == 0 {
+	if _, err := os.Stat(filepath.Join(projectPath, filepath.FromSlash(rel))); err != nil {
 		return true
 	}
-	for _, rel := range existing {
-		if !worktreeIncludeCopies(projectPath, rel) {
-			return false
-		}
-	}
-	return true
+	return worktreeIncludeCopies(projectPath, rel)
 }
 
 // worktreeIncludeCopies runs the copier's own ls-files query restricted to

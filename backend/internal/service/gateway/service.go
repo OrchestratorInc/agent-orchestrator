@@ -93,9 +93,10 @@ type Model struct {
 // ProjectLookup resolves a project ID to its working directory.
 type ProjectLookup func(ctx context.Context, projectID string) (string, error)
 
-// WorktreeReach reports whether the project's gateway settings files reach
-// the worktrees its session tasks launch in. A nil callback assumes they do.
-type WorktreeReach func(projectPath string) bool
+// WorktreeReach reports whether one project settings file reaches the
+// worktrees its session tasks launch in. rel is slash-separated. A nil
+// callback assumes everything reaches.
+type WorktreeReach func(projectPath, rel string) bool
 
 // Service implements the settings-screen surface on top of the Claude
 // settings files and the shared credential validator.
@@ -106,10 +107,11 @@ type Service struct {
 	// agents that read what it saves.
 	configDir func(workingDir string) (string, error)
 	projects  ProjectLookup
-	// reachesWorktrees gates the project scope's claim on Effective: a Git
-	// project's worktrees only receive untracked workspace files through the
-	// project's .worktreeinclude, so an entry that would not be copied must
-	// not be reported as what tasks run with.
+	// reachesWorktrees gates the project scope's claim on Effective per file:
+	// a Git project's worktrees only receive untracked workspace files
+	// through the project's .worktreeinclude, so a file that would not be
+	// copied must not be reported as what tasks run with, even when a sibling
+	// file does get copied.
 	reachesWorktrees WorktreeReach
 	// mu serializes each write's read-modify-replace against concurrent Sets.
 	// One daemon instance writes every scope, so a service-level lock is
@@ -146,38 +148,51 @@ func (s *Service) Get(ctx context.Context, projectID string) (Config, error) {
 		cfg.Effective = effective(appEntry, settingsEntry{})
 		return cfg, nil
 	}
-	projectEntry := foldProjectEntry(workingDir)
-	projectValue := scopeValue(projectEntry)
-	cfg.Project = &projectValue
-	// The project entry is only claimed as effective when it reaches the
-	// worktrees tasks launch in; a workspace-bound entry that worktrees never
-	// see must not be reported as what agents run with.
-	if s.reachesWorktrees == nil || s.reachesWorktrees(workingDir) {
-		cfg.Effective = effective(appEntry, projectEntry)
-	} else {
-		cfg.Effective = effective(appEntry, settingsEntry{})
+	mainEntry := readSettingsEntry(filepath.Join(strings.TrimSpace(workingDir), ".claude", "settings.json"))
+	localEntry := readSettingsEntry(filepath.Join(strings.TrimSpace(workingDir), ".claude", "settings.local.json"))
+	// Stored view: the local file overlays the project file, presence per
+	// key, mirroring the resolver's precedence.
+	stored := mainEntry
+	if localEntry.baseURL != nil {
+		stored.baseURL = localEntry.baseURL
 	}
+	if localEntry.token != nil {
+		stored.token = localEntry.token
+	}
+	if localEntry.model != nil {
+		stored.model = localEntry.model
+	}
+	projectValue := scopeValue(stored)
+	cfg.Project = &projectValue
+	// Effective view: only the files that actually reach the worktrees. A
+	// delivered local file overlays a delivered project file; a file the
+	// copier will not deliver is left out, because the task never sees it.
+	delivered := settingsEntry{}
+	if s.delivered(workingDir, ".claude/settings.json") {
+		delivered = mainEntry
+	}
+	if s.delivered(workingDir, ".claude/settings.local.json") {
+		if localEntry.baseURL != nil {
+			delivered.baseURL = localEntry.baseURL
+		}
+		if localEntry.token != nil {
+			delivered.token = localEntry.token
+		}
+		if localEntry.model != nil {
+			delivered.model = localEntry.model
+		}
+	}
+	cfg.Effective = effective(appEntry, delivered)
 	return cfg, nil
 }
 
-// foldProjectEntry reads one project's workspace settings: settings.json with
-// settings.local.json overlaid, mirroring the resolver's precedence. Presence
-// is preserved per key: a present-but-empty local value shadows the project
-// file's value exactly as the launch merge does.
-func foldProjectEntry(workingDir string) settingsEntry {
-	dir := filepath.Join(strings.TrimSpace(workingDir), ".claude")
-	entry := readSettingsEntry(filepath.Join(dir, "settings.json"))
-	local := readSettingsEntry(filepath.Join(dir, "settings.local.json"))
-	if local.baseURL != nil {
-		entry.baseURL = local.baseURL
+// delivered reports whether one project settings file reaches the worktrees
+// tasks launch in. A nil callback assumes everything reaches.
+func (s *Service) delivered(workingDir, rel string) bool {
+	if s.reachesWorktrees == nil {
+		return true
 	}
-	if local.token != nil {
-		entry.token = local.token
-	}
-	if local.model != nil {
-		entry.model = local.model
-	}
-	return entry
+	return s.reachesWorktrees(workingDir, rel)
 }
 
 // effective folds the two scopes the way the launch resolver does: per key,
@@ -291,13 +306,16 @@ func (s *Service) Set(ctx context.Context, in SetInput) (Config, error) {
 			cleared := ""
 			main[keyToken] = &cleared
 		}
-		if len(main) > 0 {
-			if err := applyToSettingsFile(filepath.Join(claudeDir, "settings.json"), main); err != nil {
+		// The credential file is written first: if the tracked-file step then
+		// fails, the token already lives in the ignored local file, so a
+		// failed save never loses the credential entirely.
+		if len(local) > 0 {
+			if err := applyToSettingsFile(filepath.Join(claudeDir, "settings.local.json"), local); err != nil {
 				return Config{}, err
 			}
 		}
-		if len(local) > 0 {
-			if err := applyToSettingsFile(filepath.Join(claudeDir, "settings.local.json"), local); err != nil {
+		if len(main) > 0 {
+			if err := applyToSettingsFile(filepath.Join(claudeDir, "settings.json"), main); err != nil {
 				return Config{}, err
 			}
 		}
