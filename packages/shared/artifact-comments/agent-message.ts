@@ -135,42 +135,74 @@ export type ArtifactCommentThreadsMessage = { message: string; threadIds: string
 const BATCH_INTRO = "The owner forwarded review comments on a shared artifact they published from this session.";
 const BATCH_CLOSE = "Update the file to address each thread, then tell the owner what changed. They will republish it.";
 
+const encoder = new TextEncoder();
+const byteLength = (text: string) => encoder.encode(text).length;
+
+/** Past maxBytes in UTF-8, cut with a "\n[truncated]" suffix on a character boundary. */
+function limitMessageBytes(message: string, maxBytes: number): string {
+	if (byteLength(message) <= maxBytes) return message;
+	const suffix = "\n[truncated]";
+	let kept = "";
+	let used = byteLength(suffix);
+	for (const char of message) {
+		used += byteLength(char);
+		if (used > maxBytes) break;
+		kept += char;
+	}
+	return `${kept.trimEnd()}${suffix}`;
+}
+
 /**
  * Several threads on one artifact, as few messages as fit the send limit
  * (usually one). Each thread keeps its own "Where:" and comments, numbered
  * across the whole send; a thread too long to share a message gets one alone.
+ * With `maxBytes` (a terminal session's limit), every message also fits it in
+ * UTF-8, a long thread's comments shortened by the same rules.
  */
 export function formatArtifactCommentThreadsMessages(
 	threads: readonly ArtifactCommentThread[],
 	artifact: ArtifactCommentMessageArtifact,
+	{ maxBytes }: { maxBytes?: number } = {},
 ): ArtifactCommentThreadsMessage[] {
 	if (threads.length === 0) return [];
 	const path = compactText(artifact.path, MAX_PATH_LENGTH);
 	const head = [BATCH_INTRO, "", `File: ${path}  (shared link version ${artifact.version})`];
 	const tail = ["", BATCH_CLOSE];
 	const frameLength = [...head, ...tail].reduce((sum, line) => sum + lineCost(line), 0);
+	const frameBytes = [...head, ...tail].reduce((sum, line) => sum + byteLength(line) + 1, 0);
+	const bytesOf = (lines: readonly string[]) => lines.reduce((sum, line) => sum + byteLength(line) + 1, 0);
 	const blocks = threads.map((thread, index) => {
 		const top = ["", `${index + 1}. ${artifactCommentWhere(thread.anchor)}`];
-		const budget = MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH - frameLength - top.reduce((sum, line) => sum + lineCost(line), 0);
-		return { id: thread.id, lines: [...top, ...threadLines(thread.comments, budget)] };
+		let budget = MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH - frameLength - top.reduce((sum, line) => sum + lineCost(line), 0);
+		let lines = [...top, ...threadLines(thread.comments, budget)];
+		// Wide characters take up to 4 bytes each: shorten the comments until the block fits alone.
+		for (let tries = 0; maxBytes !== undefined && tries < 12 && frameBytes + bytesOf(lines) > maxBytes && budget > MIN_LINE_LENGTH; tries += 1) {
+			budget = Math.max(MIN_LINE_LENGTH, Math.floor(budget * (maxBytes - frameBytes) / (frameBytes + bytesOf(lines)) * 0.95));
+			lines = [...top, ...threadLines(thread.comments, budget)];
+		}
+		return { id: thread.id, lines, length: lines.reduce((sum, line) => sum + lineCost(line), 0), bytes: bytesOf(lines) };
 	});
 	const messages: ArtifactCommentThreadsMessage[] = [];
 	let lines: string[] = [];
 	let ids: string[] = [];
 	let length = frameLength;
+	let bytes = frameBytes;
 	const flush = () => {
 		if (ids.length === 0) return;
-		messages.push({ message: limitMessage([...head, ...lines, ...tail].join("\n"), MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH), threadIds: ids });
+		const message = limitMessage([...head, ...lines, ...tail].join("\n"), MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
+		messages.push({ message: maxBytes === undefined ? message : limitMessageBytes(message, maxBytes), threadIds: ids });
 		lines = [];
 		ids = [];
 		length = frameLength;
+		bytes = frameBytes;
 	};
 	for (const block of blocks) {
-		const cost = block.lines.reduce((sum, line) => sum + lineCost(line), 0);
-		if (ids.length > 0 && length + cost > MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH) flush();
+		const over = length + block.length > MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH || (maxBytes !== undefined && bytes + block.bytes > maxBytes);
+		if (ids.length > 0 && over) flush();
 		lines.push(...block.lines);
 		ids.push(block.id);
-		length += cost;
+		length += block.length;
+		bytes += block.bytes;
 	}
 	flush();
 	return messages;

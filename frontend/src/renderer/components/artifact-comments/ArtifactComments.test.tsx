@@ -14,12 +14,13 @@ import {
 	type ArtifactCommentsSnapshot,
 	type ArtifactCommentThread,
 } from "../../../shared/artifact-comments";
+import { unsentArtifactCommentThreads, useArtifactCommentSendStore } from "./send-to-agent";
 import { useArtifactComments } from "./useArtifactComments";
 import { useCommentBridge } from "./useCommentBridge";
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), navigate: vi.fn(), client: {} as Record<string, unknown> }));
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cp.test", userId: "owner-1" }) }));
-vi.mock("../../hooks/useSendToSessionWorker", () => ({ useSendToSessionWorker: () => mocks.send }));
+vi.mock("../../hooks/useSendToSessionWorker", () => ({ sessionWorkerMessageMaxBytes: () => undefined, useSendToSessionWorker: () => mocks.send }));
 vi.mock("../../lib/navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
 // The published page, framed from the share host: a plain frame here.
 vi.mock("../SharedArtifactFrame", () => ({
@@ -142,6 +143,7 @@ beforeEach(() => {
 	mocks.navigate.mockReset();
 	useUiStore.getState().clearGlobalToast();
 	bridgeReceived.length = 0;
+	useArtifactCommentSendStore.setState({ delivered: {}, inFlight: new Set() });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -242,6 +244,83 @@ describe("ArtifactCommentsWorkspace", () => {
 		await userEvent.click(await within(popover).findByRole("button", { name: "Send to agent" }));
 		expect(await within(popover).findByRole("alert")).toHaveTextContent("The session isn't running.");
 		expect(client.markArtifactShareThreadSent).not.toHaveBeenCalled();
+		port.close();
+	});
+
+	it("bulk sends the chosen unsent threads, anyone's, in one message and marks each sent", async () => {
+		const second = thread({ id: "t2", anchor: { path: "body>main:1>p:2", tag: "p", textHash: "0123456789abcdef", excerpt: "Staging first." }, comments: [
+			{ id: "c3", threadId: "t2", clientId: "k3", author: sam, body: "Mention the bucket name.", createdAt: "2026-11-23T08:30:00Z", editedAt: null, deleted: false },
+		] });
+		const third = thread({ id: "t3", anchor: { path: "body>main:1>p:3", tag: "p", textHash: "fedcba9876543210", excerpt: "Costs." }, comments: [
+			{ id: "c4", threadId: "t3", clientId: "k4", author: aditi, body: "Drop the cost table.", createdAt: "2026-11-23T08:40:00Z", editedAt: null, deleted: false },
+		] });
+		const sent = thread({ id: "t4", sentToAgentAt: "2026-11-23T10:00:00Z" });
+		const client = fakeClient(snapshot({ threads: [thread(), second, third, sent] }));
+		mocks.send.mockResolvedValue(undefined);
+		const { port } = await ready(client);
+		const bar = await screen.findByTestId("published-artifact-comments-bar");
+		expect(within(bar).getByRole("status")).toHaveTextContent("3 comments not sent to the agent");
+		await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
+		const list = await screen.findByRole("list", { name: "Comments not sent to the agent" });
+		const boxes = within(list).getAllByRole("checkbox", { name: "Include in send" });
+		expect(boxes).toHaveLength(3);
+		await userEvent.click(boxes[2]!);
+		expect(within(bar).getByRole("status")).toHaveTextContent("2 comments not sent to the agent");
+		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
+
+		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledTimes(2));
+		expect(client.markArtifactShareThreadSent.mock.calls.map(([, id]) => id).sort()).toEqual(["t1", "t2"]);
+		expect(mocks.send).toHaveBeenCalledTimes(1);
+		const [message] = mocks.send.mock.calls[0];
+		expect(message).toContain("Yes, will add.");
+		expect(message).toContain("Mention the bucket name.");
+		expect(message).not.toContain("Drop the cost table.");
+		expect(useUiStore.getState().globalToast).toMatchObject({ title: "Sent to cloudflare-video-setup" });
+		port.close();
+	});
+
+	it("shows no bulk send bar to someone who isn't the owner", async () => {
+		const { port } = await ready(fakeClient(snapshot({ you: { userId: "sam-1", isOwner: false } })));
+		await screen.findByTestId("published-frame");
+		expect(screen.queryByTestId("published-artifact-comments-bar")).not.toBeInTheDocument();
+		port.close();
+	});
+
+	it("opens the thread chosen in Review, even beside another on the same element", async () => {
+		const { port } = await ready(fakeClient(snapshot({ threads: twoThreads() })));
+		const bar = await screen.findByTestId("published-artifact-comments-bar");
+		for (const [id, text] of [["t2", "Title is too long"], ["t1", "Can we say"]] as const) {
+			await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
+			const list = await screen.findByRole("list", { name: "Comments not sent to the agent" });
+			const row = within(list).getAllByRole("listitem").find((item) => item.textContent?.includes(text))!;
+			await userEvent.click(within(row).getByText(new RegExp(text)));
+			const popover = await screen.findByRole("complementary", { name: "Comments" });
+			await waitFor(() => expect(popover.querySelector(`[data-thread-id="${id}"]:not([data-thread-folded])`)).not.toBeNull());
+		}
+		port.close();
+	});
+
+	it("keeps a reply the agent did not get unsent, whatever the sent mark's time", () => {
+		const reply = { id: "c9", threadId: "t1", clientId: "k9", author: sam, body: "One more thing.", createdAt: "2026-11-23T09:30:00Z", editedAt: null, deleted: false };
+		const marked = thread({ sentToAgentAt: "2026-11-23T10:00:00Z", comments: [...thread().comments, reply] });
+		expect(unsentArtifactCommentThreads([marked], {})).toEqual([]);
+		expect(unsentArtifactCommentThreads([marked], { t1: ["c1", "c2"] })).toEqual([marked]);
+		expect(unsentArtifactCommentThreads([marked], { t1: ["c1", "c2", "c9"] })).toEqual([]);
+	});
+
+	it("never sends a thread twice at once from the bar and its own Send", async () => {
+		const client = fakeClient();
+		let deliver: () => void = () => undefined;
+		mocks.send.mockImplementation(() => new Promise<void>((resolve) => { deliver = resolve; }));
+		const { port } = await ready(client);
+		const bar = await screen.findByTestId("published-artifact-comments-bar");
+		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
+		const popover = await openElement(port);
+		expect(await within(popover).findByRole("button", { name: "Send to agent" })).toBeDisabled();
+		expect(mocks.send).toHaveBeenCalledTimes(1);
+		await act(async () => deliver());
+		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledTimes(1));
+		expect(useArtifactCommentSendStore.getState().delivered).toEqual({ t1: ["c1", "c2"] });
 		port.close();
 	});
 

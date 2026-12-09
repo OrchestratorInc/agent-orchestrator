@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
 	media: { url: "https://share.test/file", fetchedAt: Date.now(), refreshes: 0, listeners: new Set<() => void>() },
 }));
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cp.test", userId: "owner-1" }) }));
-vi.mock("../../hooks/useSendToSessionWorker", () => ({ useSendToSessionWorker: () => vi.fn() }));
+vi.mock("../../hooks/useSendToSessionWorker", () => ({ sessionWorkerMessageMaxBytes: () => undefined, useSendToSessionWorker: () => vi.fn() }));
 vi.mock("../../lib/navigate-to-session", () => ({ useNavigateToSession: () => vi.fn() }));
 // The published file: a plain frame, or the comment view's own media from its content URL.
 vi.mock("../SharedArtifactFrame", () => ({

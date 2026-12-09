@@ -115,7 +115,7 @@ export function ArtifactCommentsWorkspace({ kind, mediaKey, onClose, onShown, ou
 	const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
 	// The element whose comments are open: a picked one brings its anchor for a
 	// new comment; a video's seek-bar badge brings every group at it (keys).
-	const [element, setElement] = useState<{ path: string; anchor: ArtifactCommentAnchor | null; keys?: string[] } | null>(null);
+	const [element, setElement] = useState<{ path: string; anchor: ArtifactCommentAnchor | null; keys?: string[]; threadId?: string } | null>(null);
 	// Where the selected element is in the frame, from the bridge: the popover sits beside it.
 	const [selection, setSelection] = useState<({ path: string } & CommentsSelectionRect) | null>(null);
 	const closePopover = useCallback(() => setElement(null), []);
@@ -273,7 +273,7 @@ export function ArtifactCommentsWorkspace({ kind, mediaKey, onClose, onShown, ou
 				{sendTarget ? (
 					<PublishedArtifactCommentsBar
 						comments={comments}
-						onShow={(thread) => setElement({ path: artifactCommentAnchorKey(thread.anchor), anchor: null })}
+						onShow={(thread) => setElement({ path: artifactCommentAnchorKey(thread.anchor), anchor: null, threadId: thread.id })}
 						raised={media === "video"}
 						target={sendTarget}
 					/>

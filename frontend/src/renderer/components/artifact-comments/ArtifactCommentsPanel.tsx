@@ -21,7 +21,7 @@ import {
 } from "../../../shared/artifact-comments";
 import { useArtifactCommentAuthorLabel } from "./author-label";
 import { artifactCommentAnchorText } from "./anchor-label";
-import { useSendArtifactCommentThreads, type ArtifactCommentsSendTarget } from "./send-to-agent";
+import { useArtifactCommentSendStore, useSendArtifactCommentThreads, type ArtifactCommentsSendTarget } from "./send-to-agent";
 import { isPendingId, type ArtifactCommentsState } from "./useArtifactComments";
 
 export type Viewer = { userId: string; isOwner: boolean };
@@ -388,16 +388,18 @@ function SendThreadAction({ comments, onError, target, thread, version }: {
 }) {
 	const { t } = useTranslation();
 	const sendThreads = useSendArtifactCommentThreads(target, comments.markSent);
-	const [sending, setSending] = useState(false);
+	const [clicked, setClicked] = useState(false);
+	const inFlight = useArtifactCommentSendStore((state) => state.inFlight.has(thread.id));
+	const sending = clicked || inFlight;
 	const send = async () => {
-		setSending(true);
+		setClicked(true);
 		onError(null);
 		try {
 			await sendThreads([thread], version);
 		} catch (cause) {
 			onError(cause instanceof Error && cause.message ? cause.message : t("artifactComments.sendError"));
 		} finally {
-			setSending(false);
+			setClicked(false);
 		}
 	};
 	return (
@@ -502,7 +504,7 @@ export type ArtifactCommentsPanelProps = {
 	 * and the popover is a new comment on it; from its count, no anchor, and the
 	 * popover is its threads.
 	 */
-	element: { path: string; anchor: ArtifactCommentAnchor | null };
+	element: { path: string; anchor: ArtifactCommentAnchor | null; threadId?: string };
 	/** Closes the popover; comment mode stays on. */
 	onClose: () => void;
 	/** A new comment posted: show the element's threads, the new one open. */
@@ -567,6 +569,10 @@ export function ArtifactCommentsPanel({
 		setOpenThreadId(null);
 		setShowResolved(false);
 	}, [element.path]);
+	// A thread chosen from elsewhere (the bar's Review list) opens, even on the element already shown.
+	useEffect(() => {
+		if (element.threadId) setOpenThreadId(element.threadId);
+	}, [element]);
 	const chosen = anchor ? null
 		: (openThreadId !== null ? [...threads, ...resolvedThreads].find((thread) => thread.id === openThreadId) : undefined)
 			// Only resolved threads here: the first opens once they're shown.

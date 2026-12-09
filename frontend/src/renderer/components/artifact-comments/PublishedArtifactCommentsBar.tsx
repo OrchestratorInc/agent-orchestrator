@@ -9,20 +9,8 @@ import { Pressable } from "../ui/pressable";
 import type { ArtifactCommentThread } from "../../../shared/artifact-comments";
 import { artifactCommentAnchorText } from "./anchor-label";
 import { useAuthorName, type Viewer } from "./ArtifactCommentsPanel";
-import { useSendArtifactCommentThreads, type ArtifactCommentsSendTarget } from "./send-to-agent";
-import { isPendingId, type ArtifactCommentsState } from "./useArtifactComments";
-
-/** Open threads the agent has not seen in full: never sent, or with a comment since. */
-export function unsentArtifactCommentThreads(threads: readonly ArtifactCommentThread[]): ArtifactCommentThread[] {
-	return threads.filter((thread) => {
-		if (thread.status !== "open" || isPendingId(thread.id)) return false;
-		const live = thread.comments.filter((comment) => !comment.deleted && !isPendingId(comment.id));
-		if (live.length === 0) return false;
-		if (!thread.sentToAgentAt) return true;
-		const sent = Date.parse(thread.sentToAgentAt);
-		return live.some((comment) => Date.parse(comment.createdAt) > sent);
-	});
-}
+import { unsentArtifactCommentThreads, useArtifactCommentSendStore, useSendArtifactCommentThreads, type ArtifactCommentsSendTarget } from "./send-to-agent";
+import type { ArtifactCommentsState } from "./useArtifactComments";
 
 type Status = "idle" | "sending" | "sent" | "error";
 
@@ -47,7 +35,8 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 	const snapshot = comments.snapshot;
 	const viewer: Viewer = snapshot?.you ?? { userId: "", isOwner: false };
 	const threads = snapshot?.threads;
-	const unsent = useMemo(() => unsentArtifactCommentThreads(threads ?? []), [threads]);
+	const delivered = useArtifactCommentSendStore((state) => state.delivered);
+	const unsent = useMemo(() => unsentArtifactCommentThreads(threads ?? [], delivered), [delivered, threads]);
 	const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set());
 	const chosen = unsent.filter((thread) => !excluded.has(thread.id));
 	const [open, setOpen] = useState(false);
@@ -111,7 +100,7 @@ export function PublishedArtifactCommentsBar({ comments, onShow, raised = false,
 									{status === "error" ? <span className="text-error">{error}</span> : (
 										<>
 											<span className="font-medium text-foreground">{t("artifactComments.local.count", { count: chosen.length })}</span>{" "}
-											<span className="text-muted-foreground">{t("artifactComments.bulk.notSent")}</span>
+											<span className="text-muted-foreground">{t("artifactComments.bulk.notSent", { count: chosen.length })}</span>
 										</>
 									)}
 								</span>

@@ -246,6 +246,22 @@ describe("formatArtifactCommentThreadsMessages", () => {
 		expect(only!.message).toContain("2. Where: <p>  [selector: body>p:2]\n- Sam: hi");
 	});
 
+	it("fits a terminal session's byte limit with wide characters, keeping every thread and the closing request", () => {
+		const wide = Array.from({ length: 3 }, (_, index) => thread(`w${index}`, `body>p:${index}`, "2026-11-23T10:00:00Z", "open", [comment(`${index}`, "标".repeat(900))]));
+		const bytes = (text: string) => new TextEncoder().encode(text).length;
+		expect(formatArtifactCommentThreadsMessages(wide, { path: "a.html", version: 1 })).toHaveLength(1);
+		const messages = formatArtifactCommentThreadsMessages(wide, { path: "a.html", version: 1 }, { maxBytes: 4096 });
+		expect(messages.flatMap((item) => item.threadIds)).toEqual(["w0", "w1", "w2"]);
+		for (const { message } of messages) {
+			expect(bytes(message)).toBeLessThanOrEqual(4096);
+			expect(message.endsWith("They will republish it.")).toBe(true);
+		}
+		const [long] = formatArtifactCommentThreadsMessages([thread("l", "body>p:1", "2026-11-23T10:00:00Z", "open", [comment("1", "标".repeat(1200)), comment("2", "字".repeat(1200), aditi)])], { path: "a.html", version: 1 }, { maxBytes: 4096 });
+		expect(bytes(long!.message)).toBeLessThanOrEqual(4096);
+		expect(long!.message).toContain("- Aditi: 字");
+		expect(long!.message.endsWith("They will republish it.")).toBe(true);
+	});
+
 	it("splits threads across messages that each fit the limit, keeping every thread", () => {
 		const threads = Array.from({ length: 6 }, (_, index) => thread(`t${index}`, `body>p:${index}`, "2026-11-23T10:00:00Z", "open", [comment(`${index}`, "word ".repeat(220))]));
 		const messages = formatArtifactCommentThreadsMessages(threads, { path: "a.html", version: 1 });
