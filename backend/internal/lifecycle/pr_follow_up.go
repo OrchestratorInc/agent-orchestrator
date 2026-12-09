@@ -181,7 +181,7 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		if !ok {
 			continue
 		}
-		_, waitsOutLimit := limited[rec.ID]
+		waitsOutLimit := !limited[rec.ID].UsageLimitResumesAt.IsZero()
 		if err := m.followUpSession(ctx, rec, listed, all, deps, parents, waitsOnPersonsAnswer(rec, claims[rec.ID]), waitsOutLimit, plans, resume); err != nil {
 			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
@@ -196,10 +196,11 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 }
 
 // usageLimitResumes reads which swept sessions wait out a usage limit AO
-// resumes them from. A failed read sweeps them as before.
-func (m *Manager) usageLimitResumes(ctx context.Context, listedBy map[domain.SessionID][]domain.PullRequest) map[domain.SessionID]time.Time {
+// resumes them from: their latest turn failed on it with a resume scheduled.
+// A failed read sweeps them as before.
+func (m *Manager) usageLimitResumes(ctx context.Context, listedBy map[domain.SessionID][]domain.PullRequest) map[domain.SessionID]domain.LatestTurnFailure {
 	reader, ok := m.store.(interface {
-		UsageLimitResumes(context.Context, []domain.SessionID) (map[domain.SessionID]time.Time, error)
+		ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error)
 	})
 	if !ok || len(listedBy) == 0 {
 		return nil
@@ -208,7 +209,7 @@ func (m *Manager) usageLimitResumes(ctx context.Context, listedBy map[domain.Ses
 	for id := range listedBy {
 		ids = append(ids, id)
 	}
-	resumes, err := reader.UsageLimitResumes(ctx, ids)
+	resumes, err := reader.ListFailedLatestTurns(ctx, ids)
 	if err != nil {
 		slog.Default().Warn("lifecycle: read usage-limit resumes", "err", err)
 	}

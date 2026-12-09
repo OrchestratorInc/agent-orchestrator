@@ -1055,8 +1055,12 @@ type usageLimitStore struct {
 	resumes map[domain.SessionID]time.Time
 }
 
-func (u usageLimitStore) UsageLimitResumes(context.Context, []domain.SessionID) (map[domain.SessionID]time.Time, error) {
-	return u.resumes, nil
+func (u usageLimitStore) ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error) {
+	out := map[domain.SessionID]domain.LatestTurnFailure{}
+	for id, at := range u.resumes {
+		out[id] = domain.LatestTurnFailure{Error: "You've hit your limit", UsageLimitResumesAt: at}
+	}
+	return out, nil
 }
 
 // An agent a usage limit stopped is resumed by AO at the reset: until then the
