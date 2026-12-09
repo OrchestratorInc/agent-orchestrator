@@ -4034,7 +4034,7 @@ function ProjectlessMark({ className }: { className?: string }) {
 /**
  * A Detailed row's second line: the project (or the branch), then where the
  * session runs when that is not this computer (the cloud, or a remote machine
- * by name), and the agent's logo at the right end.
+ * by name), and the time or the activity in words at the right end.
  */
 function SessionRowDetail({
 	session,
