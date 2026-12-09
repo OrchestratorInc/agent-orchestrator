@@ -424,7 +424,7 @@ function DevicePage({
 function DeviceIntro({ action, error }: { action: ReactNode; error?: string }) {
 	const { t } = useTranslation();
 	return (
-		<DevicePage center description={t("device.introBody")} icon={<Smartphone className="size-8" />} title={t("device.introTitle")}>
+		<DevicePage center description={t("device.introBody")} icon={<Smartphone className="size-icon-display" />} title={t("device.introTitle")}>
 			<div className="flex flex-col items-center gap-3">
 				{error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]" role="alert">{error}</p> : null}
 				{action}

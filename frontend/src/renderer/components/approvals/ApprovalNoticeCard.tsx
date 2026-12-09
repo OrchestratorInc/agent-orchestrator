@@ -88,7 +88,7 @@ export function ApprovalNoticeCard({
 			    option and the buttons under it all share the card's one left edge. */}
 			<p id={`${id}-help`} className="flex h-4 min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 				{provider ? (
-					<AgentAvatar className="size-3.5 shrink-0" decorative provider={provider} />
+					<AgentAvatar className="size-icon-sm shrink-0" decorative provider={provider} />
 				) : (
 					<CircleAlert className="size-icon-sm shrink-0 text-status-needs-you" aria-hidden="true" />
 				)}

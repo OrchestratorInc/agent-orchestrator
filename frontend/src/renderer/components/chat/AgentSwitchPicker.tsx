@@ -684,7 +684,7 @@ export function AgentModelPicker({
 				data-telemetry-id={terminal ? undefined : "composer.model_picker"}
 			>
 				{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
-					: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-3.5" />}
+					: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
 				{loadingModels && !savedLabel && !pending && !terminal ? (
 					<span className="flex items-center gap-1.5 text-muted-foreground">
 						<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
@@ -1214,9 +1214,9 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 				<ProviderMark provider={agent} className="size-5" />
 				<span className="flex min-w-0 flex-1 flex-col">
 					<span className="truncate font-medium">{label}</span>
-					<span className="truncate text-micro text-muted-foreground">{reason}</span>
+					<span className="truncate text-caption text-muted-foreground">{reason}</span>
 				</span>
-				<span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-micro font-medium">{action}</span>
+				<span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-caption font-medium">{action}</span>
 			</OptionMenuItem>
 		</div>
 	);

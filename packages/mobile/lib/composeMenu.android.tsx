@@ -1,8 +1,9 @@
 import { Box, Button, DropdownMenu, DropdownMenuItem, Host, Icon, RNHostView, Row, Text } from "@expo/ui/jetpack-compose";
 import { align, fillMaxWidth, height, onSizeChanged, padding, semantics, testID, weight, width as widthModifier, type ModifierConfig } from "@expo/ui/jetpack-compose/modifiers";
-import { createContext, useContext, useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { BackHandler, PixelRatio, StyleSheet } from "react-native";
 import { COMPOSER_DISC } from "./chat/composerStyles";
+import { haptics } from "./haptics";
 import { logoFor } from "./harnessLogoAssets";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { materialDrawable } from "./toolbarIcon.android";
@@ -23,6 +24,78 @@ export const KEEP_KEYBOARD = { focusable: false } as const;
  * way back to the parent, so it keeps KEEP_KEYBOARD.
  */
 export const SUBMENU = { ...KEEP_KEYBOARD, dismissOnClickOutside: false } as const;
+
+/**
+ * The longest a tap lasts, in ms: from the finger landing, when a menu's popup
+ * hears it, to the trigger's click as it lifts (about 160 ms measured). A
+ * trigger that only hears the click takes a menu that closed this recently for
+ * closed by its own tap, so a tap elsewhere that closes the menu and a quick
+ * tap on the trigger after it lose that second tap: the window stays short.
+ */
+export const TAP_MS = 300;
+
+/**
+ * How far apart, in ms, the popup closing and the trigger's touch landing are
+ * when one finger did both (about 10 ms measured). A trigger that hears its
+ * touch land compares the two, however long the finger stays down.
+ */
+export const SAME_TOUCH_MS = 100;
+
+/**
+ * The menu an outside tap closed last, and when: one for the whole screen, as
+ * one tap closes one menu. The chat's plus and its model capsule each have
+ * their own triggers, and a record kept per trigger outlived a tap on the
+ * other: the plus tapped soon after a tap on the capsule that closed the
+ * plus's menu was taken for that tap and opened nothing.
+ */
+let closedMenu: { owner: object; menu: string; at: number } | null = null;
+
+/**
+ * Triggers that open their menu and close it again, as a toggle.
+ *
+ * A popup that leaves the keyboard up does not take focus, so a tap on the
+ * trigger of an open menu reaches both: the popup hears a tap outside itself
+ * and closes the menu as the finger lands, and the trigger's click, as it
+ * lifts, opened it again. The menu flickered and stayed open. A trigger click
+ * within a tap of its own menu closing that way is that same tap, and leaves
+ * the menu shut. Another menu's trigger still opens its menu at once.
+ *
+ * Opening ticks a light haptic.
+ */
+export function useMenuTriggers() {
+	const owner = useRef({}).current;
+	return useMemo(() => ({
+		/** The popup's onDismissRequest: an outside tap, or a tap on the trigger, closing `menu`. */
+		onDismiss: (menu: string, close: () => void) => () => {
+			closedMenu = { owner, menu, at: Date.now() };
+			close();
+		},
+		/**
+		 * The trigger's click: opens `menu`, or closes it while `open`. A trigger
+		 * that hears its touch land passes when, as `touchedAt`; a click with no
+		 * touch, from TalkBack or a keyboard, passes nothing.
+		 */
+		onTrigger: (menu: string, open: boolean, show: () => void, close: () => void, touchedAt?: number) => () => {
+			// Only the click that follows the closing tap is that tap: the next
+			// click on any trigger, this one or another's, opens.
+			const last = closedMenu;
+			closedMenu = null;
+			if (open) {
+				close();
+				return;
+			}
+			if (last?.owner === owner && last.menu === menu && closedByThisTap(last.at, touchedAt)) return;
+			haptics.tap();
+			show();
+		},
+	}), []);
+}
+
+/** Whether the menu that closed at `closedAt` closed under the tap whose click this is. */
+function closedByThisTap(closedAt: number, touchedAt: number | undefined): boolean {
+	if (touchedAt === undefined) return Date.now() - closedAt < TAP_MS;
+	return Math.abs(touchedAt - closedAt) < SAME_TOUCH_MS;
+}
 
 /** A menu that does not take focus never hears back, so the screen closes it. */
 export function useCloseMenuOnBack(open: boolean, close: () => void) {
