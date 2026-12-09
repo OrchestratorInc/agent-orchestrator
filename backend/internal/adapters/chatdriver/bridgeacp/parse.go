@@ -1,0 +1,382 @@
+package bridgeacp
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// Sink receives the provider-neutral output of one headless turn.
+type Sink interface {
+	// Text appends assistant prose.
+	Text(text string)
+	// Thought appends assistant reasoning.
+	Thought(text string)
+	// ToolStarted opens a tool call.
+	ToolStarted(id, title string, input any)
+	// ToolFinished settles a tool call opened by ToolStarted.
+	ToolFinished(id string, output string, failed bool)
+	// NativeSession reports the provider's own session or thread id, which the next turn continues.
+	NativeSession(id string)
+	// Failed reports a provider-declared turn failure.
+	Failed(message string)
+}
+
+// Format names how a headless CLI writes a turn to stdout.
+type Format int
+
+const (
+	// FormatText is plain prose.
+	FormatText Format = iota
+	// FormatJSONLines is newline-delimited JSON events.
+	FormatJSONLines
+	// FormatJSONDocument is a single JSON document printed when the turn ends.
+	FormatJSONDocument
+)
+
+// maxLine bounds a single stdout line.
+const maxLine = 16 << 20
+
+// Parse reads one turn's stdout to EOF and reports it to sink.
+func Parse(r io.Reader, format Format, sink Sink) error {
+	switch format {
+	case FormatJSONDocument:
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return err
+		}
+		p := newEventParser(sink)
+		trimmed := strings.TrimSpace(string(data))
+		if trimmed == "" {
+			return nil
+		}
+		value, ok := jsonDocument(trimmed)
+		if !ok {
+			sink.Text(trimmed)
+			return nil
+		}
+		p.document(value)
+		return nil
+	case FormatJSONLines:
+		p := newEventParser(sink)
+		return scanLines(r, func(line string) {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				return
+			}
+			if trimmed[0] == '{' {
+				var event map[string]any
+				if err := json.Unmarshal([]byte(trimmed), &event); err == nil {
+					p.event(event)
+					return
+				}
+			}
+			p.prose(line + "\n")
+		})
+	default:
+		return scanLines(r, func(line string) { sink.Text(line + "\n") })
+	}
+}
+
+// jsonDocument decodes a provider's single JSON result.
+func jsonDocument(output string) (any, bool) {
+	var value any
+	if err := json.Unmarshal([]byte(output), &value); err == nil {
+		return value, true
+	}
+	lines := strings.Split(output, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if start := strings.IndexByte(line, '{'); start >= 0 {
+			line = line[start:]
+		} else {
+			continue
+		}
+		if err := json.Unmarshal([]byte(line), &value); err == nil {
+			return value, true
+		}
+	}
+	return nil, false
+}
+
+func scanLines(r io.Reader, handle func(string)) error {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64<<10), maxLine)
+	for scanner.Scan() {
+		handle(scanner.Text())
+	}
+	return scanner.Err()
+}
+
+// eventParser maps JSON events onto a Sink.
+type eventParser struct {
+	sink       Sink
+	streamed   bool
+	sawDeltas  bool
+	openTools  map[string]bool
+	toolSerial int
+}
+
+func newEventParser(sink Sink) *eventParser {
+	return &eventParser{sink: sink, openTools: map[string]bool{}}
+}
+
+func (p *eventParser) text(text string) {
+	if text == "" {
+		return
+	}
+	p.streamed = true
+	p.sink.Text(text)
+}
+
+func (p *eventParser) prose(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	p.text(text)
+}
+
+func (p *eventParser) session(event map[string]any) {
+	for _, key := range []string{"session_id", "sessionId", "thread_id", "threadId", "conversation_id", "conversationId"} {
+		if id := stringField(event, key); id != "" {
+			p.sink.NativeSession(id)
+			return
+		}
+	}
+	if session, ok := event["session"].(map[string]any); ok {
+		if id := stringField(session, "id"); id != "" {
+			p.sink.NativeSession(id)
+		}
+	}
+}
+
+// event handles one JSON line.
+func (p *eventParser) event(event map[string]any) {
+	p.session(event)
+	kind := strings.ToLower(stringField(event, "type"))
+	if kind == "" {
+		kind = strings.ToLower(stringField(event, "event"))
+	}
+	switch {
+	case kind == "system" || kind == "init" || kind == "session" || kind == "session_started" || kind == "start":
+		return
+	case kind == "assistant" || kind == "user":
+		// Claude Code stream-json: a whole message with typed content blocks.
+		message, _ := event["message"].(map[string]any)
+		if message == nil {
+			message = event
+		}
+		p.contentBlocks(kind, message["content"])
+	case kind == "result":
+		if isTrue(event["is_error"]) {
+			p.sink.Failed(firstNonEmpty(stringField(event, "result"), stringField(event, "error"), "the provider reported a failed turn"))
+			return
+		}
+		if !p.streamed {
+			p.text(firstNonEmpty(stringField(event, "result"), stringField(event, "text"), stringField(event, "output")))
+		}
+	case kind == "error" || strings.HasSuffix(kind, ".error") || strings.HasSuffix(kind, "_error"):
+		p.sink.Failed(firstNonEmpty(stringField(event, "message"), stringField(event, "error"), nestedString(event, "error", "message"), "the provider reported an error"))
+	case strings.Contains(kind, "reason") || strings.Contains(kind, "thought") || strings.Contains(kind, "thinking"):
+		p.sink.Thought(firstNonEmpty(stringField(event, "delta"), stringField(event, "text"), stringField(event, "content"), stringField(event, "thinking")))
+	case strings.Contains(kind, "tool"):
+		p.tool(kind, event)
+	case strings.Contains(kind, "delta") || kind == "chunk" || kind == "token":
+		p.sawDeltas = true
+		p.text(firstNonEmpty(stringField(event, "delta"), stringField(event, "text"), stringField(event, "content"), nestedString(event, "delta", "text")))
+	case kind == "message" || kind == "assistant_message" || kind == "agent_message" || kind == "text" || kind == "response" || kind == "final" || kind == "answer" || kind == "done" || kind == "complete" || kind == "completed" || kind == "turn_end" || kind == "end":
+		if role := stringField(event, "role"); role != "" && role != "assistant" && role != "agent" && role != "model" {
+			return
+		}
+		if p.sawDeltas {
+			return
+		}
+		if text := firstNonEmpty(stringField(event, "text"), stringField(event, "content"), stringField(event, "message"), stringField(event, "response"), stringField(event, "result"), stringField(event, "output")); text != "" {
+			if (kind == "done" || kind == "complete" || kind == "completed" || kind == "turn_end" || kind == "end" || kind == "final") && p.streamed {
+				return
+			}
+			p.text(text)
+			return
+		}
+		p.contentBlocks("assistant", event["content"])
+	}
+}
+
+// document handles a single JSON result such as `cn -p --format json`.
+func (p *eventParser) document(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		p.session(typed)
+		switch strings.ToLower(stringField(typed, "status")) {
+		case "error", "failed", "aborted", "timeout":
+			p.sink.Failed(firstNonEmpty(stringField(typed, "error"), nestedString(typed, "error", "message"), stringField(typed, "message"), "the provider reported a "+stringField(typed, "status")+" turn"))
+			return
+		}
+		if isTrue(typed["is_error"]) {
+			p.sink.Failed(firstNonEmpty(stringField(typed, "error"), stringField(typed, "result"), "the provider reported a failed turn"))
+			return
+		}
+		if text := firstNonEmpty(stringField(typed, "response"), stringField(typed, "result"), stringField(typed, "text"), stringField(typed, "output"), stringField(typed, "content"), stringField(typed, "message"), stringField(typed, "answer")); text != "" {
+			p.text(text)
+			return
+		}
+		p.contentBlocks("assistant", typed["content"])
+		if !p.streamed {
+			if messages, ok := typed["messages"].([]any); ok {
+				for i := len(messages) - 1; i >= 0; i-- {
+					message, _ := messages[i].(map[string]any)
+					if message == nil || stringField(message, "role") != "assistant" {
+						continue
+					}
+					if text := stringField(message, "content"); text != "" {
+						p.text(text)
+						return
+					}
+					p.contentBlocks("assistant", message["content"])
+					return
+				}
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if event, ok := item.(map[string]any); ok {
+				p.event(event)
+			}
+		}
+	case string:
+		p.text(typed)
+	}
+}
+
+func (p *eventParser) contentBlocks(role string, content any) {
+	switch typed := content.(type) {
+	case string:
+		if role == "assistant" {
+			p.text(typed)
+		}
+	case []any:
+		for _, raw := range typed {
+			block, _ := raw.(map[string]any)
+			if block == nil {
+				continue
+			}
+			switch stringField(block, "type") {
+			case "text":
+				if role == "assistant" {
+					p.text(stringField(block, "text"))
+				}
+			case "thinking", "reasoning":
+				p.sink.Thought(firstNonEmpty(stringField(block, "thinking"), stringField(block, "text")))
+			case "tool_use", "server_tool_use":
+				id := firstNonEmpty(stringField(block, "id"), p.nextToolID())
+				p.openTools[id] = true
+				p.sink.ToolStarted(id, toolTitle(block), block["input"])
+			case "tool_result":
+				id := stringField(block, "tool_use_id")
+				if id == "" || !p.openTools[id] {
+					continue
+				}
+				delete(p.openTools, id)
+				p.sink.ToolFinished(id, flattenText(block["content"]), isTrue(block["is_error"]))
+			}
+		}
+	}
+}
+
+func (p *eventParser) tool(kind string, event map[string]any) {
+	id := firstNonEmpty(stringField(event, "tool_call_id"), stringField(event, "toolCallId"), stringField(event, "call_id"), stringField(event, "callId"), stringField(event, "id"), nestedString(event, "tool", "id"))
+	finished := strings.Contains(kind, "result") || strings.Contains(kind, "end") || strings.Contains(kind, "complete") ||
+		strings.Contains(kind, "finish") || strings.Contains(kind, "done") || strings.Contains(kind, "output")
+	if finished {
+		if id == "" || !p.openTools[id] {
+			return
+		}
+		delete(p.openTools, id)
+		failed := isTrue(event["is_error"]) || isTrue(event["error"]) || strings.EqualFold(stringField(event, "status"), "failed")
+		p.sink.ToolFinished(id, firstNonEmpty(stringField(event, "output"), stringField(event, "result"), flattenText(event["content"])), failed)
+		return
+	}
+	if id == "" {
+		id = p.nextToolID()
+	}
+	if p.openTools[id] {
+		return
+	}
+	p.openTools[id] = true
+	input := event["input"]
+	if input == nil {
+		input = firstNonNil(event["arguments"], event["args"], event["params"])
+	}
+	p.sink.ToolStarted(id, toolTitle(event), input)
+}
+
+func (p *eventParser) nextToolID() string {
+	p.toolSerial++
+	return fmt.Sprintf("tool-%d", p.toolSerial)
+}
+
+func toolTitle(event map[string]any) string {
+	name := firstNonEmpty(stringField(event, "name"), stringField(event, "tool_name"), stringField(event, "toolName"), stringField(event, "tool"), nestedString(event, "tool", "name"), "tool")
+	if title := stringField(event, "title"); title != "" {
+		return title
+	}
+	return name
+}
+
+func stringField(event map[string]any, key string) string {
+	if event == nil {
+		return ""
+	}
+	value, _ := event[key].(string)
+	return value
+}
+
+func nestedString(event map[string]any, outer, inner string) string {
+	nested, _ := event[outer].(map[string]any)
+	return stringField(nested, inner)
+}
+
+func flattenText(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return typed
+	case []any:
+		var b strings.Builder
+		for _, item := range typed {
+			switch part := item.(type) {
+			case map[string]any:
+				b.WriteString(stringField(part, "text"))
+			case string:
+				b.WriteString(part)
+			}
+		}
+		return b.String()
+	default:
+		return ""
+	}
+}
+
+func isTrue(value any) bool {
+	b, ok := value.(bool)
+	return ok && b
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func firstNonNil(values ...any) any {
+	for _, value := range values {
+		if value != nil {
+			return value
+		}
+	}
+	return nil
+}

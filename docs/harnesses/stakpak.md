@@ -118,13 +118,17 @@ mode. An unattended worker therefore stops at its first shell command, and AO
 shows it as blocked until someone answers in the terminal. A policy file the
 user wrote is left untouched.
 
+## Chat
+
+Chat uses `stakpak acp`; see [acp-bindings.md](acp-bindings.md). Stakpak
+0.3.88 answers `session/load` by recording the id only, so after a restart AO
+shows its own transcript but Stakpak itself continues without the earlier
+turns in context. Its ACP model list also omits custom providers, and a profile
+model without an `anthropic/`, `openai/` or `google/` prefix is routed to the
+Stakpak API.
+
 ## Not supported
 
-- **Chat.** Stakpak 0.3.88's ACP server (`stakpak acp`) answers
-  `session/load` by recording the id only; it neither reloads nor replays the
-  stored messages, so a restored Chat would continue without its history. Its
-  ACP model list also omits custom providers, and a profile model without an
-  `anthropic/`, `openai/` or `google/` prefix is routed to the Stakpak API.
 - **Unattended version refresh** of idle terminals: the session id is inferred
   from Stakpak's session list rather than reported by a hook, so AO restores
   only when asked.

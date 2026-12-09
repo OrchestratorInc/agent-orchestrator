@@ -1,0 +1,215 @@
+package bridgeacp
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+type recordingUpdater struct {
+	mu      sync.Mutex
+	updates []acpsdk.SessionUpdate
+}
+
+func (r *recordingUpdater) SessionUpdate(_ context.Context, n acpsdk.SessionNotification) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.updates = append(r.updates, n.Update)
+	return nil
+}
+
+func (r *recordingUpdater) texts() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, update := range r.updates {
+		switch {
+		case update.AgentMessageChunk != nil && update.AgentMessageChunk.Content.Text != nil:
+			out = append(out, "agent:"+update.AgentMessageChunk.Content.Text.Text)
+		case update.UserMessageChunk != nil && update.UserMessageChunk.Content.Text != nil:
+			out = append(out, "user:"+update.UserMessageChunk.Content.Text.Text)
+		case update.ToolCall != nil:
+			out = append(out, "tool:"+update.ToolCall.Title)
+		case update.ToolCallUpdate != nil && update.ToolCallUpdate.Status != nil:
+			out = append(out, "tool-status:"+string(*update.ToolCallUpdate.Status))
+		}
+	}
+	return out
+}
+
+// fakeProvider writes a shell script that records its argv and prints
+// Claude-style stream-json for a fixed thread.
+func fakeProvider(t *testing.T, body string) (string, string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake provider is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	argvLog := filepath.Join(dir, "argv.log")
+	script := "#!/bin/sh\n[ -s " + argvLog + " ] && printf '\\n--turn--\\n' >> " + argvLog + "\nprintf '%s' \"$*\" >> " + argvLog + "\n" + body
+	path := filepath.Join(dir, "provider")
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path, argvLog
+}
+
+const streamJSONTurn = `echo '{"type":"system","subtype":"init","session_id":"T-thread"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Hi. "},{"type":"tool_use","id":"tu1","name":"Bash","input":{"cmd":"ls"}}]}}'
+echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"a.go"}]}}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}'
+echo '{"type":"result","result":"Hi. Done.","session_id":"T-thread"}'
+`
+
+func newTestAgent(t *testing.T, provider, stateDir string, updates *recordingUpdater) *agent {
+	t.Helper()
+	recipe, err := RecipeFor(domain.HarnessAmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: provider, StateDir: stateDir, Mode: ports.PermissionModeDefault})
+	a.conn = updates
+	return a
+}
+
+func prompt(text string) []acpsdk.ContentBlock {
+	return []acpsdk.ContentBlock{acpsdk.TextBlock(text)}
+}
+
+func TestBridgeStreamsContinuesAndRestoresAConversation(t *testing.T) {
+	ctx := context.Background()
+	provider, argvLog := fakeProvider(t, streamJSONTurn)
+	state, workspace := t.TempDir(), t.TempDir()
+
+	updates := &recordingUpdater{}
+	a := newTestAgent(t, provider, state, updates)
+	created, err := a.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Modes == nil || len(created.Modes.AvailableModes) != 4 {
+		t.Fatalf("modes = %#v", created.Modes)
+	}
+	if _, err := a.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{SessionId: created.SessionId, ModeId: modeBypass}); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"first", "second"} {
+		resp, err := a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt(text)})
+		if err != nil {
+			t.Fatalf("prompt %q: %v", text, err)
+		}
+		if resp.StopReason != acpsdk.StopReasonEndTurn {
+			t.Fatalf("stop reason = %q", resp.StopReason)
+		}
+	}
+	want := []string{"agent:Hi. ", "tool:Bash", "tool-status:completed", "agent:Done."}
+	if got := updates.texts(); strings.Join(got, "|") != strings.Join(append(want, want...), "|") {
+		t.Fatalf("updates = %#v", got)
+	}
+
+	argv, err := os.ReadFile(argvLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(argv)), "\n--turn--\n")
+	if len(lines) != 2 ||
+		lines[0] != "--no-notifications --no-ide --stream-json --dangerously-allow-all -x first" ||
+		lines[1] != "threads continue T-thread --no-notifications --no-ide --stream-json --dangerously-allow-all -x second" {
+		t.Fatalf("provider argv = %q", lines)
+	}
+
+	// A fresh bridge process restores the transcript and keeps the thread.
+	replayed := &recordingUpdater{}
+	b := newTestAgent(t, provider, state, replayed)
+	if _, err := b.LoadSession(ctx, acpsdk.LoadSessionRequest{SessionId: created.SessionId, Cwd: workspace}); err != nil {
+		t.Fatal(err)
+	}
+	wantReplay := []string{"user:first", "agent:Hi. Done.", "user:second", "agent:Hi. Done."}
+	if got := replayed.texts(); strings.Join(got, "|") != strings.Join(wantReplay, "|") {
+		t.Fatalf("replay = %#v", got)
+	}
+	if _, err := b.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("third")}); err != nil {
+		t.Fatal(err)
+	}
+	argv, _ = os.ReadFile(argvLog)
+	if !strings.Contains(string(argv), "threads continue T-thread --no-notifications --no-ide --stream-json -x third") {
+		t.Fatalf("restored turn did not continue the thread in the launch mode: %q", argv)
+	}
+}
+
+func TestBridgeLoadOfUnknownSessionIsResourceNotFound(t *testing.T) {
+	provider, _ := fakeProvider(t, "")
+	a := newTestAgent(t, provider, t.TempDir(), &recordingUpdater{})
+	for _, id := range []string{"missing", "../escape", ""} {
+		_, err := a.LoadSession(context.Background(), acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(id)})
+		var requestErr *acpsdk.RequestError
+		if !errors.As(err, &requestErr) || requestErr.Code != -32002 {
+			t.Fatalf("load %q = %v, want ACP resource-not-found", id, err)
+		}
+	}
+}
+
+func TestBridgeReportsProviderFailure(t *testing.T) {
+	provider, _ := fakeProvider(t, "echo 'not logged in' >&2\nexit 3\n")
+	a := newTestAgent(t, provider, t.TempDir(), &recordingUpdater{})
+	created, err := a.NewSession(context.Background(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")})
+	if err == nil || !strings.Contains(err.Error(), "Internal error") {
+		t.Fatalf("prompt error = %v", err)
+	}
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || !strings.Contains(stringData(requestErr), "not logged in") {
+		t.Fatalf("provider stderr missing from %#v", err)
+	}
+}
+
+func TestBridgeCancelStopsTheProvider(t *testing.T) {
+	provider, _ := fakeProvider(t, "echo '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"working\"}]}}'\nexec sleep 30\n")
+	updates := &recordingUpdater{}
+	a := newTestAgent(t, provider, t.TempDir(), updates)
+	created, err := a.NewSession(context.Background(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) && len(updates.texts()) == 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+		_ = a.Cancel(context.Background(), acpsdk.CancelNotification{SessionId: created.SessionId})
+	}()
+	started := time.Now()
+	resp, err := a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StopReason != acpsdk.StopReasonCancelled {
+		t.Fatalf("stop reason = %q", resp.StopReason)
+	}
+	if time.Since(started) > 20*time.Second {
+		t.Fatal("cancel did not stop the provider process")
+	}
+}
+
+func stringData(err *acpsdk.RequestError) string {
+	if data, ok := err.Data.(map[string]any); ok {
+		if text, ok := data["error"].(string); ok {
+			return text
+		}
+	}
+	return ""
+}

@@ -1,0 +1,44 @@
+// Package fxacp binds the user's own fx installation to AO's reusable ACP Chat transport.
+package fxacp
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// New launches `fx acp --permission-mode <mode>`.
+func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
+	return nativeacp.New(plugin, nativeacp.Config{
+		Harness:              domain.HarnessFX,
+		Configure:            configure,
+		SessionPreamble:      acpdriver.StandingPreamble,
+		PermissionPolicy:     acpdriver.StandardPermissionPolicy(),
+		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("fx permission mode", permissionMode),
+	}, log)
+}
+
+func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	args := []string{"acp", "--permission-mode", permissionMode(cfg.Permissions)}
+	if model := strings.TrimSpace(cfg.Model); model != "" {
+		args = append(args, "--model", model)
+	}
+	return args, nil, nil
+}
+
+// permissionMode maps AO's modes onto fx's ask, auto (fx reviews unresolved requests itself) and full-access.
+func permissionMode(mode ports.PermissionMode) string {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeAuto:
+		return "auto"
+	case ports.PermissionModeBypassPermissions:
+		return "full-access"
+	default:
+		return "ask"
+	}
+}
