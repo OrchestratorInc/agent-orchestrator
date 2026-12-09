@@ -202,3 +202,27 @@ func TestSweepPRFollowUpsKeepsADependencyOnAForkPRWithTheSameBranchName(t *testi
 		t.Fatalf("plan = %+v, want it waiting on the fork PR", plan)
 	}
 }
+
+// A dependency that merged into another branch than this PR's base does not
+// reach this PR's base: the agent is told where it merged, not to rebase onto
+// that branch or drop its local merge.
+func TestSweepPRFollowUpsDoesNotMoveAPRToTheBranchItsDependencyMergedInto(t *testing.T) {
+	f, store := depFixture(t)
+	dep := f.st.prs["immybot-459"][0]
+	dep.TargetBranch = "release"
+	f.st.prs["immybot-459"] = []domain.PullRequest{dep}
+	draft := f.st.prs["immybot-467"][0]
+	draft.Mergeability = domain.MergeMergeable
+	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	store.bodies[draftURL] = "Depends on #11855"
+	f.sweep(t)
+	f.mergeDependency()
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("msgs = %v, want one notice that #11855 merged", f.msg.msgs)
+	}
+	got := f.msg.msgs[0]
+	if strings.Contains(got, "Rebase onto") || !strings.Contains(got, "merged into release, which is not this PR's base (master)") {
+		t.Fatalf("notice = %q, want where it merged and no rebase onto release", got)
+	}
+}
