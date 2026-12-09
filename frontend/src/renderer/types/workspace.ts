@@ -381,7 +381,8 @@ export function trackerIssueLink(issueId?: string, repository?: string, provider
 			// Only a known forge, or the project's own forge, says whose issue this is.
 			const forge = knownForge(url.hostname) ?? (project && project.origin === url.origin ? project.forge : undefined);
 			const match = /^\/(.+?)\/(?:(-)\/issues\/(incident\/)?|issues\/)([1-9]\d*)\/?$/.exec(url.pathname);
-			if (!forge || !match || (forge === "gitlab") !== Boolean(match[2])) return undefined;
+			// A "-" segment is GitLab's route separator, never part of a project path.
+			if (!forge || !match || (forge === "gitlab") !== Boolean(match[2]) || match[1].split("/").includes("-")) return undefined;
 			return issueLink(forge, match[1], match[4], url.origin, false, Boolean(match[3]));
 		}
 	} catch {

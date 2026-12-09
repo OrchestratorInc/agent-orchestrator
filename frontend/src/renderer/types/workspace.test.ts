@@ -70,6 +70,8 @@ describe("trackerIssueLink", () => {
 		["https://github.com/acme/project/issues/incident/42", undefined],
 		["https://gitlab.com/group/repo/-/issues/incident/", undefined],
 		["https://gitlab.com/group/repo/-/issues/incident/incident/7", undefined],
+		["https://gitlab.com/group/repo/-/issues/incident/-/issues/incident/5", undefined],
+		["https://gitlab.com/group/repo/-/issues/-/issues/5", undefined],
 	])("leaves issue URL %s unlinked with repository %s", (issueId, repository) => {
 		expect(trackerIssueLink(issueId, repository, "gitlab")).toBeUndefined();
 	});
