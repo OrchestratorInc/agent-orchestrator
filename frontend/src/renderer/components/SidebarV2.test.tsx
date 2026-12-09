@@ -681,19 +681,37 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(detail?.querySelector("[data-session-where]")).toBeNull();
 	});
 
-	it("asks where a new session goes from the Sessions +", async () => {
+	it("opens a new chat in the last project from the Sessions +", async () => {
+		const user = userEvent.setup();
+		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		renderSidebar({ workspaces: [project, adhoc] });
+
+		await user.click(screen.getByRole("button", { name: "New session" }));
+		// No menu to choose from: the chat page's picker changes the project.
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
+	});
+
+	it("opens a projectless new chat from the Sessions + when no project was last used", async () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		await user.click(screen.getByRole("button", { name: "New session" }));
-		const menu = document.querySelector<HTMLElement>("[data-new-session-menu]")!;
-		// A project's row also holds its icon, whose fallback is the name's initial.
+		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: STANDALONE_WORKSPACE_ID });
+	});
+
+	it("leads the Orchestrators + menu with New project", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project, adhoc] });
+		const before = useUiStore.getState().createProjectNonce;
+
+		await user.click(screen.getByRole("button", { name: "Add orchestrator" }));
+		const menu = document.querySelector<HTMLElement>("[data-add-orchestrator-menu]")!;
 		const items = within(menu).getAllByRole("menuitem");
-		expect(items).toHaveLength(2);
-		expect(items[0]).toHaveTextContent("Projectless");
+		expect(items[0]).toHaveTextContent("New project");
 		expect(items[1]).toHaveTextContent("Project One");
-		await user.click(within(menu).getByRole("menuitem", { name: /Project One/ }));
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
+		await user.click(screen.getByTestId("add-orchestrator-new-project"));
+		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
 	});
 
 	it("switches the orchestrator rows' density and order from the Orchestrators ⋯ menu, and saves them", async () => {
