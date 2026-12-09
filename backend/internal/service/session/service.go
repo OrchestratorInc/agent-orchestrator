@@ -1129,7 +1129,7 @@ func (s *Service) SpawnOrchestrator(
 	defer cancelBudget()
 	unlock := s.lockOrchestratorProject(projectID)
 	defer unlock()
-	return s.spawnOrchestratorLocked(ctx, projectID, project, clean, requestedMode, approval)
+	return s.spawnOrchestratorLocked(ctx, projectID, project, clean, requestedMode, approval, "")
 }
 
 // spawnOrchestratorLocked is SpawnOrchestrator for a caller that already
@@ -1141,6 +1141,8 @@ func (s *Service) spawnOrchestratorLocked(
 	clean bool,
 	requestedMode domain.SessionMode,
 	approval domain.PermissionMode,
+	// harness overrides the saved orchestrator agent; empty uses the saved one.
+	harness domain.AgentHarness,
 ) (domain.Session, error) {
 	mode := requestedMode
 	if clean {
@@ -1185,6 +1187,7 @@ func (s *Service) spawnOrchestratorLocked(
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,
+		Harness:       harness,
 		Async:         true,
 		RequestedMode: mode,
 		AgentConfig: ports.AgentConfig{

@@ -109,7 +109,7 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 		return result, nil
 	}
 	transition, err := s.StartInterfaceTransition(ctx, home.ID, domain.SessionModeChat,
-		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryProvider)
+		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
 	if err != nil {
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) {
@@ -130,14 +130,20 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 	return result, nil
 }
 
-// startChatOrchestrator starts a Chat orchestrator on an agent that can run
-// in Chat, saving that agent as the project's orchestrator agent when the one
-// saved cannot, so V1 sees the same choice. With old, the orchestrator whose
-// agent cannot run in Chat ends first, but only while no turn runs in it.
-// Nothing is saved or ended until a usable agent is found.
+// startChatOrchestrator starts a Chat orchestrator. It keeps the saved agent
+// when that agent can run in Chat here, even one that cannot hand a live
+// session over (old is then replaced on the same agent). Otherwise it picks an
+// agent that can and saves it as the project's orchestrator agent, so V1 sees
+// the same choice; only that save needs the settings level. With old, the old
+// orchestrator ends first, but only while no turn runs in it. Nothing is saved
+// or ended until a usable agent is found.
 func (s *Service) startChatOrchestrator(ctx context.Context, project domain.ProjectRecord, old *domain.Session) (EnsureChatResult, error) {
 	harness := project.Config.Orchestrator.Harness
-	switchAgent := old != nil || (harness != "" && !s.canRunInChat(ctx, harness))
+	current := harness
+	if current == "" && old != nil {
+		current = old.Harness
+	}
+	switchAgent := current != "" && !s.canRunInChat(ctx, current)
 	if switchAgent {
 		// Changing the orchestrator agent is a settings change, so a token
 		// caller needs the level project settings need.
@@ -168,21 +174,15 @@ func (s *Service) startChatOrchestrator(ctx context.Context, project domain.Proj
 			return EnsureChatResult{}, toAPIError(err)
 		}
 	}
+	var unsavedHarness domain.AgentHarness
 	if switchAgent && harness != project.Config.Orchestrator.Harness {
-		setter, ok := s.store.(projectOrchestratorAgentSetter)
-		if !ok {
-			return EnsureChatResult{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Cannot save the project's orchestrator agent")
+		var saved bool
+		project, saved = s.saveOrchestratorAgent(ctx, project, harness)
+		if !saved {
+			unsavedHarness = harness
 		}
-		if _, err := setter.SetProjectOrchestratorAgent(ctx, project.ID, harness); err != nil {
-			return EnsureChatResult{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to save the project's orchestrator agent")
-		}
-		fresh, err := s.requireProject(ctx, domain.ProjectID(project.ID))
-		if err != nil {
-			return EnsureChatResult{}, err
-		}
-		project = fresh
 	}
-	sess, err := s.spawnOrchestratorLocked(ctx, domain.ProjectID(project.ID), project, false, domain.SessionModeChat, "")
+	sess, err := s.spawnOrchestratorLocked(ctx, domain.ProjectID(project.ID), project, false, domain.SessionModeChat, "", unsavedHarness)
 	if err != nil {
 		return EnsureChatResult{}, err
 	}
@@ -192,6 +192,31 @@ func (s *Service) startChatOrchestrator(ctx context.Context, project domain.Proj
 		return EnsureChatResult{State: EnsureChatSwitching, Session: &sess}, nil
 	}
 	return EnsureChatResult{State: EnsureChatReady, Session: &sess, Replaced: old != nil}, nil
+}
+
+// saveOrchestratorAgent saves harness as the project's orchestrator agent and
+// returns the project as saved, and whether the save happened. The old
+// orchestrator may already be gone, so a failed save never stops the
+// replacement: it starts on harness anyway, and only the saved setting stays
+// as it was.
+func (s *Service) saveOrchestratorAgent(ctx context.Context, project domain.ProjectRecord, harness domain.AgentHarness) (domain.ProjectRecord, bool) {
+	unsaved := project
+	unsaved.Config.Orchestrator.Harness = harness
+	unsaved.Config.Orchestrator.AgentConfig = domain.AgentConfig{}
+	setter, ok := s.store.(projectOrchestratorAgentSetter)
+	if !ok {
+		return unsaved, false
+	}
+	if _, err := setter.SetProjectOrchestratorAgent(ctx, project.ID, harness); err != nil {
+		if s.logger != nil {
+			s.logger.Warn("ensure-chat: save the project's orchestrator agent", "project", project.ID, "harness", harness, "err", err)
+		}
+		return unsaved, false
+	}
+	if fresh, err := s.requireProject(ctx, domain.ProjectID(project.ID)); err == nil {
+		return fresh, true
+	}
+	return unsaved, true
 }
 
 // projectSettingsRefusal says why the caller may not change project settings,

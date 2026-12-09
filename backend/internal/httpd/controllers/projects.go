@@ -394,11 +394,20 @@ func (c *ProjectsController) updateRepo(w http.ResponseWriter, r *http.Request) 
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/projects/{id}/repos/{name}")
 		return
 	}
-	var in projectsvc.UpdateRepoInput
-	if err := decodeJSONStrict(r, &in); err != nil {
+	// setup replaces the stored setup, so it is required: a body without it
+	// must not clear a saved command. {"setup":{}} is an explicit reset.
+	var body struct {
+		Setup *domain.WorkspaceRepoSetup `json:"setup"`
+	}
+	if err := decodeJSONStrict(r, &body); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if body.Setup == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "REPO_SETUP_REQUIRED", "setup is required; send {\"setup\":{}} to clear it", nil)
+		return
+	}
+	in := projectsvc.UpdateRepoInput{Setup: *body.Setup}
 	p, err := c.Mgr.UpdateRepo(r.Context(), projectID(r), chi.URLParam(r, "name"), in)
 	if err != nil {
 		envelope.WriteError(w, r, err)
