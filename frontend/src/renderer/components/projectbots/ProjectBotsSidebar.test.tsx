@@ -43,7 +43,8 @@ describe("useLeaveSettingsForOrchestrator", () => {
 		queryClient = new QueryClient();
 		queryClient.setQueryData(workspaceQueryKey, [
 			{ id: "ao", name: "ao", path: "/code/ao", sessions: [], bot },
-			{ id: "cloudy", name: "cloudy", path: "", sessions: [], kind: "cloud", bot },
+			// A cloud project from a control plane without orchestrators: no identity, so V2 leaves it as it is.
+			{ id: "cloudy", name: "cloudy", path: "", sessions: [], kind: "cloud" },
 		]);
 		queryClient.setQueryData(remoteWorkspaceQueryKey("h1"), [{ id: "web", name: "web", path: "/code/web", hostId: "h1", sessions: [], bot }]);
 		router.state.location.pathname = "/";
