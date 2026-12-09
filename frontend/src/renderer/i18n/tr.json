@@ -4260,6 +4260,8 @@
 	"chat.media.remoteHost": "Medyayı görmek için bu oturumu barındırıldığı makinede açın.",
 	"chat.media.loadError": "Medya yüklenemedi.",
 	"chat.render.cloudUnavailable": "Bu sayfayı görmek için AO Cloud'da oturum açın.",
+	"chat.render.cloudError": "Orchestrator Cloud bu sayfayı açmadı.",
+	"chat.render.retry": "Yeniden dene",
 	"chat.artifact.label": "Çıktı",
 	"chat.artifact.unavailable": "Bu sayfa artık oturumun çıktıları arasında değil.",
 	"chat.image.numbered": "Görsel {{index}}",

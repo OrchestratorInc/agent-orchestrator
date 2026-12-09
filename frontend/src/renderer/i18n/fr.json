@@ -4360,6 +4360,8 @@
 	"chat.media.remoteHost": "Ouvrez cette session sur son hôte pour voir le média.",
 	"chat.media.loadError": "Impossible de charger le média.",
 	"chat.render.cloudUnavailable": "Connectez-vous à AO Cloud pour voir cette page.",
+	"chat.render.cloudError": "Orchestrator Cloud n'a pas ouvert cette page.",
+	"chat.render.retry": "Réessayer",
 	"chat.artifact.label": "Artifact",
 	"chat.artifact.unavailable": "Cette page ne fait plus partie des artefacts de la session.",
 	"chat.image.numbered": "Image {{index}}",

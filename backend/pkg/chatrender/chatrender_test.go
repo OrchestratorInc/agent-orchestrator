@@ -106,3 +106,59 @@ func serveLines(t *testing.T, publish Publisher, lines ...string) []string {
 	_ = inW.Close()
 	return replies
 }
+
+// artifact is the hosted tool's too: the publisher (ao-cloud-agent, in the
+// sandbox) keeps the page in its artifact directory and never sends the flag
+// to the control plane, and the agent is told to ao artifact add the file.
+func TestServeMCPHandsArtifactToThePublisher(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "session/1")
+	var got Request
+	publish := func(_ context.Context, _ string, req Request) (Response, error) {
+		got = req
+		return Response{RenderID: "r1", Path: "/p", ArtifactPath: "/artifacts/Plot.html"}, nil
+	}
+	call, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "html_render", "arguments": map[string]any{
+			"html": `<p>hi</p>`, "title": "Plot", "artifact": true,
+		}},
+	})
+	replies := serveLines(t, publish,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		string(call),
+	)
+	var list struct {
+		Result struct {
+			Tools []struct {
+				InputSchema struct {
+					Properties map[string]struct{ Type string } `json:"properties"`
+				} `json:"inputSchema"`
+			}
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(replies[1]), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Result.Tools) != 1 || list.Result.Tools[0].InputSchema.Properties["artifact"].Type != "boolean" {
+		t.Fatalf("tools = %+v, want html_render with a boolean artifact", list.Result.Tools)
+	}
+	var result struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct{ Text string }
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(replies[2]), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Artifact {
+		t.Fatalf("published %+v, want artifact", got)
+	}
+	line := ArtifactLine(Response{ArtifactPath: "/artifacts/Plot.html"})
+	if result.Result.IsError || len(result.Result.Content) == 0 || line == "" ||
+		!strings.Contains(result.Result.Content[len(result.Result.Content)-1].Text, line) {
+		t.Fatalf("call result = %+v, want %q", result.Result, line)
+	}
+}

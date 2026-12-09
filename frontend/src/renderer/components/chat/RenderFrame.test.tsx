@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
@@ -15,10 +15,19 @@ import { ChatImageSourceProvider } from "./chat-image-source";
 
 // A cloud render asks its control plane for the page's URL; the tests that set
 // this stand in for the signed-in Cloud client, the others use the real hook.
-const cloudCp = vi.hoisted(() => ({ override: undefined as undefined | (() => unknown) }));
+// cloudCp.fetch stands in for the main-process transport a cloud render's
+// page and source are fetched through.
+const cloudCp = vi.hoisted(() => ({
+	override: undefined as undefined | (() => unknown),
+	fetch: undefined as undefined | typeof fetch,
+}));
 vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudCp")>();
-	return { ...actual, useCloudCp: (enabled?: boolean) => (cloudCp.override ? cloudCp.override() : actual.useCloudCp(enabled)) };
+	return {
+		...actual,
+		useCloudCp: (enabled?: boolean) => (cloudCp.override ? cloudCp.override() : actual.useCloudCp(enabled)),
+		cloudCpFetch: ((input, init) => (cloudCp.fetch ?? actual.cloudCpFetch)(input, init)) as typeof fetch,
+	};
 });
 
 function render(ui: ReactElement) {
@@ -540,10 +549,12 @@ describe("cloud render activity", () => {
 	};
 	afterEach(() => {
 		cloudCp.override = undefined;
+		cloudCp.fetch = undefined;
+		vi.useRealTimers();
 	});
 
-	function renderCloud(createSessionRenderAccess = vi.fn(), ready = true) {
-		cloudCp.override = () => ({ client: { createSessionRenderAccess }, ready, baseUrl: "https://cloud.example/", userId: "u-1" });
+	function renderCloud(createSessionRenderAccess = vi.fn(), ready = true, loading = false) {
+		cloudCp.override = () => ({ client: { createSessionRenderAccess }, ready, loading, baseUrl: "https://cloud.example/", userId: "u-1" });
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={client}><ActivityRow activity={activity} /></QueryClientProvider>);
 		return createSessionRenderAccess;
@@ -562,6 +573,127 @@ describe("cloud render activity", () => {
 		expect(within(dialog).getByRole("button", { name: "Save page" })).toBeInTheDocument();
 		// The control plane has no artifact directory to keep it in.
 		expect(within(dialog).queryByRole("button", { name: "Save as artifact" })).toBeNull();
+	});
+
+	/** Access paths token-1, token-2, …, each expiring expiresIn after it is granted. */
+	function grants(expiresIn: number) {
+		let n = 0;
+		return vi.fn(async () => ({
+			url: `/api/cloud/v1/render-pages/token-${++n}`, expiresAt: new Date(Date.now() + expiresIn).toISOString(),
+		}));
+	}
+
+	const srcOf = (f: HTMLIFrameElement) => (f.getAttribute("src") ?? "").split("#")[0];
+
+	it("fetches the page and its source through the control-plane transport, not the renderer's fetch", async () => {
+		const user = userEvent.setup();
+		const transport = vi.fn(async (input: RequestInfo | URL) =>
+			new Response(String(input).endsWith("?source=1") ? "<p>chart</p>" : "<html>page</html>"));
+		cloudCp.fetch = transport as unknown as typeof fetch;
+		const plain = vi.spyOn(globalThis, "fetch");
+		const original = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
+		const revoked = vi.fn();
+		Object.assign(URL, { createObjectURL: vi.fn(() => "blob:render"), revokeObjectURL: revoked });
+		const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+		try {
+			renderCloud(grants(600_000));
+			await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+			await user.click(screen.getByRole("button", { name: "Expand page" }));
+			const dialog = await screen.findByRole("dialog");
+			await user.click(within(dialog).getByRole("button", { name: "Save page" }));
+			await waitFor(() => expect(revoked).toHaveBeenCalledWith("blob:render"));
+			expect(transport).toHaveBeenCalledWith("https://cloud.example/api/cloud/v1/render-pages/token-1", expect.anything());
+			await user.click(within(dialog).getByRole("button", { name: "View source" }));
+			expect(await within(dialog).findByText("<p>chart</p>")).toBeInTheDocument();
+			expect(transport).toHaveBeenCalledWith("https://cloud.example/api/cloud/v1/render-pages/token-1?source=1", expect.anything());
+			expect(plain).not.toHaveBeenCalled();
+		} finally {
+			click.mockRestore();
+			Object.assign(URL, original);
+			plain.mockRestore();
+		}
+	});
+
+	it("renews the access path before it expires, keeping the page the inline frame loaded", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		// Within the renewal margin of expiring: renewed at the shortest interval.
+		const access = renderCloud(grants(2 * 60_000 + 1_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		act(() => {
+			frame().dispatchEvent(new Event("load"));
+		});
+		await act(() => vi.advanceTimersByTimeAsync(30_000));
+		await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+		// The loaded page stays; a reload would lose its state.
+		expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+	});
+
+	it("follows a renewed path in a frame that has not loaded yet", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const access = renderCloud(grants(2 * 60_000 + 1_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		await act(() => vi.advanceTimersByTimeAsync(30_000));
+		await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-2"));
+	});
+
+	it("does not ask again on reconnect, so the inline frame's src stays", async () => {
+		// Already stale: a reconnect would otherwise ask for a new path at once.
+		const access = renderCloud(grants(60_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		act(() => onlineManager.setOnline(false));
+		act(() => onlineManager.setOnline(true));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(access).toHaveBeenCalledTimes(1);
+		expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+	});
+
+	it("expands and opens the page from a path that has not expired, keeping the inline frame's", async () => {
+		const user = userEvent.setup();
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		try {
+			// Already within the renewal margin, so every action asks for a new path.
+			const access = renderCloud(grants(60_000));
+			await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+			act(() => {
+				frame().dispatchEvent(new Event("load"));
+			});
+			await user.click(screen.getByRole("button", { name: "Expand page" }));
+			const dialog = await screen.findByRole("dialog");
+			expect(access).toHaveBeenCalledTimes(2);
+			expect(srcOf(within(dialog).getByTitle("Turns by day") as HTMLIFrameElement)).toBe("https://cloud.example/api/cloud/v1/render-pages/token-2");
+			expect(srcOf(screen.getAllByTitle("Turns by day")[0] as HTMLIFrameElement)).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+			await user.click(within(dialog).getByRole("button", { name: "Open in external browser" }));
+			await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+			expect(String(open.mock.calls[0]![0])).toMatch(/^https:\/\/cloud\.example\/api\/cloud\/v1\/render-pages\/token-3#ao-theme=/);
+		} finally {
+			open.mockRestore();
+		}
+	});
+
+	it("holds the page's place while Cloud's sign-in is still being read", () => {
+		const access = renderCloud(vi.fn(), false, true);
+		expect(screen.queryByText(/Sign in to AO Cloud/)).toBeNull();
+		expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+		expect(access).not.toHaveBeenCalled();
+	});
+
+	it("says Cloud did not open the page when it refuses, and asks again on Retry", async () => {
+		const user = userEvent.setup();
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const access = vi.fn()
+				.mockRejectedValueOnce(new Error("HTTP 500"))
+				.mockRejectedValueOnce(new Error("HTTP 500"))
+				.mockResolvedValue({ url: "/api/cloud/v1/render-pages/token-1", expiresAt: new Date(Date.now() + 600_000).toISOString() });
+			renderCloud(access);
+			expect(await screen.findByText(/Turns by day · Orchestrator Cloud didn't open this page\./, undefined, { timeout: 4_000 })).toBeInTheDocument();
+			expect(screen.queryByText(/Sign in to AO Cloud/)).toBeNull();
+			await user.click(screen.getByRole("button", { name: "Retry" }));
+			await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		} finally {
+			logged.mockRestore();
+		}
 	});
 
 	it("names the page instead of framing it when this desktop cannot reach the session's Cloud", async () => {
