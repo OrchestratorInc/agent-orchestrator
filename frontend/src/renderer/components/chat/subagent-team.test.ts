@@ -1060,6 +1060,25 @@ describe("withLaunchHarness", () => {
 		expect(items[1]).toBe(child);
 	});
 
+	it("does not read a switch across unloaded history", () => {
+		// Sequences 2 to 499 are not loaded; a claude-code to codex switch may sit there.
+		const items = [launch("a", { sequence: 1 }), launch("b", { sequence: 500 }), switched(501, "codex", "claude-code")];
+		const stamped = withLaunchHarness(items, 500);
+		expect(harnessOf(stamped, "a")).toBeUndefined();
+		expect(harnessOf(stamped, "b")).toBe("codex");
+		// A switch inside the older window still names the launches before it.
+		const older = withLaunchHarness([launch("a", { sequence: 1 }), switched(2, "grok", "codex"), launch("b", { sequence: 500 })], 500);
+		expect(harnessOf(older, "a")).toBe("grok");
+	});
+
+	it("hands back the same launch row while its source and harness are unchanged", () => {
+		const source = launch("a", { sequence: 1 });
+		const first = withLaunchHarness([source, switched(2, "claude-code", "opencode")]);
+		const again = withLaunchHarness([source, switched(2, "claude-code", "opencode"), launch("b", { sequence: 3 })]);
+		expect(again[0]).toBe(first[0]);
+		expect(withLaunchHarness([source, switched(2, "codex", "opencode")])[0]).not.toBe(first[0]);
+	});
+
 	it("returns the same list when no launch needs a harness", () => {
 		const items = [launch("a", { sequence: 1 })];
 		expect(withLaunchHarness(items)).toBe(items);
