@@ -1508,6 +1508,7 @@
 	"pr.labels": "레이블",
 	"pr.checks.more": "+{{count}}개 더",
 	"pr.checks.failingOnly": "이 PR에는 실패한 검사만 표시됩니다.",
+	"pr.checks.showFewer": "간단히 보기",
 	"pr.checks.status.failed": "실패",
 	"pr.checks.status.running": "실행 중",
 	"pr.checks.status.passed": "통과",

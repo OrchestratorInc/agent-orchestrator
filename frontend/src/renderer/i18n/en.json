@@ -1503,6 +1503,7 @@
 	"pr.labels": "Labels",
 	"pr.checks.more": "+{{count}} more",
 	"pr.checks.failingOnly": "Only failing checks are listed for this PR.",
+	"pr.checks.showFewer": "Show fewer",
 	"pr.checks.status.failed": "failed",
 	"pr.checks.status.running": "running",
 	"pr.checks.status.passed": "passed",
