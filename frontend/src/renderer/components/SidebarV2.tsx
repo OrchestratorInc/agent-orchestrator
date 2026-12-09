@@ -4030,7 +4030,7 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
 			) : session.branch ? null : (
-				<ProjectlessMark className="size-3.5" />
+				<ProjectlessMark className="size-icon-sm" />
 			)}
 			<span className="min-w-0 shrink truncate">{label}</span>
 			{cloud ? (
@@ -4045,7 +4045,7 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 			) : null}
 			<span className="min-w-1 flex-1" />
 			<span className="inline-flex shrink-0" data-session-agent={session.provider}>
-				<AgentAvatar className="size-3.5! shrink-0 opacity-70" decorative provider={session.provider} />
+				<AgentAvatar className="size-icon-sm! shrink-0 opacity-70" decorative provider={session.provider} />
 			</span>
 		</span>
 	);
@@ -4988,7 +4988,7 @@ function FooterAppMenu({
 							{attention ? (
 								<TriangleAlert
 									aria-hidden="true"
-									className="absolute -right-0.5 -top-0.5 size-2.5! fill-background text-error"
+									className="absolute -right-0.5 -top-0.5 size-icon-glyph! fill-background text-error"
 									data-testid="awake-inactive-indicator"
 									strokeWidth={2.5}
 								/>
@@ -5052,13 +5052,13 @@ function CloudAccountMenuHeader() {
 				<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
 					<span className="break-words">{name}</span>
 					{plan ? (
-						<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-[length:var(--font-size-caption)] font-medium leading-4 text-white">
+						<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-caption font-medium leading-4 text-white">
 							{plan}
 						</span>
 					) : null}
 				</span>
 				{email && email !== name ? (
-					<span className="break-all text-[length:var(--font-size-caption)] text-muted-foreground">{email}</span>
+					<span className="break-all text-caption text-muted-foreground">{email}</span>
 				) : null}
 			</div>
 		</div>
@@ -5204,7 +5204,7 @@ function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; 
 		) : <User aria-hidden="true" />;
 	}
 	return (
-		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-[length:var(--font-size-caption)] font-medium leading-none text-settings-label")}>
+		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-caption font-medium leading-none text-settings-label")}>
 			{initials}
 		</span>
 	);

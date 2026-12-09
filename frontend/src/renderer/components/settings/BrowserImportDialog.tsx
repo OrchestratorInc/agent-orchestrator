@@ -285,7 +285,7 @@ export function BrowserImportDialog({
 					) : null}
 					{view === "running" ? (
 						<div className="flex flex-1 flex-col items-center justify-center gap-5 py-12 text-center">
-							<LoaderCircle aria-hidden="true" className="size-8 animate-spin text-accent" />
+							<LoaderCircle aria-hidden="true" className="size-icon-display animate-spin text-accent" />
 							<div>
 								<p className="font-semibold">{t(`settings.browserImport.progress.${progress?.phase ?? "preparing"}`)}</p>
 								<p className="mt-1 text-xs text-muted-foreground">{t("settings.browserImport.progress.keepOpen")}</p>
@@ -510,7 +510,7 @@ function OptionsStep({
 			<section className="space-y-2">
 				<h3 className="text-sm font-semibold">{t("settings.browserImport.dataTitle")}</h3>
 				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeCookies ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
-					<Cookie aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+					<Cookie aria-hidden="true" className="size-icon-lg shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.cookies")}</span>
 						<span className="block text-xs text-muted-foreground">{t("settings.browserImport.cookiesDescription")}</span>
@@ -523,7 +523,7 @@ function OptionsStep({
 					</p>
 				) : null}
 				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeHistory ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
-					<HistoryIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+					<HistoryIcon aria-hidden="true" className="size-icon-lg shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.history")}</span>
 						<span className="block text-xs text-muted-foreground">{t("settings.browserImport.historyDescription")}</span>
