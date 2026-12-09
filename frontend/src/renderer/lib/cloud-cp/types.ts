@@ -1628,8 +1628,12 @@ export interface CloudCpWorkspaceReviewSearchQuery {
 	query: string;
 	cursor?: string;
 	limit?: number;
-	/** "content" also returns where each file's text matches; a worker that predates it returns paths only. */
-	mode?: "content";
+	/**
+	 * "content" also returns where each file's text matches; a worker that predates it returns paths only.
+	 * "path" matches paths only, best match first, and reads no file (a chat's "@"); a worker that predates
+	 * it answers as with no mode, and a control plane that predates it refuses it (400).
+	 */
+	mode?: "content" | "path";
 }
 
 export interface CloudCpWorkspaceReviewSearchResponse {
