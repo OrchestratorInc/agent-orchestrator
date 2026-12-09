@@ -2235,7 +2235,7 @@ function looksLikeFile(value: string): boolean {
 		/^[A-Za-z]:\\/.test(value) ||
 		// Any script's letters: `ファイル.md` is as much a file name as `notes.md`. A word is
 		// one argument, so a space inside it (`"my notes.md"`) is part of the name.
-		/^[\p{L}\p{N}_@.+-]+(?:\p{Zs}+[\p{L}\p{N}_@.+-]+)*\.[A-Za-z][\w-]*$/u.test(value) ||
+		/^[\p{L}\p{N}_@.+#-]+(?:\p{Zs}+[\p{L}\p{N}_@.+#-]+)*\.[A-Za-z][\w-]*$/u.test(value) ||
 		/^[A-Z][\w-]*$/.test(value)
 	);
 }
