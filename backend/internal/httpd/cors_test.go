@@ -441,6 +441,13 @@ func TestRenderDocumentNavigationBoundary(t *testing.T) {
 		{"GET", "/api/v1/sessions/s1/workspace/file/blob", "", 403},
 		{"GET", "/api/v1/sessions/s1/renders/r1", "null", 403},
 		{"GET", "/api/v1/sessions/s1/renders/r1", "http://evil.localhost", 403},
+		{"POST", "/api/v1/sessions/s1/media", "", 403},
+		{"POST", "/api/v1/sessions/s1/media/m1.mp4", "", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4/artifact", "", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "null", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "http://evil.localhost", 403},
+		// Default httptest Host is example.com (DNS rebinding must be refused).
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "", 403},
 	} {
 		for _, site := range []string{"cross-site", "none"} {
 			r := httptest.NewRequest(tc.method, tc.path, nil)
@@ -453,6 +460,26 @@ func TestRenderDocumentNavigationBoundary(t *testing.T) {
 			if w.Code != tc.want {
 				t.Errorf("%s %s origin=%q site=%s: got %d want %d", tc.method, tc.path, tc.origin, site, w.Code, tc.want)
 			}
+		}
+	}
+	// Direct GET/HEAD media loads on loopback hosts remain allowed, while
+	// non-loopback hosts are rejected even on same-origin DNS-rebinding fetches.
+	for _, tc := range []struct {
+		method, host, site string
+		want               int
+	}{
+		{"GET", "127.0.0.1:3001", "none", 204},
+		{"HEAD", "localhost:3001", "cross-site", 204},
+		{"GET", "[::1]:3001", "same-origin", 204},
+		{"GET", "attacker.example:3001", "same-origin", 403},
+		{"GET", "127.0.0.1.evil.example:3001", "same-origin", 403},
+	} {
+		r := httptest.NewRequest(tc.method, "http://"+tc.host+"/api/v1/sessions/s1/media/m1.mp4", nil)
+		r.Header.Set("Sec-Fetch-Site", tc.site)
+		w := httptest.NewRecorder()
+		corsMiddleware([]string{"app://renderer"})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s host=%q site=%s: got %d want %d", tc.method, tc.host, tc.site, w.Code, tc.want)
 		}
 	}
 }

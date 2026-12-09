@@ -14,8 +14,14 @@ import { TooltipProvider } from "./ui/tooltip";
 
 vi.mock("../lib/preview-mode", () => ({ usesPreviewWorkspaceData: false }));
 
-const { workspaceData } = vi.hoisted(() => ({
+const { workspaceData, captureRendererEventMock } = vi.hoisted(() => ({
 	workspaceData: { current: [{ id: "proj-1", name: "Project One", path: "/repo/one", sessions: [] }] as Array<Record<string, unknown>> },
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("../lib/telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
@@ -51,6 +57,7 @@ function renderNotice(options?: { withHarnessNotice?: boolean; daemonState?: "re
 
 describe("ProjectClickOrchestratorNotice", () => {
 	beforeEach(async () => {
+		captureRendererEventMock.mockClear();
 		await appI18n.changeLanguage("en");
 		window.localStorage.clear();
 		workspaceData.current = [{ id: "proj-1", name: "Project One", path: "/repo/one", sessions: [] }];
@@ -104,6 +111,10 @@ describe("ProjectClickOrchestratorNotice", () => {
 		expect(useUiStore.getState().projectClickOrchestratorNoticeOpen).toBe(false);
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("true");
 		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: true,
+			source: "notice_modal",
+		});
 
 		first.unmount();
 		renderNotice();
@@ -126,6 +137,10 @@ describe("ProjectClickOrchestratorNotice", () => {
 		expect(useUiStore.getState().projectClickOrchestratorNoticeOpen).toBe(false);
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
 		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: false,
+			source: "notice_modal",
+		});
 
 		first.unmount();
 		renderNotice();

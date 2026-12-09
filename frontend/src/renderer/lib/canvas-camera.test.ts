@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canvasKeyAction, cycleFrame, fitCamera, zoomAt } from "./canvas-camera";
+import { areaOnFrame, canvasKeyAction, cycleFrame, fitCamera, zoomAt } from "./canvas-camera";
 
 const key = (key: string, extra: Partial<KeyboardEvent> = {}) => ({
 	altKey: false,
@@ -57,5 +57,27 @@ describe("camera", () => {
 		expect(camera.zoom).toBe(1);
 		expect(camera.x).toBe(450);
 		expect(camera.y).toBe(350);
+	});
+});
+
+describe("areaOnFrame", () => {
+	const frames = [
+		{ id: "a", x: 0, y: 0, width: 100, height: 100 },
+		{ id: "b", x: 200, y: 0, width: 100, height: 100 },
+	];
+
+	it("clips an area drawn from the empty board to the frame, in its own pixels", () => {
+		expect(areaOnFrame(frames, { x: 150, y: -20, width: 100, height: 60 })).toEqual({
+			frame: frames[1],
+			rect: { x: 0, y: 0, width: 50, height: 40 },
+		});
+	});
+
+	it("picks the frame the area covers most", () => {
+		expect(areaOnFrame(frames, { x: 80, y: 10, width: 150, height: 20 })?.frame.id).toBe("b");
+	});
+
+	it("is null for an area that covers no frame", () => {
+		expect(areaOnFrame(frames, { x: 110, y: 10, width: 80, height: 80 })).toBeNull();
 	});
 });

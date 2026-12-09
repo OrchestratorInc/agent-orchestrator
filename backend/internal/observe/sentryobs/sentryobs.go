@@ -16,7 +16,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -30,6 +29,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 	sqlite3 "modernc.org/sqlite"
@@ -222,6 +223,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
+	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
 	"PROJECT_PERMISSIONS_UPDATE_FAILED":         {},
 	"PROJECT_REMOVE_FAILED":                     {},
@@ -770,6 +772,8 @@ func capture(level sentry.Level, err error, tags map[string]string, fingerprint 
 		event.Level = level
 		if isPanic {
 			event.Exception = []sentry.Exception{{Stacktrace: siteStacktrace(site, tags["operation"])}}
+		} else if helper := (*helperError)(nil); errors.As(err, &helper) {
+			event.Exception = []sentry.Exception{{Stacktrace: helper.stack}}
 		} else {
 			event.SetException(err, 10)
 			// SetException adds a reporting-goroutine stack when no error stack exists.

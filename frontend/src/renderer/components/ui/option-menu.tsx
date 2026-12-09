@@ -12,7 +12,7 @@ export const OPTION_MENU_ROW =
 	"relative isolate flex min-w-0 cursor-default items-center gap-2.5 rounded-none px-2 py-1.5 text-control text-muted-foreground outline-none whitespace-nowrap transition-none! before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-md focus:before:bg-interactive-hover focus:text-foreground data-highlighted:before:bg-interactive-hover data-highlighted:text-foreground data-[search-active=true]:before:bg-interactive-hover data-[search-active=true]:text-foreground data-[active=true]:before:bg-interactive-hover data-[active=true]:text-foreground";
 
 export const OPTION_MENU_LABEL =
-	"px-2 py-1.5 text-micro tracking-wide text-passive";
+	"px-2 py-1.5 text-caption tracking-wide text-passive";
 
 /**
  * The quiet filled trigger both this menu and the Settings pickers wear —
@@ -301,7 +301,7 @@ export function OptionMenuSubTrigger({
 					<span>{label}</span>
 					<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
 						<span className="min-w-0 truncate">{value}</span>
-						<ChevronRight aria-hidden="true" className="size-3 shrink-0" />
+						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0" />
 					</span>
 				</>
 			)}

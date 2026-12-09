@@ -9,9 +9,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const scmBatchCheckContextLimit = 20
+const scmBatchCheckContextLimit = 100
 
 const (
 	// githubReviewThreadPageSize fetches the latest review window cheaply for
@@ -62,15 +64,14 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 	return ports.SCMGuardResult{ETag: firstNonEmptyHeader(resp.ETag, etag), NotModified: resp.NotModified}, nil
 }
 
-// ListPRsByRepo lists the repository's open pull requests. It paginates the
-// REST pulls endpoint using state=open and sort=updated.
-//
-// updatedAfter is ignored. GitHub's pulls endpoint has no since filter and
-// returns every open PR regardless, and the observer relies on that full
-// listing to notice tracked PRs that closed. Sending since anyway only gave
-// every poll a new query string, so each page landed in the client's response
-// cache under a new key and the cache filled with stale copies of the listing.
-func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, _ time.Time) ([]ports.SCMPRObservation, error) {
+// ListPRsByRepo lists open pull requests in the repository, optionally only
+// those updated at or after updatedAfter (zero = full listing). The REST pulls
+// endpoint has no server-side update filter, so it pages newest-updated first
+// and stops at the first PR updated before updatedAfter. A PR whose updated_at
+// is missing or unparseable is kept, since it cannot be placed before the cursor.
+// The cutoff is never sent as a query parameter: a query string that changed
+// every poll gave each page a new key in the client's response cache.
+func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, updatedAfter time.Time) ([]ports.SCMPRObservation, error) {
 	const perPage = 100
 	out := []ports.SCMPRObservation{}
 	for page := 1; ; page++ {
@@ -89,7 +90,11 @@ func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, _ time
 			return nil, fmt.Errorf("github scm: decode open PR list: %w", err)
 		}
 		for _, pull := range pulls {
-			out = append(out, restListPullToSCM(pull))
+			pr := restListPullToSCM(pull)
+			if !pr.UpdatedAtProvider.IsZero() && pr.UpdatedAtProvider.Before(updatedAfter) {
+				return out, nil
+			}
+			out = append(out, pr)
 		}
 		if len(pulls) < perPage {
 			return out, nil
@@ -340,7 +345,7 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 	}
 	query, aliases := buildSCMBatchQuery(refs)
 	data, err := p.client.doGraphQL(ctx, query, nil)
-	if err != nil {
+	if err != nil && !onlyPRsNotFound(err, data, aliases) {
 		return nil, err
 	}
 	out := make([]ports.SCMObservation, len(refs))
@@ -383,6 +388,24 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 		out[i].PR.DetailsPending = details[i] == nil
 	}
 	return out, nil
+}
+
+// onlyPRsNotFound reports whether err only says that some of the batch's
+// repositories or pull requests were not found, so data still holds the
+// others. A NOT_FOUND on a field inside a PR still fails the batch, since
+// that PR's data is incomplete.
+func onlyPRsNotFound(err error, data map[string]any, aliases []string) bool {
+	var miss *notFoundError
+	if data == nil || !errors.As(err, &miss) {
+		return false
+	}
+	for _, path := range miss.paths {
+		alias, _ := path[0].(string)
+		if !slices.Contains(aliases, alias) || len(path) > 2 || (len(path) == 2 && path[1] != "pullRequest") {
+			return false
+		}
+	}
+	return true
 }
 
 // fetchPullRequestDetails reads, in one query, the details of the PRs at the

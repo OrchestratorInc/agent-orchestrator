@@ -1225,6 +1225,29 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ decisionId: "approve" }));
   });
 
+  it("routes service keys to the organization's key resources", async () => {
+    const key = { id: "key 1", name: "ci", level: "operate", last4: "abcd", createdBy: "user", createdAt: "2026-12-05T00:00:00Z", expiresAt: "2027-03-05T00:00:00Z" };
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (_input, init) => {
+      if (init?.method === "DELETE" || init?.method === "PUT") return new Response(null, { status: 204 });
+      return jsonResponse({ keys: [key], key, secret: "aok_secret" });
+    });
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock as typeof fetch });
+    const base = "https://cloud.test/api/cloud/v1/orgs/org%2F1/service-keys";
+
+    await expect(client.listServiceKeys("org/1")).resolves.toMatchObject({ keys: [key] });
+    await expect(client.createServiceKey("org/1", { name: "ci", level: "read" })).resolves.toMatchObject({ key, secret: "aok_secret" });
+    await expect(client.setServiceKeyComputers("org/1", "key 1", { computerIds: ["h_air"] })).resolves.toBeUndefined();
+    await expect(client.revokeServiceKey("org/1", "key 1")).resolves.toBeUndefined();
+
+    const calls = fetchMock.mock.calls.map(([input, init]) => [String(input), init?.method ?? "GET", init?.body ?? null]);
+    expect(calls).toEqual([
+      [base, "GET", null],
+      [base, "POST", JSON.stringify({ name: "ci", level: "read" })],
+      [`${base}/key%201/computers`, "PUT", JSON.stringify({ computerIds: ["h_air"] })],
+      [`${base}/key%201`, "DELETE", null],
+    ]);
+  });
+
   it("routes cloud automations to the organization's automation resources", async () => {
     const automation = { id: "auto 1" };
     const run = { id: "run", automationId: "auto 1", status: "pending" };

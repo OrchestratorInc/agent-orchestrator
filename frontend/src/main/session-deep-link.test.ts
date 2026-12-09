@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { normalizeSessionDeepLink } from "../shared/deep-links";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

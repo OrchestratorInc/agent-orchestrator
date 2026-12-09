@@ -506,6 +506,44 @@ describe("chat send key preference", () => {
 	});
 });
 
+describe("bot chat style preference", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ botChatStyles: {} });
+	});
+
+	it("opens every bot in Bubbles by default, ignoring unknown or unreadable saved values", async () => {
+		expect((await bootStore()).getState().botChatStyles).toEqual({});
+		vi.resetModules();
+		window.localStorage.setItem("ao.botChatStyles", JSON.stringify({ b1: "cards", b2: "full", b3: "bubbles" }));
+		expect((await bootStore()).getState().botChatStyles).toEqual({ b2: "full" });
+		vi.resetModules();
+		window.localStorage.setItem("ao.botChatStyles", "not json");
+		expect((await bootStore()).getState().botChatStyles).toEqual({});
+	});
+
+	it("keeps each bot's style apart and across a renderer restart", async () => {
+		useUiStore.getState().setBotChatStyle("b1", "full");
+		useUiStore.getState().setBotChatStyle("b2", "full");
+		useUiStore.getState().setBotChatStyle("b2", "bubbles");
+		expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		expect((await bootStore()).getState().botChatStyles).toEqual({ b1: "full" });
+	});
+
+	it("applies the style even when it cannot be saved", () => {
+		const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("full", "QuotaExceededError");
+		});
+		try {
+			useUiStore.getState().setBotChatStyle("b1", "full");
+			expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		} finally {
+			setItem.mockRestore();
+		}
+	});
+});
+
 describe("Cloud review persistence", () => {
 	beforeEach(() => {
 		useUiStore.setState({ inspectorSessions: {} });
@@ -643,6 +681,39 @@ describe("open orchestrator on project click", () => {
 		} finally {
 			setItemSpy.mockRestore();
 		}
+	});
+});
+
+describe("left sidebar v2 switch", () => {
+	it("still switches when localStorage.setItem throws", () => {
+		useUiStore.setState({ leftSidebarV2: false });
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("QuotaExceededError");
+		});
+		try {
+			expect(() => useUiStore.getState().setLeftSidebarV2(true)).not.toThrow();
+			expect(useUiStore.getState().leftSidebarV2).toBe(true);
+		} finally {
+			setItemSpy.mockRestore();
+			useUiStore.setState({ leftSidebarV2: false });
+		}
+	});
+});
+
+describe("folder drop request", () => {
+	it("marks a taken drop as handled and leaves the next one pending", () => {
+		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });
+		useUiStore.getState().requestCreateProjectFromPath("/dropped/first");
+		const first = useUiStore.getState().folderDropRequest;
+		expect(first).toEqual({ nonce: 1, path: "/dropped/first" });
+
+		useUiStore.getState().consumeFolderDropRequest(1);
+		expect(useUiStore.getState().folderDropHandledNonce).toBe(1);
+
+		useUiStore.getState().requestCreateProjectFromPath("/dropped/second");
+		expect(useUiStore.getState().folderDropRequest).toEqual({ nonce: 2, path: "/dropped/second" });
+		expect(useUiStore.getState().folderDropHandledNonce).toBe(1);
+		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });
 	});
 });
 

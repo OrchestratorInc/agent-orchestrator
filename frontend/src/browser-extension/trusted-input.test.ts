@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ChromeApi } from "./chrome-api";
 import { HeldInput, TrustedInput } from "./trusted-input";
