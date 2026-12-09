@@ -1328,14 +1328,23 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 	}
 	// A person stopped this agent: a prompt waiting out a usage limit must not
 	// start it again at the reset. It is cancelled first, so a stop that could
-	// not record it fails and can be sent again, even for an agent already out.
-	if disarm, ok := s.store.(autoResumeDisarmer); ok {
-		if err := disarm.DisarmSessionAutoResume(ctx, id); err != nil {
-			return ExitAgentOutcome{}, toAPIError(err)
+	// not record it fails and can be sent again, even for an agent already out;
+	// and again once the agent is down, for a turn that failed on its limit
+	// while it stopped.
+	cancelScheduledResumes := func(ctx context.Context) error {
+		if disarm, ok := s.store.(autoResumeDisarmer); ok {
+			return disarm.DisarmSessionAutoResume(ctx, id)
 		}
+		return nil
+	}
+	if err := cancelScheduledResumes(ctx); err != nil {
+		return ExitAgentOutcome{}, toAPIError(err)
 	}
 	rec, err := manager.ExitAgent(ctx, id)
 	if err != nil {
+		return ExitAgentOutcome{}, toAPIError(err)
+	}
+	if err := cancelScheduledResumes(context.WithoutCancel(ctx)); err != nil {
 		return ExitAgentOutcome{}, toAPIError(err)
 	}
 	session, err := s.toSession(ctx, rec)

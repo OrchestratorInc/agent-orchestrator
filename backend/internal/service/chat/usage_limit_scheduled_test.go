@@ -111,6 +111,22 @@ func TestUsageLimitRefusedAgainIsRescheduledThenLeftForAPerson(t *testing.T) {
 	if got := len(h.conv.sentMessages()); got != 4 {
 		t.Fatalf("sends = %d, want the prompt and three resumes", got)
 	}
+	// Armed anyway, as a crash between the failure and its check leaves it, the
+	// resume still stops at the cap when it comes due.
+	if err := h.st.SetTurnAutoResume(ctx, turn.ConversationID, turn.ID, nil, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(2 * time.Minute)
+	if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, err := h.st.TurnByID(ctx, turn.ID)
+	if err != nil || after.UsageLimit.AutoResume || !strings.Contains(after.UsageLimit.ResumeError, "resumes in a row") {
+		t.Fatalf("over-cap source = %+v, %v, want it stopped with a note", after.UsageLimit, err)
+	}
+	if got := len(h.conv.sentMessages()); got != 4 {
+		t.Fatalf("sends = %d, want no fourth resume", got)
+	}
 }
 
 func TestUsageLimitResumeSkipsTerminatedAndStoppedSessions(t *testing.T) {
@@ -349,5 +365,48 @@ func TestUsageLimitResumeTimeSurvivesAQueuedMessage(t *testing.T) {
 	}
 	if got := facts[testSession]; got.Failed || !got.UsageLimitResumesAt.Equal(*source.UsageLimit.ResetsAt) {
 		t.Fatalf("card facts = %+v, want the scheduled resume behind the queued message", got)
+	}
+}
+
+// A switch's takeover gives the schedule back when the switch fails, unless a
+// person changed the schedule meanwhile.
+func TestUsageLimitSwitchTakeoverKeepsAPersonsCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cancelled bool
+		want      bool
+	}{{"switch failed", false, true}, {"cancelled during the switch", true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := context.Background()
+			source := failUsageLimitedTurn(t, h, timedUsageLimit)
+			release, err := h.svc.TakeOverScheduledResume(ctx, testSession, source.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.cancelled {
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			release(true)
+			if after, err := h.st.TurnByID(ctx, source.ID); err != nil || after.UsageLimit.AutoResume != tc.want {
+				t.Fatalf("source = %+v, %v, want scheduled %v", after.UsageLimit, err, tc.want)
+			}
+		})
+	}
+}
+
+// An undone prompt's schedule does not reach the card.
+func TestUsageLimitUndonePromptShowsNoResume(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if _, err := h.st.RollbackTurns(ctx, source.ConversationID, source.ID, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := h.st.ListFailedLatestTurns(ctx, []domain.SessionID{testSession})
+	if err != nil || !facts[testSession].UsageLimitResumesAt.IsZero() {
+		t.Fatalf("card facts = %+v, %v, want no resume for an undone prompt", facts, err)
 	}
 }
