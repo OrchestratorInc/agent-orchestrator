@@ -247,11 +247,11 @@ type failedTurnStore struct {
 	failed map[domain.SessionID]string
 }
 
-func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error) {
-	out := map[domain.SessionID]domain.LatestTurnFailure{}
+func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := map[domain.SessionID]domain.LatestTurnFacts{}
 	for _, id := range ids {
 		if message, ok := f.failed[id]; ok {
-			out[id] = domain.LatestTurnFailure{Error: message}
+			out[id] = domain.LatestTurnFacts{Failed: true, Error: message}
 		}
 	}
 	return out, nil

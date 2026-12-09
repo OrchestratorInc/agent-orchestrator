@@ -2645,14 +2645,14 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.
 type failedLatestTurnLister interface {
-	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error)
+	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error)
 }
 
 // failedLatestTurns maps each session whose latest Chat turn failed to that
 // turn's error and any usage-limit resume scheduled for it. Like the terminal
 // title it only annotates the read model, so a failed read leaves the fields
 // empty instead of failing the board.
-func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]domain.LatestTurnFailure {
+func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]domain.LatestTurnFacts {
 	ids := make([]domain.SessionID, 0, len(records))
 	for _, rec := range records {
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
@@ -2670,10 +2670,10 @@ func (s *Service) failedLatestTurns(ctx context.Context, records []domain.Sessio
 		}
 		return nil
 	}
-	for id, failure := range rows {
-		if strings.TrimSpace(failure.Error) == "" {
-			failure.Error = "the agent's turn failed without an error message"
-			rows[id] = failure
+	for id, facts := range rows {
+		if facts.Failed && strings.TrimSpace(facts.Error) == "" {
+			facts.Error = "the agent's turn failed without an error message"
+			rows[id] = facts
 		}
 	}
 	return rows

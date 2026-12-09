@@ -1216,11 +1216,11 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 }
 
 // ListFailedLatestTurns returns, for each of the given sessions whose latest
-// Chat turn failed, that turn's error ("" when the provider gave none) and the
-// resume AO scheduled for it. Sessions whose latest turn did not fail are
-// absent from the result.
-func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFailure, error) {
-	out := make(map[domain.SessionID]domain.LatestTurnFailure)
+// Chat turn failed or that has a usage-limit resume scheduled, that turn's
+// error ("" when the provider gave none) and the earliest scheduled resume.
+// Other sessions are absent from the result.
+func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := make(map[domain.SessionID]domain.LatestTurnFacts)
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -1233,11 +1233,14 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 		return nil, errors.Errorf("list failed latest turns: %w", err)
 	}
 	for _, row := range rows {
-		failure := domain.LatestTurnFailure{Error: row.ErrorMessage}
-		if row.UsageLimitAutoResume != 0 && row.UsageLimitResetsAt.Valid {
-			failure.UsageLimitResumesAt = row.UsageLimitResetsAt.Time.UTC()
+		facts := domain.LatestTurnFacts{Failed: row.LatestFailed != 0}
+		if facts.Failed {
+			facts.Error = row.ErrorMessage
 		}
-		out[domain.SessionID(row.SessionID)] = failure
+		if row.UsageLimitResetsAt.Valid {
+			facts.UsageLimitResumesAt = row.UsageLimitResetsAt.Time.UTC()
+		}
+		out[domain.SessionID(row.SessionID)] = facts
 	}
 	return out, nil
 }

@@ -319,3 +319,35 @@ func TestUsageLimitImportedHistoryIsNotScheduled(t *testing.T) {
 		t.Fatalf("imported turns = %+v, want one limited turn, unscheduled", snapshot.Turns)
 	}
 }
+
+// A message queued behind the limited prompt waits for its resume, so the card
+// still reads the scheduled resume.
+func TestUsageLimitResumeTimeSurvivesAQueuedMessage(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "finish this task", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "and then this", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("message behind the running turn = %+v, %v, want queued", queued, err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	source := settledFailedTurn(t, h, running.ID)
+	if !source.UsageLimit.AutoResume {
+		t.Fatalf("limited prompt = %+v, want scheduled", source.UsageLimit)
+	}
+	facts, err := h.st.ListFailedLatestTurns(ctx, []domain.SessionID{testSession})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := facts[testSession]; got.Failed || !got.UsageLimitResumesAt.Equal(*source.UsageLimit.ResetsAt) {
+		t.Fatalf("card facts = %+v, want the scheduled resume behind the queued message", got)
+	}
+}
