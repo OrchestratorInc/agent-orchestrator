@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1278,6 +1279,114 @@ func TestAuthStatusUsesCustomModelProviderKey(t *testing.T) {
 			status, err := (&Plugin{resolvedBinary: binary}).AuthStatus(context.Background())
 			if err != nil || status != tt.want {
 				t.Fatalf("AuthStatus = %q, %v; want %q", status, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestAuthStatusUsesCustomModelProviderAuthCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell scripts as executables")
+	}
+	binDir := t.TempDir()
+	binary := filepath.Join(binDir, "codex")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Not logged in'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(binDir, "helper-ran")
+	helper := filepath.Join(binDir, "cred-helper")
+	if err := os.WriteFile(helper, []byte(fmt.Sprintf("#!/bin/sh\ntouch %q\necho sk-test\n", marker)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nonExec := filepath.Join(binDir, "not-executable")
+	if err := os.WriteFile(nonExec, []byte("#!/bin/sh\necho sk-test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(binDir, "does-not-exist")
+
+	providerWithAuth := func(cmd string) string {
+		return fmt.Sprintf("model_provider = \"gateway\"\n[model_providers.gateway]\nbase_url = \"http://127.0.0.1:4000/v1\"\n[model_providers.gateway.auth]\ncommand = %q\nargs = [\"api-key-helper\"]\n", cmd)
+	}
+
+	tests := []struct {
+		name         string
+		config       string
+		key          string
+		want         ports.AgentAuthStatus
+		wantEvidence bool
+	}{
+		{
+			name:         "absolute executable command",
+			config:       providerWithAuth(helper),
+			want:         ports.AgentAuthStatusConfigured,
+			wantEvidence: true,
+		},
+		{
+			name:         "command resolved on PATH",
+			config:       providerWithAuth("cred-helper"),
+			want:         ports.AgentAuthStatusConfigured,
+			wantEvidence: true,
+		},
+		{
+			name: "selected by profile",
+			config: fmt.Sprintf(
+				"profile = \"work\"\n[profiles.work]\nmodel_provider = \"gateway\"\n[model_providers.gateway]\nbase_url = \"http://127.0.0.1:4000/v1\"\n[model_providers.gateway.auth]\ncommand = %q\n",
+				helper,
+			),
+			want:         ports.AgentAuthStatusConfigured,
+			wantEvidence: true,
+		},
+		{
+			name:   "missing command",
+			config: providerWithAuth(missing),
+			want:   ports.AgentAuthStatusUnknown,
+		},
+		{
+			name:   "non-executable command",
+			config: providerWithAuth(nonExec),
+			want:   ports.AgentAuthStatusUnknown,
+		},
+		{
+			name:   "empty command",
+			config: providerWithAuth("   "),
+			want:   ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "env_key combined with auth.command is rejected by Codex",
+			config: fmt.Sprintf(
+				"model_provider = \"gateway\"\n[model_providers.gateway]\nbase_url = \"http://127.0.0.1:4000/v1\"\nenv_key = \"GATEWAY_API_KEY\"\n[model_providers.gateway.auth]\ncommand = %q\n",
+				helper,
+			),
+			key:  "sk-test",
+			want: ports.AgentAuthStatusUnknown,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(tt.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CODEX_HOME", home)
+			t.Setenv("PATH", binDir)
+			t.Setenv("GATEWAY_API_KEY", tt.key)
+
+			ctx, evidence := ports.WithAuthEvidence(context.Background())
+			status, err := (&Plugin{resolvedBinary: binary}).AuthStatus(ctx)
+			if err != nil || status != tt.want {
+				t.Fatalf("AuthStatus = %q, %v; want %q", status, err, tt.want)
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Fatalf("auth.command helper should not be executed during AuthStatus")
+			}
+			got := evidence.Identity()
+			if tt.wantEvidence {
+				if got.SourceKind != domain.AgentCredentialSourceFile || got.Method != domain.AgentAccountMethodToken || !strings.HasSuffix(got.Source, "config.toml") {
+					t.Fatalf("evidence = %#v; want file source ending in config.toml with method token", got)
+				}
+			} else if got.SourceKind != "" {
+				t.Fatalf("evidence = %#v; want empty", got)
 			}
 		})
 	}
