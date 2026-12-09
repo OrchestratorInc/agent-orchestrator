@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -241,13 +241,23 @@ func prCommitLog(ctx context.Context, root string, pr domain.PullRequest) ([]Com
 }
 
 // prCommits reads up to maxCommits commits in revRange with their changed
-// files. Like the rest of the PR read model it reads revisions only, never the
-// session worktree, so file sizes are left unset: the list only picks and
-// filters files, and reading a file reports its real size.
+// files, reporting any Git failure as an unavailable PR source.
 func prCommits(ctx context.Context, root, revRange string, maxCommits int) ([]CommitSummary, bool, error) {
-	commits, changes, counts, truncated, err := gitCommitLogChanges(ctx, root, revRange, maxCommits, maxCommitLogBytes)
+	commits, truncated, err := revisionCommitList(ctx, root, []string{revRange}, maxCommits)
 	if err != nil {
 		return nil, false, unavailablePRSource()
+	}
+	return commits, truncated, nil
+}
+
+// revisionCommitList reads up to maxCommits commits selected by revArgs with
+// their changed files. It reads revisions only, never the session worktree,
+// so file sizes are left unset: the list only picks and filters files, and
+// reading a file reports its real size.
+func revisionCommitList(ctx context.Context, root string, revArgs []string, maxCommits int) ([]CommitSummary, bool, error) {
+	commits, changes, counts, truncated, err := gitCommitLogChangesArgs(ctx, root, revArgs, maxCommits, maxCommitLogBytes)
+	if err != nil {
+		return nil, false, err
 	}
 	for i := range commits {
 		change := changes[commits[i].SHA]
@@ -322,7 +332,7 @@ func (s *Service) prFileSource(ctx context.Context, id domain.SessionID, number 
 	}
 	prs, err := s.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return domain.SessionRecord{}, domain.PullRequest{}, fmt.Errorf("list PRs for files: %w", err)
+		return domain.SessionRecord{}, domain.PullRequest{}, errors.Errorf("list PRs for files: %w", err)
 	}
 	for _, pr := range prs {
 		if pr.Number != number || (sourceURL != "" && !strings.EqualFold(strings.TrimSpace(pr.URL), strings.TrimSpace(sourceURL))) {
@@ -356,7 +366,6 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 	if len(rows) == 0 {
 		rows = []domain.SessionWorktreeRecord{{WorktreePath: rec.Metadata.WorkspacePath}}
 	}
-	want := strings.Trim(strings.ToLower(pr.Repo), "/")
 	for _, row := range rows {
 		if strings.TrimSpace(row.WorktreePath) == "" {
 			continue
@@ -370,17 +379,27 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 			if urlErr != nil {
 				continue
 			}
-			identity, parseErr := domain.ParseRepositoryIdentity(strings.TrimSpace(rawURL))
-			if parseErr != nil {
-				continue
-			}
-			got := strings.ToLower(identity.Namespace + "/" + identity.Name)
-			if strings.EqualFold(identity.Provider, pr.Provider) && strings.EqualFold(identity.Host, pr.Host) && got == want {
+			if remoteURLMatchesPR(rawURL, pr) {
 				return row.WorktreePath, remote, nil
 			}
 		}
 	}
 	return "", "", apierr.NotFound("PR_SOURCE_REPOSITORY_NOT_FOUND", "No registered workspace repository matches the selected pull request")
+}
+
+// remoteURLMatchesPR reports whether a git remote URL is the PR's persisted
+// provider repository.
+func remoteURLMatchesPR(rawURL string, pr domain.PullRequest) bool {
+	want := strings.Trim(strings.ToLower(pr.Repo), "/")
+	if want == "" {
+		return false
+	}
+	identity, err := domain.ParseRepositoryIdentity(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	got := strings.ToLower(identity.Namespace + "/" + identity.Name)
+	return strings.EqualFold(identity.Provider, pr.Provider) && strings.EqualFold(identity.Host, pr.Host) && got == want
 }
 
 // ensurePRRevisionObjects fetches provider-owned review refs only when the

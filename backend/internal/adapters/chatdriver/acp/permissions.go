@@ -1,8 +1,9 @@
 package acp
 
 import (
-	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -100,7 +101,7 @@ func ApprovalFixedAtLaunch(
 		if launchValue(launched) == launchValue(requested) {
 			return nil
 		}
-		return fmt.Errorf(
+		return errors.Errorf(
 			"%w: %s is fixed at process launch (%s); restart Chat to run it in %s",
 			ErrACPSetterUnsupported, subject, launched, requested)
 	}

@@ -3,11 +3,12 @@ package cline
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ResolveACPProvider preserves an explicit provider override, otherwise reading
@@ -44,7 +45,7 @@ func ResolveACPProvider(ctx context.Context, workspacePath string, env map[strin
 					var err error
 					home, err = os.UserHomeDir()
 					if err != nil {
-						return "", fmt.Errorf("cline: resolve provider settings home: %w", err)
+						return "", errors.Errorf("cline: resolve provider settings home: %w", err)
 					}
 				}
 				root = filepath.Join(home, ".cline")
@@ -61,11 +62,11 @@ func ResolveACPProvider(ctx context.Context, workspacePath string, env map[strin
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("cline: read provider selection: %w", err)
+		return "", errors.Errorf("cline: read provider selection: %w", err)
 	}
 	var file clineProvidersFile
 	if err := json.Unmarshal(data, &file); err != nil {
-		return "", fmt.Errorf("cline: decode provider selection; reconfigure with cline auth: %w", err)
+		return "", errors.Errorf("cline: decode provider selection; reconfigure with cline auth: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -75,7 +76,7 @@ func ResolveACPProvider(ctx context.Context, workspacePath string, env map[strin
 		return "", nil // No saved choice: leave Cline's own fallback in charge.
 	}
 	if _, ok := file.Providers[selected]; !ok {
-		return "", fmt.Errorf("cline: saved provider %q is missing; reconfigure with cline auth", selected)
+		return "", errors.Errorf("cline: saved provider %q is missing; reconfigure with cline auth", selected)
 	}
 	return selected, nil
 }

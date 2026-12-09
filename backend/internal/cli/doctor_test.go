@@ -147,6 +147,32 @@ func TestDoctorWarnsWhenTmuxMissing(t *testing.T) {
 	}
 }
 
+// A headless daemon's PATH can lack Homebrew's bin directory; doctor must find
+// the same Homebrew tmux the spawn gate accepts instead of reporting it missing.
+func TestDoctorFindsHomebrewTmuxMissingFromPATH(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS probes package-manager tmux outside PATH")
+	}
+	setConfigEnv(t)
+	const homebrewTmux = "/opt/homebrew/bin/tmux"
+	c := doctorContext(t, map[string]string{"git": "/bin/git", homebrewTmux: homebrewTmux}, func(_ context.Context, name string, args ...string) ([]byte, error) {
+		switch name {
+		case "/bin/git":
+			return []byte("git version 2.43.0\n"), nil
+		case homebrewTmux:
+			return []byte("tmux 3.5a\n"), nil
+		default:
+			t.Fatalf("unexpected command: %s %v", name, args)
+			return nil, nil
+		}
+	})
+
+	check := findDoctorCheck(t, c.runDoctor(context.Background()), "tmux")
+	if check.Level != doctorPass || !strings.Contains(check.Message, homebrewTmux) || !strings.Contains(check.Message, "system for this ao process") {
+		t.Fatalf("tmux check = %+v, want PASS with Homebrew tmux as system", check)
+	}
+}
+
 func TestDoctorChecksHarnessVersions(t *testing.T) {
 	setConfigEnv(t)
 	cmdPath := map[string]string{
@@ -154,15 +180,19 @@ func TestDoctorChecksHarnessVersions(t *testing.T) {
 		"claude": "/bin/claude",
 		"codex":  "/bin/codex",
 		"muse":   "/bin/muse",
+		"tau":    "/bin/tau",
 	}
 	c := doctorContext(t, cmdPath, func(_ context.Context, name string, args ...string) ([]byte, error) {
 		switch name {
 		case "/bin/git":
 			return []byte("git version 2.43.0\n"), nil
-		case "/bin/claude", "/bin/codex", "/bin/muse":
+		case "/bin/claude", "/bin/codex", "/bin/muse", "/bin/tau":
 			if len(args) == 1 && args[0] == "--version" {
 				if name == "/bin/muse" {
 					return []byte("Muse Code 0.1.0 (0.1.0-R708.1)\n"), nil
+				}
+				if name == "/bin/tau" {
+					return []byte("tau 0.4.7\n"), nil
 				}
 				return []byte(strings.TrimPrefix(name, "/bin/") + " 1.2.3\n"), nil
 			}
@@ -179,11 +209,34 @@ func TestDoctorChecksHarnessVersions(t *testing.T) {
 	})
 
 	checks := c.runDoctor(context.Background())
-	for _, name := range []string{"claude-code", "codex", "muse"} {
+	for _, name := range []string{"claude-code", "codex", "muse", "tau"} {
 		check := findDoctorCheck(t, checks, name)
 		if check.Level != doctorPass || !strings.Contains(check.Message, "resolves to") {
 			t.Fatalf("%s check = %+v, want PASS with path/version", name, check)
 		}
+	}
+}
+
+func TestDoctorWarnsOnIncompatibleTauVersion(t *testing.T) {
+	setConfigEnv(t)
+	c := doctorContext(t, map[string]string{"git": "/bin/git", "tau": "/bin/tau"}, func(_ context.Context, name string, args ...string) ([]byte, error) {
+		switch name {
+		case "/bin/git":
+			return []byte("git version 2.43.0\n"), nil
+		case "/bin/tau":
+			if len(args) != 1 || args[0] != "--version" {
+				t.Fatalf("unexpected tau command: %s %v", name, args)
+			}
+			return []byte("tau 0.4.6\n"), nil
+		default:
+			t.Fatalf("unexpected command: %s %v", name, args)
+			return nil, nil
+		}
+	})
+
+	check := findDoctorCheck(t, c.runDoctor(context.Background()), "tau")
+	if check.Level != doctorWarn || !strings.Contains(check.Message, `reports "tau 0.4.6"`) || !strings.Contains(check.Message, "requires tau-ai 0.4.7 or newer") {
+		t.Fatalf("tau check = %+v, want WARN with found and minimum versions", check)
 	}
 }
 
@@ -211,6 +264,73 @@ func TestDoctorWarnsWhenHarnessMissing(t *testing.T) {
 	check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex")
 	if check.Level != doctorWarn || !strings.Contains(check.Message, "not found in PATH") {
 		t.Fatalf("codex check = %+v, want WARN missing binary", check)
+	}
+}
+
+// The daemon launches agents, so one it reports installed passes even when this
+// shell's PATH has no binary for it, as with the built-in agent. An agent that
+// neither finds still warns.
+func TestDoctorTrustsDaemonForInstalledHarness(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/healthz":
+			_, _ = fmt.Fprintf(w, `{"status":"ok","service":"agent-orchestrator-daemon","pid":%d}`, os.Getpid())
+		case "/readyz":
+			_, _ = fmt.Fprintf(w, `{"status":"ready","service":"agent-orchestrator-daemon","pid":%d}`, os.Getpid())
+		case "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, readinessAgentsJSON("unreal-agent", "installed", "unauthorized"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	c.deps.ProcessAlive = func(int) bool { return true }
+	checks := c.runDoctor(context.Background())
+
+	if check := findDoctorCheck(t, checks, "unreal-agent"); check.Level != doctorPass || !strings.Contains(check.Message, "installed according to the running daemon") {
+		t.Fatalf("unreal-agent check = %+v, want PASS from the daemon's inventory", check)
+	}
+	if check := findDoctorCheck(t, checks, "codex"); check.Level != doctorWarn || !strings.Contains(check.Message, "not found in PATH") {
+		t.Fatalf("codex check = %+v, want WARN missing binary", check)
+	}
+}
+
+// When a ready daemon cannot give its agent list, doctor says so instead of
+// presenting this shell's PATH as the whole answer.
+func TestDoctorSaysWhenDaemonAgentListIsUnavailable(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/healthz":
+			_, _ = fmt.Fprintf(w, `{"status":"ok","service":"agent-orchestrator-daemon","pid":%d}`, os.Getpid())
+		case "/readyz":
+			_, _ = fmt.Fprintf(w, `{"status":"ready","service":"agent-orchestrator-daemon","pid":%d}`, os.Getpid())
+		default:
+			http.Error(w, `{"error":"internal","code":"AGENTS_FAILED","message":"agent list failed"}`, http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	c.deps.ProcessAlive = func(int) bool { return true }
+	checks := c.runDoctor(context.Background())
+
+	if check := findDoctorCheck(t, checks, "agent-inventory"); check.Level != doctorWarn || !strings.Contains(check.Message, "this shell's PATH only") {
+		t.Fatalf("agent-inventory check = %+v, want WARN naming the fallback", check)
+	}
+	if check := findDoctorCheck(t, checks, "unreal-agent"); check.Level != doctorWarn {
+		t.Fatalf("unreal-agent check = %+v, want the PATH fallback", check)
 	}
 }
 
@@ -448,7 +568,7 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 			return []byte("git version 2.43.0\n"), nil
 		},
 		ProcessAlive: func(int) bool { return false },
-	}, "doctor")
+	}, "doctor", "--verbose")
 	if err != nil {
 		t.Fatalf("doctor failed: %v\nstderr=%s\nstdout=%s", err, errOut, out)
 	}
@@ -472,6 +592,117 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestDoctorTextCollapsesNotInstalledAgents covers the default text output:
+// agents that are not installed fold into one summary line instead of one WARN
+// each, while installed agents keep their own line and --json keeps them all.
+func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
+	setConfigEnv(t)
+	clearDoctorGitHubEnv(t)
+	clearDoctorGitLabEnv(t)
+	// Any registered agent with a version probe stands in for "the one
+	// installed agent"; the test does not depend on which.
+	var agentID, agentBin string
+	for _, ha := range registry.Harnessed() {
+		id := string(ha.Harness)
+		if spec, ok := harnessProbeSpecs[id]; ok && spec.VersionArg != "" && spec.VersionCheck == nil && spec.ExpectedVersionPrefix == "" {
+			agentID, agentBin = id, spec.BinaryName
+			break
+		}
+	}
+	if agentID == "" {
+		t.Fatal("no registered agent with a plain version probe")
+	}
+	agentPath := "/bin/" + agentBin
+	deps := func(withAgent bool, versionErr error) Deps {
+		return Deps{
+			LookPath: func(name string) (string, error) {
+				switch {
+				case name == "git":
+					return "/bin/git", nil
+				case name == "tmux":
+					return "/bin/tmux", nil
+				case name == agentBin && withAgent:
+					return agentPath, nil
+				}
+				return "", errors.New("missing")
+			},
+			CommandOutput: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+				switch name {
+				case "/bin/tmux":
+					return []byte("tmux 3.3a\n"), nil
+				case agentPath:
+					if versionErr != nil {
+						return nil, versionErr
+					}
+					return []byte(agentBin + " 1.2.3\n"), nil
+				}
+				return []byte("git version 2.43.0\n"), nil
+			},
+			ProcessAlive: func(int) bool { return false },
+		}
+	}
+
+	out, errOut, err := executeCLI(t, deps(true, nil), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v\nstderr=%s\nstdout=%s", err, errOut, out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "WARN ") && strings.HasSuffix(line, " not found in PATH") {
+			t.Fatalf("a per-agent 'not found in PATH' line survived the collapse: %q\n%s", line, out)
+		}
+	}
+	if want := fmt.Sprintf("PASS %s: %s resolves to %s", agentID, agentBin, agentPath); !strings.Contains(out, want) {
+		t.Fatalf("installed agent missing from default output (want %q):\n%s", want, out)
+	}
+	missing := len(registry.Harnessed()) - 1
+	wantSummary := fmt.Sprintf("INFO not-installed: %d agent CLIs not found in PATH (", missing)
+	if !strings.Contains(out, wantSummary) || !strings.Contains(out, "ao doctor --verbose") {
+		t.Fatalf("doctor output missing collapsed summary %q:\n%s", wantSummary, out)
+	}
+	if !strings.Contains(out, "GitHub:\nWARN github-token:") {
+		t.Fatalf("sections after the agent summary are missing:\n%s", out)
+	}
+
+	// A found agent whose version probe fails is still installed: the summary
+	// must not claim no agent CLI was found.
+	out, _, err = executeCLI(t, deps(true, errors.New("exit status 1")), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v", err)
+	}
+	if want := fmt.Sprintf("WARN %s: %s resolves to %s, but", agentID, agentBin, agentPath); strings.Contains(out, "no agent CLI found") || !strings.Contains(out, "INFO not-installed:") || !strings.Contains(out, want) {
+		t.Fatalf("a found agent with a failing version probe was reported as absent:\n%s", out)
+	}
+
+	out, _, err = executeCLI(t, deps(false, nil), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v", err)
+	}
+	if !strings.Contains(out, "WARN not-installed: no agent CLI found in PATH") {
+		t.Fatalf("with no agent installed the summary should warn:\n%s", out)
+	}
+	// The daemon is down here, so its list (which also finds a built-in
+	// agent) was not read: the warning must say the count may be short.
+	if !strings.Contains(out, "the daemon's agent list could not be read") {
+		t.Fatalf("offline no-agent warning should say the daemon list was not read:\n%s", out)
+	}
+	// With the daemon's list read, nothing is missing from the count.
+	read := collapseNotInstalledAgents([]doctorCheck{
+		{Section: doctorSectionAgents, Name: "a", notInstalled: true},
+		{Section: doctorSectionAgents, Name: "b", notInstalled: true},
+	})
+	if len(read) != 1 || !strings.Contains(read[0].Message, "no agent CLI found") || strings.Contains(read[0].Message, "could not be read") {
+		t.Fatalf("collapsed checks with the daemon list read = %+v", read)
+	}
+
+	out, _, err = executeCLI(t, deps(true, nil), "doctor", "--json")
+	if err != nil {
+		t.Fatalf("doctor --json failed: %v", err)
+	}
+	if strings.Count(out, `"section": "Agent harnesses"`) < len(registry.Harnessed()) || strings.Contains(out, "not-installed") {
+		t.Fatalf("--json should keep every agent check and no summary:\n%s", out)
 	}
 }
 
@@ -524,6 +755,42 @@ func TestDoctorPathOnlyHarnessPassesOnFind(t *testing.T) {
 	check := findDoctorCheck(t, c.runDoctor(context.Background()), "cursor")
 	if check.Level != doctorPass || !strings.Contains(check.Message, "resolves to") {
 		t.Fatalf("cursor check = %+v, want PASS with path", check)
+	}
+}
+
+// The CLI probes Open Interpreter like every other harness, through PATH and
+// its version line, never through the adapter. The pinned Rust release passes;
+// the older Python CLI that also installs `interpreter` does not.
+func TestDoctorOpenInterpreterRequiresPinnedRustVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version string
+		want    doctorLevel
+		message string
+	}{
+		{"pinned Rust release", "interpreter 0.0.56\n", doctorPass, "interpreter resolves to /bin/interpreter (interpreter 0.0.56)"},
+		{"Python CLI collision", "Open Interpreter 0.4.3 Developer Preview\n", doctorWarn, "does not identify the expected CLI"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setConfigEnv(t)
+			c := doctorContext(t,
+				map[string]string{"git": "/bin/git", "interpreter": "/bin/interpreter"},
+				func(_ context.Context, name string, args ...string) ([]byte, error) {
+					switch {
+					case name == "/bin/git":
+						return []byte("git version 2.43.0\n"), nil
+					case name == "/bin/interpreter" && len(args) == 1 && args[0] == "--version":
+						return []byte(tc.version), nil
+					}
+					t.Fatalf("unexpected CommandOutput call: %s %v", name, args)
+					return nil, nil
+				},
+			)
+			check := findDoctorCheck(t, c.runDoctor(context.Background()), "open-interpreter")
+			if check.Level != tc.want || !strings.Contains(check.Message, tc.message) {
+				t.Fatalf("open-interpreter check = %+v, want %s containing %q", check, tc.want, tc.message)
+			}
+		})
 	}
 }
 
@@ -727,7 +994,7 @@ func TestDoctorCodexLaunchFlagsWarnOnRejectedFlag(t *testing.T) {
 		codexCanaryFake(t, "error: unexpected argument '--dangerously-bypass-hook-trust' found\n", errors.New("exit status 2")))
 
 	check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex-launch-flags")
-	if check.Level != doctorWarn || !strings.Contains(check.Message, "rejected AO's launch flags") {
+	if check.Level != doctorWarn || !strings.Contains(check.Message, "rejected Orchestrator's launch flags") {
 		t.Fatalf("canary = %+v, want WARN rejected flags", check)
 	}
 }

@@ -1,13 +1,22 @@
 import { agentLabel } from "./agent-options";
 import type { AgentInfo } from "./agent-select-options";
 import type { CloudCpProviderConnection } from "./cloud-cp";
+import { CLOUD_AGENTS } from "../../../../packages/shared/cloud/agents";
 
 /** The agents AO cloud offers: the ones with a cloud login on the Harness
  * settings page. Each must be accepted by the control plane's
- * validAgentProvider (cloud/internal/httpapi/provider_handlers.go). Unlike
+ * validAgentProvider (the control plane's internal/httpapi/provider_handlers.go). Unlike
  * local's full AGENT_OPTIONS list, cloud has no "install" step, so any
- * unlisted agent would just be a dead end. */
-export const CLOUD_AGENT_PROVIDERS = ["claude-code", "codex", "cursor", "opencode"] as const;
+ * unlisted agent would just be a dead end. One list with the phone
+ * (packages/shared/cloud/agents.ts), so an agent added there is offered by both. */
+export const CLOUD_AGENT_PROVIDERS = CLOUD_AGENTS;
+
+/** The cloud harnesses the model warmer loads ahead of time: those whose CLI the
+ * control plane pins, so it keeps a model list for them. OpenCode has none yet,
+ * so asking answers MODEL_CATALOG_UNAVAILABLE; add it once the control plane
+ * pins OpenCode (ao-control-plane#238). Screens that show a list decide from
+ * Cloud's answer instead, so they need no update when this one goes stale. */
+export const CLOUD_CATALOG_HARNESSES: ReadonlySet<string> = new Set<(typeof CLOUD_AGENT_PROVIDERS)[number]>(["claude-code", "codex", "cursor"]);
 
 /** A cloud session has no local daemon project, yet its opencode model picker
  * must reflect the models the *pushed* credential can run — opencode lists a
@@ -24,6 +33,14 @@ const CREDENTIAL_SCOPE_PREFIX = "@cred:";
  * type (e.g. "anthropic_api_key" -> "@cred:anthropic_api_key"). */
 export function credentialModelScope(credentialType: string): string {
 	return `${CREDENTIAL_SCOPE_PREFIX}${credentialType}`;
+}
+
+/** The model-catalog scope a picker reads. Model catalogs are device-wide: only
+ * a cloud credential scope (credentialModelScope) caches separately, and
+ * anything else, including a project id, is the one catalog per agent. Keep in
+ * sync with modelCatalogScope in backend/internal/service/agent/service.go. */
+export function modelCatalogScope(scope: string): string {
+	return scope.startsWith(CREDENTIAL_SCOPE_PREFIX) && scope.slice(CREDENTIAL_SCOPE_PREFIX.length).trim() !== "" ? scope : "";
 }
 
 /** The credential type stored on a valid cloud connection for one provider

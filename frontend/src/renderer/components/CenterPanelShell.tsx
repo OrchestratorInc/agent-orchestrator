@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
+import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
+import { PageTopbarSurface } from "./PageTopbar";
 
 /**
  * Shared inset center panel: sidebar-colored outer frame with a bordered inner
@@ -18,40 +20,54 @@ export function CenterPanelShell({
 	className,
 	children,
 	titlebarAlign = true,
-	draggableSessionFrame = false,
+	notifications = false,
+	topbar = true,
 }: {
 	/** Extra classes on the outer frame. */
 	className?: string;
 	children: ReactNode;
 	/** When false, keep the default panel insets (Settings). */
 	titlebarAlign?: boolean;
-	/** Adds a macOS/Linux window-drag strip outside the session surface. */
-	draggableSessionFrame?: boolean;
+	/** Workspace pages opt in; utility and settings pages keep quiet chrome. */
+	notifications?: boolean;
+	/** False for a page with no top bar: the panel grows into the band above it. */
+	topbar?: boolean;
 }) {
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
+	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const isFullScreen = useWindowFullScreen();
 	const isMac = isMacPlatform();
 	const isLinux = isLinuxPlatform();
 	const align = titlebarAlign && isMac;
 	const titlebarClearance = align && !isSidebarOpen;
 	const linuxTitlebarClearance = titlebarAlign && isLinux && !isSidebarOpen;
-	const showDraggableSessionFrame = draggableSessionFrame && !isFullScreen;
+	// With the sidebar closed the traffic lights and nav cluster float over the
+	// panel's top-left corner, so the band stays even when the page has no bar.
+	const reservesTopbarBand = topbar || titlebarClearance;
+	const floatingTopbar = align;
+	const bare = floatingTopbar && !reservesTopbarBand;
+	const floatingFrame = floatingTopbar && (reservesTopbarBand || newDesktopUi);
+	// Tabs are pills on every macOS panel, whatever its band, so no frame can
+	// draw them in the other platforms' flat strip.
+	const pillTabs = align;
 
 	return (
 		<div
 			className={cn(
 				"center-panel-shell",
 				align && "center-panel-shell--mac",
+				// The top bar floats on the window chrome; the panel starts below it.
+				floatingFrame && "center-panel-shell--floating-topbar",
+				bare && "center-panel-shell--bare",
+				pillTabs && "center-panel-shell--tab-pills",
 				titlebarClearance && "center-panel-shell--titlebar-clearance",
 				titlebarClearance && isFullScreen && "center-panel-shell--titlebar-clearance-fullscreen",
 				linuxTitlebarClearance && "center-panel-shell--titlebar-clearance-linux",
 				align && isFullScreen && "center-panel-shell--fullscreen",
-				showDraggableSessionFrame && "center-panel-shell--draggable-session-frame",
 				className,
 			)}
 		>
-			{showDraggableSessionFrame ? <div aria-hidden="true" className="center-panel-session-drag-strip" /> : null}
-			<div className="center-panel-surface">{children}</div>
+			<PageTopbarSurface notifications={notifications}>{children}</PageTopbarSurface>
 		</div>
 	);
 }

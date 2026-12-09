@@ -21,7 +21,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,6 +33,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
@@ -61,6 +61,9 @@ func New() *Plugin {
 // under AO's launch, so Activity.State can flip to active after a prompt is
 // accepted. See ports.SubmitActivitySignaler.
 func (p *Plugin) EmitsSubmitActivity() bool { return true }
+
+// InterruptKey uses Ctrl+C to cancel work without closing Claude Code.
+func (*Plugin) InterruptKey() string { return "\x03" }
 
 // EmitsSemanticMessageAcceptance reports that UserPromptSubmit includes the
 // accepted prompt, allowing AO delivery ids to be correlated semantically.
@@ -146,7 +149,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // session. Shape:
 //
 //	claude [--session-id <uuid>] \
-//	       [--permission-mode <mode>] \
+//	       [--permission-mode <mode> --settings <defaultMode: mode>] \
 //	       [--append-system-prompt-file <path> | --append-system-prompt <text>] \
 //	       [-- <prompt>]
 //
@@ -159,7 +162,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //
 // <mode> is acceptEdits, auto, or bypassPermissions. AO's "default"
 // mode emits no --permission-mode flag, so Claude's TUI resolves the starting
-// mode from ~/.claude/settings.json exactly as a normal launch.
+// mode from ~/.claude/settings.json exactly as a normal launch. An explicit
+// mode is repeated as the flag-settings defaultMode only to keep Claude's
+// auto-mode default dialog out of the session (see autoDefaultNudgeGuardArgs).
 //
 // The prompt is passed after `--` so a prompt beginning with "-" is not
 // mistaken for a flag.
@@ -167,7 +172,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	// Defense-in-depth: the project service validates on write, but re-check
 	// here so a config written by any other path can't launch a bad command.
 	if err := cfg.Config.Validate(); err != nil {
-		return nil, fmt.Errorf("claude-code: %w", err)
+		return nil, errors.Errorf("claude-code: %w", err)
 	}
 
 	binary, err := p.claudeBinary(ctx)
@@ -191,6 +196,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		Binary:           binary,
 		SessionID:        cfg.SessionID,
 		NativeSessionID:  nativeSessionID,
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions)),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,
@@ -200,6 +206,36 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		AllowedTools:     cfg.AllowedTools,
 		DisallowedTools:  cfg.DisallowedTools,
 	})
+}
+
+// claudeLaunchSettingsArgs passes a session's launch choices to Claude Code as
+// settings: Ultracode, and the token count at which it compacts on its own.
+// They share one --settings flag with the auto-mode dialog guard (see
+// autoDefaultNudgeGuardArgs) and the bypass-permissions dialog guard.
+func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy) []string {
+	settings := autoDefaultNudgeGuardSettings(policy)
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	if agentruntime.NormalizePermissionPolicy(policy) == agentruntime.PermissionBypassPermissions {
+		// Claude Code asks once before entering bypass-permissions mode. No one
+		// answers that dialog in an AO terminal, so the session would sit on it
+		// with its prompt unread while AO showed it idle (#6484). The mode was
+		// chosen in AO, so it counts as accepted.
+		settings["skipDangerousModePermissionPrompt"] = true
+	}
+	if options.Ultracode {
+		settings["ultracode"] = true
+	}
+	if tokens := domain.AutoCompactTokens[options.AutoCompactWindow]; tokens > 0 {
+		settings["autoCompactEnabled"] = true
+		settings["autoCompactWindow"] = tokens
+	}
+	if len(settings) == 0 {
+		return nil
+	}
+	encoded, _ := json.Marshal(settings)
+	return []string{"--settings", string(encoded)}
 }
 
 // freshLaunchNativeSessionID keeps a fresh launch from adopting someone else's
@@ -230,9 +266,13 @@ func (p *Plugin) freshLaunchNativeSessionID(ctx context.Context, cfg ports.Launc
 // agent would hang at that prompt with no one to answer it.
 //
 // An AO worktree is derived from the repo the user is already running
-// AO in, so it is inherently trusted. PreLaunch records that trust in
-// ~/.claude.json before launch, additively and atomically, so it cannot
-// clobber a concurrently-running Claude instance's config.
+// AO in, so it is inherently trusted. PreLaunch records that trust in the
+// global config the launched Claude reads (~/.claude.json by default, see
+// claudeLaunchConfigPaths) before launch, additively and atomically, so it
+// cannot clobber a concurrently-running Claude instance's config. For a launch
+// in AO's default permission mode it also marks the auto-mode default dialog
+// seen there, only when the user's settings would make Claude offer it (see
+// autoDefaultNudgeGuardArgs); explicit modes are covered per session instead.
 func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -240,11 +280,113 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if cfg.WorkspacePath == "" {
 		return nil
 	}
-	cfgPath, err := claudeConfigPath()
+	settingsPath, cfgPath, err := claudeLaunchConfigPaths(cfg.Env)
 	if err != nil {
 		return err
 	}
-	return ensureWorkspaceTrusted(cfgPath, cfg.WorkspacePath)
+	permissions := cfg.Permissions
+	if permissions == "" {
+		permissions = cfg.Config.Permissions
+	}
+	markNudgeSeen := len(autoDefaultNudgeGuardArgs(agentruntime.PermissionPolicy(permissions))) == 0 &&
+		userSettingsOfferAutoDefaultNudge(settingsPath)
+	return ensureClaudeLaunchConfigForOS(cfgPath, cfg.WorkspacePath, markNudgeSeen, runtime.GOOS)
+}
+
+// claudeLaunchConfigPaths returns the user settings file and the global config
+// file a Claude launched with env reads, both resolved from the same
+// directory. A CLAUDE_CONFIG_DIR the launch environment sets (the session's
+// project env) wins over the daemon's own, as in NativeSessionConfigDir. With
+// one set, settings live in that directory and the global config is its
+// .claude.json; without, they are ~/.claude/settings.json and ~/.claude.json.
+// Claude prefers a non-empty legacy .config.json in the config directory over
+// either global config path, so that file is used when present.
+func claudeLaunchConfigPaths(env map[string]string) (settingsPath, globalConfigPath string, err error) {
+	configDir, ok := env[claudeConfigDirEnv]
+	if !ok {
+		configDir = os.Getenv(claudeConfigDirEnv)
+	}
+	configDir = strings.TrimSpace(configDir)
+	var globalDir string
+	if configDir != "" {
+		configDir = filepath.Clean(configDir)
+		globalDir = configDir
+	} else {
+		home := strings.TrimSpace(env["HOME"])
+		if home == "" {
+			if home, err = os.UserHomeDir(); err != nil {
+				return "", "", errors.Errorf("claude-code: resolve home directory: %w", err)
+			}
+		}
+		configDir, globalDir = filepath.Join(home, ".claude"), home
+	}
+	globalConfigPath = filepath.Join(globalDir, ".claude.json")
+	legacy := filepath.Join(configDir, ".config.json")
+	if info, statErr := os.Stat(legacy); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		globalConfigPath = legacy
+	}
+	return filepath.Join(configDir, "settings.json"), globalConfigPath, nil
+}
+
+// Claude Code (verified in 2.1.287 through 2.1.302; the gate that enables it
+// defaults on from about 2.1.285) shows a one-time "Make auto mode your default
+// permission mode?" dialog once the session is idle, when the global config has
+// completed onboarding without hasSeenAutoDefaultNudge, user settings set a
+// permissions.defaultMode other than "auto", and no project, local, flag, or
+// policy settings set a defaultMode. The dialog takes the keyboard: text AO
+// pastes into the pane is swallowed and its Enter picks the focused "Yes",
+// which switches the running session to auto mode and rewrites the user's
+// settings.json defaultMode to "auto".
+//
+// autoDefaultNudgeGuardArgs suppresses it per session for an explicit AO
+// permission mode by also passing that mode as the flag-settings defaultMode.
+// The --permission-mode flag still decides the starting mode (it outranks every
+// settings defaultMode), so the session's mode and the user's files are
+// unchanged. AO's default mode passes no flag and returns nil here: mirroring
+// the user's defaultMode would change the mode whenever the project environment
+// points Claude at another CLAUDE_CONFIG_DIR, so PreLaunch marks the dialog
+// seen in the global config instead.
+func autoDefaultNudgeGuardArgs(policy agentruntime.PermissionPolicy) []string {
+	settings := autoDefaultNudgeGuardSettings(policy)
+	if settings == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return nil
+	}
+	return []string{"--settings", string(encoded)}
+}
+
+// autoDefaultNudgeGuardSettings is the flag-settings content of
+// autoDefaultNudgeGuardArgs, or nil when the mode needs no guard.
+func autoDefaultNudgeGuardSettings(policy agentruntime.PermissionPolicy) map[string]any {
+	flag := agentruntime.ClaudePermissionArgs(policy)
+	if len(flag) != 2 {
+		return nil
+	}
+	return map[string]any{"permissions": map[string]any{"defaultMode": flag[1]}}
+}
+
+// userSettingsOfferAutoDefaultNudge reports whether the user's own Claude
+// settings carry the defaultMode that makes Claude offer the auto-mode default
+// dialog. Unreadable or unparsable settings report false: AO then leaves the
+// global config alone.
+func userSettingsOfferAutoDefaultNudge(settingsPath string) bool {
+	data, err := os.ReadFile(settingsPath) //nolint:gosec // the user's own Claude settings path
+	if err != nil {
+		return false
+	}
+	var settings struct {
+		Permissions struct {
+			DefaultMode string `json:"defaultMode"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return false
+	}
+	mode := strings.TrimSpace(settings.Permissions.DefaultMode)
+	return mode != "" && mode != "auto"
 }
 
 // GetRestoreCommand rebuilds the argv that continues an existing Claude Code
@@ -278,6 +420,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		Binary:           binary,
 		SessionID:        cfg.Session.ID,
 		Metadata:         cfg.Session.Metadata,
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(cfg.Permissions)),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,
@@ -356,7 +499,7 @@ func (p *Plugin) NativeConversationExists(
 	if configDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return false, fmt.Errorf("claude-code: resolve transcript root: %w", err)
+			return false, errors.Errorf("claude-code: resolve transcript root: %w", err)
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
@@ -366,7 +509,7 @@ func (p *Plugin) NativeConversationExists(
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("claude-code: read transcript root %s: %w", projectsDir, err)
+		return false, errors.Errorf("claude-code: read transcript root %s: %w", projectsDir, err)
 	}
 	for _, project := range projects {
 		if err := ctx.Err(); err != nil {
@@ -382,7 +525,7 @@ func (p *Plugin) NativeConversationExists(
 		case err == nil, os.IsNotExist(err):
 			continue
 		default:
-			return false, fmt.Errorf("claude-code: inspect transcript for %s: %w", id, err)
+			return false, errors.Errorf("claude-code: inspect transcript for %s: %w", id, err)
 		}
 	}
 	return false, nil
@@ -450,10 +593,16 @@ func resolveNativeWindowsClaude(path, goos string) string {
 
 func windowsNativeClaudeCandidatesForShim(shim string) []string {
 	dir := filepath.Dir(shim)
-	return []string{
+	candidates := []string{
 		filepath.Join(dir, "claude.exe"),
 		filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
 	}
+	// AO's managed launcher lives apart from the npm prefix it starts; the
+	// native executable is in the current managed release.
+	if current, ok := binaryutil.ManagedCurrentDir(shim, "claude-code"); ok {
+		candidates = append(candidates, filepath.Join(current, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"))
+	}
+	return candidates
 }
 
 func (p *Plugin) claudeBinary(ctx context.Context) (string, error) {
@@ -477,7 +626,7 @@ func (p *Plugin) claudeBinary(ctx context.Context) (string, error) {
 func claudeConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("claude-code: resolve home directory: %w", err)
+		return "", errors.Errorf("claude-code: resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".claude.json"), nil
 }
@@ -501,6 +650,15 @@ func ensureWorkspaceTrusted(configPath, workspacePath string) error {
 }
 
 func ensureWorkspaceTrustedForOS(configPath, workspacePath, goos string) error {
+	return ensureClaudeLaunchConfigForOS(configPath, workspacePath, false, goos)
+}
+
+// ensureClaudeLaunchConfigForOS records workspace trust and, when
+// markAutoDefaultNudgeSeen is set, hasSeenAutoDefaultNudge (see
+// autoDefaultNudgeGuardArgs) in one additive, atomic config write. The nudge
+// flag only records that the dialog was dealt with; it never touches the
+// user's permission mode.
+func ensureClaudeLaunchConfigForOS(configPath, workspacePath string, markAutoDefaultNudgeSeen bool, goos string) error {
 	claudeTrustMu.Lock()
 	defer claudeTrustMu.Unlock()
 	if goos == "windows" {
@@ -517,15 +675,15 @@ func ensureWorkspaceTrustedForOS(configPath, workspacePath, goos string) error {
 			// one: refuse to write rather than silently replacing the
 			// user's real config (oauthAccount, projects history, etc.)
 			// with one containing only the trust entry.
-			return fmt.Errorf("claude-code: %s is empty; refusing to overwrite", configPath)
+			return errors.Errorf("claude-code: %s is empty; refusing to overwrite", configPath)
 		}
 		if err := json.Unmarshal(data, &root); err != nil {
-			return fmt.Errorf("claude-code: parse %s: %w", configPath, err)
+			return errors.Errorf("claude-code: parse %s: %w", configPath, err)
 		}
 	case os.IsNotExist(err):
 		// Treat as empty config; we'll create it.
 	default:
-		return fmt.Errorf("claude-code: read %s: %w", configPath, err)
+		return errors.Errorf("claude-code: read %s: %w", configPath, err)
 	}
 
 	projects, _ := root["projects"].(map[string]any)
@@ -540,37 +698,64 @@ func ensureWorkspaceTrustedForOS(configPath, workspacePath, goos string) error {
 		projects[workspacePath] = entry
 	}
 
-	if trusted, ok := entry["hasTrustDialogAccepted"].(bool); ok && trusted {
-		// Already trusted — no write needed, so no race window at all.
+	changed := false
+	if trusted, ok := entry["hasTrustDialogAccepted"].(bool); !ok || !trusted {
+		entry["hasTrustDialogAccepted"] = true
+		changed = true
+	}
+	if seen, _ := root["hasSeenAutoDefaultNudge"].(bool); markAutoDefaultNudgeSeen && !seen {
+		root["hasSeenAutoDefaultNudge"] = true
+		changed = true
+	}
+	if !changed {
+		// Already prepared — no write needed, so no race window at all.
 		return nil
 	}
-	entry["hasTrustDialogAccepted"] = true
 
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
-		return fmt.Errorf("claude-code: encode %s: %w", configPath, err)
+		return errors.Errorf("claude-code: encode %s: %w", configPath, err)
 	}
 
 	// Atomic write: temp file in the same directory, then rename. Matches
 	// how Claude Code itself updates this file, so concurrent updates are
-	// last-writer-wins rather than corrupting.
+	// last-writer-wins rather than corrupting. A CLAUDE_CONFIG_DIR Claude has
+	// not used yet may not exist; Claude creates it the same way.
 	dir := filepath.Dir(configPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return errors.Errorf("claude-code: create config directory: %w", err)
+	}
 	tmp, err := os.CreateTemp(dir, ".claude.json.tmp-*")
 	if err != nil {
-		return fmt.Errorf("claude-code: create temp config: %w", err)
+		return errors.Errorf("claude-code: create temp config: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }() // no-op once renamed
 
 	if _, err := tmp.Write(out); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("claude-code: write temp config: %w", err)
+		return errors.Errorf("claude-code: write temp config: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("claude-code: close temp config: %w", err)
+		return errors.Errorf("claude-code: close temp config: %w", err)
 	}
 	if err := os.Rename(tmpName, configPath); err != nil {
-		return fmt.Errorf("claude-code: replace config: %w", err)
+		return errors.Errorf("claude-code: replace config: %w", err)
 	}
 	return nil
 }
+
+// InvalidateBinaryResolution forgets the cached executable path, so the next
+// launch resolves it again: after AO installs a managed copy, for example.
+func (p *Plugin) InvalidateBinaryResolution() {
+	p.binaryMu.Lock()
+	p.resolvedBinary = ""
+	p.binaryMu.Unlock()
+}
+
+// SupportsTerminalVersionRefresh opts into exact-conversation idle restarts.
+// The restore command re-applies session options and explicitly selects the
+// captured native conversation rather than selecting the latest session.
+func (*Plugin) SupportsTerminalVersionRefresh() bool { return true }
+
+var _ ports.AgentTerminalVersionRefresher = (*Plugin)(nil)

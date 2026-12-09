@@ -20,6 +20,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/data-retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description How long the caller's Cloud sessions and their conversation content are kept. The setting is the signed-in user's own and covers every Cloud session they started, in any organization, team sessions included; a child session an orchestrator started follows the orchestrator session's creator. The clock runs from a session's creation: once a session is older than retentionDays and has ended (a session still running is never ended for it; it waits until someone ends it), its sandbox is deleted and its content (chat timeline, harness transcripts, terminal output, commands, agent-switch handoffs and prompts, its comment threads: quotes, comments and history, and its notifications with their events, including the mention and comment reply notifications that copy what someone wrote) is deleted for good, and neither the personal inbox nor its replay returns any of it afterwards. Notifications already pushed to a phone stay on the phone. The session itself remains, without its content, for billing and audit. A user follows defaultDays (followsDefault) until they choose another period, and can go back to it. */
+        get: operations["getDataRetention"];
+        /** @description Choose how long the caller's Cloud sessions and their conversation content are kept: one of options, or null to follow the deployment's default again (defaultDays, and any later change to it). Both modes answer sessionsToDelete, the number of the caller's sessions, across all organizations, older than the requested period whose content has not been deleted yet: what this change deletes (a session still running once it has ended). With dryRun true nothing changes, so a client can show that number and ask for confirmation before it sends the same request with dryRun false. Every change is written to the audit log with the old and new period. */
+        put: operations["putDataRetention"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/providers": {
         parameters: {
             query?: never;
@@ -41,7 +59,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -49,6 +67,636 @@ export interface paths {
         put: operations["putUserAgentConnection"];
         post?: never;
         delete: operations["deleteUserAgentConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/providers/agy/google-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Completes the desktop app's Google sign-in for agy (Google Antigravity). The app runs the PKCE authorization with a loopback redirect and sends the code here; the control plane exchanges it as agy's OAuth client, whose secret only it holds, and returns the sign-in to save as the caller's google_oauth agy login. Nothing is stored by this call. Errors: invalid_request (400), google_sign_in_refused (400, sign in again), google_unavailable (502), agy_sign_in_unconfigured (503, the control plane has no agy OAuth client secret). */
+        post: operations["exchangeAgyGoogleSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor, opencode and agy. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        get: operations["listAgentAccounts"];
+        put?: never;
+        /** @description Validates, encrypts and saves another account for an agent. The first account of an agent becomes its default. 409 AGENT_ACCOUNT_DUPLICATE when the user already saved the same login. */
+        post: operations["addAgentAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/token-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The model tokens each of the authenticated user's coding-agent accounts used in a time window, across the organizations its sessions ran in, in total and by model. The control plane counts the usage each model response reports as it forwards it, so an account appears once a session has used it, and an account removed since is still listed. Counting is by the hour: since is rounded down and until up to the hour. Cursor accounts never appear: Cursor's model traffic does not pass through the control plane. Present only on a control plane whose CurrentAccount reports agentAccounts. The window is validated, not clamped: since must be before until (after rounding), and a time that is not RFC 3339, or a window over 400 days, is refused with 400 invalid_request. Usage is kept for 400 days. */
+        get: operations["listAgentAccountTokenUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/token-usage/hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Every hourly row of the model tokens the authenticated user's coding-agent accounts used in a time window, per session, account, model API and model, oldest first, with each session's title, harness and project, so a client can chart, price and break down the usage by period and session. The window is read as listAgentAccountTokenUsage reads it: since is rounded down and until up to the hour, 30 days by default, at most 400, and an invalid window is refused with 400 invalid_request. Cursor sessions never appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts. */
+        get: operations["listTokenUsageHours"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AgentAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Removes an account. 409 AGENT_ACCOUNT_IN_USE while a live session runs on it: move or end those sessions first. Removing an agent's default makes its most recently checked other account the default. */
+        delete: operations["removeAgentAccount"];
+        options?: never;
+        head?: never;
+        patch: operations["renameAgentAccount"];
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/{accountId}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AgentAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Makes the account its agent's default, the one new sessions run on. Sessions already running keep their own account. */
+        post: operations["makeAgentAccountDefault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/{accountId}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AgentAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Signs an account in again. The credential must be the same kind (subscription login or key) and, where the login names one, the same account: 409 AGENT_ACCOUNT_MISMATCH otherwise, since sessions running on the account were set up for it. Save a different login with addAgentAccount. */
+        put: operations["replaceAgentAccountCredential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The latest reading of each of the authenticated user's subscription accounts' limits: its usage windows (such as the five-hour session and the weekly limit) and whether the vendor is refusing it. The control plane reads them from the responses of the sessions running on an account, so an account appears once it has been used, and a reading can be as old as that use. Accounts without plan limits (API keys) never appear. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        get: operations["listAgentAccountLimits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Lists the signed-in user's public artifact share links, newest first, with how many they may hold. Revoked links are listed with revokedAt so they can be published again; they serve nothing and use no slot, so used counts only active links. unlimited is true when the user is an active member of a paid, contract or otherwise entitled organization: the limit then does not apply. Available only when the development-only AO_CLOUD_ARTIFACT_SHARES flag is on; otherwise 404. */
+        get: operations["listArtifactShares"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/{shareId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revokes a link: it stops serving at once, its stored file is deleted at once, and it frees its slot for another document. Publishing the same document again uploads it again and restores the link, under a new URL, when a slot is free; the revoked URL never serves again. A link already revoked returns 404. Who the link was shared with is deleted with it: publishing again starts with nobody invited. */
+        delete: operations["deleteArtifactShare"];
+        options?: never;
+        head?: never;
+        /** @description Makes an active link private (restricted: only its owner and the emails it is shared with, signed in with that verified email) or public (anyone with the link). The URL never changes, so a link already sent starts or stops opening for people without an invite, and who it is shared with is kept either way. 409 artifact_share_private_unavailable for restricted when the control plane's viewer has no sign-in (ArtifactShareList.privateLinks false). A link the caller does not own, or revoked, returns 404. */
+        patch: operations["setArtifactShareAccess"];
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/{shareId}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Lists who an active link of the caller's is shared with, oldest first: people by email in grants, and, on a team workspace, its teams and the whole workspace. Only the link's owner may list them; anyone else, and a revoked link, gets 404. */
+        get: operations["listArtifactShareGrants"];
+        put?: never;
+        /** @description Shares an active link of the caller's with emails and, on a team workspace, with its teams or everyone in it, at once, and lists everyone it is shared with now. Each person gets view access once they sign in with that verified email; each member of a team or the workspace gets it while they are one, and the link is listed in their Artifacts. A team or workspace grant works only while the link's owner is an active member of that workspace too: if the owner leaves or is removed, it stays, dormant (listed to the owner unnamed, to remove), and works again if they are added back. Email grants do not depend on it. Nobody is emailed. Emails are matched case-insensitively; one already listed, the owner's own, and a team or workspace already listed change nothing. 400 for a value that is not a bare email address, more than 50 at once, nothing to share with, or teams or workspace without orgId; 403 when the caller is not an active member of orgId, and 403 team_workspace_required when orgId is a personal workspace: teams and workspaces are for team workspaces on a paid Cloud plan; 404 for a team that is not one of orgId's; 409 artifact_share_grant_limit past 200 emails, or 50 teams and workspaces, on one link; 409 artifact_share_private_unavailable where links cannot be private. Only the link's owner may invite; anyone else gets 404. */
+        post: operations["addArtifactShareGrants"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/{shareId}/grants/{grantId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Stops a link being shared with one email, team or workspace, by the grant's id. Their next request for the file is refused, even with a view token they already hold; a page they have open keeps showing until it is refreshed. Only the link's owner may remove someone; anyone else gets 404. */
+        delete: operations["removeArtifactShareGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Starts uploading one file from a local session straight to storage, for a new document (project, feature, name), a revoked document to restore, or an update of an active link (shareId). An update may give the link a new name, after the file was renamed: the link keeps its address and serves the file under that name. The file goes in partCount parts of partSize bytes, the last one shorter: presign them with presignArtifactShareParts, PUT each, then finalizeArtifactShare. There is no file size limit but for video. Nothing reaches storage when the upload is refused: 415 artifact_share_type_unsupported for a video the control plane does not serve (any video while it serves none; .ogv, .avi and .mkv, which browsers do not play, always), 413 artifact_share_video_too_large for a video over its size limit (1 GiB by default; the message names it), 409 artifact_share_limit_reached for a new or restored document over the free plan's link limit. A video's contentUrl answers 302 to a signed URL on a separate video host, which the browser's player follows; with the control plane's video host turned off, a video already published answers 503 artifact_share_video_unavailable. Paid plans have no link limit. An older control plane refuses an update with another name with 409 artifact_share_name_changed. The images and other files an HTML page refers to by relative path are uploaded under this upload with createArtifactShareFileUpload and listed when finalizing. */
+        post: operations["createArtifactShareUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/uploads/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Presigns up to 100 parts of an upload. Each URL signs its part's length and SHA-256: send method to url with exactly headers and the part's bytes, and keep the response's ETag for finalizing. A URL works until expiresAt; presign again after that. */
+        post: operations["presignArtifactShareParts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/uploads/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancels an upload and discards its parts. */
+        post: operations["abortArtifactShareUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/uploads/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Starts uploading one file the page being uploaded (uploadToken, from createArtifactShareUpload) refers to by relative path, such as an image. The link serves it at path under its root, so <img src="images/a.png"> in the page loads the file whose path is images/a.png. Any file type may be included, and there is no file size limit but for video, as for a link's own file. Its parts go as the page's do (presignArtifactShareParts, PUT each, abortArtifactShareUpload to cancel); finish it with completeArtifactShareFileUpload. 400 invalid_request for a path that is absolute, has an empty, "." or ".." segment, a backslash or a control character, or is reserved (raw, or under _ao/ or a first segment starting with ~); 429 artifact_share_rate_limited past the hourly allowance. A control plane that predates included files answers 404. 415 artifact_share_type_unsupported for a video the control plane does not serve, and 413 artifact_share_video_too_large for one over its size limit, as for a link's own file: a client leaves that file out and publishes the page with the rest, naming them in finalizeArtifactShare's files (an empty list when none uploaded), since an update without files keeps the files the link served. */
+        post: operations["createArtifactShareFileUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/uploads/files/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Finishes an included file's upload from every one of its parts, in order, and answers the fileToken finalizeArtifactShare lists. Errors are finalizeArtifactShare's. A file no finalize lists before expiresAt is deleted. */
+        post: operations["completeArtifactShareFileUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/finalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Finishes an upload from every one of its parts, in order, and publishes it: 201 with a new link, or 200 with replaced true when it updated or restored the document's link. The link limit is checked again, so 409 artifact_share_limit_reached can still come back here. 400 artifact_share_parts_invalid when the parts do not make up the upload; 409 artifact_share_upload_gone when it was already finalized, cancelled or expired (start again); 400 artifact_share_upload_invalid for a token that is not this user's or has expired, or a fileToken that is not one of this upload's link; 400 artifact_share_too_many_files for more than 200 files; 409 artifact_share_upload_gone when an included file's upload expired. */
+        post: operations["finalizeArtifactShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-shares/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Returns what the public viewer page shows for a share link: its file's name, type and size, its owner's display name, and the URL its file is served at. Needs no sign-in and never returns the owner's email. Readable from a browser only by the configured viewer origin, and rate-limited per client (429 rate_limited). An unknown, revoked or private link returns 404, with the same body: a private link's details come only from viewArtifactShare. Available only when the development-only AO_CLOUD_ARTIFACT_SHARES flag is on; otherwise 404. */
+        get: operations["getPublicArtifactShare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-shares/{linkId}/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Returns what the viewer page shows a signed-in person for a link: the same details as getPublicArtifactShare, for a public link, a link they own, or a private link shared with their verified email. For a private link contentUrl carries a view token (?vt=) that opens the file for 10 minutes; the file host checks the token and the link's grants on every request, so removing someone or unpublishing takes effect at once. Any other link, private or not there at all, returns 404, so the answer never says that a private link exists. For the link's owner the answer adds you, with the link's ID, so they can unpublish it from the viewer page. Rate-limited per person (429 rate_limited). */
+        post: operations["viewArtifactShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-shares/{linkId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+            };
+            cookie?: never;
+        };
+        /** @description Returns every comment thread on one version of a share link, with its comments oldest first, for a signed-in person who can open the link: its owner, anyone for a public link, or, for a private link, someone it is shared with by verified email, team or workspace. Any other link, private or not there at all, returns 404, the same as viewArtifactShare, and access is checked before anything else, so someone who loses access gets 404 on their next poll. version defaults to the link's current version; an older version is readable, and a version the link never had returns 409 artifact_share_version_unknown. The response carries an ETag of "r<revision>-v<version>", where version is the version read: revision goes up on every comment write on the link (new thread, reply, edit, delete, resolve, reopen, sent to agent), and when the account of someone who commented on the link or resolved one of its threads is deleted, so a 304 never keeps a deleted person's ID or name. A display-name change does not change it: the new name shows from the link's next comment write. Send it back in If-None-Match and an unchanged list answers 304 with no body. Without the version parameter the version read is the current one, so a republish with different bytes changes the ETag and the next poll gets 200 with the new version. With version pinned, the ETag names only that version: a 304 means its threads are unchanged, and says nothing about currentVersion, which a client learns only from a 200 (or from an unpinned read). Clients poll this at most every 30 seconds while the comments panel is open. Authors are named by display name only, never email. */
+        get: operations["listArtifactShareComments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-shares/{linkId}/comments/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Starts a thread on an element of one version of a share link, with its first comment, for anyone who can list the link's comments. version must be one the link has had (no later than the current one), so a comment made in a tab still showing an older version lands on that version; otherwise 409 artifact_share_version_unknown. Retrying with the same clientId returns the thread already made (201 for a new thread, 200 for that retry) instead of making a second one; 409 conflict when the caller already used the clientId for a different comment. 400 invalid_request for an empty or too-long body or a bad anchor; 413 request_too_large for a request body over 32 KiB; 404 when the link is not there or the caller cannot open it. */
+        post: operations["createArtifactShareThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-shares/{linkId}/comments/threads/{threadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment thread's ID. */
+                threadId: components["parameters"]["ArtifactShareThreadId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Resolves or reopens a thread. Anyone who can comment on the link may. Setting the status it already has changes nothing and returns the thread. 404 when the link, or the thread on it, is not there or the caller cannot open the link. */
+        patch: operations["setArtifactShareThreadStatus"];
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-shares/{linkId}/comments/threads/{threadId}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment thread's ID. */
+                threadId: components["parameters"]["ArtifactShareThreadId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Adds a reply to a thread, for anyone who can comment on the link, on an open or resolved thread. Retrying with the same clientId returns the comment already made (201 for a new reply, 200 for that retry); 409 conflict when the caller already used the clientId for a different comment. 400 invalid_request for an empty or too-long body; 413 request_too_large for a request body over 32 KiB; 404 when the link, or the thread on it, is not there or the caller cannot open the link. */
+        post: operations["replyArtifactShareThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-shares/{linkId}/comments/threads/{threadId}/sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment thread's ID. */
+                threadId: components["parameters"]["ArtifactShareThreadId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Records that the link's owner sent the thread to an agent from the desktop app: sets sentToAgentAt to now and adds one to sentToAgentCount, so everyone sees "Sent to agent". The control plane does not contact the agent; the app sends the message itself and calls this only after that succeeded. Only the link's owner may (403 forbidden for anyone else who can open it); 404 when the link, or the thread on it, is not there or the caller cannot open the link. */
+        post: operations["markArtifactShareThreadSent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-shares/{linkId}/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment's ID. */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Deletes a comment, for its author or the link's owner (403 forbidden for anyone else). When no other comment in its thread is left undeleted the whole thread goes; otherwise the comment stays as a deleted placeholder (deleted true, empty body) so its replies keep their place. 404 when the link, or the comment on it, is not there or the caller cannot open the link. */
+        delete: operations["deleteArtifactShareComment"];
+        options?: never;
+        head?: never;
+        /** @description Replaces the text of the caller's own comment and sets its editedAt. 403 forbidden for someone else's comment; 400 invalid_request for an empty or too-long body or a deleted comment; 404 when the link, or the comment on it, is not there or the caller cannot open the link. */
+        patch: operations["editArtifactShareComment"];
+        trace?: never;
+    };
+    "/api/cloud/v1/me/shared-artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Lists the active links other people published and shared with the signed-in person, newest change first: links shared with their verified email, and links shared with a team they are in, private or public. They are listed without being opened; opening a link never lists it. A link shared both ways is listed once. An unpublished link is no longer listed; their own links never are. No owner is named. A link's file opens through viewArtifactShare. Available only when artifact share links are on; otherwise 404. */
+        get: operations["listSharedArtifacts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/providers/{agent}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
+            };
+            cookie?: never;
+        };
+        /** @description The models and reasoning efforts a new Cloud task for this agent runs with, for the authenticated user in this organization. The list is what the next task's worker runs, not a suggestion, and needs no live worker: `source` says whether a Cloud worker running the same CLI version with the user's current credential reported it, or it is the list the control plane's pinned CLI version supports. A task that names no model keeps the project's or the agent's default. A listed model without `efforts` takes no reasoning effort; every model that takes one lists its levels. */
+        get: operations["listUserAgentModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's custom model connections in this organization, with their models, and the harnesses whose new sessions use one by default (harnessDefaults). A connection is a model API the user runs or rents (a gateway, a self-hosted server, a router) at a base URL, with an optional key; it is personal: no one else, an organization admin included, reads or uses it. Present only when the offering.features of this organization (its entry in /me organizations, matched by id) lists custom-model-endpoints; a client never probes for it. The answer comes from what the control plane stored and never waits on the endpoint: a list older than a few hours is refreshed in the background, and the stale one is returned with its listedAt. Both the New Task and the in-session model pickers read custom models from here, never from listUserAgentModels or sessionChatModels, which list only the harness's own models. When this organization's offering.features also lists custom-model-sessions, a harness in a usable connection's harnesses can start a session on it (modelConnectionId) without a native login for that harness, so a client counts it as ready; without it, a client offers the connections for management only. A connection is usable when its listStatus is not blocked and it offers at least one model: its models or its manualModels is not empty. A blocked connection is never usable, whatever models it lists. */
+        get: operations["listCustomModelConnections"];
+        put?: never;
+        /** @description Saves a custom model connection, encrypting its key, then asks the endpoint for its models (bounded to a few seconds) and answers with what it found. The save succeeds even when listing fails: listStatus and listError say why, and the user can add model IDs by hand (manualModels). The control plane reaches only public https addresses; a host that resolves to a private, loopback, link-local or otherwise internal address is saved with listStatus blocked and is never contacted or proxied to. 400 INVALID_BASE_URL for a URL that is not https or carries a user name, password, query or fragment; 409 NAME_TAKEN for a name the caller already uses here. */
+        post: operations["createCustomModelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getCustomModelConnection"];
+        put?: never;
+        post?: never;
+        /** @description Removes the connection, its key and any harness default on it. Sessions running on it can no longer reach it: their next model request fails with a message saying the connection was removed. */
+        delete: operations["deleteCustomModelConnection"];
+        options?: never;
+        head?: never;
+        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, so codex leaves harnesses until a verify call with probe responses succeeds on the new address. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. A harness default on the connection (harnessDefaults) stays saved when the change drops its agent from harnesses; new sessions skip it while the agent is not in harnesses and use it again once it is (setCustomModelHarnessDefault). Sessions running on the connection use the new key or address from their next model request. */
+        patch: operations["updateCustomModelConnection"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Lists the endpoint's models again now. A failed refresh keeps the models listed before and sets listStatus and listError. 409 REFRESH_TOO_SOON (details.retryAfterSeconds) within 30 seconds of the connection's last listing. */
+        post: operations["refreshCustomModelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}/models/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), which Codex needs. Responses support is recorded for the endpoint, not the model: once it is true, Codex may run any of the connection's models, and a client offers them all for Codex. A model the endpoint then refuses over the Responses API fails its session's turn with the control plane's message and its check becomes failed. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
+        post: operations["verifyCustomModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-defaults/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Makes new sessions of the agent in this organization run on one of the caller's connections, with its defaultModelId, instead of the agent's own login. It applies to a create, an orchestrator's spawn or an automation run that names none of model, modelConnectionId and agentAccountId and has no project model for the session's role. A worker an orchestrator spawns first inherits the orchestrator's model when it can, and takes this default only after that, in the order CreateWorkerChildInput model gives. A session that names a model, a connection or an account runs as it asks. Sessions already running keep their model. A default is skipped, and the session takes the next fallback (the harness default on its own login), while its connection is not usable, does not list the agent in harnesses (codex after a new base URL or protocol, until verified again) or has no defaultModelId; it stays saved and applies again once the connection qualifies. Offered only when this organization's offering.features (its entry in /me organizations) lists custom-model-sessions. 422 CUSTOM_MODEL_HARNESS_UNSUPPORTED when the connection cannot run the agent (its harnesses), 422 CUSTOM_MODEL_NO_DEFAULT when the connection has no defaultModelId. */
+        put: operations["setCustomModelHarnessDefault"];
+        post?: never;
+        /** @description New sessions of the agent run on its own login again. */
+        delete: operations["clearCustomModelHarnessDefault"];
         options?: never;
         head?: never;
         patch?: never;
@@ -173,8 +821,192 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers replace the array. Null is rejected. */
+        /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers normally replace the array. A null request body is rejected.
+         *     X-AO-Client-Agents declares the agents a client supports. Omitting it declares only claude-code, codex, cursor and opencode. For a client that does not declare agy support, an empty reviewers array preserves an existing agy reviewer instead of removing it.
+         *     For the same client, if a stored worker or orchestrator uses agy and the patch sends that role as claude-code with its stored model unchanged, the server preserves the agy agent while applying the remaining agentConfig fields and other settings. Changing the model together with that fallback agent is rejected with HTTP 422 validation_error. Choices of agents other than claude-code, null worker or orchestrator roles, and a nonempty reviewers array apply as supplied. Projects without agy roles and clients that declare agy support follow the normal merge rules. */
         patch: operations["updateProjectSettings"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/environment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The project's environment variables, which every session of the project gets (its coding agent, shells, and Setup and Cleanup commands), except sessions issue intake starts. They are stored encrypted. Only an organization owner or admin sees their values here; other members see their names. That is not a secrecy boundary: everyone who can use one of the project's sessions, and its coding agent, can read every value. */
+        get: operations["getProjectEnvironment"];
+        /** @description Replace the project's environment variables as a whole; an empty map removes them. Organization owners and admins only. They are delivered into the sandbox of every new session of the project, except sessions issue intake starts, where everyone using the session and its coding agent can read them. A reserved name, in any case, is refused with 422 validation_error and a message naming it. */
+        put: operations["putProjectEnvironment"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the caller has browser sign-ins saved in the project, with their counts. Never returns cookie values. */
+        get: operations["getBrowserSignins"];
+        /** @description Replace the caller's browser sign-ins in the project. They are stored encrypted and loaded into the agent browser of every session the caller starts in the project, except sessions issue intake starts. The coding agent in those sessions can read every cookie. Localhost cookies are refused with 422 validation_error. The response lists the caller's live sessions in the project, which load the new sign-ins when told to refresh. */
+        put: operations["putBrowserSignins"];
+        post?: never;
+        /** @description Delete the caller's browser sign-ins in the project. The response lists the caller's live sessions in the project, whose agent browsers clear their cookies when told to refresh. */
+        delete: operations["deleteBrowserSignins"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description How the project's issue intake (config.trackerIntake) last went. */
+        get: operations["getProjectIntakeStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/cues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listProjectCues"];
+        put?: never;
+        /** @description Add a cue. A name the project already has is refused with CUE_NAME_TAKEN. */
+        post: operations["createProjectCue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The project's share links, newest first, revoked ones included. No link carries its token, url, code or shortUrl: only the create response does. joinedCount says how many people the link still gives more than what was shared with them directly. */
+        get: operations["listProjectShareLinks"];
+        put?: never;
+        /** @description Mint a share link for the whole project, or one of its sessions with sessionId. Omitted fields default to role viewer, accessScope anyone and interaction view. 400 invalid_request for a body that is not JSON or names an unknown field; 422 validation_error for a role, accessScope, interaction or modeCap outside its enum, or a recipient that is not an email address. The response is the only one that carries the link's token and url, and its code and shortUrl when the control plane issues short codes. */
+        post: operations["createProjectShareLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/shares/{linkId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Turn a share link off. Without a body, or with removeJoined false, only the link stops working: what it already granted stays, and a link that is unknown or already revoked is 404 not_found. With removeJoined true the people who joined by the link lose what it gave them too (access it alone gave is revoked; access also shared directly drops back to that level), the answer is 200 with how many grants changed, and a link already revoked is processed the same way: only an unknown link is 404. */
+        post: operations["revokeProjectShareLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/share-links/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Redeem a share link, by its short code or by its organization and token, into the caller's own access grant (an existing one is only ever raised). Someone already in the project's organization gets no grant: member is true and grant is empty. 400 invalid_request for a code that is not 22 letters and digits, or without a code, an orgId that is not a UUID or an empty token. 404 not_found for an unknown, revoked or expired link, or an archived project. 403 forbidden when the caller created the link, or the link is restricted to recipients that do not include the caller's email. */
+        post: operations["redeemShareLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/cues/{cueId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                cueId: components["parameters"]["CueId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteProjectCue"];
+        options?: never;
+        head?: never;
+        /** @description Replace a cue's whole definition. */
+        patch: operations["updateProjectCue"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/cues/{cueId}/invoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                cueId: components["parameters"]["CueId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Run a cue into one of its project's sessions. An agent cue's prompt is sent to the session as the caller's message (a shared session's composer lease applies). A command cue is returned for the client to run in a new shell of the session's sandbox. Accepts an optional Idempotency-Key. */
+        post: operations["invokeProjectCue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/cloud/v1/orgs/{orgId}/github/installations": {
@@ -262,7 +1094,8 @@ export interface paths {
         };
         get: operations["listGitHubRepositories"];
         put?: never;
-        post?: never;
+        /** @description Create an empty private GitHub repository, for a folder uploaded from the desktop, in an account the organization's GitHub App installation covers, and grant it to the organization. With several accounts connected, owner names the one (422 repository_owner_required without it). An empty private repository of that name that already exists is connected instead (200, created false); a public one is refused (422 repository_create_refused), as is a repository the member's own GitHub account cannot push to when the installation is user-scoped. Push the folder to pushPath, relative to the control plane, with the same bearer token. That endpoint only accepts pushes to a repository this operation returned for the organization, only pushes that create branches, and answers 403 otherwise; GitHub's own refusals (for example of .github/workflows changes the App may not make) reach git's output unchanged. 422 codes: repository_owner_required, github_installation_required, github_installation_ineligible, repository_create_on_github, repository_create_refused, validation_error. 502 SCM_BROKER_FAILED when GitHub could not be reached or did not grant the repository in time; retry later. */
+        post: operations["createGitHubRepository"];
         delete?: never;
         options?: never;
         head?: never;
@@ -299,6 +1132,206 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["createGitHubScratchProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/standalone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Create a project with no repository. Its sessions start in an empty, git-initialized folder, for a workspace template that brings its own code or work that needs none. It takes the same config as a repository project except additional repositories, and cannot open pull requests. Its repositoryUrl is a placeholder, https://scratch.ao.local/<id>. */
+        post: operations["createStandaloneProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/standalone-agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start a standalone agent: one worker session with no repository and no orchestrator, the caller's own. The control plane makes it a standalone project the caller owns (standaloneAgent) and starts its one session there, refused as a session create would be. Only its owner lists the agent or is a member of it; anyone else reaches it through a share. Offered when offering.features lists standalone_agents. */
+        post: operations["createStandaloneAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/automations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's automations, newest first, each with its latest run. Every member sees every automation of the organization's projects, including those of a deleted project, which are turned off (disabledReason says why) until someone deletes them. Offered when offering.features lists automations; every /automations route answers 404 otherwise. */
+        get: operations["listAutomations"];
+        put?: never;
+        /** @description Schedule a prompt for a project's worker to run in AO Cloud. It runs as the caller, with their personal coding-agent credential for the harness, and they are subscribed to its results. Before saving, it checks what a run needs (preflight), so a problem shows when it is saved rather than at its first run: 422 agent_provider_required without a validated credential for the harness; 422 repository_not_accessible when AO's GitHub App cannot reach the project's repository, or repository_unreachable when the caller's GitHub token cannot reach it with push rights (a project on a personal access token), while a standalone project (one with no repository) has no repository to check and its runs start in an empty folder; and, for an enabled automation, 402 PLAN_REQUIRED when the organization has no active plan, or the plan-limit refusal (such as 409 WORKER_SLOTS_FULL, with limit 0) or 409 SANDBOX_QUOTA_EXCEEDED only when that limit is zero, so no run could ever start. How full the organization or plan is when it is saved is not checked: each run's start checks it, and a full one skips its occurrence. Refused with 409 AUTOMATION_LIMIT_REACHED when the organization has as many as it may (a deleted project's automations do not count), 422 AUTOMATION_PROJECT_UNSUPPORTED for a standalone agent's project (checked before the credential and repository checks), and 422 validation_error for an invalid field or schedule. */
+        post: operations["createAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/automations/{automationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        /** @description One automation of the organization, with its latest run. */
+        get: operations["getAutomation"];
+        put?: never;
+        post?: never;
+        /** @description Delete an automation and its run history. The session of a run in flight ends with it; every run's transcript and artifacts stay. Allowed to whoever may edit it. An automation whose project was deleted can still be deleted. */
+        delete: operations["deleteAutomation"];
+        options?: never;
+        head?: never;
+        /** @description Change an automation; omitted fields keep their values. Only the person it runs as, its creator and the organization's admins may (403 AUTOMATION_EDIT_FORBIDDEN). Changing anything but enabled, or turning the automation on when the caller is not already its runAs, makes the caller the person it runs as (runAs), with their own credential: a caller without a validated credential for the harness gets 422 agent_provider_required. Such a change, and turning it on, runs the same preflight as createAutomation (repository access and, while enabled, an active plan whose limits are not zero). Turning it off changes only enabled. The next run is computed afresh, so turning an automation back on never runs the occurrences it missed. Refused with 409 AUTOMATION_PROJECT_DELETED once the automation's project was deleted. */
+        patch: operations["updateAutomation"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/automations/{automationId}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        /** @description The automation's runs, newest occurrence first. */
+        get: operations["listAutomationRuns"];
+        put?: never;
+        /** @description Run the automation now, as the caller with their own credential for its harness (422 agent_provider_required without a validated one). Any member may. Refused with 409 AUTOMATION_RUN_ACTIVE while a run is in flight. The control plane does not replay this command for a reused Idempotency-Key: a retry while the run is in flight gets AUTOMATION_RUN_ACTIVE, and one after it finished starts another run. The run starts within seconds; follow it in the run list. Refused with 409 AUTOMATION_PROJECT_DELETED once the automation's project was deleted, and with 409 SESSION_MOVING while a session of the automation's runs is moving to another machine. */
+        post: operations["runAutomationNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/automations/{automationId}/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Be notified when the automation's runs finish or fail. */
+        put: operations["subscribeAutomation"];
+        post?: never;
+        delete: operations["unsubscribeAutomation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's service keys in this organization, revoked ones included, newest first. 403 SERVICE_KEY_FORBIDDEN for a service key. */
+        get: operations["listServiceKeys"];
+        put?: never;
+        /** @description Makes the caller a service key (aok_) for scripts, CI and bots. It acts as the caller, only in this organization, held to its level (see bearerAuth): it never does more than the caller may, and stops working when the caller leaves the organization. The secret is in this response only; the control plane keeps its SHA-256 and last 4 characters. 403 SERVICE_KEY_FORBIDDEN for a service key. 422 validation_error for a missing or too-long name, an unknown level or expiresInDays out of range. */
+        post: operations["createServiceKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revokes one of the caller's service keys at once: calls with it answer 401. Revoking a revoked key also answers 204; anyone else's key is 404. */
+        delete: operations["revokeServiceKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replaces the caller-owned key's computer selection. Only computers linked to the caller with an Orchestrator fixed address may be selected. An empty array removes computer access. Service keys cannot call this route. */
+        put: operations["setServiceKeyComputers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/chat-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description Returns, newest first, the chat messages of the organization's sessions in live projects whose text contains q, case insensitively: prompts, and assistant replies assembled from their streamed text. Only the organization's most recent chat events are searched. */
+        get: operations["searchChats"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -358,6 +1391,67 @@ export interface paths {
         delete: operations["deleteSession"];
         options?: never;
         head?: never;
+        /** @description Renames the session: the title every viewer sees. Anyone who may write in the session may rename it; a viewer is refused. */
+        patch: operations["updateSession"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Restores a deleted session under the same id: it is no longer terminated and a new sandbox is provisioned, which resumes the conversation and work captured before the delete. The provisioning happens after the response. */
+        post: operations["restoreSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pins the session in the caller's sidebar. A pin is one person's: nobody else sees the session move. Pinning a pinned session keeps its first pin time. */
+        post: operations["pinSession"];
+        delete: operations["unpinSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getSessionAgentAccount"];
+        /** @description Moves the session's agent to another of its creator's accounts for the same agent, through the session's interface transition: the agent stops (after its turn with drain, at once with interrupt) and resumes the same conversation on the new account, or stays on the old one if that fails. Only the session's creator may move it. 409 AGENT_ACCOUNT_UNCHANGED for the account it runs on, 422 AGENT_ACCOUNT_UNUSABLE for an account that is not signed in or is another agent's. A claude-code or codex session running on a custom model connection (customModel) uses no account: 409 CUSTOM_MODEL_BOUND. */
+        put: operations["switchSessionAgentAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -374,6 +1468,7 @@ export interface paths {
         get: operations["getSessionInterfaceTransition"];
         put?: never;
         post: operations["startSessionInterfaceTransition"];
+        /** @description An agent switch or a move to another account can be cancelled only by the session's creator (403 forbidden otherwise); an interface-only switch by any member who may switch it. */
         delete: operations["cancelSessionInterfaceTransition"];
         options?: never;
         head?: never;
@@ -412,8 +1507,130 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Retries a session whose worker never started (its startupError explains why). The startup window, repair count and startup error are reset and the worker bootstrap runs again against the existing sandbox; a bring-your-own workspace is never recreated. Returns 409 startup_retry_unavailable when the worker has already checked in or the session is not meant to be running. */
+        /** @description Retries a session whose worker never started (its startupError explains why). The startup window, repair count and startup error are reset and the worker bootstrap runs again against the existing sandbox; a bring-your-own workspace is never recreated. Returns 409 startup_retry_unavailable when the worker has already checked in or the session is not meant to be running, except a session parked with sandbox_unresponsive, which is retried as a fresh start. A worker-reported startup error (see SessionStartupError) is retried with workspace/checkout instead. While the session's work is moving to another machine (SESSION_MOVING), its terminal agent is not started again; agent/restart abandons the move. */
         post: operations["retrySessionStartup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Asks the session's connected worker to prepare its workspace again: an explicit session-open intent and the Retry for a worker-reported startup error (repository_checkout_failed, working_directory_unusable, working_directory_occupied, project_setup_failed, conversation_restore_failed). The worker acknowledges at once; it retries the checkout and the project's Setup only if they have not completed, and a terminal agent start that failed after the workspace became ready (agent_start_failed) is started again instead. The startup error stays until the worker reports the workspace ready. Answers 409 WORKER_UNAVAILABLE while no worker is connected (a woken session's worker connects shortly after the wake) and 409 WORKER_STARTING, with Retry-After, while the worker is still starting. */
+        post: operations["requestWorkspaceCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description What move/export would push now: the branch, the uncommitted paths it would commit and the conversation it would carry. Changes nothing. */
+        get: operations["previewSessionMove"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Stops the session's agent, then commits the session's uncommitted work, ignored files aside, as one commit on its branch and pushes the branch, so an AO daemon's move/import can continue the session from it. Delete the session once the import succeeds; if the move fails, agent/restart starts its terminal agent again. Viewers get 403. A branch the remote has commits for that the session lacks fails the push. Asked again while a move holds the session (its export running, or answered and the move neither ended nor abandoned), it answers with that move, under the same moveId (200 once answered, 202 while it runs), instead of starting another. */
+        post: operations["exportSessionMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/export/{moveId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                moveId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Waits up to about 50 s on an export move/export started and answers as it does: the move once done (a late answer is adopted, no second export runs), 202 while its worker is still on it, 504 MOVE_EXPORT_TIMED_OUT once it can no longer finish. */
+        get: operations["getSessionMoveExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/transcript-imports/{importId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description Chosen by the caller; createSession names it as transcriptImportId. */
+                importId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Uploads a coding agent's conversation, gzipped, for a session moving here from another machine, before createSession starts it. The transcript names the source's working directory as /ao-moved/cwd and, for Claude Code, its project folder as /ao-moved/claude-project; the worker replaces them with its own. Uploading again under the same id replaces it; another user's id is 409. An upload no create uses is dropped after a day. */
+        put: operations["putSessionTranscriptImport"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/transcript-imports/{importId}/sidecar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                importId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Adds the uploaded conversation's sidecar folder (subagent transcripts, saved tool output) to its upload, which must exist and be the caller's. The worker places it beside the transcript, filling in the same placeholders. Uploading the transcript again clears it. */
+        put: operations["putSessionTranscriptImportSidecar"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -434,6 +1651,190 @@ export interface paths {
         get: operations["listSessionChildren"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/token-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The model tokens the session's coding agent used, in total and by model, its reviews included. The control plane counts the usage each model response reports as it forwards it; metered is false for a coding agent whose model traffic does not pass through it (Cursor), whose usage is then not counted. Available to anyone who can see the session. An older control plane answers 404. */
+        get: operations["getSessionTokenUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Lists the session's committed artifact files, sorted by path. Reads Postgres only and never wakes or resumes the sandbox. Present only when the deployment reports offering.artifacts; otherwise 404. */
+        get: operations["listSessionArtifacts"];
+        put?: never;
+        post?: never;
+        /** @description Deletes one of the session's artifact files: its row, its stored object version, and, through a request to a connected worker, the file on the worker's disk (a worker that is not connected removes it when it next starts). An invalid path answers 400 invalid_path. Only the person who started the session (Session.createdByUserId) deletes a file; anyone else gets 403 artifact_not_owner, as for saveSessionArtifact. Present only when the deployment reports offering.artifacts; otherwise 404. */
+        delete: operations["deleteSessionArtifact"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Returns a short-lived path prefix that serves this session's artifact files without a bearer header, for a sandboxed frame. Append a file's URL-escaped path to filesPrefix; relative links inside an HTML file resolve against the same prefix. A prefix lasts ten minutes and stops working when the caller leaves the organization; request a new one before expiresAt. */
+        post: operations["createSessionArtifactAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replaces the text of one committed artifact file with an edit made in the app, when the committed file still has expectedSha256 (409 artifact_changed otherwise). The save is kept as the file's newest version and reaches the session's worker, which writes it to its disk unless the file changed there since. Only the person who started the session (Session.createdByUserId) saves an edit: any other member of its organization, who may still read the file, gets 403 artifact_not_owner, as does everyone for a session with no creator on record. Present only when the deployment reports offering.artifacts; otherwise 404. */
+        put: operations["saveSessionArtifact"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Lists the kept versions of one artifact file, newest first; the first is the committed file. A session keeps the newest twenty versions of each file. */
+        get: operations["listSessionArtifactVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        /** @description Returns one kept version of an artifact file with the start of its UTF-8 text (the first 256 KiB; truncated says when it was cut). */
+        get: operations["getSessionArtifactVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/versions/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Makes a kept version the committed file again, kept as its newest version (restoredFrom names the one it restored), and hands it to the session's worker. Restoring the committed version changes nothing. Only the person who started the session restores a version; anyone else gets 403 artifact_not_owner, as for saveSessionArtifact. */
+        post: operations["restoreSessionArtifactVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Starts a live session's terminal agent again in its worker after it exited (Ctrl+C, /exit, a crash), resuming its conversation where the agent keeps one, and reads the session as idle rather than exited. requested is false when the agent is still running or starting, and for a session in Chat, which starts its agent with its next message instead (a move that holds it is still abandoned, so Chat takes messages again); a session viewer cannot restart it. On a session whose work is moving to another machine (SESSION_MOVING), once its export answered, it abandons the move: the session stays here and its agent starts again. While the export still runs it answers 409 MOVE_IN_PROGRESS. */
+        post: operations["restartSessionAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Publishes one of this session's committed artifact files as a share link, as finalizeArtifactShare publishes a local file: the same link limit (409 artifact_share_limit_reached), one link per file, and shareId to point an existing link at the file's current version. The link serves a copy of the file, so it outlives the session's file; unpublishing deletes only the copy. 404 when the caller is not a member of the organization or the session holds no file at path; 409 artifact_share_source_changed when the session's file is no longer the sha256 the caller was shown (inspect it again); 415 artifact_share_type_unsupported for a video the control plane does not serve, 413 artifact_share_video_too_large for one over its size limit, as for a local file (createArtifactShareUpload).
+         *     An HTML page's files go with it when files lists them: the images and other files the page refers to by relative path, which the caller finds in the page and the session's artifact list. Each listed file's current committed version is copied beside the page, and the link then serves exactly those files at their paths. A listed file the session no longer holds, a video the control plane does not serve and one over its size limit are left out and named in pageFiles; the page is still published. Without files, an active link keeps the files it has. A control plane that predates files answers 400 invalid_request to a request that lists them.
+         *     Only a person publishes: the route accepts only a signed-in account session, the bearer token of every user route. Worker, sandbox and host credentials get 401, so a cloud session's agent cannot publish its own files. Only the person who created the session shares its files, under their own link limit: another member of the organization, who may read them, gets 403 artifact_share_not_owner, as does anyone for a session with no creator on record; a guest of a shared project gets 404. */
+        post: operations["shareSessionArtifact"];
         delete?: never;
         options?: never;
         head?: never;
@@ -536,6 +1937,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/reviews/{reviewRunId}/chat-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                reviewRunId: components["parameters"]["ReviewRunId"];
+            };
+            cookie?: never;
+        };
+        /** @description One review conversation's events after a sequence, for a review whose run reports interfaceMode chat. */
+        get: operations["listReviewChatEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/reviews/{reviewRunId}/chat/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                reviewRunId: components["parameters"]["ReviewRunId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queues a message to the reviewer of a review that runs in Chat. A conversation that stopped after its verdict starts again. */
+        post: operations["sendReviewChatMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/reviews/{reviewRunId}/chat/interrupt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                reviewRunId: components["parameters"]["ReviewRunId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["interruptReviewChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The next message the person could send after a settled turn. The
+         *     session's agent reads the supplied recent transcript once, with no
+         *     tools. An empty prompt means no clear next step; a worker that cannot
+         *     suggest fails the request.
+         *      */
+        post: operations["suggestChatPrompt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/preferences": {
         parameters: {
             query?: never;
@@ -613,6 +2100,225 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/mention-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Who the composer's @ menu offers in the session, by name only, never an email address. Only people who can open the session (read or write) are listed, and never the caller. People in the session come first, those there now first of all. A member of the session's workspace also gets the workspace's other people who can open the session, and the workspace's teams; a guest gets only the people in the session and no teams. A mention the menu would not offer is refused when sent. */
+        get: operations["listMentionCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The session's asides (comment threads), open and resolved, as the caller sees them, in the order their messages were sent: at most the newest 1000. An aside is a thread between people about one message. Two things start one: a message or steer that mentions people or teams (origin `tag`; its event names it by asideId: its chat.user_message event, or for a steer the event the steer request returned, chat.turn_steer_requested), and createSessionAside on any message, steer or agent answer (origin `comment`). The message still goes to the agent like any other, but the agent does not read the aside: its replies reach no worker, prompt, prompt suggestion or the agent's context, unless someone who can prompt the agent sends the thread (replyToSessionAside with sendToAgent), which sends it as one of their messages. Anyone who can open the session (read or write) may list them; a client draws each message's comment marker, and its unread state, from the open ones in this list. */
+        get: operations["listSessionAsides"];
+        put?: never;
+        /** @description Starts a comment thread (an aside whose origin is `comment`) on one message of the session, with its first comment. Anyone who can open the session may, a viewer too, and it needs no composer lease. The anchor is a person's message (chat.user_message), a steer (chat.turn_steered), or an agent's answer (the first chat.assistant_delta event of the answer the client shows: one per turn and itemId). quote, when set, is the exact passage of that message the thread is about; it is stored sealed like other content and copied into the thread, so the thread keeps it even if the message is no longer shown. Nothing reaches the agent until someone sends the thread to it (replyToSessionAside with sendToAgent): everyone watching the session receives chat.aside_created, and each person or team member the comment mentions joins the thread and gets a mentioned notification (mentions are checked as on sendMessage). A retry with the same clientMessageId returns the thread the first try created. */
+        post: operations["createSessionAside"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides/{asideId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        /** @description One aside: the message that started it and its replies, oldest first. Anyone who can open the session may read it. Reading does not mark it read; markSessionAsideRead does. */
+        get: operations["getSessionAside"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides/{asideId}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Replies in an aside. Anyone who can open the session may reply, a viewer too, and it needs no composer lease. A reply stays out of the agent's context, unless the caller sends the thread with it (sendToAgent, below). Everyone watching the session receives it as a chat.aside_reply event. Everyone in the aside except the author, and unless they muted it, gets an aside_reply notification; each person or team member the reply mentions joins the aside and gets a mentioned notification instead (mentions are checked as on sendMessage). Replying marks the aside read for the author, and resolves the author's aside_reply and mentioned notifications for it. A reply to a resolved aside reopens it (a `reopened` history entry). With sendToAgent (only for someone who can prompt the agent), in one transaction the reply is stored (unless its text is empty), the aside is resolved, and the agent gets ONE user message from the caller: a framing line, the thread verbatim (the anchor and the comments, with their authors and times) and the reply apart from it as the request, within size limits (FromAside describes the text). A thread sent before carries only the comments written since. The send is pinned to the thread as the caller read it: seen lists every comment the caller was shown, at the version shown, and throughSequence bounds it. A comment the send would carry that is missing from seen, newer than the version seen lists, or written or edited after throughSequence answers 409 thread_changed, and nothing is stored. That message goes through sendMessage's path (it queues behind a running turn like any message) and its chat.user_message event carries fromAside, from which a client draws the card. The thread gets a `sent_to_agent` history entry, and everyone watching gets chat.aside_resolved with sentToAgent. Nobody is notified of the resolve or the send. A retry with the same clientMessageId returns the reply the first try created and sends nothing again. */
+        post: operations["replyToSessionAside"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides/{asideId}/replies/{replyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+                replyId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Deletes one of the caller's own comments. Only its author may. Everyone watching gets chat.aside_reply_deleted. Deleting the first comment of a comment thread (origin `comment`) deletes the whole thread, as in a shared document: everyone watching gets chat.aside_deleted, and it is no longer listed. */
+        delete: operations["deleteSessionAsideReply"];
+        options?: never;
+        head?: never;
+        /** @description Edits one of the caller's own comments. Only its author may. Everyone watching gets chat.aside_reply_edited. A person or team member the edit newly mentions joins the thread and gets a mentioned notification; nobody else is notified. */
+        patch: operations["editSessionAsideReply"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides/{asideId}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Marks the aside read for the caller up to its newest comment: its unread becomes false until someone else comments. Also marks read the caller's aside_reply notification for it, and their mentioned notification for it. A client calls it when it opens the aside, in the session or in the threads view. Read state is the caller's own: nobody else is told, and no session event is written. Calling it again changes nothing. */
+        post: operations["markSessionAsideRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides/{asideId}/unread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Marks the aside unread for the caller from the newest comment by someone else (for a tagged message's aside with no such comment, from that message): their read pointer moves to just before it, so unread is true until they read it again. A thread with nothing by anyone else stays read. It changes only the caller's own state: no notification changes, nobody else is told, and no session event is written. Marking it unread again changes nothing. */
+        post: operations["markSessionAsideUnread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides/{asideId}/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Mutes or unmutes the aside for the caller. While muted, its replies notify the caller of nothing (no notification, alert or push), and it is never unread, so it leaves the threads view's unread filter and count; it is still listed. A comment that mentions the caller still notifies them and unmutes it. */
+        put: operations["muteSessionAside"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides/{asideId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Resolves the aside without telling the agent. Anyone who can open the session may, a viewer too. Nobody is notified; everyone watching gets chat.aside_resolved, and the thread gets a `resolved` history entry. Resolving one already resolved changes nothing. A new reply, or reopenSessionAside, reopens it. */
+        post: operations["resolveSessionAside"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/asides/{asideId}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Reopens a resolved aside. Anyone who can open the session may. Nobody is notified; everyone watching gets chat.aside_reopened, and the thread gets a `reopened` history entry. Reopening one that is open changes nothing. */
+        post: operations["reopenSessionAside"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-models": {
         parameters: {
             query?: never;
@@ -646,7 +2352,249 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Stop a turn. Allowed for the person whose message started it, the composer lease holder, the session's creator, and the organization's owners and admins; anyone else gets 403. A running turn is stopped by its worker (chat.interrupt_requested, then chat.turn_interrupted). A turn still queued is deleted: it ends at once with chat.turn_interrupted of attempt 0 and reason deleted, and stopping it again answers 202. 409 TURN_FINISHED once the turn ended otherwise. */
         post: operations["cancelTurn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/composer/acquire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Take the composer lease when it is free and nobody is ahead in line, or renew it when already held. Viewers are refused with 403. */
+        post: operations["composerAcquire"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/composer/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Extend a held grant. typing reports a keystroke since the last renewal; a holder who has not typed for 45 seconds loses the lease. */
+        post: operations["composerRenew"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/composer/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Give up a held grant; the next person in line gets the lease. Releasing a grant no longer held does nothing. */
+        post: operations["composerRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/composer/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Get in line for the composer lease. A free lease passes at once to the first person in line who has the session open. */
+        post: operations["composerRequestTurn"];
+        /** @description Leave the line for the composer lease. */
+        delete: operations["composerLeaveQueue"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/composer/takeover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Take the composer lease from whoever holds it. Only the session's creator and the organization's owners and admins may; others get 403. */
+        post: operations["composerTakeOver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/composer/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Share what the holder is typing, so everyone else in the session sees it live, read-only. Counts as a keystroke, renewing the grant. Anyone not holding the grant they present is refused with granted false. */
+        post: operations["composerPublishDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Set the model, reasoning effort, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream. */
+        put: operations["sessionSetChatSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests/{number}/merge-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                number: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ask the owner of a shared project to merge one of the session's pull requests. Only someone the project or session was shared with, who may write in the session, asks; a merge by them is refused with MERGE_NEEDS_APPROVAL. Asking again while a request is pending returns it. The session's creator is notified. */
+        post: operations["requestPullRequestMerge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/merge-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description A project's merge requests, pending first, then newest first. A member of the organization sees them all; someone the project was shared with sees their own. */
+        get: operations["listProjectMergeRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/merge-requests/{requestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Merge the requested pull request as the approving owner (the session's creator, or an organization owner or admin), through the same readiness checks as their own merge, and tell the guest. A pull request that cannot merge leaves the request pending. */
+        post: operations["approveMergeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/merge-requests/{requestId}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Decline a pending merge request and tell the guest. */
+        post: operations["rejectMergeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/session-participants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description Who is in each of the named sessions that someone has shared, for a board. Sessions the caller may not open, or that nobody has shared, are left out. Reading this does not make the caller present in any session. */
+        get: operations["listSessionParticipants"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -673,6 +2621,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Replace the text and files of a message whose turn is still queued, before the agent starts on it. Only the message's author may edit it (403 NOT_MESSAGE_AUTHOR otherwise). The message keeps its model and settings and, like every queued message, runs within the access its author holds when the agent starts on it; a display it recorded (displayText, content) is dropped. 409 TURN_NOT_QUEUED once the agent took the turn or it was stopped, and 409 SESSION_TERMINATED once the session ended. Offered when offering.features lists queued-edit. */
+        post: operations["editQueuedMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Take back a message whose turn is still queued, before the agent starts on it: the turn ends at once with chat.turn_interrupted of attempt 0 and reason deleted, and a client drops the message. Unlike cancelTurn it never stops a turn that left the queue. Allowed for whoever may stop the turn: the person whose message started it, the composer lease holder, the session's creator, and the organization's owners and admins. Deleting a message already deleted answers 202 again. Offered when offering.features lists queued-delete. A message being steered into the running turn (steerQueuedMessage) deletes too: if the worker has not taken the steer yet it is withdrawn (chat.turn_steer_failed with deleteRequested) and the message deleted at once; if the worker is taking it, the answer is 202 with pending and the steer's outcome decides: chat.turn_interrupted of reason deleted when the agent did not take it, or chat.turn_steered with deleteRequested when it did (the message was delivered). Deleting another queued message is unaffected by a steer in flight. */
+        post: operations["deleteQueuedMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/steer-queued": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Steer a message whose turn is still queued into the session's running turn, instead of leaving it to run as a turn of its own. The text steered is the queued message's own; a steer carries text alone, so a message with files (or with no text) is refused and runs as its own turn. Allowed for whoever may stop the queued turn (see deleteQueuedMessage) and, like a steer, only with the composer lease. Answers chat.turn_steer_requested naming the queued turn (payload.queuedTurnId). The message leaves the queue only once the agent takes the guidance: chat.turn_steered with its queuedTurnId, then chat.turn_interrupted of reason steered for the queued turn. When the agent does not take it (it refused, the running turn ended, the worker did not answer in time) chat.turn_steer_failed names the queued turn and says why, and the message stays queued, in its place. While a steer of a queued message is in flight the queue waits for it, so a message is never both steered and run. Offered when offering.features lists queued-steer. */
+        post: operations["steerQueuedMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/approvals/{requestId}/decide": {
         parameters: {
             query?: never;
@@ -686,6 +2697,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Answer an approval prompt. Allowed for the same people who may stop its turn (see cancelTurn); anyone else gets 403. */
         post: operations["decideChatApproval"];
         delete?: never;
         options?: never;
@@ -743,6 +2755,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description While a session's work is moving to another machine (while a move's export is in flight and after it answered, until the session is deleted or agent/restart abandons the move), the ticket opens its terminal but its agent is not started again; a message is refused with 409 SESSION_MOVING. */
         post: operations["createTerminalTicket"];
         delete?: never;
         options?: never;
@@ -757,8 +2770,37 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Upgrade to a terminal WebSocket using a short-lived ticket. */
+        /**
+         * Upgrade to a terminal WebSocket using a short-lived ticket.
+         * @description On the agent terminal, keystrokes are talking to the agent, so they need
+         *     the session's composer lease: typing takes it when it is free and nobody
+         *     is waiting, and renews it while the typist keeps typing. While someone
+         *     else holds it or is waiting for it, input is dropped and the server
+         *     sends `{"type":"input_refused","inputId":...,"message":...}` instead of
+         *     `input_ack`; the connection stays open.
+         *
+         */
         get: operations["connectTerminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/artifact-files/{token}/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one artifact file through an access prefix.
+         * @description Streams the committed version of one artifact file. The token comes from createSessionArtifactAccess and binds one organization and session. Every response carries a Content-Security-Policy sandbox without allow-same-origin, X-Content-Type-Options nosniff, and an ETag of the file's SHA-256. A listed file whose stored object is gone returns 404 with code artifact_unavailable.
+         */
+        get: operations["getSessionArtifactFile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -769,7 +2811,10 @@ export interface paths {
     };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/files": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -788,7 +2833,10 @@ export interface paths {
     };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/file": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -807,7 +2855,10 @@ export interface paths {
     };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/file/diff": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -827,7 +2878,10 @@ export interface paths {
     };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/diff": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -837,6 +2891,26 @@ export interface paths {
         };
         /** @description Changed-file summary and line counts relative to the session compare base. */
         get: operations["getWorkspaceDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The session's repository checkouts: the main one and, for a project with additional repositories, one per additional repository. A checkout's name is the value the workspace endpoints take as ?repository=. A single-repository session lists only the main checkout. */
+        get: operations["listWorkspaceRepositories"];
         put?: never;
         post?: never;
         delete?: never;
@@ -869,7 +2943,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -892,10 +2966,71 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Set the organization's default sandbox provider: the one sessions get when neither the request nor the project picks one (org admins). Only an organization offered more than one provider may set it (409 no_provider_choice otherwise); a provider the deployment does not offer is 403 provider_forbidden. An empty defaultProvider clears the choice. */
+        /** @description Set the organization's default sandbox provider: the one sessions get when neither the request nor the project picks one (org admins). Only an organization offered more than one provider may set it (409 no_provider_choice otherwise); a provider the deployment does not offer is 403 provider_forbidden. An empty defaultProvider clears the choice. With bring-your-own compute (byo_compute), {"defaultProvider": "byo", "computeConnectionId": "<id>"} makes one of the organization's compute connections its default instead, as Coder would be: new projects record it and sessions go there when neither the request nor the project picks one. The connection must be one of the organization's (404 not_found), of a provider it is offered (404 BYO_COMPUTE_DISABLED), and able to run sessions (409 COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED). A built-in defaultProvider, or empty, clears the connection; the built-in choice is kept while a connection is the default. An organization with one built-in provider and bring-your-own compute may choose between them. Only organization owners and admins set it, for either kind (403 ORG_ADMIN_REQUIRED). */
         put: operations["putOrgSandboxProvider"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/harness-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The release of each coding-agent CLI the organization's new Cloud sessions run, the newest release its publisher has, and how the last install of a release the organization chose went (any member). A harness runs the release AO tested (`defaultVersion`) until an organization admin chooses a newer one (`selectedVersion`). Each entry carries the local daemon's install plan, update advisory and install job shapes, so a client shows AO Cloud's harnesses the way it shows a computer's. `editable` says whether the caller may change them. */
+        get: operations["listOrgHarnessVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/harness-versions/{agent}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description A harness whose version AO Cloud manages. */
+                agent: components["parameters"]["CloudHarnessAgent"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Have the organization's new sessions run `expectedVersion` of this harness in place of the AO-tested release (organization admins). The version must be a stable release newer than the AO-tested one that the publisher has (the npm registry, or Cursor's download host). Only the harness's CLI moves: the tools it also runs (Claude Code's Chat adapter) keep the release AO tested. Each new session's worker installs the release and checks it against what the publisher listed; when that fails the session runs the AO-tested release and the failure shows as the entry's failed `job`. Sessions already running keep their release. */
+        post: operations["installOrgHarnessVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/harness-versions/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description A harness whose version AO Cloud manages. */
+                agent: components["parameters"]["CloudHarnessAgent"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Have the organization's new sessions run the AO-tested release of this harness's CLI again (organization admins; 403 ORG_ADMIN_REQUIRED otherwise). */
+        delete: operations["resetOrgHarnessVersion"];
         options?: never;
         head?: never;
         patch?: never;
@@ -961,6 +3096,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/compute/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The compute providers the organization may connect its own account of (bring-your-own compute), with what each can do and the fields its connection takes. Offered only when /me offering.features lists byo_compute; the list is offering.computeProviders. Any member may read it. 404 BYO_COMPUTE_DISABLED when the deployment or the organization does not offer bring-your-own compute. */
+        get: operations["listComputeProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/compute/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's own compute accounts (any member), newest first, each with its validation and prepare state and how many of its sessions are active. A connection's secrets are never returned. The organization's own Coder connection is listed with readOnly true; it keeps its own route (coder-config). 404 BYO_COMPUTE_DISABLED as for listComputeProviders. */
+        get: operations["listComputeConnections"];
+        put?: never;
+        /** @description Connect a compute account (organization owners and admins; 403 ORG_ADMIN_REQUIRED otherwise). config holds the provider's non-secret fields and secrets its secret fields, by field key, as listComputeProviders lists them. Secrets are encrypted at rest and never returned or logged; only the control plane calls the provider with them, and they never enter a sandbox. The connection starts unvalidated with nothing prepared: validate it, then prepare the account when its provider needs preparing (requiresPrepare). 422 validation_error for an unknown provider, a missing required field or a field the provider does not take; 404 BYO_COMPUTE_DISABLED as for listComputeProviders, or for a provider the organization is not offered. */
+        post: operations["createComputeConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        /** @description One of the organization's compute connections, without its secrets (any member). */
+        get: operations["getComputeConnection"];
+        put?: never;
+        post?: never;
+        /** @description Remove a connection and its stored secrets (organization owners and admins). Refused with 409 COMPUTE_CONNECTION_IN_USE while a session that has not ended runs on it, and without force also while an ended session's sandbox is not deleted yet; force=true removes it then, leaving such sandboxes in the customer's account. Projects whose default was this connection go back to AO Cloud. */
+        delete: operations["deleteComputeConnection"];
+        options?: never;
+        head?: never;
+        /** @description Rename a connection, change its non-secret config, or rotate its secrets (organization owners and admins). config and secrets merge by field key: a key left out keeps its stored value. A change to config or secrets returns the connection to unvalidated (and a config change that moves it to another account or region to prepare state none), so it is validated again before new sessions run on it. Sessions already running keep running. A change to apiUrl or domain must enter the secrets again (422 validation_error otherwise), so a stored key is never sent to a new address. */
+        patch: operations["updateComputeConnection"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Check the connection with one cheap read-only call to the provider (organization owners and admins). The answer is the connection with its new validation state: valid, or invalid with the provider's errorCode (invalid_credentials, permission_denied, invalid_config, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, or a code added later). A provider that cannot be reached is a 200 with state invalid, not a 5xx. */
+        post: operations["validateComputeConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start preparing the account (organization owners and admins): AO builds its base image, template or snapshot in the customer's account, so sessions start from it. It runs in the background; the answer is the connection with prepare state running, and the connection list shows its progress until it is ready or failed. Preparing again replaces the earlier build. 409 COMPUTE_CONNECTION_INVALID unless the connection validated; a provider that needs no preparation (requiresPrepare false) answers with state ready at once. */
+        post: operations["prepareComputeConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/bootstrap": {
         parameters: {
             query?: never;
@@ -1020,7 +3259,11 @@ export interface paths {
          *     authenticated worker and epoch. `chat.assistant_delta` is fenced by both
          *     the token epoch and the claimed turn attempt. `workspace.setup` reports
          *     the outcome of the project's Setup commands and is appended to the
-         *     session's event stream.
+         *     session's event stream. `workspace.script.step` reports one step of a
+         *     Setup run (its start, live output updates and outcome, and the steps a
+         *     failure skipped); its output is redacted again and bounded before it
+         *     is appended. A control plane that predates an event type refuses it
+         *     with 400 `INVALID_EVENT_TYPE`.
          *      */
         post: operations["publishWorkerEvent"];
         delete?: never;
@@ -1148,6 +3391,96 @@ export interface paths {
          *     the sandbox. The token must never be logged or persisted.
          *      */
         post: operations["createWorkerCheckoutGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Compares the worker's artifact directory listing against the
+         *     session's committed files and returns the paths whose size or SHA-256
+         *     differ, including new paths. Requires `worker:connect`. Absent when
+         *     the deployment does not keep artifacts.
+         *      */
+        post: operations["compareWorkerArtifactManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/blob/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Streams one artifact file to storage under the worker's own session.
+         *     Content-Length is required and the body's SHA-256 must match the
+         *     X-AO-Artifact-SHA256 header; storage rejects a mismatch without
+         *     keeping it. Returns the stored version for the commit. Requires
+         *     `worker:connect`.
+         *      */
+        put: operations["putWorkerArtifactBlob"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Records uploaded versions and deletions for the worker's own session
+         *     in one transaction and appends an artifact.changed event. Each
+         *     version must exist with the given size and SHA-256
+         *     (artifact_version_missing or artifact_version_mismatch otherwise).
+         *     Requires `worker:connect`.
+         *      */
+        post: operations["commitWorkerArtifacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Registers the committed files at paths in the worker's own session as
+         *     its deliverables, including the files inside a bundle directory, which
+         *     is what ao artifact add calls, and returns every file the session has
+         *     registered. A path with no committed file registers nothing and is
+         *     absent from the result, so the caller asks again once the worker's sync
+         *     has committed it. Registering a file again changes nothing; a newly
+         *     registered file appends an artifact.changed event and moves its
+         *     updatedAt. Requires `worker:connect`.
+         *      */
+        post: operations["registerWorkerArtifacts"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1290,6 +3623,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/interface/chat-start-fallback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The session's current worker reports it cannot start the session's
+         *     Chat controller (code CHAT_ADAPTER_UNAVAILABLE: Claude's Chat needs the
+         *     Claude ACP adapter, which the workspace lacks and the worker could not
+         *     install in time; CHAT_START_UNSUPPORTED: the worker cannot start
+         *     sessions in Chat). A session created in Chat that never started (no
+         *     interface transition ever touched it, no turn was claimed or settled,
+         *     and the agent never reported its conversation) moves to tui: its
+         *     terminal launches without the prompt and its queued first turn stays
+         *     for the terminal's turn forwarder, which delivers it once after the
+         *     agent starts (a session whose launch still carries the prompt has that
+         *     turn settled instead), and a failed tui-to-chat interface transition
+         *     carries the notice the desktop shows. A session the person switched to Chat, or
+         *     whose Chat already ran, does not move; the worker then stays on Chat.
+         *     Requires the worker:connect scope. A worker that reports the
+         *     agent.chat-start capability uses it; for one that does not, the
+         *     control plane makes the same move itself at bootstrap and reconnect.
+         *      */
+        post: operations["fallBackWorkerChatStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/terminals/agent": {
         parameters: {
             query?: never;
@@ -1364,6 +3730,136 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The organization's plan, its limits and its usage against them, for
+         *     any member. billingMode is self_serve only when the deployment has
+         *     Stripe and the organization is offered a billed provider; otherwise
+         *     plans do not apply and nothing is enforced. A self-serve organization
+         *     without an entitled subscription (active, trialing, or past due
+         *     within the grace period) is on Free, which runs no billed sessions:
+         *     creating or waking one answers 402 PLAN_REQUIRED. While the free first
+         *     hour applies (freeCloud.eligible), a Free organization runs on the
+         *     Starter plan's limits instead; once it is used, running free sessions
+         *     pause (pausedReason free_cloud_used, work kept) and creating or waking
+         *     one answers 402 FREE_CLOUD_USED, with the same envelope as
+         *     PLAN_REQUIRED and the message "Your free hour in Orchestrator Cloud is
+         *     used. Start a 7-day trial to keep going.". PLAN_REQUIRED stays for a
+         *     Free organization whose person is not eligible, or when no allowance
+         *     is configured. When the organization becomes entitled, sessions paused
+         *     for free_cloud_used resume on their own. Usage counts every
+         *     running billed session per minute. Plans lists what the organization
+         *     can buy, cheapest first, for self-serve organizations only; a plan
+         *     also sold yearly carries that price as yearly, and billingInterval
+         *     says which one the organization pays.
+         *      */
+        get: operations["getOrgBilling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/usage/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The organization's session hours on each of the last `days` local
+         *     days in `timeZone`, today included, oldest first, with zero for a day
+         *     nothing ran, for any member. Session hours count every minute a
+         *     billed session ran, as plan usage does, so two sessions running for
+         *     an hour are two session hours; unlike the billing summary's usage,
+         *     time run before a subscription or a manual reset is counted too.
+         *     404 BILLING_DISABLED where the deployment has no billing.
+         *      */
+        get: operations["getOrgDailyBillingUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/public/free-cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether this deployment offers the free first hour of Orchestrator Cloud, and how many working minutes it gives, for a client that is not signed in yet or has not read its organization's billing summary. Needs no sign-in and says nothing about any person or organization: whether someone can still use the allowance is the billing summary's freeCloud once they sign in. enabled is false, and minutesTotal 0, when no allowance is configured. Clients may cache the answer for five minutes. */
+        get: operations["getPublicFreeCloud"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The account's usage credits (balance, what a top-up can buy at the current price) and its ledger, newest first. 404 CREDITS_DISABLED when the control plane does not meter credits. */
+        get: operations["getOrgCredits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Starts a top-up: a Stripe Checkout (one payment) of credits whole credits at the current price, within the offer's bounds; the buyer enters their card there. The credits are added once Stripe reports it paid. 400 INVALID_CREDIT_AMOUNT outside the bounds, 503 TOPUP_UNAVAILABLE when credits cannot be bought now. */
+        post: operations["createCreditCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits/overflow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether the account runs on credits past its plan's usage limits. */
+        get: operations["getCreditOverflow"];
+        /** @description Turns running on credits past the plan's usage window or week on or off (off by default). On, sessions keep running, and new or resumed ones start, past the limit while credits hold them; the plan's running slots still apply. */
+        put: operations["setCreditOverflow"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/notifications": {
         parameters: {
             query?: never;
@@ -1429,10 +3925,583 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The caller's notifications from every organization, newest first, every kind included. A guest mentioned in a session of a workspace they are not a member of gets that notification here, which the organization's own list (it needs membership) cannot give them. Only notifications whose session the caller can still open are listed; one without a session is always listed. unreadCount counts the same set, and latestSequence is the newest event of the caller's notification-events stream. */
+        get: operations["listMyCloudNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/notification-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The caller's notification events from every organization, under the same visibility rule as listMyCloudNotifications, as JSON or, with Accept text/event-stream, as a replay after `after` followed by a live stream. Events have the organization stream's shape, and sequences increase across organizations, so one cursor covers them all. */
+        get: operations["listMyCloudNotificationEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/notifications/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Marks some of the caller's own notifications read, in any organization. Ids that aren't the caller's change nothing. */
+        post: operations["changeMyCloudNotificationState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Which notifications alert the caller on the desktop and the phone. Preferences belong to the person and are the same in every organization. Every field is on until the person turns it off. */
+        get: operations["getMyNotificationPreferences"];
+        /** @description Stores the caller's preferences. A field left out keeps its value. Off stops the desktop alert and the phone push for that kind; the notification is still created and listed. */
+        put: operations["setMyNotificationPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/comment-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The threads view: the comment threads (asides) the caller is in, from every organization they belong to or hold a share in, keeping to the sessions they can open now. The caller is in a thread when they started it (or wrote the tagged message that started it), replied in it, or were mentioned in it, directly or through a team. A muted thread is listed, with muted true, but is never unread. Unread threads come first, then the newest activity (Aside.lastActivityAt); ties break by asideId. The cursor holds that position, so a page never repeats or skips a thread whose state did not change between pages; one that changed (read, or new activity) may move, and a client keys rows by asideId. Reading the list marks nothing read. */
+        get: operations["listMyCommentThreads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/comment-threads/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description How many open threads are unread for the caller, for the threads view's badge: the threads listMyCommentThreads lists with status open and unread true. Resolved and muted threads, and threads on ended sessions, are not counted. */
+        get: operations["countMyUnreadCommentThreads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listRemoteHosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/hosts/{hostId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Lists a machine in the account, or updates its listing. A new `token`,
+         *     or listing a removed machine again, retires its standing fixed tunnel:
+         *     a run token fetched with the old credential stops working, and the
+         *     machine gets a new tunnel at the same address. A registration that
+         *     makes a tunnel can take more than a minute.
+         *      */
+        put: operations["putRemoteHost"];
+        post?: never;
+        /** @description Removes the machine from the account and deletes its fixed tunnel;
+         *     when Cloudflare fails, a later cleanup deletes it. The fixed address
+         *     counts against the account's limit until that cleanup, usually within
+         *     15 minutes.
+         *      */
+        delete: operations["deleteRemoteHost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/push-devices/{installId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The app install's stable identifier. */
+                installId: components["parameters"]["PushInstallId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Registers this app install's Expo push token, so the account's new
+         *     cloud notifications reach the phone as pushes, or replaces the
+         *     install's earlier registration. Registrations follow the account, not
+         *     an organization; an account keeps its 20 most recent. A token already
+         *     registered under another account or install moves to this one. A
+         *     deployment that does not send pushes still accepts registrations.
+         *      */
+        put: operations["putPushDevice"];
+        post?: never;
+        /** @description Stops pushes to this app install, as on sign-out. Removing an install
+         *     that is not registered also succeeds.
+         *      */
+        delete: operations["deletePushDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/remote-hosts/{hostId}/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The machine publishes the address it serves now to every account that
+         *     lists it under this credential.
+         *      */
+        post: operations["publishRemoteHostAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/remote-hosts/{hostId}/tunnel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The machine fetches the run token of the fixed tunnel an account gives
+         *     it: the account that lists the machine under the credential it
+         *     presents. If several do, one with a standing tunnel is preferred. The
+         *     deployment makes the tunnel when there is none. A deployment that
+         *     predates this route answers 404 without an error envelope.
+         *      */
+        post: operations["ensureRemoteHostTunnel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description A finished move export: the pushed branch, in the shape an AO daemon's move/import takes. */
+        SessionMoveExport: {
+            /**
+             * Format: uuid
+             * @description The export this answers, as GET .../move/export/{moveId} names it.
+             */
+            moveId?: string;
+            manifest: {
+                /** Format: uuid */
+                sourceSessionId: string;
+                sourceLabel: string;
+                /** @description Lower-case github.com/<owner>/<name>. */
+                repoKey: string;
+                branch: string;
+                /** @description The pushed commit. */
+                tip: string;
+                /** @description The tip is the commit of the uncommitted work. */
+                wip: boolean;
+                harness: string;
+                model?: string;
+                displayName?: string;
+                /**
+                 * @description The session's approval mode, which the moved session keeps; for a session in Chat, the mode its last turn ran with. Absent when the session has none of its own.
+                 * @enum {string}
+                 */
+                permissions?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+                /**
+                 * @description The interface the session was in. The daemon starts the moved session in it when its agent supports Chat there, else in the terminal (and says so). Absent from an older control plane: the daemon's default.
+                 * @enum {string}
+                 */
+                interface?: "chat" | "terminal";
+                /** @description The GitHub issue issue intake started the session for, as owner/repo#N; absent for a session intake did not start. */
+                issueId?: string;
+                /** @description URLs of the session's open pull requests (its own or claimed by it; not merged or closed); absent when it has none. */
+                pullRequests?: string[];
+            };
+            handoffNote: string;
+            /** @description The agent's conversation, checkpointed after the push, for the daemon to resume: a Claude Code, Codex, OpenCode or Cursor conversation, as that agent stores it (for OpenCode, its session export document). Absent for another agent or when none was captured. */
+            transcript?: {
+                agentSessionId: string;
+                /** @description The folder the conversation was in: for Claude Code the sandbox's Claude project folder. */
+                projectDir: string;
+                /** Format: byte */
+                transcriptGzip: string;
+                /**
+                 * Format: byte
+                 * @description The sidecar folder (subagent transcripts, saved tool output) as a gzipped tar, when there is one.
+                 */
+                sidecarGzip?: string;
+            };
+        };
+        /** @description An export AO Cloud's worker is still on. Ask again with its moveId (GET .../move/export/{moveId}, or POST .../move/export?moveId=) for its result; do not start another move. */
+        SessionMoveExportRunning: {
+            /** Format: uuid */
+            moveId: string;
+            /** @enum {string} */
+            status: "running";
+            /** @description The session's agent is stopped and its branch may already be pushed. */
+            branchMayBePushed?: boolean;
+            message?: string;
+        };
+        RemoteHost: {
+            hostId: string;
+            label: string;
+            /** @description The address devices reach the machine at. */
+            url: string;
+            /** @description The credential a device presents to the machine. */
+            token: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        RemoteHostList: {
+            hosts: components["schemas"]["RemoteHost"][];
+            /** @description Whether this deployment gives machines fixed addresses; absent means false. Only then may a registration omit `url`. */
+            fixedAddresses?: boolean;
+            /** @description Whether this deployment takes `hostKey` on a registration; absent means false, and such a deployment refuses a registration that carries one. */
+            hostKeys?: boolean;
+        };
+        RemoteHostRegistration: {
+            /** @description At most 64 bytes, after surrounding whitespace is trimmed. */
+            label: string;
+            /** @description The machine's address, an http or https origin with no path, query, fragment or user info. Omit it, or send it empty, to list the machine at a fixed address the deployment makes. */
+            url?: string;
+            token: string;
+            /** @description The machine's Ed25519 public key, unpadded base64url. Stored on the listing; from then on the machine's own requests need `hostSignature`. A registration without it keeps the listing's key, and removing the machine clears it. */
+            hostKey?: string;
+        };
+        BillingSummary: {
+            /** @description Stripe billing is configured on the deployment. */
+            enabled: boolean;
+            /**
+             * @description Plans apply only to self_serve. contract is no longer sent and is kept for older clients.
+             * @enum {string}
+             */
+            billingMode: "self_serve" | "contract" | "off";
+            /** @description Always false; kept for older desktop releases. */
+            exempt: boolean;
+            /** @description The plan recorded on the organization; free without a subscription. */
+            plan: string;
+            /** @description Stripe's status for the subscription (active, trialing, past_due, canceled, ...). */
+            subscriptionStatus?: string;
+            /** @description The subscription may run billed sessions now. */
+            entitled: boolean;
+            /** Format: date-time */
+            currentPeriodEnd?: string;
+            /**
+             * @description How often the organization's subscription renews. Absent without a subscription, and from control planes that do not report it; read absent as month.
+             * @enum {string}
+             */
+            billingInterval?: "month" | "year";
+            /**
+             * Format: date-time
+             * @description When a subscription set to cancel ends and the organization moves to Free.
+             */
+            cancelAt?: string;
+            limits?: components["schemas"]["PlanLimits"];
+            usage?: components["schemas"]["BillingUsage"];
+            /** @description Paywalled features the organization's plan includes. */
+            features: string[];
+            /** @description Plans the organization can choose, cheapest first; empty unless billingMode is self_serve. */
+            plans: components["schemas"]["PlanOffer"][];
+            /** @description The free first hour: a one-time allowance of working minutes per person. A minute counts when at least one of the organization's cloud sessions had an agent turn running in it. Absent when the server has no allowance configured. */
+            freeCloud?: {
+                /** @description The allowance is configured and this organization's kind can use it. */
+                enabled: boolean;
+                /** @description This organization can use free minutes right now (not entitled, and the person has not used the allowance elsewhere). */
+                eligible: boolean;
+                minutesTotal: number;
+                minutesUsed: number;
+                minutesLeft: number;
+                exhausted: boolean;
+                /** @description Free sandboxes pause after this many idle minutes and stop counting. */
+                idlePauseMinutes: number;
+            };
+            /** @description What the desktop's upgrade suggestion and quiet-cloud reminder are decided from. Sent only while offering.nudges is on, for a self-serve organization; absent otherwise and from older control planes. */
+            nudgeSignals?: {
+                /** @description Days within windowDays on which the organization reached a usage window, its week or its running slots, counted once per UTC day. */
+                limitDays: number;
+                /** @description How far back limitDays looks, in days. */
+                windowDays: number;
+                /**
+                 * Format: date-time
+                 * @description When one of the organization's cloud sessions last started, was written to or had an agent working. Absent when it never ran one.
+                 */
+                lastSessionAt?: string;
+            };
+            credits?: components["schemas"]["CreditSummary"];
+        };
+        /** @description The account's usage credits, when the control plane meters them (offering.features lists credits). One credit is one session-hour; amounts are in credit-minutes (60 per credit). */
+        CreditSummary: {
+            enabled: boolean;
+            /** @description balanceMinutes in credits. */
+            balance: number;
+            /**
+             * Format: int64
+             * @description What is left to spend; negative after a refund or dispute took back credits already spent.
+             */
+            balanceMinutes: number;
+            /**
+             * Format: int64
+             * @description Metered usage not written to the ledger yet (already counted in balanceMinutes).
+             */
+            pendingMinutes: number;
+            /** @description Keep sessions running, and start or resume them, on credits past the plan's usage limits. */
+            overflowEnabled: boolean;
+            low: boolean;
+            /** Format: date-time */
+            nextExpiry?: string;
+            /** Format: int64 */
+            nextExpiryMinutes?: number;
+            topUp?: components["schemas"]["CreditTopUpOffer"];
+        };
+        /** @description What a top-up can buy: any whole number of credits from minCredits to maxCredits, each at unitAmount (the current price of one credit, in the currency's smallest unit). Absent when credits cannot be bought now. */
+        CreditTopUpOffer: {
+            minCredits: number;
+            maxCredits: number;
+            /** Format: int64 */
+            unitAmount: number;
+            currency: string;
+        };
+        CreditEntry: {
+            id: string;
+            /** @enum {string} */
+            kind: "grant" | "purchase" | "debit" | "adjustment" | "expiry";
+            /** Format: int64 */
+            amountMinutes: number;
+            amount: number;
+            /** Format: int64 */
+            balanceAfterMinutes: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** @enum {string} */
+            usageKind?: "byoc" | "overflow";
+            sessionId?: string;
+            provider?: string;
+            /** Format: date-time */
+            usageFrom?: string;
+            /** Format: date-time */
+            usageTo?: string;
+            plan?: string;
+            /** Format: int64 */
+            amountCents?: number;
+            currency?: string;
+            note?: string;
+        };
+        CreditLedger: {
+            credits: components["schemas"]["CreditSummary"];
+            entries: components["schemas"]["CreditEntry"][];
+            /** @description Pass as cursor for older entries; absent on the last page. */
+            nextCursor?: string;
+        };
+        CreditOverflowSetting: {
+            enabled: boolean;
+        };
+        /** @description A plan's limits, from its Stripe product metadata. */
+        PlanLimits: {
+            plan: string;
+            /** @description Sessions with a sandbox, running or paused, orchestrators included. */
+            maxActiveSandboxes: number;
+            /** @description How many of them may run at once. */
+            maxRunningSandboxes: number;
+            /** @description Running slots reserved for orchestrators. */
+            orchestratorSlots: number;
+            /** @description Length of the rolling usage window. */
+            windowHours: number;
+            windowSessionHours: number;
+            weeklySessionHours: number;
+            manualResetsPerMonth: number;
+            features?: string[];
+        };
+        /** @description Usage against the plan, in session-minutes of running billed sandbox time. */
+        BillingUsage: {
+            windowUsedMinutes: number;
+            windowLimitMinutes: number;
+            windowHours: number;
+            /** Format: date-time */
+            windowResetsAt?: string;
+            weeklyUsedMinutes: number;
+            weeklyLimitMinutes: number;
+            /** Format: date-time */
+            weeklyResetsAt?: string;
+            manualResetsAllowed: number;
+            manualResetsUsed: number;
+            /** Format: date-time */
+            manualResetsRenewAt?: string;
+            activeOrchestrators: number;
+            activeWorkers: number;
+            runningOrchestrators: number;
+            runningWorkers: number;
+        };
+        DailyBillingUsage: {
+            /** @description The time zone the days are in. */
+            timeZone: string;
+            /** @description One entry per local day, oldest first, today last. */
+            days: components["schemas"]["DailySessionHours"][];
+        };
+        DailySessionHours: {
+            /**
+             * Format: date
+             * @description The local day, YYYY-MM-DD.
+             */
+            date: string;
+            /**
+             * Format: double
+             * @description The session hours run that day.
+             */
+            sessionHours: number;
+        };
+        /** @description A plan the organization can choose. The price fields are zero or empty when Stripe could not be read. */
+        PlanOffer: {
+            name: string;
+            /** @description The Stripe price. */
+            id: string;
+            /**
+             * Format: int64
+             * @description In the currency's smallest unit.
+             */
+            unitAmount: number;
+            currency: string;
+            interval: string;
+            limits?: components["schemas"]["PlanLimits"];
+            /** @description Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial. */
+            trialDays?: number;
+            yearly?: components["schemas"]["PlanOfferPrice"];
+        };
+        /** @description Another price the same plan is sold at, with the same limits: the
+         *     plan's yearly price. Present only when the deployment sells the plan
+         *     yearly. A Checkout with interval year subscribes at it; without this
+         *     price, a control plane refuses interval year. The price fields are
+         *     zero or empty when Stripe could not be read.
+         *      */
+        PlanOfferPrice: {
+            /** @description The Stripe price. */
+            id: string;
+            /**
+             * Format: int64
+             * @description In the currency's smallest unit, for the whole interval.
+             */
+            unitAmount: number;
+            currency: string;
+            /** @description year. */
+            interval: string;
+            /** @description Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it. */
+            trialDays?: number;
+        };
+        /** @description The deployment's free first hour, as a client that is not signed in sees it. */
+        PublicFreeCloud: {
+            /** @description The deployment offers the free first hour. */
+            enabled: boolean;
+            /** @description Working minutes the free first hour gives each person; 0 when it is not offered. */
+            minutesTotal: number;
+            /** @description A client that is not signed in may suggest Orchestrator Cloud (offering.nudges on, with tryCloud). Absent when it may not, and from older control planes. */
+            tryCloud?: boolean;
+        };
+        PutPushDeviceInput: {
+            /** @description The Expo push token the app minted. */
+            token: string;
+            /** @enum {string} */
+            platform: "ios" | "android";
+            /** @description The phone's name, shown wherever the account lists its devices. */
+            deviceName?: string;
+        };
+        RemoteHostAddress: {
+            /**
+             * Format: uri
+             * @description An https origin with no path, query, fragment or user info.
+             */
+            url: string;
+        };
+        RemoteHostTunnelRequest: {
+            /** @description Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset. */
+            repair?: boolean;
+        };
+        RemoteHostTunnel: {
+            /** @description The fixed address's host name. */
+            hostname: string;
+            /** @description The Cloudflare run token for the machine's connector. */
+            runToken: string;
+            /**
+             * Format: date-time
+             * @description When the address was made; it may not resolve for a short time after.
+             */
+            since: string;
+            /** @description Set when a repair request got a new tunnel. */
+            repaired?: boolean;
+        };
         EmptyObject: Record<string, never>;
         AgentNotificationEvent: {
             eventId: string;
@@ -1461,20 +4530,26 @@ export interface components {
             sessionId?: string;
             /** @constant */
             source: "cloud";
+            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). */
             type: string;
             title: string;
+            /** @description The notification's text. A `mentioned` or `aside_reply` row's copies the first line of what was written (a message, steer, comment or reply; a thread's quote first). It goes, with the row and its events, when the session's content is deleted at the end of its retention period (getDataRetention). */
             body: string;
             /** @enum {string} */
             status: "unread" | "read";
             eventId?: string;
-            metadata: Record<string, never>;
+            /** @description Detail by type: a `mentioned` row's is a MentionNotificationMetadata, an `aside_reply` row's an AsideReplyNotificationMetadata. An automation run's notification carries automationId, runId, status (AutomationRunStatus) and errorCode (AutomationRun.errorCode, empty when it completed); other kinds carry their own keys. */
+            metadata: components["schemas"]["MentionNotificationMetadata"] | components["schemas"]["AsideReplyNotificationMetadata"] | {
+                [key: string]: unknown;
+            };
             /** Format: date-time */
             resolvedAt?: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
-        };
+        } & (unknown & unknown);
+        /** @description One change to a notification, as the personal inbox's replay serves it. A session's notifications and their events are deleted with its content at the end of its retention period (getDataRetention); the replay no longer returns them. */
         CloudNotificationEvent: {
             /** Format: int64 */
             sequence: number;
@@ -1503,6 +4578,101 @@ export interface components {
             items: components["schemas"]["CloudNotificationEvent"][];
             hasMore: boolean;
         };
+        /** @description The metadata of a `mentioned` notification. The recipient has one active mention notification per aside: a newer mention in the same aside (its message, or a reply that names them) replaces it (same id, new title, body and metadata, unread again, and a notification_created event so it alerts again); a mention in another aside of the session is another notification. Named both directly and through a team in one aside, the notification is the personal one. Their own message or steer in the session resolves every one of theirs there, and their reply in an aside resolves that aside's. title is "{author} mentioned you", or "{author} mentioned {team}" when only the team named them; a mention in a comment (a reply in an aside, or createSessionAside's first comment) reads "{author} commented and mentioned you" (or "... mentioned {team}"). body is the message's (or the comment's) first line, about 200 characters, with each mention as @Name. */
+        MentionNotificationMetadata: {
+            /** Format: uuid */
+            authorUserId: string;
+            /** @description Never an email address. */
+            authorName: string;
+            /**
+             * Format: int64
+             * @description The session event (chat.user_message, or the steer's event) that named them, to open the session at it.
+             */
+            sequence: number;
+            /** Format: uuid */
+            turnId?: string;
+            /**
+             * Format: uuid
+             * @description Set when only a team named the recipient.
+             */
+            teamId?: string;
+            teamName?: string;
+            sessionTitle?: string;
+            projectName?: string;
+            /**
+             * Format: uuid
+             * @description The aside the mention is in: the one the message started, or the one whose reply named them. A client opens the session with this aside open.
+             */
+            asideId?: string;
+            /**
+             * Format: uuid
+             * @description Set when a reply in the aside named them; sequence and turnId are then the aside's message.
+             */
+            replyId?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description The metadata of an `aside_reply` notification. A reply notifies everyone in the aside except its author and anyone who muted it. In the aside are the author of the message that started it, everyone it named (a team's members as they were when it was sent), everyone who replied, and everyone a reply named. Someone a reply names gets a mentioned notification for it instead. The recipient has one active aside_reply notification per aside: a newer reply replaces it (same id, new title, body and metadata, unread again, and a notification_created event so it alerts again). Opening the aside (markSessionAsideRead) marks it read; replying in it resolves it, and the next reply starts a new one. title is "{author} replied to a comment"; body is the reply's first line, about 200 characters, with each mention as @Name. Resolving, reopening and sending a thread to the agent notify nobody. */
+        AsideReplyNotificationMetadata: {
+            /** Format: uuid */
+            asideId: string;
+            /**
+             * Format: uuid
+             * @description The newest reply.
+             */
+            replyId: string;
+            /**
+             * Format: uuid
+             * @description Who wrote the newest reply.
+             */
+            authorUserId: string;
+            /** @description Never an email address. */
+            authorName: string;
+            /**
+             * Format: int64
+             * @description The session event of the message that started the aside, to open the session at it.
+             */
+            sequence: number;
+            /** Format: uuid */
+            turnId?: string;
+            sessionTitle?: string;
+            projectName?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Marks some of the caller's own notifications read. Name exactly one target: ids; all (every notification the caller has, in every organization); or orgId with sessionId (the caller's mention notifications in that session, which a client marks when it opens the session). */
+        NotificationStateChange: {
+            ids: string[];
+            /** @constant */
+            read: true;
+        } | {
+            /** @constant */
+            all: true;
+            /** @constant */
+            read: true;
+        } | {
+            /** Format: uuid */
+            orgId: string;
+            /** Format: uuid */
+            sessionId: string;
+            /** @constant */
+            read: true;
+        };
+        /** @description Which notifications alert the person on the desktop and the phone. Off stops the alert and the push only; the notification is still listed. */
+        NotificationPreferences: {
+            /** @description Someone mentions me. On by default. */
+            mentions: boolean;
+            /** @description Someone mentions a team I'm in. On by default. */
+            teamMentions: boolean;
+            /** @description New replies to comments I'm in (aside_reply). On by default. */
+            asideReplies: boolean;
+        };
+        /** @description The preferences to change; a field left out keeps its value. */
+        NotificationPreferencesInput: {
+            mentions?: boolean;
+            teamMentions?: boolean;
+            asideReplies?: boolean;
+        };
         /** @enum {string} */
         AuthProvider: "workos" | "local";
         /** @enum {string} */
@@ -1522,10 +4692,137 @@ export interface components {
             displayName: string;
             role: components["schemas"]["OrganizationRole"];
             offering?: components["schemas"]["Offering"];
+            /**
+             * @description Whether this is someone's own workspace or a team's. Only /me reports it; an older control plane leaves it out.
+             * @enum {string}
+             */
+            kind?: "personal" | "team" | "enterprise";
         };
         PutOrgSandboxProviderInput: {
-            /** @description A provider from the organization's offering, or empty to clear the choice. */
+            /** @description A provider from the organization's offering, empty to clear the choice, or byo with computeConnectionId to make one of the organization's compute connections the default. */
             defaultProvider: string;
+            /**
+             * Format: uuid
+             * @description The compute connection to make the default, with defaultProvider byo only (400 invalid_request otherwise).
+             */
+            computeConnectionId?: string;
+        };
+        /** @description How long the caller's Cloud sessions and their conversation content are kept. */
+        DataRetention: {
+            /** @description Days the caller's sessions and their conversation content are kept, counted from each session's creation: defaultDays while followsDefault, otherwise the period the caller chose. */
+            retentionDays: number;
+            /** @description The deployment's default period, in days. Always one of options. */
+            defaultDays: number;
+            /** @description True while the caller has no period of their own and keeps defaultDays, following any later change to it. False once they chose a period, even one equal to defaultDays. */
+            followsDefault: boolean;
+            /** @description The periods the caller may choose, in days, ascending. */
+            options: number[];
+            /** @description When the caller last chose the period, going back to the default included; null while they have never chosen one. */
+            updatedAt: string | null;
+        };
+        PutDataRetentionInput: {
+            /** @description The new period in days, one of options, or null to follow the deployment's default again (400 invalid_retention otherwise). */
+            retentionDays: number | null;
+            /** @description Only count the sessions the period would delete and change nothing. Absent means false. */
+            dryRun?: boolean;
+        };
+        /** @description The caller's retention period as stored after a PUT (unchanged by a dry run), and how many of their sessions the requested period deletes. */
+        DataRetentionChange: {
+            /** @description Days the caller's sessions and their conversation content are kept, counted from each session's creation: defaultDays while followsDefault, otherwise the period the caller chose. */
+            retentionDays: number;
+            /** @description The deployment's default period, in days. Always one of options. */
+            defaultDays: number;
+            /** @description True while the caller has no period of their own and keeps defaultDays, following any later change to it. False once they chose a period, even one equal to defaultDays. */
+            followsDefault: boolean;
+            /** @description The periods the caller may choose, in days, ascending. */
+            options: number[];
+            /** @description When the caller last chose the period, going back to the default included; null while they have never chosen one. */
+            updatedAt: string | null;
+            /** @description The caller's sessions, across all organizations, created longer ago than the requested period whose content has not been deleted yet: the sessions the period makes due for deletion. A dry run deletes nothing. */
+            sessionsToDelete: number;
+        };
+        CloudHarnessVersions: {
+            /** @description The caller administers the organization, so may change the versions. */
+            editable: boolean;
+            agents: components["schemas"]["CloudHarnessVersion"][];
+        };
+        /** @description One harness as the organization's new Cloud sessions run it. */
+        CloudHarnessVersion: {
+            /** @enum {string} */
+            agentId: "claude-code" | "codex" | "cursor";
+            /** @description The release of the harness's CLI that AO tested and its images bake. */
+            defaultVersion: string;
+            /** @description The newer release the organization chose in its place; absent while it runs the default. */
+            selectedVersion?: string;
+            /** @description A release the organization chose that AO's tested release has since caught up with or passed. New sessions run `defaultVersion` instead, never an older CLI than AO tests; absent otherwise. */
+            supersededVersion?: string;
+            plan: components["schemas"]["CloudHarnessInstallPlan"];
+            advisory: components["schemas"]["CloudHarnessUpdateAdvisory"];
+            job?: components["schemas"]["CloudHarnessInstallJob"];
+            /** @description Tools the harness's sessions run besides its CLI (Claude Code's Chat adapter). They always run the release AO tested; clients show them read-only. */
+            components?: components["schemas"]["CloudHarnessComponent"][];
+        };
+        CloudHarnessComponent: {
+            tool: string;
+            version: string;
+            defaultVersion: string;
+        };
+        /** @description The local daemon's AgentInstallPlan shape. AO Cloud has one method, ao-cloud. */
+        CloudHarnessInstallPlan: {
+            agentId: string;
+            automatic: boolean;
+            available: boolean;
+            documentationUrl: string;
+            method: string;
+            methods: components["schemas"]["CloudHarnessInstallMethod"][];
+        };
+        /** @description The local daemon's AgentInstallMethod shape. updateAvailable is false for a caller who may not change the version, with updateReason saying why. */
+        CloudHarnessInstallMethod: {
+            id: string;
+            label: string;
+            available: boolean;
+            recommended: boolean;
+            reinstallAvailable: boolean;
+            updateAvailable: boolean;
+            updateReason?: string;
+        };
+        /** @description The local daemon's AgentUpdateAdvisory shape. currentVersion is the release new sessions run; latestVersion the newest the publisher has. */
+        CloudHarnessUpdateAdvisory: {
+            agentId: string;
+            /** Format: date-time */
+            checkedAt: string;
+            currentVersion?: string;
+            latestVersion?: string;
+            maintenanceMethod?: string;
+            source?: string;
+            /** @enum {string} */
+            reason?: "lookup_failed" | "build_unordered";
+            /** @enum {string} */
+            status: "unknown" | "current" | "behind_latest" | "ahead_of_latest";
+        };
+        /** @description The local daemon's InstallJob shape, for the latest install of the organization's chosen release a session's worker reported: failed when it could not be installed (that session ran the AO-tested release), succeeded once one installed it. */
+        CloudHarnessInstallJob: {
+            target: string;
+            /** @enum {string} */
+            status: "succeeded" | "failed";
+            method?: string;
+            error?: string;
+            /** @description The end of the installer's output. */
+            output?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        CloudHarnessInstallInput: {
+            /** @enum {string} */
+            method?: "ao-cloud";
+            /** @enum {string} */
+            operation?: "update";
+            /** @description The release to run, as the advisory listed it (its latestVersion). */
+            expectedVersion: string;
         };
         /** @description What an organization may use and how it is billed. The control plane is the source of truth; clients shape their UI from it and the server enforces the same rules on create. */
         Offering: {
@@ -1533,6 +4830,8 @@ export interface components {
             providers: string[];
             /** @description Provider a session gets when none is chosen. With more than one provider, the organization's own choice (PUT /orgs/{orgId}/sandbox-provider) comes first. Then coder for an organization with the coder capability, freestyle for everyone else, then the deployment default when offered, then the first provider, then empty (no cloud sessions). A new project records this provider, so changing it later moves no existing project. */
             defaultProvider: string;
+            /** @description The organization's compute connection that is its default cloud sandbox (bring-your-own compute), or null: none set, the connection deleted, or bring-your-own compute not offered. defaultProvider stays the built-in default (never byo), which sessions fall back to. Always sent by a control plane that can make a connection the default; absent from older ones. */
+            defaultComputeConnectionId?: string | null;
             /**
              * @description off when the deployment has no Stripe configured or the organization is offered no billed provider; self_serve otherwise. Billed sandboxes need a plan for every organization, contract, internal and grandfathered ones included. contract is no longer sent and is kept for older clients.
              * @enum {string}
@@ -1543,21 +4842,317 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description Plan feature flags; empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
             features: string[];
+            /**
+             * Format: int64
+             * @description The largest file one session attachment may be, in bytes. Sent with attachments in features and omitted without it.
+             */
+            maxAttachmentBytes?: number;
             /** @description The organization may connect its own Coder deployment: it holds the coder capability (WorkOS metadata capabilities=coder), or the deployment offers coder without gating it. Also true while the organization still has a stored connection, so it can inspect or clear one. Absent from older control planes. */
             customCoder?: boolean;
+            /** @description Whether cloud sessions keep artifact files. When false the artifact routes return 404 and requestedOutput "artifact" is rejected. Older control planes omit it. */
+            artifacts?: boolean;
+            /** @description A Coder session whose worker runs as the dedicated ao-worker user checks the main repository out in the project's working folder (AO_CLOUD_CODER_WORKER_WORKING_FOLDER). When false, a project's working folder applies only with the workspace user. Absent from older control planes; clients treat absent as false. */
+            coderWorkerWorkingFolder?: boolean;
+            /** @description When the desktop suggests Orchestrator Cloud while people work locally, and the Add Project Cloud tile's copy experiment. Every field is optional; a client uses the default named in each field when it is absent, and when the whole object is absent (older control planes). */
+            cloudSuggestions?: {
+                /** @description The orchestrator is about to start at least this many workers. Default 4. */
+                workersMin?: number;
+                /** @description While memory use is at least this percentage (or on battery, see onBattery). Default 85. */
+                memoryUsedPct?: number;
+                /** @description Running on battery counts as strain for the workers trigger. Default true. */
+                onBattery?: boolean;
+                /** @description Local sessions running at once that trigger a suggestion. Default 5. */
+                parallelSessionsMin?: number;
+                /** @description Run time after which a low battery suggests continuing in the cloud. Default 30. */
+                longSessionMinutes?: number;
+                /** @description Battery level, not charging, for the long-session trigger. Default 20. */
+                batteryLowPct?: number;
+                /** @description Offer Orchestrator Cloud next to the lid-closed setting. Default true. */
+                lidClosed?: boolean;
+                /** @description How long "Not now" or "Don't suggest" stays quiet, in days. Default 7. */
+                snoozeDays?: number;
+                /** @description Most suggestions in one session. Default 1. */
+                maxPerSession?: number;
+                /** @description Suggest only when the cloud can clone the repository (it has a GitHub remote). Default true. */
+                requireGithubRemote?: boolean;
+                /** @description Percentage of installs that see the new Orchestrator Cloud tile copy in Add Project. Default 50. */
+                tileCopySplitPct?: number;
+                /** @description Suggestions are on for this organization. Default true. */
+                enabled?: boolean;
+            };
+            /** @description The desktop's in-app nudges: warnings as a plan's usage window or week fills up, the next plan for an organization that keeps reaching its limits, Try Cloud for people who only work locally, and a reminder for a paid organization whose cloud went quiet. Sent only while the deployment has them on; a client shows no nudge when the object is absent (older control planes too). Every other field is optional; a client uses the default named in each field when it is absent. */
+            nudges?: {
+                /** @description The deployment shows nudges. Default false. */
+                enabled?: boolean;
+                /** @description Warn as a usage window or week fills up, and say when it resets once full. Default true. */
+                nearLimit?: boolean;
+                /** @description Suggest the next plan to an organization that keeps reaching its limits. Default true. */
+                upgrade?: boolean;
+                /** @description Suggest Orchestrator Cloud to people who only work locally. Default true. */
+                tryCloud?: boolean;
+                /** @description Remind a paid organization whose cloud sessions went quiet. Default true. */
+                reengage?: boolean;
+                /** @description The first warning, as a percentage of the window or week used. Default 75. */
+                warnPct?: number;
+                /** @description The second warning, which offers the upgrade. Default 90. */
+                urgentPct?: number;
+                /** @description Days with a limit reached (BillingSummary nudgeSignals.limitDays) that suggest the next plan. Default 2. */
+                upgradeLimitDays?: number;
+                /** @description How far back nudgeSignals look, in days. Default 7. */
+                signalDays?: number;
+                /** @description How long a dismissed upgrade suggestion stays quiet, in days. Default 14. */
+                upgradeSnoozeDays?: number;
+                /** @description Days without a cloud session before the reminder. Default 10. */
+                reengageDays?: number;
+                /** @description How long a dismissed reminder stays quiet, in days. Default 30. */
+                reengageSnoozeDays?: number;
+                /** @description Local tasks a person starts before Try Cloud shows. Default 5. */
+                tryCloudMinTasks?: number;
+                /** @description Most times Try Cloud shows on one install. Default 3. */
+                tryCloudMaxShows?: number;
+                /** @description Days between two showings of Try Cloud. Default 7. */
+                tryCloudGapDays?: number;
+            };
+            /** @description The compute provider types the organization may connect its own account of (listComputeProviders), sent with byo_compute in features and omitted without it. Clients must tolerate types added later. */
+            computeProviders?: string[];
         };
+        ComputeProviderList: {
+            providers: components["schemas"]["ComputeProvider"][];
+        };
+        /** @description A compute provider an organization may connect its own account of. type is a stable key: freestyle (Freestyle, the customer's own account), daytona, e2b or boat (boat.dev). Clients must tolerate types added later and show them by label. */
+        ComputeProvider: {
+            type: string;
+            /** @description The provider's display name, e.g. "Daytona". */
+            label: string;
+            capabilities: components["schemas"]["ComputeProviderCapabilities"];
+            /** @description What a connection of this provider takes, in the order a form shows them. A secret field goes in a create's or update's secrets, every other kind in its config. */
+            fields: components["schemas"]["ComputeProviderField"][];
+        };
+        ComputeProviderCapabilities: {
+            /** @description The provider pauses a sandbox natively, keeping memory and disk. */
+            pause: boolean;
+            /** @description The provider snapshots a sandbox and restores it. */
+            snapshot: boolean;
+            /** @description The longest a sandbox may run before the provider stops it; AO pauses or snapshots it before then. Null when there is no limit. */
+            maxLifetimeMinutes: number | null;
+            /** @description Region keys a connection may pick; empty when the provider has one region or none to pick. */
+            regions: string[];
+            sizes: components["schemas"]["ComputeProviderSize"][];
+            /** @description The provider offers GPU sandboxes. */
+            gpu: boolean;
+            /** @description Sessions need the account prepared first (prepareComputeConnection builds AO's base image, template or snapshot in it). Absent means true. */
+            requiresPrepare?: boolean;
+        };
+        ComputeProviderSize: {
+            key: string;
+            label: string;
+            vcpus: number;
+            memoryGiB: number;
+        };
+        ComputeProviderField: {
+            key: string;
+            label: string;
+            /**
+             * @description secret is write-only (an API key or token): sent in secrets, never returned, shown masked. text is multi-line (a CA certificate). select takes one of options.
+             * @enum {string}
+             */
+            kind: "secret" | "string" | "url" | "select" | "text";
+            required: boolean;
+            /** @description The choices of a select field. */
+            options?: components["schemas"]["ComputeProviderFieldOption"][];
+            /** @description One short line on where to find the value. */
+            help?: string;
+            /** @description An example value, never a default. */
+            placeholder?: string;
+        };
+        ComputeProviderFieldOption: {
+            value: string;
+            label: string;
+        };
+        ComputeConnectionList: {
+            connections: components["schemas"]["ComputeConnection"][];
+        };
+        /** @description One of the organization's own compute accounts. Sessions may run on it once validation is valid and, for a provider that needs it (requiresPrepare), prepare is ready; otherwise a create that picks it is refused with COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED. */
+        ComputeConnection: {
+            /** Format: uuid */
+            id: string;
+            /** @description The provider's type (ComputeProvider.type). */
+            provider: string;
+            label: string;
+            /** @description The connection's non-secret field values, by field key. */
+            config: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            validation: components["schemas"]["ComputeConnectionValidation"];
+            prepare: components["schemas"]["ComputeConnectionPrepare"];
+            /** @description Sessions on the connection that have not ended (running or paused). */
+            sessionsActive: number;
+            /** @description Sessions may start on it now (valid, and prepared when its provider needs it). */
+            usable?: boolean;
+            /** @description The organization's own Coder connection, listed here and managed in its own settings (coder-config); it takes none of the Compute changes. Absent for every other connection. */
+            readOnly?: boolean;
+        };
+        ComputeConnectionValidation: {
+            /** @enum {string} */
+            state: "unvalidated" | "valid" | "invalid";
+            /**
+             * Format: date-time
+             * @description When the provider was last checked; null while unvalidated.
+             */
+            checkedAt: string | null;
+            /** @description Why the provider refused: invalid_credentials, permission_denied, invalid_config, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, or a code added later. Present only while invalid. */
+            errorCode?: string;
+            /** @description The provider's answer, redacted, for display as-is. */
+            message?: string;
+        };
+        ComputeConnectionPrepare: {
+            /** @enum {string} */
+            state: "none" | "running" | "ready" | "failed";
+            /**
+             * Format: date-time
+             * @description When the state last changed; null while none.
+             */
+            updatedAt: string | null;
+            /** @description Sessions on the connection need it ready (the provider's requiresPrepare). */
+            required?: boolean;
+            /** @description How far a running prepare is, when the provider reports it. */
+            percent?: number;
+            /** @description Why preparing failed (a provider error code as in validation, build_failed, or interrupted when its control plane stopped). Present only while failed. */
+            errorCode?: string;
+            /** @description The failure, redacted, for display as-is. */
+            message?: string;
+        };
+        CreateComputeConnectionInput: {
+            provider: string;
+            label: string;
+            config: {
+                [key: string]: string;
+            };
+            /** @description The provider's secret fields, by field key. Write-only. */
+            secrets: {
+                [key: string]: string;
+            };
+        };
+        UpdateComputeConnectionInput: {
+            label?: string;
+            /** @description Non-secret fields to change, by field key; others keep their value. */
+            config?: {
+                [key: string]: string;
+            };
+            /** @description Secret fields to rotate, by field key; others keep their stored value. Write-only. */
+            secrets?: {
+                [key: string]: string;
+            };
+        };
+        /** @description Where the session runs: ao_cloud is AO's own compute; byo is one of the organization's own compute accounts (connectionId). provider is the sandbox provider's type either way. */
+        SessionCompute: {
+            /** @enum {string} */
+            kind: "ao_cloud" | "byo";
+            provider: string;
+            /**
+             * Format: uuid
+             * @description The organization's compute connection; present only for byo.
+             */
+            connectionId?: string;
+        };
+        /**
+         * @description Whose failure it was: provider is the compute provider (on byo compute, the customer's own account, which providerErrorCode then names), worker is AO's worker in the sandbox, control_plane is AO Cloud itself. Clients must tolerate values added later.
+         * @enum {string}
+         */
+        SessionFailureOwner: "provider" | "worker" | "control_plane";
         /** @description Legacy provider selector data; the same values as offering.providers and offering.defaultProvider. */
         SandboxProviders: {
             available: string[];
             default: string;
+        };
+        /**
+         * @description What a service key may do, each level allowing everything the one before it does. read looks. operate also starts, messages and stops sessions and runs automations. manage also deletes them and changes project settings. Each operation a key can call carries x-ao-key-level, the level it needs.
+         * @enum {string}
+         */
+        ServiceKeyLevel: "read" | "operate" | "manage";
+        ServiceKey: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            level: components["schemas"]["ServiceKeyLevel"];
+            /** @description The secret's last 4 characters, to tell keys apart. */
+            last4: string;
+            /**
+             * Format: uuid
+             * @description The user who made the key; it acts as them.
+             */
+            createdBy: string;
+            /** @description The creator's display name, when known. */
+            createdByName?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description Null never expires.
+             */
+            expiresAt: string | null;
+            /**
+             * Format: date-time
+             * @description Updated at most every 5 minutes.
+             */
+            lastUsedAt?: string | null;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** @description The selected computer IDs. Omission means no computers are selected. */
+            computerIds?: string[];
+        };
+        ServiceKeyList: {
+            keys: components["schemas"]["ServiceKey"][];
+            /** @description The caller's linked computers. Omission means this server does not support key computer access. */
+            computers?: components["schemas"]["ServiceKeyComputer"][];
+        };
+        ServiceKeyComputer: {
+            id: string;
+            name: string;
+            /** @description Whether the computer has an Orchestrator fixed address. */
+            fixedAddress: boolean;
+        };
+        SetServiceKeyComputersInput: {
+            computerIds: string[];
+        };
+        CreateServiceKeyInput: {
+            name: string;
+            /** @description Absent is operate. */
+            level?: components["schemas"]["ServiceKeyLevel"];
+            /** @description Absent is 30; null never expires. */
+            expiresInDays?: number | null;
+        };
+        CreatedServiceKey: {
+            key: components["schemas"]["ServiceKey"];
+            /** @description The aok_ secret, returned only here. Scripts send it as AO_API_KEY. */
+            secret: string;
         };
         CurrentAccount: {
             user: components["schemas"]["CurrentUser"];
             organizations: components["schemas"]["OrganizationMembership"][];
             offering?: components["schemas"]["Offering"];
             sandboxProviders?: components["schemas"]["SandboxProviders"];
+            /** @description Harnesses a session can start in, or switch to, Chat with. */
+            chatHarnesses?: string[];
+            /** @description Harnesses a running session can switch its coding agent to (startSessionInterfaceTransition with targetHarness). Absent from a control plane that cannot switch a session's agent. */
+            agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
+            /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
+            agentAccounts?: boolean;
+            /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
+            serviceKey?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: uuid */
+                orgId: string;
+                level: components["schemas"]["ServiceKeyLevel"];
+                /** Format: date-time */
+                expiresAt: string | null;
+            } | null;
         };
         /** @enum {string} */
         AgentCapability: "interface.chat" | "interface.tui" | "model.catalog" | "model.custom" | "attachments" | "browser.preview" | "review.execute" | "session.resume";
@@ -1595,8 +5190,88 @@ export interface components {
             hasMore: boolean;
             nextCursor?: string;
         };
+        /** @description Model token usage. The token counts do not overlap: inputTokens is uncached input, so inputTokens, cacheCreationInputTokens, cacheReadInputTokens and outputTokens add up to totalTokens. */
+        CloudTokenCounts: {
+            /** @description Model responses that reported their usage. */
+            requests: number;
+            /** @description Model responses that did not, such as a stream that ended before its usage was sent. Their tokens are not counted. */
+            requestsWithoutUsage: number;
+            /** @description Input tokens read without a cache. */
+            inputTokens: number;
+            /** @description Output tokens, reasoning included. */
+            outputTokens: number;
+            /** @description Input tokens written to the prompt cache (Anthropic models). */
+            cacheCreationInputTokens: number;
+            /** @description Input tokens read from the prompt cache. */
+            cacheReadInputTokens: number;
+            /** @description The part of outputTokens spent reasoning, where the vendor reports it. */
+            reasoningTokens: number;
+            totalTokens: number;
+        };
+        /** @description CloudTokenCounts for one model on one model API. */
+        CloudTokenUsageByModel: {
+            /** @description The model API the requests went to, such as anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+            /** @description The model as the vendor named it; empty when it did not. */
+            model: string;
+            requests: number;
+            requestsWithoutUsage: number;
+            inputTokens: number;
+            outputTokens: number;
+            cacheCreationInputTokens: number;
+            cacheReadInputTokens: number;
+            reasoningTokens: number;
+            totalTokens: number;
+        };
+        CloudSessionTokenUsage: {
+            /** Format: uuid */
+            sessionId: string;
+            /** @description False when the session's coding agent sends its model traffic straight to its vendor (Cursor), so its usage is not counted. */
+            metered: boolean;
+            total: components["schemas"]["CloudTokenCounts"];
+            byModel: components["schemas"]["CloudTokenUsageByModel"][];
+        };
+        CloudAgentAccountTokenUsage: {
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            total: components["schemas"]["CloudTokenCounts"];
+            byModel: components["schemas"]["CloudTokenUsageByModel"][];
+        };
+        /** @description CloudTokenCounts for one hour of one session's use of one model, through one agent account. sessionId is always set: an hour goes with its session. sessionTitle, harness, projectId and projectName are empty strings when the caller can no longer see the session (they left its organization, say), and the project fields are empty for a session without a project. */
+        CloudTokenUsageHour: {
+            /**
+             * Format: date-time
+             * @description The start of the hour, in UTC.
+             */
+            hour: string;
+            /** Format: uuid */
+            orgId: string;
+            /** Format: uuid */
+            sessionId: string;
+            sessionTitle: string;
+            /** @description The session's coding agent now. */
+            harness: string;
+            projectId: string;
+            projectName: string;
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** @description The model API the requests went to, such as anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+            /** @description The model as the vendor named it; empty when it did not. */
+            model: string;
+            requests: number;
+            requestsWithoutUsage: number;
+            inputTokens: number;
+            outputTokens: number;
+            cacheCreationInputTokens: number;
+            cacheReadInputTokens: number;
+            reasoningTokens: number;
+            totalTokens: number;
+        };
         /** @enum {string} */
-        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode";
+        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
         ProjectAgentConfig: {
             model?: string;
             /**
@@ -1640,11 +5315,61 @@ export interface components {
             coder?: components["schemas"]["ProjectCoderConfig"];
             postCreate?: components["schemas"]["ProjectScriptCommands"];
             preRemove?: components["schemas"]["ProjectScriptCommands"];
+            repos?: components["schemas"]["ProjectAdditionalRepositories"];
+            agentStartsIn?: components["schemas"]["ProjectAgentStartsIn"];
+            workingDirectory?: components["schemas"]["ProjectWorkingDirectory"];
+            agentRules?: components["schemas"]["ProjectRules"];
+            orchestratorRules?: components["schemas"]["ProjectRules"];
+            workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
+            coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
+            sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
+            agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
+            trackerIntake?: components["schemas"]["ProjectTrackerIntake"];
+            /** @description "standalone" for a project created without a repository; "scratch" for one whose repository AO created. */
+            source?: string;
+            layout?: components["schemas"]["ProjectLayout"];
+            defaultComputeConnectionId?: components["schemas"]["ProjectDefaultComputeConnectionId"];
         } & {
             [key: string]: unknown;
         };
-        /** @description A project's Setup (postCreate) or Cleanup (preRemove) shell commands, the same settings a local project has. Setup commands run in order with sh -c in the session's working directory after its checkout and before the coding agent starts, once per session, each within 10 minutes; a failing step keeps the agent from starting until the session is reopened. Cleanup commands run in order before the session's workspace is deleted (Coder only), best effort and within 10 minutes in total. Both see AO_SESSION_ID, AO_SESSION_KIND, AO_SESSION_BRANCH, AO_WORKSPACE_DIR, AO_WORKTREE_PATH, AO_SOURCE_TREE_PATH, AO_REPOSITORY_URL, AO_PROJECT_ID and AO_PROJECT_NAME. An empty array clears them. */
-        ProjectScriptCommands: string[];
+        /**
+         * @description "workspace" lays the project out like a local workspace: every session checks the main repository and each additional one (repos) out side by side inside one workspace folder, and the agent starts in that folder (agentStartsIn is treated as parent). Set only when the project is created; any settings write that includes layout is refused (422), even with the project's current value. A standalone project has no repository, so creating one with this layout is refused (422).
+         * @enum {string}
+         */
+        ProjectLayout: "workspace";
+        /** @description The project's additional repositories, beside its main repository (repositoryUrl). Every session clones each into its own folder beside the main checkout, named after the repository, and checks it out on the session branch, on every sandbox provider. Each must be a github.com repository granted to the organization's GitHub App through the same installation as the main one; none may repeat the main repository or share a folder name with another. Replaces the legacy coder.extraRepos, which is still read when repos is absent. A repository whose name starts with a dot is refused. Only organization owners and admins may set it. */
+        ProjectAdditionalRepositories: components["schemas"]["ProjectRepository"][];
+        ProjectRepository: {
+            /**
+             * Format: uri
+             * @description https://github.com/<owner>/<name>; stored canonicalized.
+             */
+            url: string;
+            /** @description Branch to clone; empty clones the repository's default branch. */
+            branch?: string;
+        };
+        /**
+         * @description Where the coding agent starts: repository (the default) is the main repository's checkout, with access to every other checkout; parent is the folder that holds every checkout.
+         * @enum {string}
+         */
+        ProjectAgentStartsIn: "repository" | "parent";
+        /** @description Where sessions work in a bring-your-own Coder workspace when AO runs as the workspace user, for example ~/work/{repo}; it overrides the Coder connection's working directory. Ignored otherwise. */
+        ProjectWorkingDirectory: string;
+        /** @description Standing instructions added to every session's system prompt (agentRules for workers, orchestratorRules for orchestrators). Only organization owners and admins may set them, like repos, agentStartsIn and workingDirectory. */
+        ProjectRules: string;
+        ProjectScriptStep: {
+            command: string;
+            /**
+             * Format: uri
+             * @description The project repository the command runs in (its URL, the main repository or one of repos); absent runs it in the main repository's checkout. Accepted on input only: the project stores every step as a plain command, a step in an additional repository as "(\ncd -- '../<folder>' || exit 1\n<command>\n)", so releases that predate per-repository steps keep and run it.
+             */
+            repository?: string;
+            /** @description The step's own time limit in whole minutes; absent is the default, 30 for a Setup step and 10 for a Cleanup step. Accepted on input only: a step with a limit is stored as a plain command led by the shell comment line "# ao-timeout: <N>m", so releases that predate per-step limits keep and run it (with their default limit). */
+            timeoutMinutes?: number;
+        };
+        /** @description A project's Setup (postCreate) or Cleanup (preRemove) shell commands, the same settings a local project has. Setup commands run in order with sh -c in the session's working directory after its checkout and before the coding agent starts, once per session, each within its time limit (30 minutes unless the step sets timeoutMinutes, 1 to 120); a failing step keeps the agent from starting until the session is reopened. Cleanup commands run in order before the session's workspace is deleted (Coder, Freestyle and Docker), best effort, each within its time limit (10 minutes unless the step sets timeoutMinutes) and the whole run within the sum of them (at least 10 minutes, at most 2 hours). Both see AO_SESSION_ID, AO_SESSION_KIND, AO_SESSION_BRANCH, AO_WORKSPACE_DIR, AO_WORKTREE_PATH, AO_SOURCE_TREE_PATH, AO_REPOSITORY_URL, AO_PROJECT_ID and AO_PROJECT_NAME. An empty array clears them. A stored step of the form "(\ncd -- '../<folder>' || exit 1\n<command>\n)" runs in that additional repository's folder, which must be one of the project's repositories. A stored step whose first line is "# ao-timeout: <N>m" runs with a time limit of N minutes (1 to 120). Only organization owners and admins may set them. */
+        ProjectScriptCommands: (string | components["schemas"]["ProjectScriptStep"])[];
         /** @description Coder dev-kit settings inherited by every Coder session of the project. */
         ProjectCoderConfig: {
             /**
@@ -1781,11 +5506,322 @@ export interface components {
             };
             postCreate?: components["schemas"]["ProjectScriptCommands"];
             preRemove?: components["schemas"]["ProjectScriptCommands"];
+            repos?: components["schemas"]["ProjectAdditionalRepositories"];
+            agentStartsIn?: components["schemas"]["ProjectAgentStartsIn"];
+            workingDirectory?: components["schemas"]["ProjectWorkingDirectory"];
+            agentRules?: components["schemas"]["ProjectRules"];
+            orchestratorRules?: components["schemas"]["ProjectRules"];
+            workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
+            coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
+            sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
+            agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
+            trackerIntake?: components["schemas"]["ProjectTrackerIntake"];
+            defaultComputeConnectionId?: components["schemas"]["ProjectDefaultComputeConnectionId"];
+        };
+        /** @description The compute connection the project's new sessions run on when the client picks none: the desktop offers it first in its compute picker and sends it as the create's computeConnectionId, and an orchestrator is created on it. Null or absent is AO Cloud. Written only when offering.features lists byo_compute (422 validation_error otherwise); a write that names a connection the organization does not have is 422 validation_error. Removing the connection sets it back to null. */
+        ProjectDefaultComputeConnectionId: string | null;
+        /**
+         * @description Where the orchestrator of a project whose sessions run on Coder runs. freestyle, the default and the same as absent, runs it on an instant VM; coder runs it on the organization's Coder exactly as the project's workers run (the project's template and the organization's own Coder deployment and workspace rules). The project's workers run on Coder either way. Setting coder needs a project whose sessions run on Coder and an organization whose offering lists orchestrator-on-coder; otherwise the write is refused with 422 provider_unavailable. It is read when an orchestrator session is created, so an orchestrator that is running, paused or restored stays where it was created. When the organization can no longer run orchestrators on Coder, a new orchestrator runs on an instant VM. It has no effect on a project on any other provider, or on a deployment without instant VMs, where the orchestrator of a Coder project already runs on Coder.
+         * @enum {string}
+         */
+        ProjectOrchestratorSandboxProvider: "freestyle" | "coder";
+        /** @description Workers request AO's review of their own pull request once it is pushed and ready, instead of waiting to be asked. Defaults to off. */
+        ProjectWorkersRequestReview: boolean;
+        /** @description Commits a session's agent makes carry a Co-authored-by trailer naming the AO GitHub App's bot account, so GitHub shows the App as a co-author beside the person the commit is authored as. Defaults to on. */
+        ProjectCoAuthorCommits: boolean;
+        /** @description Docker inside the project's Coder sandboxes. New projects are created with false; absent, as on a project from before the setting, means on. Read when a sandbox is created, so it applies to new sandboxes. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
+        ProjectSandboxDocker: boolean;
+        /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
+        ProjectAgentsCanUseSudo: boolean;
+        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches, and that carries label when one is set, gets one worker session, started as the organization owner or admin who last saved the rule. Issues the repository's owners, members and collaborators open are taken. An issue an AO agent opened is taken only when the rule has a label and the issue carries it. An issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
+        ProjectTrackerIntake: {
+            enabled?: boolean;
+            /** @enum {string} */
+            provider?: "github";
+            /** @description owner/name; empty uses the project's repository. */
+            repo?: string;
+            /** @description A GitHub login, "*" for any assigned issue, or "none" for unassigned issues. */
+            assignee?: string;
+            /** @description A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too. */
+            label?: string;
+        };
+        BrowserSignins: {
+            saved: boolean;
+            sites: number;
+            cookies: number;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** @description The caller's live sessions in the project, returned by PUT and DELETE. */
+            sessions?: string[];
+        };
+        BrowserSigninCookie: {
+            name: string;
+            value: string;
+            /** @description A host, or a leading dot for the host and its subdomains. Never localhost. */
+            domain: string;
+            path: string;
+            secure: boolean;
+            httpOnly: boolean;
+            /** @enum {string} */
+            sameSite?: "" | "Strict" | "Lax" | "None";
+            /** @description Unix seconds; 0 for a session cookie. */
+            expires: number;
+        };
+        PutBrowserSigninsInput: {
+            /** @description How many sites the cookies come from, for counts in logs and the UI. */
+            sites: number;
+            cookies: components["schemas"]["BrowserSigninCookie"][];
+        };
+        ProjectEnvironment: {
+            variables: components["schemas"]["ProjectEnvironmentVariable"][];
+            /** @description Whether the caller may change the variables (an organization owner or admin). */
+            editable: boolean;
+        };
+        ProjectEnvironmentVariable: {
+            name: string;
+            /** @description Omitted for a member who cannot change the variables. */
+            value?: string;
+        };
+        PutProjectEnvironmentInput: {
+            /** @description Name to value. Names are shell variable names, unique without case; AO_* and HOME, PATH, PWD, SHELL, USER and TERM are reserved, and so are coding-agent logins and model relay settings (ANTHROPIC_API_KEY, OPENAI_API_KEY, CLAUDE_CODE_OAUTH_TOKEN and the like), which belong in the coding agent's connection instead. Values are text of at most 32 KB, 64 KB in all, readable by everyone who can use the project's sessions. */
+            variables: {
+                [key: string]: string;
+            };
+        };
+        ProjectIntakeStatus: {
+            enabled: boolean;
+            /** Format: date-time */
+            lastPolledAt?: string;
+            /** @description Why the last poll failed; absent when it did not. */
+            lastError?: string;
+        };
+        /**
+         * @description Harnesses an automation can run: those with a Chat controller, whose opening turn tells the control plane the run finished.
+         * @enum {string}
+         */
+        AutomationHarness: "claude-code" | "codex" | "cursor";
+        /** @enum {string} */
+        AutomationMode: "standard" | "trusted";
+        /**
+         * @description pending, starting and running are in flight. completed means the run's turn finished: the opening turn of the session it started, or the turn its prompt started in the session it continued. skipped means it did not start: the previous run was still going (PREVIOUS_RUN_ACTIVE), the automation was turned off before it started (AUTOMATION_DISABLED), a session of the automation's runs is moving to another machine (SESSION_MOVING: occurrences are skipped until the move finishes or is abandoned), or the organization or plan was full (the create-session refusal's code: SANDBOX_QUOTA_EXCEEDED, SESSION_LIMIT_REACHED, WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED). failed means it started and did not finish, or its start was refused for any other reason. timed_out means it reached maxRuntimeMinutes. When the run reaches completed, failed or timed_out, its session ends with it only while the automation's deleteSessionOnComplete is on; otherwise the session stays (paused while idle) for the next run.
+         * @enum {string}
+         */
+        AutomationRunStatus: "pending" | "starting" | "running" | "completed" | "failed" | "skipped" | "timed_out";
+        AutomationRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            automationId: string;
+            /**
+             * Format: date-time
+             * @description The occurrence it ran for; the moment it was asked for, for a manual run.
+             */
+            scheduledFor: string;
+            /** @enum {string} */
+            trigger: "schedule" | "manual";
+            /**
+             * Format: uuid
+             * @description Who asked for a manual run.
+             */
+            triggeredByUserId?: string;
+            status: components["schemas"]["AutomationRunStatus"];
+            /**
+             * Format: uuid
+             * @description The session it ran in, once started. With the automation's deleteSessionOnComplete off, runs share one session: a run sends its prompt to the previous run's session when that is not deleted and when it is the session of the person the run runs as, still on the automation's harness and in Chat, and starts a new one otherwise. A session's agent runs on its creator's credential, so another member's Run now, the first run after someone else saved the automation, an agent switch or a move to the terminal starts a new session, and the earlier one ends, since it holds the shared branch. On, the session ends when the run does (completed, failed or timed_out), as deleteSession ends one: its sandbox is deleted and its transcript, artifacts and pull requests stay; it can be restored, and the next run ends a restored one again, since it holds the shared branch.
+             */
+            sessionId?: string;
+            attemptCount: number;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            /** @description Why a skipped, failed or timed_out run did not finish: a skip's code (AutomationRunStatus), TIMED_OUT, AGENT_FAILED (the run's turn failed), STOPPED (someone stopped the run's turn in its session), SESSION_ENDED (its session was deleted first), SESSION_MOVED (failed: someone moved the run's session to another machine before it finished; it does not count toward consecutiveFailures), SESSION_MOVING (skipped: a session of the automation's runs is moving to another machine), START_FAILED, or the create-session refusal's own code (such as agent_provider_required when the person it runs as has no valid credential for the harness, forbidden when they are no longer an active member of the organization, or PLAN_REQUIRED when the organization has no active plan). Clients show errorMessage for a code they do not know. */
+            errorCode?: string;
+            /** @description The reason in words, for a person to read. */
+            errorMessage?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A prompt a project's worker runs on a schedule in AO Cloud. A run's session is a worker of the project, started as runAs, which the project's orchestrator adopts as it adopts any worker. With deleteSessionOnComplete off (the default) the session stays when a run finishes, pauses when idle, and the next run sends its prompt there as a new message, which wakes it; on, the session is deleted when the run finishes and each run starts a new one. All runs share one branch and keep at most one open pull request per repository on it: a run updates the pull request an earlier run left open, and once that is merged or closed the next run moves to a new branch. Run sessions can be shared only to watch, with teams and by link. */
+        Automation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            displayName: string;
+            prompt: string;
+            harness: components["schemas"]["AutomationHarness"];
+            model?: string;
+            reasoningEffort?: string;
+            mode: components["schemas"]["AutomationMode"];
+            requestedOutput?: components["schemas"]["RequestedOutput"];
+            /** @description The canonical rule, with its DTSTART anchor. */
+            rrule: string;
+            /** @description The IANA timezone the rule runs in. */
+            timezone: string;
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @description Absent while disabled.
+             */
+            nextRunAt?: string;
+            maxRuntimeMinutes: number;
+            /** @description Whether a run's session is deleted when the run finishes. Off, the session stays (paused while idle) and the next run continues in it. */
+            deleteSessionOnComplete: boolean;
+            /** @description The branch its runs work on. */
+            branch: string;
+            /** @description Whose credential its scheduled runs use: whoever last changed what it does or when, or turned it on. */
+            runAs: {
+                /** Format: uuid */
+                userId: string;
+                email?: string;
+                displayName?: string;
+            };
+            /** Format: uuid */
+            createdByUserId?: string;
+            /** @description Scheduled runs in a row that failed or timed out (a run failed with SESSION_MOVED, its session moved to another machine, does not count); a completed scheduled run resets it, and skipped and manual runs leave it. At 5 the automation is turned off. A scheduled run refused with agent_provider_required, forbidden or PLAN_REQUIRED turns it off at once. */
+            consecutiveFailures: number;
+            /** @description Why it was turned off automatically, such as after 5 scheduled runs in a row that failed or timed out, in words for a person to read. Absent while enabled or turned off by a person. A scheduled run refused because the person it runs as has no valid credential for the harness (agent_provider_required) or is no longer in the organization (forbidden), or because the organization has no active plan (PLAN_REQUIRED, whether it would start a new session or wake a kept one), turns the automation off at once. Deleting a project turns its automations off at once, with "Turned off: its project was deleted. Delete the automation, or move its prompt to another project."; such an automation can only be deleted (409 AUTOMATION_PROJECT_DELETED to a change or Run now). */
+            disabledReason?: string;
+            /** @description Whether the caller is notified of its runs. */
+            subscribed: boolean;
+            /** @description Whether the caller may change or delete it. */
+            canEdit: boolean;
+            latestRun?: components["schemas"]["AutomationRun"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description Exactly one of rrule and cron. Occurrences must be at least an hour apart. */
+        CreateAutomationInput: {
+            /** Format: uuid */
+            projectId: string;
+            displayName: string;
+            /** @description At most 32768 bytes of UTF-8; maxLength counts characters, so a prompt with non-ASCII text can be refused (422 validation_error) under 32768 characters. */
+            prompt: string;
+            harness: components["schemas"]["AutomationHarness"];
+            model?: string;
+            /** @enum {string} */
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @default trusted */
+            mode: components["schemas"]["AutomationMode"];
+            requestedOutput?: components["schemas"]["RequestedOutput"];
+            /** @description An RFC 5545 rule (FREQ=HOURLY or slower, no COUNT or UNTIL). */
+            rrule?: string;
+            /** @description "minute hour * * weekdays", the desktop presets' subset of cron; converted to a rule. */
+            cron?: string;
+            /** @description An IANA timezone, or UTC. */
+            timezone: string;
+            /** @default 60 */
+            maxRuntimeMinutes: number;
+            /** @default false */
+            deleteSessionOnComplete: boolean;
+            /** @default true */
+            enabled: boolean;
+        };
+        /** @description Fields to change. rrule or cron replaces the schedule; timezone alone moves the saved rule into the new zone. */
+        UpdateAutomationInput: {
+            displayName?: string;
+            /** @description At most 32768 bytes of UTF-8; maxLength counts characters, so a prompt with non-ASCII text can be refused (422 validation_error) under 32768 characters. */
+            prompt?: string;
+            harness?: components["schemas"]["AutomationHarness"];
+            model?: string;
+            /** @enum {string} */
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            mode?: components["schemas"]["AutomationMode"];
+            /** @enum {string} */
+            requestedOutput?: "" | "artifact";
+            rrule?: string;
+            cron?: string;
+            timezone?: string;
+            maxRuntimeMinutes?: number;
+            deleteSessionOnComplete?: boolean;
+            enabled?: boolean;
+        };
+        AutomationList: {
+            items: components["schemas"]["Automation"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        AutomationRunList: {
+            items: components["schemas"]["AutomationRun"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        AutomationSubscription: {
+            subscribed: boolean;
+        };
+        /** @description One of a project's reusable quick actions, run into a session from the desktop's top bar. */
+        Cue: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            name: string;
+            /** @enum {string} */
+            type: "command" | "agent";
+            command?: string;
+            prompt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CueDefinitionInput: {
+            /** @description Unique within the project; trimmed. */
+            name: string;
+            /** @enum {string} */
+            type: "command" | "agent";
+            /** @description The shell command of a command cue; cleared for an agent cue. */
+            command?: string;
+            /** @description The agent instruction of an agent cue; cleared for a command cue. */
+            prompt?: string;
+        };
+        CueList: {
+            cues: components["schemas"]["Cue"][];
+        };
+        CueEnvelope: {
+            cue: components["schemas"]["Cue"];
+        };
+        InvokeCueInput: {
+            /**
+             * Format: uuid
+             * @description A session of the cue's project.
+             */
+            sessionId: string;
+        };
+        InvokeCueResult: {
+            /** @enum {string} */
+            kind: "agent" | "command";
+            /** Format: uuid */
+            sessionId: string;
+            /** @description For a command cue, the command to run in a new shell of the session. */
+            command?: string;
         };
         ProjectSettingsInput: {
             displayName?: string;
             defaultBranch?: string;
             config?: components["schemas"]["ProjectSettingsConfigPatch"];
+        };
+        CreateStandaloneProjectInput: {
+            displayName: string;
+            config?: components["schemas"]["ProjectConfig"];
+        };
+        WorkspaceRepositoryList: {
+            repositories: components["schemas"]["WorkspaceRepository"][];
+        };
+        WorkspaceRepository: {
+            /** @description The checkout's folder name, the value ?repository= selects it with. Empty for the main checkout of a single-repository session. */
+            name: string;
+            /** @description The name to show when it differs from the folder name, such as the main repository's own name. */
+            label?: string;
+            /** @description The repository's GitHub owner/name, when it is on GitHub. */
+            repository?: string;
+            /** @description Branch an additional repository was cloned from. */
+            branch?: string;
+            main?: boolean;
+            /** @description False for an additional repository that could not be cloned. */
+            present: boolean;
         };
         ProjectResponse: {
             project: components["schemas"]["Project"];
@@ -1801,6 +5837,12 @@ export interface components {
             defaultBranch: string;
             /** @description GitHub's integer repository ID encoded as a decimal string to preserve precision. */
             githubRepositoryId?: string;
+            /** @description True for a project with no repository; its repositoryUrl is a placeholder that is never cloned. */
+            standalone?: boolean;
+            /** @description True for a standalone agent's project: its owner's one worker session, with no orchestrator. Only its owner lists it. */
+            standaloneAgent?: boolean;
+            /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
+            canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
             /** Format: date-time */
             createdAt: string;
@@ -1831,6 +5873,157 @@ export interface components {
         ProjectPage: {
             items: components["schemas"]["Project"][];
             page: components["schemas"]["PageInfo"];
+        };
+        /** @enum {string} */
+        ShareRole: "viewer" | "editor";
+        /** @enum {string} */
+        ShareModeCap: "read-only" | "standard" | "trusted";
+        ShareLink: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            orgId: string;
+            /** Format: uuid */
+            projectId: string;
+            /**
+             * Format: uuid
+             * @description The one session the link shares; absent, the whole project.
+             */
+            sessionId?: string;
+            role: components["schemas"]["ShareRole"];
+            /** @enum {string} */
+            status: "active" | "revoked";
+            /**
+             * @description anyone redeems the link; restricted, only the recipients.
+             * @enum {string}
+             */
+            accessScope: "anyone" | "restricted";
+            /** @description Lowercased email addresses; empty unless accessScope is restricted. */
+            recipients: string[];
+            /** @enum {string} */
+            interaction: "view" | "interact";
+            /** @description Absent when there is no cap beyond the session's own mode. */
+            modeCap?: components["schemas"]["ShareModeCap"];
+            deniedCommands: string[];
+            /**
+             * Format: date-time
+             * @description Absent when the link never expires.
+             */
+            expiresAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description How many people the link still gives more than what was shared with them directly: the grants a revoke with removeJoined changes. 0 on a link just created. Absent from control planes that predate it, which also ignore removeJoined. */
+            joinedCount?: number;
+        };
+        /** @description A share link as its create returns it, the only time its secrets are sent: the store keeps only their hashes. */
+        CreatedShareLink: components["schemas"]["ShareLink"] & {
+            /** @description The link's raw token; with orgId it redeems the link. */
+            token: string;
+            /**
+             * Format: uri
+             * @description <scheme>://<host>/share/<orgId>/<token>, built from the host this request reached (X-Forwarded-* when present). A convenience for non-browser callers; browsers build the link from their own origin and token.
+             */
+            url: string;
+            /** @description The link's short code, which redeems it on its own. Present only when the control plane issues codes (AO_CLOUD_SHARE_LINK_CODES); the client then shares a /s/<code> link instead of the token. */
+            code?: string;
+            /**
+             * Format: uri
+             * @description <origin>/s/<code> on the public share-link origin (AO_CLOUD_SHARE_LINK_ORIGIN). Present only with a code and when that origin is configured; the client shares it as is.
+             */
+            shortUrl?: string;
+        };
+        ShareLinkList: {
+            links: components["schemas"]["ShareLink"][];
+        };
+        CreatedShareLinkEnvelope: {
+            link: components["schemas"]["CreatedShareLink"];
+        };
+        CreateShareLinkInput: {
+            /**
+             * Format: uuid
+             * @description Shares one session of the project; omitted, the whole project.
+             */
+            sessionId?: string;
+            /** @description Defaults to viewer. */
+            role?: components["schemas"]["ShareRole"];
+            /**
+             * @description Defaults to anyone. restricted lets only the recipients redeem it.
+             * @enum {string}
+             */
+            accessScope?: "anyone" | "restricted";
+            recipients?: string[];
+            /**
+             * @description Defaults to view.
+             * @enum {string}
+             */
+            interaction?: "view" | "interact";
+            /** @description Omitted, no cap beyond the session's own mode. */
+            modeCap?: components["schemas"]["ShareModeCap"];
+            deniedCommands?: string[];
+            /** @description Hours until the link expires; omitted, zero or negative, it never expires. */
+            expiresInHours?: number;
+        };
+        RevokeShareLinkInput: {
+            /** @description Also remove what the link gave the people who joined by it. */
+            removeJoined?: boolean;
+        };
+        RevokeShareLinkResult: {
+            /** @description How many grants were revoked or dropped back to their direct level. */
+            removedGrants: number;
+        };
+        RedeemShareLinkInput: {
+            /** @description The link's short code; it names the organization itself. */
+            code: string;
+        } | {
+            /** Format: uuid */
+            orgId: string;
+            token: string;
+        };
+        /** @description The caller's grant. Empty when member is true: id, role and status are empty strings, deniedCommands is null and redeemedAt is the zero time. */
+        SharedProjectGrant: {
+            /** @description The grant's UUID, or empty when member is true. */
+            id: string;
+            /** @enum {string} */
+            role: "viewer" | "editor" | "";
+            /** @enum {string} */
+            status: "active" | "revoked" | "";
+            userEmail?: string;
+            userDisplayName?: string;
+            modeCap?: components["schemas"]["ShareModeCap"];
+            deniedCommands: string[] | null;
+            /** Format: date-time */
+            redeemedAt: string;
+        };
+        /** @description A project, or one of its sessions, shared with the caller. */
+        SharedProject: {
+            grant: components["schemas"]["SharedProjectGrant"];
+            project: components["schemas"]["Project"];
+            /** @description True when the caller already belongs to the project's organization and needs no grant; the link only says where to go. */
+            member?: boolean;
+            /**
+             * Format: uuid
+             * @description The shared session; absent when the whole project is shared.
+             */
+            sessionId?: string;
+            sessionName?: string;
+            sharedByEmail?: string;
+            sharedByName?: string;
+            /**
+             * Format: uuid
+             * @description The team this reaches the caller through, when not shared with them directly.
+             */
+            viaTeamId?: string;
+            viaTeamName?: string;
+            /**
+             * @description How the caller got it. Absent when member is true.
+             * @enum {string}
+             */
+            source?: "link" | "direct" | "team";
+        };
+        SharedProjectEnvelope: {
+            shared: components["schemas"]["SharedProject"];
         };
         /** @enum {string} */
         GitHubInstallationStatus: "active" | "suspended" | "removed";
@@ -1923,6 +6116,18 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        CreateGitHubRepositoryInput: {
+            name: string;
+            /** @description The GitHub account login to create the repository in. */
+            owner?: string;
+            description?: string;
+        };
+        CreateGitHubRepositoryResponse: {
+            repository: components["schemas"]["GitHubRepository"];
+            created: boolean;
+            /** @description The repository's push-only git smart HTTP endpoint, relative to the control plane (/api/cloud/v1/orgs/{orgId}/github/git/{owner}/{name}.git). */
+            pushPath: string;
+        };
         CreateGitHubScratchProjectInput: {
             displayName: string;
             githubInstallationId: string;
@@ -1932,6 +6137,8 @@ export interface components {
                 /** @enum {string} */
                 harness: "claude-code" | "codex" | "cursor";
                 prompt?: string;
+                /** @description The user's default session interface, as on a session create. With it the orchestrator starts in chat where its harness can; omitted, it starts in tui. The workers it spawns resolve their interface from the default stored here when the orchestrator is created, not from the user's current default. */
+                defaultInterfaceMode?: components["schemas"]["SessionInterfaceMode"];
             };
         };
         CreateGitHubScratchProjectResponse: {
@@ -1991,6 +6198,9 @@ export interface components {
             /** Format: uri */
             repositoryUrl: string;
             defaultBranch: string;
+            requestedOutput?: components["schemas"]["RequestedOutput"];
+            /** @description When true the worker syncs the session's artifact directory through the worker artifact routes and names that directory in the agent prompt and AO_SESSION_ARTIFACTS_DIR. Workers that do not advertise the session.artifacts capability ignore it. */
+            artifacts?: boolean;
         };
         WorkerBootstrapResponse: {
             /**
@@ -2038,6 +6248,18 @@ export interface components {
             /** @description Assistant output frame, limited by the server to 16 KiB. */
             text: string;
         };
+        /** @description A chat.assistant_delta event's payload: the worker's output frame (WorkerOutputPayload) and the answer item it belongs to. */
+        AssistantDeltaPayload: {
+            /** Format: uuid */
+            turnId: string;
+            attempt: number;
+            /** @enum {string} */
+            stream: "stdout" | "stderr";
+            /** @description Assistant output frame, limited by the server to 16 KiB. */
+            text: string;
+            /** @description The answer item the text belongs to (an agent's answer is one per turn and itemId; an AsideAnchor on an answer names its first delta). Empty when the agent named none. Older events omit it: a client then matches an answer's anchor by sequence alone. */
+            itemId?: string;
+        };
         WorkerReadyEventInput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -2058,7 +6280,7 @@ export interface components {
             /** @enum {string} */
             harness: "claude-code" | "codex" | "cursor";
             /** @enum {string} */
-            event: "session-start" | "user-prompt-submit" | "pre-tool-use" | "post-tool-use" | "post-tool-use-failure" | "permission-request" | "stop" | "notification" | "session-end";
+            event: "session-start" | "user-prompt-submit" | "pre-tool-use" | "post-tool-use" | "post-tool-use-failure" | "permission-request" | "stop" | "stop-failure" | "notification" | "session-end";
             state?: components["schemas"]["SessionActivityState"];
             toolName?: string;
             toolUseId?: string;
@@ -2082,6 +6304,24 @@ export interface components {
             durationMs: number;
             /** @description Redacted tail of the failed (or last) command's combined output, at most 2 KiB. */
             output?: string;
+            /** @description The failed step's command on one line, redacted and at most 300 bytes, without the cd AO wraps a repository step in. */
+            command?: string;
+            /** @description The repository folder the failed step ran in; absent for the main repository. */
+            repository?: string;
+            /** @description The directory the failed step ran in. */
+            dir?: string;
+            /** @description The Linux user the failed step ran as. */
+            user?: string;
+            /** @description The Linux groups the failed step ran with. */
+            groups?: string[];
+            /** @description The file in the sandbox that holds the failed step's full output. */
+            logPath?: string;
+            /** @description What to change when the output shows the step's user could not do something (Docker, sudo, a path, SSH). */
+            hint?: string;
+            /** @description The failed step's time limit in minutes; absent from a worker that predates per-step limits (the step had the Setup default, 30 minutes). */
+            timeoutMinutes?: number;
+            /** @description Set by the control plane, true on the event served to someone outside the session's organization (a share-grant holder): output, logPath, user, groups, dir and hint are absent. */
+            outputHidden?: boolean;
         };
         WorkerSetupEventInput: {
             /**
@@ -2091,7 +6331,73 @@ export interface components {
             type: "workspace.setup";
             payload: components["schemas"]["WorkerSetupPayload"];
         };
-        /** @description Whether the worker could prepare the session's workspace for its agent (repository checkout, the Coder connection's working directory and the project's Setup commands). A failure becomes the session's startup error and stays until a later ready report clears it. */
+        /** @description One step of a project's Setup or Cleanup run. The newest event for a run's step carries everything needed to show it: a live update repeats the step's facts with the latest output tail. */
+        ScriptStepPayload: {
+            /** @enum {string} */
+            phase: "setup" | "cleanup";
+            /** @description The same for every step of one run of the whole list. */
+            runId: string;
+            /** @description 1-based. */
+            step: number;
+            /** @description Number of steps in the run. */
+            total: number;
+            /** @description The step's command on one line, redacted and at most 300 bytes, without the cd AO wraps a repository step in. Empty when a Cleanup run's output no longer names it. */
+            command: string;
+            /** @description The repository folder the step ran in; empty for the main repository. */
+            repository: string;
+            /**
+             * @description skipped is a step that never ran because an earlier one failed; it is sent once, at the end of the run.
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "timed_out" | "skipped";
+            /** @description Set once the step finished (not on running or skipped); -1 when it timed out or could not run. */
+            exitCode?: number;
+            /**
+             * Format: date-time
+             * @description When the step started. Absent on a skipped step and on a Cleanup step whose start the output no longer shows.
+             */
+            startedAt?: string;
+            /** @description Set once the step finished, except on a Cleanup step whose start the output no longer shows. */
+            durationMs?: number;
+            /** @description Redacted tail of the step's combined output, at most 16 KiB, without terminal escape sequences. Empty on the running event that starts a step, and when outputHidden. */
+            output: string;
+            /** @description True when the output's beginning was dropped. */
+            outputTruncated: boolean;
+            /** @description Set by the control plane, true on an event served to someone outside the session's organization (a share-grant holder): output is empty and logPath, user, groups, dir and hint are absent. Only the organization's members see a run's output. */
+            outputHidden?: boolean;
+            /** @description The file in the sandbox with the full output (for Cleanup, the whole run's). */
+            logPath?: string;
+            /** @description The Linux user a failed or timed-out step ran as. */
+            user?: string;
+            /** @description The Linux groups a failed or timed-out step ran with. */
+            groups?: string[];
+            /** @description The directory a failed or timed-out step ran in. */
+            dir?: string;
+            /** @description What to change when the output shows the step's user could not do something (Docker, sudo, a path, SSH). */
+            hint?: string;
+            /** @description The step's time limit in minutes. Absent when it is not known (a worker or Cleanup hook that predates per-step limits, whose steps had their kind's default, 30 minutes for Setup and 10 for Cleanup). */
+            timeoutMinutes?: number;
+            /**
+             * Format: date-time
+             * @description Set by the control plane on a running step's live update: when the step last wrote any output, by the control plane's clock (from the worker's outputAgeMs). It moves even when the output tail looks the same (a repeated line, a progress line redrawn with a carriage return): a worker updates a step that keeps writing at least every minute. Absent from an older worker; clients then use the event's createdAt.
+             */
+            outputAt?: string;
+        };
+        /** @description A worker reports only Setup steps (phase setup); the control plane reports Cleanup steps itself and refuses a worker's. */
+        WorkerScriptStepEventInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "workspace.script.step";
+            payload: components["schemas"]["ScriptStepPayload"] & {
+                /** @enum {string} */
+                phase?: "setup";
+                /** @description On a running step's live update: how many milliseconds before the update the step last wrote any output. The control plane turns it into outputAt with its own clock and does not keep it; an outputAt the worker sends is replaced. */
+                outputAgeMs?: number;
+            };
+        };
+        /** @description Whether the worker could prepare the session's workspace for its agent (repository checkout, the Coder connection's working directory and the project's Setup commands) and start the terminal agent a switch to the terminal made meanwhile. A failure becomes the session's startup error and stays until a later ready report clears it. */
         WorkerWorkspaceStartupPayload: {
             /** @enum {string} */
             status: "failed" | "ready";
@@ -2099,7 +6405,7 @@ export interface components {
              * @description Required when status is failed.
              * @enum {string}
              */
-            code?: "repository_checkout_failed" | "working_directory_unusable" | "project_setup_failed";
+            code?: "repository_checkout_failed" | "working_directory_unusable" | "project_setup_failed" | "working_directory_occupied" | "agent_start_failed" | "conversation_restore_failed";
             /** @description User-facing explanation; required when status is failed. */
             message?: string;
             /** @description Redacted excerpt, for Setup the failed command's output tail. */
@@ -2113,7 +6419,7 @@ export interface components {
             type: "workspace.startup";
             payload: components["schemas"]["WorkerWorkspaceStartupPayload"];
         };
-        WorkerEventInput: components["schemas"]["WorkerActivityEventInput"] | components["schemas"]["WorkerReadyEventInput"] | components["schemas"]["WorkerOutputEventInput"] | components["schemas"]["WorkerSetupEventInput"] | components["schemas"]["WorkerWorkspaceStartupEventInput"];
+        WorkerEventInput: components["schemas"]["WorkerActivityEventInput"] | components["schemas"]["WorkerReadyEventInput"] | components["schemas"]["WorkerOutputEventInput"] | components["schemas"]["WorkerSetupEventInput"] | components["schemas"]["WorkerWorkspaceStartupEventInput"] | components["schemas"]["WorkerScriptStepEventInput"];
         WorkerOKResponse: {
             /** @constant */
             ok: true;
@@ -2159,15 +6465,56 @@ export interface components {
             deniedCommands?: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
+            /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
+            branch?: string;
+            /** @description Coding-agent model the worker runs (harness-native id, or with modelConnectionId one of the connection's models). One the account cannot run is refused with MODEL_UNAVAILABLE. Given without modelConnectionId, the worker runs it on the harness's own login and inherits no connection. With neither field, the worker takes the first of: the project's worker model, on the harness's own login; the orchestrator's custom model connection (customModel) with the orchestrator's model, when the connection still exists, the worker's harness is in its harnesses and the model is still in its models or manualModels; the orchestrator's current model, when the worker runs on the orchestrator's harness and the orchestrator runs on that harness's own login; the orchestrator's creator's custom default for the worker's harness (setCustomModelHarnessDefault); the harness default. */
+            model?: string;
+            /**
+             * Format: uuid
+             * @description One of the orchestrator's creator's custom model connections the worker runs on, as modelConnectionId on a session create: with model one of its models, and without model its defaultModelId (422 CUSTOM_MODEL_NO_DEFAULT when it has none). It takes precedence over the orchestrator's connection, the project's worker model and any harness default. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
+             */
+            modelConnectionId?: string;
+            /**
+             * @description Reasoning effort the worker's opening prompt runs with. Optional; empty uses the model's default.
+             * @enum {string}
+             */
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
         };
         ChatMessageInput: {
+            /** @description The message. It may be empty only when attachmentIds names at least one file. */
             text: string;
+            /** @description Files uploaded to the session that the message carries. The worker places them in the session's workspace before the agent reads the message. */
+            attachmentIds?: string[];
             model?: string;
             /** @enum {string} */
             reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             mode?: components["schemas"]["SessionMode"];
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            /**
+             * Format: int64
+             * @description The composer lease grant the sender holds (see composerAcquire). Omitted or 0, the request succeeds only while nobody holds the lease and nobody is waiting; otherwise it fails with 409 COMPOSER_LOCKED. Succeeding releases the lease to the next person in line.
+             */
+            composerEpoch?: number;
+            /** @description How the message reads in the transcript when `text` carries quoted messages or file selections inlined for the agent. Recorded on the chat.user_message event only; the agent receives `text`. */
+            displayText?: string;
+            /** @description The quoted messages and file selections the message attaches, as the transcript shows them. Recorded on the chat.user_message event only. */
+            content?: ({
+                type: string;
+            } & {
+                [key: string]: unknown;
+            })[];
+            /** @description People and teams the message notifies. Each must be someone who can open the session, or a team, and a guest may name only people in the session; anything else is refused with 422. Recorded, with their names, on the chat.user_message event; the agent receives `text` only, where the composer writes each one as @Name. A message with mentions starts an aside (asideId on its event). */
+            mentions?: components["schemas"]["MentionToken"][];
+        };
+        MessageAttachment: {
+            /** Format: uuid */
+            id: string;
+            fileName: string;
+            contentType: string;
+            /** Format: int64 */
+            size: number;
+            sha256: string;
         };
         ChatApprovalDecisionInput: {
             decisionId: string;
@@ -2179,12 +6526,376 @@ export interface components {
             default: boolean;
             efforts?: string[];
             defaultEffort?: string;
+            /** @description Approval modes a turn on this model can run, as its provider offers them. Absent when the worker does not know; a client then offers every mode the session allows. */
+            approvalModes?: ("default" | "accept-edits" | "auto" | "bypass-permissions")[];
+            /** @description The model the account's provider listed behind this entry: its own ID, or the model an alias such as opus resolves to. Absent when the provider did not confirm the entry for the account, or from an older worker. Only such a confirmation says the account runs the model an alias describes. */
+            providerId?: string;
+            /** @description On a session's own list, a model its worker added only so the session keeps its own selection. The account's provider did not list it, so it is not kept as the account's. */
+            sessionOnly?: boolean;
         };
         ChatModelsResponse: {
             models: components["schemas"]["ChatModel"][];
+            /**
+             * @description Where the list came from. worker: reported by a Cloud worker running this CLI version with the user's current credential. release: the models the control plane's pinned CLI version supports.
+             * @enum {string}
+             */
+            source?: "worker" | "release";
+            /** @description The harness CLI version the list is for. */
+            cliVersion?: string;
+            /** @description On a session's list, true when its worker listed the models for the signed-in account rather than from the CLI's built-in list. Only such a list becomes the user's catalog. */
+            accountListed?: boolean;
+            /** @description On a session's list, true when its worker marks the models it added for the session (sessionOnly). A Claude Code list without it does not become the user's catalog. */
+            sessionOnlyMarked?: boolean;
         };
         SendMessageInput: {
             text: string;
+            /**
+             * Format: int64
+             * @description The composer lease grant the sender holds (see composerAcquire). Omitted or 0, the request succeeds only while nobody holds the lease and nobody is waiting; otherwise it fails with 409 COMPOSER_LOCKED. Succeeding releases the lease to the next person in line.
+             */
+            composerEpoch?: number;
+        };
+        /** @description Guidance for the running turn. SendMessageInput with the mentions a message may carry. */
+        SteerTurnInput: {
+            text: string;
+            /**
+             * Format: int64
+             * @description The composer lease grant the sender holds (see composerAcquire). Omitted or 0, the request succeeds only while nobody holds the lease and nobody is waiting; otherwise it fails with 409 COMPOSER_LOCKED. Succeeding releases the lease to the next person in line.
+             */
+            composerEpoch?: number;
+            /** @description People and teams the guidance notifies, checked as on a message. Recorded, with their names, on the steer's events; the agent receives `text` only. Guidance with mentions starts an aside (asideId on its event). */
+            mentions?: components["schemas"]["MentionToken"][];
+        };
+        /** @description A person or team named in a message or a steer, as the composer sends it: a chip in the composer, @Name in the text. The person, or every member of the team when the message is sent, is notified if they can open the session; the sender never is. A client sends no name; the control plane records the current one on the event. One message, steer or comment reaches at most 100 people (the people named and the members of the teams named); past that it is refused with team_too_large. */
+        MentionToken: components["schemas"]["PersonMentionToken"] | components["schemas"]["TeamMentionToken"];
+        PersonMentionToken: {
+            /** @constant */
+            kind: "person";
+            /** Format: uuid */
+            userId: string;
+        };
+        TeamMentionToken: {
+            /** @constant */
+            kind: "team";
+            /** Format: uuid */
+            teamId: string;
+        };
+        /** @description A person or team a message or steer named, as recorded on its event, so a transcript can draw it as a chip. name is the name it had when the message was sent and never an email address. */
+        EventMention: {
+            /** @enum {string} */
+            kind: "person" | "team";
+            /**
+             * Format: uuid
+             * @description The person's userId or the team's teamId.
+             */
+            id: string;
+            name: string;
+        };
+        /** @description What the @ menu offers, by name only. Everyone listed can open the session; the caller is never listed. A guest gets no teams. */
+        MentionCandidates: {
+            /** @description People in the session first (those there now first of all), then the workspace's other people who can open the session. */
+            people: {
+                /** Format: uuid */
+                userId: string;
+                name: string;
+                /** @description Has the session open now. */
+                present: boolean;
+                /** @description In the session (shown under In this session); false for the workspace's other people who can open it. */
+                inSession: boolean;
+            }[];
+            teams: {
+                /** Format: uuid */
+                teamId: string;
+                name: string;
+            }[];
+        };
+        /** @description An aside as the caller sees it (see listSessionAsides). */
+        Aside: {
+            /** Format: uuid */
+            asideId: string;
+            anchor: components["schemas"]["AsideAnchor"];
+            replyCount: number;
+            /**
+             * Format: date-time
+             * @description When the newest reply was written. Absent while it has none.
+             */
+            lastReplyAt?: string;
+            /** @description The caller is in the aside (they started it, replied, or were mentioned in it, directly or through a team), has not muted it, and a comment by someone else (or, for a tagged message's aside, that message) is newer than the last one they read (markSessionAsideRead, or their own reply). Their own comments, and resolving, reopening or sending the thread to the agent, never make it unread. Always false for someone not in it, and while it is muted. */
+            unread: boolean;
+            /** @description The caller muted it (muteSessionAside). A comment that mentions them unmutes it. */
+            muted: boolean;
+            /**
+             * @description `tag`: a message that mentioned people started it. `comment`: createSessionAside started it. Absent from a control plane that predates comments, which means `tag`.
+             * @enum {string}
+             */
+            origin?: "tag" | "comment";
+            /** @description The exact passage of the anchor message the thread is about. Absent for a thread on the whole message. The message's own text for the passage (AsideCreateInput.quote). */
+            quote?: string;
+            startedBy?: components["schemas"]["AsidePerson"];
+            /**
+             * Format: date-time
+             * @description When it was resolved. Absent while it is open.
+             */
+            resolvedAt?: string;
+            resolvedBy?: components["schemas"]["AsidePerson"];
+            /**
+             * Format: date-time
+             * @description When someone last sent the whole thread to the agent (replyToSessionAside with sendToAgent).
+             */
+            sentToAgentAt?: string;
+            sentToAgentBy?: components["schemas"]["AsidePerson"];
+            /** @description The message the last send to the agent became (its chat.user_message event), to jump to it. Absent until the thread is sent. */
+            sentMessage?: components["schemas"]["AsideSentMessage"];
+            /**
+             * Format: uuid
+             * @description The newest comment the agent has received: the newest comment written before the last send. Comments after it are new since then, and the next send carries only those. Absent until the thread is sent, or when every comment it carried was deleted.
+             */
+            lastSentReplyId?: string;
+            /**
+             * Format: date-time
+             * @description When the thread last changed: started, commented on, resolved, reopened or sent to the agent. listMyCommentThreads orders by it. Absent from a control plane that predates the threads view.
+             */
+            lastActivityAt?: string;
+            /** @description The thread's state changes, oldest first: resolved, reopened, and sent to the agent, which a client shows as system rows among the comments, ordered with them by sequence (AsideReply.sequence). Comments are not entries here; they are the replies. A thread resolved before the control plane recorded history has no entry for that, only resolvedAt and resolvedBy. Absent from a control plane that predates history. */
+            history?: components["schemas"]["AsideHistoryEntry"][];
+        };
+        /** @description One state change of a comment thread. `resolved`: "{Name} resolved this". `reopened`: "{Name} reopened this" (by the Reopen button or by a reply). `sent_to_agent`: "{Name} sent this thread to the agent", which also resolves it (no separate `resolved` entry). Nobody is notified of any of them. */
+        AsideHistoryEntry: {
+            /** @enum {string} */
+            kind: "resolved" | "reopened" | "sent_to_agent";
+            actor: components["schemas"]["AsidePerson"];
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: int64
+             * @description Its session event (chat.aside_resolved, or chat.aside_reopened). A comment and the state change it caused share a time but not a sequence: a reply that reopens a thread comes before its `reopened` entry, and the request comment of a send before its `sent_to_agent` entry.
+             */
+            sequence: number;
+            /**
+             * Format: uuid
+             * @description `sent_to_agent` only: the comment sent as the request. Absent when it was sent with no new text.
+             */
+            replyId?: string;
+            /** @description `sent_to_agent` only: the message the thread became. */
+            sentMessage?: components["schemas"]["AsideSentMessage"];
+        };
+        AsidePerson: {
+            /** Format: uuid */
+            userId: string;
+            /** @description Their display name at the time. Never an email address. */
+            name: string;
+        };
+        /** @description The message replyToSessionAside's sendToAgent sent to the agent. */
+        AsideSentMessage: {
+            /**
+             * Format: int64
+             * @description Its chat.user_message event.
+             */
+            sequence: number;
+            /** Format: uuid */
+            turnId?: string;
+            clientMessageId?: string;
+        };
+        AsideCreateInput: {
+            anchor: {
+                /**
+                 * Format: int64
+                 * @description The message's event: chat.user_message, chat.turn_steered, or the first chat.assistant_delta of an agent's answer.
+                 */
+                sequence: number;
+            };
+            /** @description The passage of that message the thread is about, as the client shows it (a selection grown to whole words). It must be the message's own words: the control plane compares words (runs of letters and digits; whitespace, punctuation and markdown syntax only separate them), allows the first and last word to be cut, reads the message as written or as the app draws its markdown (no link destinations, list numbers or HTML tags, and a fenced code block headed by its language, or "text"), and otherwise refuses it with 422 not_in_message. Absent for a thread on the whole message. The thread keeps the message's own text for the passage, not this string: the span of the message as the app draws it from the first matched word to the last (cut words cut the same way), so Aside.quote, chat.aside_created's quote and a send's fromAside.quote can differ from what was sent here in punctuation, symbols, markdown syntax and whitespace. */
+            quote?: string;
+            /** @description The first comment. Each mention is written as @Name, as in a message. */
+            text: string;
+            /** @description People and teams the comment names, checked as on sendMessage. Each joins the thread and gets a mentioned notification. */
+            mentions?: components["schemas"]["MentionToken"][];
+            /** @description The client's id for the comment. A retry with the same one returns the first thread and stores nothing new. */
+            clientMessageId: string;
+        };
+        /** @description The message the aside is about. */
+        AsideAnchor: {
+            /**
+             * @description Absent from a control plane that predates comments, which means user_message or steer.
+             * @enum {string}
+             */
+            kind?: "user_message" | "steer" | "agent_message";
+            /**
+             * Format: int64
+             * @description Its chat.user_message event; for a steer the event the steer request returned (chat.turn_steer_requested), or chat.turn_steered for a comment on a steer; for an agent's answer, the first chat.assistant_delta event of that answer. A client finds a steer's chat.turn_steered by clientMessageId.
+             */
+            sequence: number;
+            /** @description An agent answer's itemId (with turnId, the answer the client shows). Absent for other kinds. */
+            itemId?: string;
+            /** Format: uuid */
+            turnId?: string;
+            /** @description A steer's clientMessageId, or the Idempotency-Key a message was sent with. Absent when it had none. */
+            clientMessageId?: string;
+        };
+        /** @description The message the aside is about, as the transcript shows it. */
+        AsideMessage: {
+            /** @enum {string} */
+            kind?: "user_message" | "steer" | "agent_message";
+            /** Format: int64 */
+            sequence: number;
+            /** Format: uuid */
+            turnId?: string;
+            /** @description The message's text, after any edit while it was queued. */
+            text: string;
+            /** @description The people and teams it named, with their names when it was sent. */
+            mentions: components["schemas"]["EventMention"][];
+            /** Format: uuid */
+            authorUserId?: string;
+            /** @description Never an email address. Absent for an agent's answer. */
+            authorName?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        AsideReply: {
+            /** Format: uuid */
+            replyId: string;
+            /** Format: uuid */
+            asideId: string;
+            text: string;
+            /** @description The people and teams the reply named, with their names when it was sent; empty when it named none. */
+            mentions: components["schemas"]["EventMention"][];
+            /** Format: uuid */
+            authorUserId: string;
+            /** @description The author's display name when they replied. Never an email address. */
+            authorName: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When its author last edited it (editSessionAsideReply). Absent if never edited.
+             */
+            editedAt?: string;
+            /**
+             * Format: int64
+             * @description Its chat.aside_reply event, which orders it among the thread's history entries (Aside.history). Absent from a control plane that predates history.
+             */
+            sequence?: number;
+            /**
+             * Format: int64
+             * @description Its newest edit's chat.aside_reply_edited event; absent if never edited. With sequence it says which version of the comment a client shows (AsideReplyInput.seen).
+             */
+            editedSequence?: number;
+        };
+        AsideThread: {
+            aside: components["schemas"]["Aside"];
+            message: components["schemas"]["AsideMessage"];
+            /** @description Oldest first. */
+            replies: components["schemas"]["AsideReply"][];
+            /** @description Newer replies follow; ask again with nextCursor. */
+            hasMore: boolean;
+            /** @description Set when hasMore is true. */
+            nextCursor?: string;
+        };
+        /** @description A reply, or with sendToAgent a reply that also sends the thread: that one needs throughSequence and seen (an empty seen when there is no comment to carry). */
+        AsideReplyInput: {
+            /** @description The reply. Blank text is refused with 422, except with sendToAgent, which then sends and resolves the thread as it is. Each mention is written as @Name, as in a message. */
+            text: string;
+            /** @description People and teams the reply names, checked as on sendMessage. Each joins the aside (a team's members as they are now) and gets a mentioned notification. */
+            mentions?: components["schemas"]["MentionToken"][];
+            /** @description The client's id for the reply. A retry with the same one returns the first reply and stores nothing new. */
+            clientMessageId: string;
+            /** @description Also send the whole thread to the agent as one message from the caller, and resolve it ("Also send to agent"). Only someone who can prompt the agent may (403 prompt_forbidden otherwise). Needs throughSequence and seen (422 validation_error, details.field throughSequence or seen, without one). */
+            sendToAgent?: boolean;
+            /**
+             * Format: int64
+             * @description Required with sendToAgent. The newest comment of the thread the sender read: the highest AsideReply.sequence or AsideReply.editedSequence the client showed them (any session event sequence the client had applied works too). It bounds the send: the agent gets only comments up to it, and a comment written or edited after it refuses the send with 409 thread_changed. seen pins each comment shown. Ignored without sendToAgent.
+             */
+            throughSequence?: number;
+            /** @description Required with sendToAgent (an empty list for a thread with no comment to carry). At most 2000 entries, as many comments as a client reads of one thread. Every comment of the thread the client showed the sender, with the version shown: its editedSequence, or its sequence if never edited. A comment the send would carry (written since the thread's last send) that is missing from it, or whose version is now newer than the one listed, refuses the send with 409 thread_changed, as one written or edited after throughSequence does. Ignored without sendToAgent. */
+            seen?: {
+                /** Format: uuid */
+                replyId: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+        } & ({
+            /** @constant */
+            sendToAgent?: false;
+        } | {
+            /** @constant */
+            sendToAgent: true;
+            throughSequence: number;
+            seen: unknown[];
+        });
+        CommentThreadPage: {
+            items: components["schemas"]["CommentThread"][];
+            /** @description More threads follow; ask again with nextCursor. */
+            hasMore: boolean;
+            /** @description Set when hasMore is true. */
+            nextCursor?: string;
+        };
+        /** @description One row of the threads view. Open the thread with getSessionAside (orgId, sessionId, aside.asideId) and mark it read with markSessionAsideRead; aside.anchor.sequence is the message to scroll to in the session. */
+        CommentThread: {
+            /** Format: uuid */
+            orgId: string;
+            /** Format: uuid */
+            sessionId: string;
+            /** Format: uuid */
+            projectId: string;
+            sessionTitle: string;
+            projectName: string;
+            /** @description The session has ended, so the thread is read-only (no comments, replies, resolve, reopen or send). */
+            sessionTerminated: boolean;
+            /** @description The caller may prompt the session's agent: the rule of the composer and of replyToSessionAside's sendToAgent (false for a viewer, who gets 403 prompt_forbidden). A client offers "Also send to agent" only when it is true and the session has not ended (sessionTerminated). */
+            canPrompt: boolean;
+            /**
+             * Format: date-time
+             * @description When the anchored message was written (for the agent's answer, its first output), for "On the agent's answer · {time}". Absent when the message is no longer in the session.
+             */
+            anchorAt?: string;
+            aside: components["schemas"]["Aside"];
+            /** @description The newest comment. Absent for a tagged message's thread with no reply yet. */
+            lastComment?: {
+                /** Format: uuid */
+                replyId?: string;
+                /** Format: uuid */
+                authorUserId?: string;
+                /** @description Never an email address. */
+                authorName: string;
+                /** @description Its text, cut to 200 characters. */
+                preview: string;
+                /** Format: date-time */
+                at: string;
+            };
+            /** @description Up to three people in the thread, whoever commented most recently first, then the others in the order they joined. */
+            participants: components["schemas"]["CommentThreadParticipant"][];
+            /** @description Everyone in the thread (started it, replied, or was mentioned). */
+            participantCount: number;
+            /** @description Its comments (Aside.replyCount). */
+            commentCount: number;
+            /** @description Aside.unread. */
+            unread: boolean;
+            /** @description Aside.muted. */
+            muted: boolean;
+            /**
+             * Format: date-time
+             * @description When the thread was last sent to the agent (the "Sent to agent" chip). Absent if never.
+             */
+            sentToAgentAt?: string;
+            /**
+             * Format: date-time
+             * @description Aside.lastActivityAt, the row's time.
+             */
+            lastActivityAt: string;
+        };
+        CommentThreadParticipant: {
+            /** Format: uuid */
+            userId: string;
+            /** @description Display name, never an email address. */
+            name: string;
+            /** @description Profile photo from the sign-in provider. Omitted when unavailable. */
+            avatarUrl?: string;
+        };
+        /** @description A queued message's new text and files. Text may be empty only when attachmentIds names a file. */
+        EditQueuedMessageInput: {
+            text: string;
+            /** @description Every file the edited message carries, attached to the session first (uploadSessionAttachment). A file the message carried and this list leaves out is dropped from it. */
+            attachmentIds?: string[];
         };
         WorkerWorkspaceListPayload: {
             path: string;
@@ -2360,6 +7071,13 @@ export interface components {
             /** @description Worker-safe failure message, limited by the server to 4 KiB. */
             message: string;
         };
+        WorkerChatStartFallbackInput: {
+            /** @enum {string} */
+            code: "CHAT_ADAPTER_UNAVAILABLE" | "CHAT_START_UNSUPPORTED";
+        };
+        WorkerChatStartFallbackResponse: {
+            movedToTui: boolean;
+        };
         WorkerAgentTerminalResponse: {
             /** Format: uuid */
             terminalId: string;
@@ -2382,6 +7100,8 @@ export interface components {
                 /** @constant */
                 desiredState: "deleted";
             };
+            /** @description Whether the session's artifact files were deleted. */
+            artifactsDeleted?: boolean;
         };
         SessionResponse: {
             session: components["schemas"]["Session"];
@@ -2406,6 +7126,26 @@ export interface components {
             errorDetail?: string;
             /** Format: date-time */
             noticeAcknowledgedAt?: string;
+            /** @description The agent the session ran before an agent switch. Set only on an agent switch. */
+            sourceHarness?: components["schemas"]["CloudAgentHarness"];
+            /** @description The agent an agent switch moves the session to. Set only on an agent switch; the session's harness becomes it once the switch commits, and goes back to sourceHarness if it fails. */
+            targetHarness?: components["schemas"]["CloudAgentHarness"];
+            /** @description The model the session ran before an agent switch. */
+            sourceModel?: string;
+            /** @description The model the switched-to agent starts with. */
+            targetModel?: string;
+            /** @description The effort the switched-to agent starts at. */
+            targetReasoningEffort?: string;
+            /**
+             * Format: uuid
+             * @description The account the session ran on before an account move. Set only on an account move.
+             */
+            sourceAccountId?: string;
+            /**
+             * Format: uuid
+             * @description The account an account move moves the session to. Set only on an account move; the session runs on it once the move commits.
+             */
+            targetAccountId?: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -2423,6 +7163,15 @@ export interface components {
         StartSessionInterfaceTransitionInput: {
             targetMode: components["schemas"]["SessionInterfaceMode"];
             policy: components["schemas"]["SessionInterfaceTransitionPolicy"];
+            /** @description Switches the session's coding agent to this harness (one of the current account's agentSwitchHarnesses), in the same sandbox and checkout. targetMode may then be the session's current mode. The new agent starts a new conversation with a handoff note of the conversation so far, even when the session ran it before. Messages sent while the switch runs reach the new agent. A control plane without agent switching refuses the field. Only the session's creator may switch its agent, since the new agent runs on their login for it. Anyone else, an org admin included, gets 403 forbidden, whatever logins the creator has. */
+            targetHarness?: components["schemas"]["CloudAgentHarness"];
+            /** @description The model the terminal agent starts with, as the Chat ran it. Chat to terminal handoff only; validated as a Chat turn's model. With targetHarness, the model the new agent starts with (any target mode); its default model when omitted. */
+            model?: string;
+            /**
+             * @description The effort the terminal agent starts at, as the Chat ran it. Chat to terminal handoff only; validated as a Chat turn's effort. With targetHarness, the effort the new agent starts at.
+             * @enum {string}
+             */
+            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
         };
         Session: {
             /** Format: uuid */
@@ -2434,6 +7183,10 @@ export interface components {
             kind: components["schemas"]["SessionKind"];
             harness: string;
             reviewerHarness?: string;
+            /** @description The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerEffort?: string;
             autoReviewEnabled: boolean;
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -2443,6 +7196,15 @@ export interface components {
             mode: components["schemas"]["SessionMode"];
             /** @description Coding-agent model the session launched with; empty means the harness default. */
             model?: string;
+            /** @description Coding-agent model the session runs now: its owner's Chat pick, else the model it launched with. The control plane always sends it; an empty string means the harness default. Absent only from older control planes, which predate it; read `model` then. */
+            currentModel?: string;
+            /**
+             * @description Reasoning effort the session's turns run with now: its owner's Chat pick, else the effort it launched with. Omitted when that is the model's default.
+             * @enum {string}
+             */
+            currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-sessions. */
+            customModel?: components["schemas"]["SessionCustomModel"] | null;
             deniedCommands: string[];
             interfaceMode: components["schemas"]["SessionInterfaceMode"];
             activityState: components["schemas"]["SessionActivityState"];
@@ -2451,34 +7213,721 @@ export interface components {
             runtimeConnected: boolean;
             runtimeState?: string;
             runtimeError?: string;
+            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled). Absent for any other session. */
+            pausedReason?: string;
             startupError?: components["schemas"]["SessionStartupError"];
             /**
              * Format: uri
              * @description The session's workspace page on the organization's own (bring-your-own) Coder deployment, as <baseUrl>/@<owner>/<workspace name>. Present only for sessions on a bring-your-own Coder connection, from the session's creation (the workspace may not exist yet); never set for AO's managed Coder or other providers.
              */
             coderWorkspaceUrl?: string;
+            compute?: components["schemas"]["SessionCompute"];
             activeTurn?: components["schemas"]["Turn"];
             isTerminated: boolean;
+            /** @description The session moved to another computer: it was deleted by the conditional delete (?moveId=) that finished its move, and continues there. It cannot be restored (restoreSession answers 409 SESSION_MOVED_AWAY). Absent or false for any other session. */
+            movedAway?: boolean;
+            requestedOutput?: components["schemas"]["RequestedOutput"];
+            /**
+             * Format: uuid
+             * @description The automation run the session was started for. Such a session is shared only to watch (viewer access), with teams and by link; other shares are refused with AUTOMATION_SESSION_VIEW_ONLY.
+             */
+            automationRunId?: string;
+            /**
+             * Format: uuid
+             * @description The person who started the session (for a spawned worker, its orchestrator's). Only they share its files as public links (shareSessionArtifact) and change them (saveSessionArtifact, restoreSessionArtifactVersion, deleteSessionArtifact); every other member of the organization sees them read-only. Omitted when none is on record.
+             */
+            createdByUserId?: string;
+            /** @description The guest the session was started for, when someone the project was shared with asked its orchestrator for it. They may write in it; the rest of the project share watches. */
+            requestedBy?: {
+                userId: string;
+                name: string;
+            };
+            outputType?: components["schemas"]["SessionOutputType"];
+            /** @description How many committed artifact files the session has, on the session read and list routes while the deployment keeps artifacts. */
+            artifactCount?: number;
+            /**
+             * Format: date-time
+             * @description When the newest of the session's artifact files was committed. It changes whenever a commit changes the files, and only then, so a client can keep a file list until it moves. Absent without files.
+             */
+            artifactsUpdatedAt?: string;
+            /** @description The session's committed artifact files, on the session read route while the deployment keeps artifacts. The list route sends only artifactCount; listSessionArtifacts returns the files. */
+            artifactFiles?: components["schemas"]["SessionArtifact"][];
+            /** @description Whether the caller pinned the session in their sidebar, on the session read, list and rename routes. A pin is one person's; absent means not pinned. */
+            pinned?: boolean;
+            /**
+             * Format: date-time
+             * @description When the caller pinned the session; present only while pinned.
+             */
+            pinnedAt?: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description The latest user-facing reason the session's sandbox has not started. Present until the worker first checks in or the user retries. While runtimeState is "terminated" AO has stopped retrying; otherwise it is still trying in the background. The worker-reported codes repository_checkout_failed, working_directory_unusable and project_setup_failed are the exception: the worker has checked in but could not prepare the workspace, so the agent does not start; they stay until the worker reports the workspace ready after the user reopens the session (a workspace checkout request). */
+        /**
+         * @description The deliverable a session was created for. artifact asks the agent for a file in its artifact directory instead of a pull request.
+         * @enum {string}
+         */
+        RequestedOutput: "artifact";
+        /**
+         * @description What the session owns, a pull request, artifact files, or both.
+         * @enum {string}
+         */
+        SessionOutputType: "none" | "pr" | "artifact" | "pr_artifact";
+        SessionArtifact: {
+            /**
+             * Format: uuid
+             * @description The artifact's identity. It stays the same when the session's agent renames or moves the file, so a client keys anything it keeps about the file, such as its share link, by it. Absent from a control plane that does not track artifacts across renames.
+             */
+            id?: string;
+            /** @description Slash-separated path in the session's artifact directory. */
+            path: string;
+            name: string;
+            /** @enum {string} */
+            kind: "html" | "markdown" | "file";
+            contentType: string;
+            /** Format: int64 */
+            size: number;
+            sha256: string;
+            /**
+             * Format: date-time
+             * @description When the control plane last committed a new version of the file, or registered it as a deliverable.
+             */
+            updatedAt: string;
+            /** @description Set on a file the session's agent registered as a deliverable with ao artifact add, or inside a bundle directory it registered. Absent otherwise. A client lists only registered files as the session's artifacts, or the files at the root of its artifact directory when none is registered. */
+            registered?: boolean;
+            /** @description The paths the artifact had before it was renamed, most recent last, so a link naming one still opens it. Absent when it was never renamed. */
+            previousPaths?: string[];
+        };
+        SessionArtifactResult: {
+            artifact: components["schemas"]["SessionArtifact"];
+        };
+        SaveSessionArtifactInput: {
+            path: string;
+            /** @description The file's new UTF-8 text, 8 MiB at most. */
+            content: string;
+            /** @description The committed file's SHA-256 the edit started from. */
+            expectedSha256: string;
+        };
+        SessionArtifactVersionSummary: {
+            /** Format: int64 */
+            version: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description Hex SHA-256 of the version's content. */
+            fileFingerprint: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * @description Who wrote it, the session's agent or a person through a save or restore.
+             * @enum {string}
+             */
+            source: "agent" | "user";
+            /** @description The session's agent when the version was recorded. */
+            harness?: string;
+            /**
+             * Format: int64
+             * @description The version this one restored, when it is a restore.
+             */
+            restoredFrom?: number;
+        };
+        SessionArtifactVersionList: {
+            versions: components["schemas"]["SessionArtifactVersionSummary"][];
+        };
+        SessionArtifactVersion: components["schemas"]["SessionArtifactVersionSummary"] & {
+            path: string;
+            /** @description The version's UTF-8 text, cut short when truncated is set. */
+            content: string;
+            truncated?: boolean;
+        };
+        ChatSearchHit: {
+            /** Format: uuid */
+            sessionId: string;
+            sessionTitle: string;
+            /** Format: uuid */
+            projectId: string;
+            /**
+             * Format: int64
+             * @description The message's first event in the session's chat.
+             */
+            sequence: number;
+            /** @enum {string} */
+            role: "user" | "assistant";
+            /** @description The matched text around the match, on one line. */
+            snippet: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ChatSearchResults: {
+            results: components["schemas"]["ChatSearchHit"][];
+        };
+        SessionArtifactList: {
+            artifacts: components["schemas"]["SessionArtifact"][];
+        };
+        SessionArtifactAccess: {
+            /** @description Path on this control plane ending in "/", for example /api/cloud/v1/artifact-files/<token>/. */
+            filesPrefix: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        ArtifactShare: {
+            /** Format: uuid */
+            id: string;
+            /** @description The link's public ID, 26 random characters of a-z and 2-7, and its subdomain label under the share origin. */
+            slug: string;
+            /** @description The same as contentUrl, kept for clients that predate it. */
+            url: string;
+            /** @description Where the link's file is served, for example https://<slug>.orchestratorusercontent.com/. */
+            contentUrl: string;
+            /** @description The public page that shows the link, for example https://orchestrator.inc/artifact/<slug>. Absent when the control plane has no viewer configured; share contentUrl instead. */
+            viewerUrl?: string;
+            name: string;
+            contentType: string;
+            /** Format: int64 */
+            size: number;
+            /** @description The file's SHA-256 as declared when it was published. For a local file it is the uploader's claim, not checked against the bytes (each part is checked against its own declared SHA-256); for a cloud session's file it is the committed file's. It names no link and no version: ETags come from the link and its stored version. */
+            sha256: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /**
+             * Format: date-time
+             * @description When the link was revoked. A revoked link serves nothing and uses no slot.
+             */
+            revokedAt?: string;
+            access?: components["schemas"]["ArtifactShareAccess"];
+            /** @description How many emails the link is shared with. Absent from a control plane that predates private links. */
+            grantCount?: number;
+            /** @description How many files the link serves beside its own, at their paths under contentUrl (see createArtifactShareFileUpload). Absent from a control plane that predates included files. */
+            fileCount?: number;
+        };
+        /**
+         * @description Who a link opens for. restricted: only its owner and the emails it is shared with, once they sign in with that verified email; its file needs a view token (viewArtifactShare), so share viewerUrl, never contentUrl. anyone: everyone with the link, no sign-in. Absent from a control plane that predates private links, where every link is anyone.
+         * @enum {string}
+         */
+        ArtifactShareAccess: "restricted" | "anyone";
+        ArtifactShareAccessInput: {
+            access: components["schemas"]["ArtifactShareAccess"];
+        };
+        ArtifactShareGrant: {
+            /** Format: uuid */
+            id: string;
+            /** @description The invited email, lowercased. */
+            email: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ArtifactShareGrantList: {
+            /** @description The people the link is shared with, by email. */
+            grants: components["schemas"]["ArtifactShareGrant"][];
+            /** @description The teams the link is shared with. */
+            teams: components["schemas"]["ArtifactShareSubjectGrant"][];
+            /** @description The workspaces the link is shared with, everyone in each. */
+            workspaces: components["schemas"]["ArtifactShareSubjectGrant"][];
+        };
+        ArtifactShareSubjectGrant: {
+            /**
+             * Format: uuid
+             * @description The grant's id, for removeArtifactShareGrant.
+             */
+            id: string;
+            /** Format: uuid */
+            orgId: string;
+            /**
+             * Format: uuid
+             * @description The team; absent for a workspace.
+             */
+            teamId?: string;
+            /** @description The team's or workspace's name; empty when the owner is no longer a member of the workspace. */
+            name: string;
+            /** @description Its members now; 0 when the owner is no longer one of the workspace. */
+            memberCount: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description At least one of emails, teamIds and workspace. */
+        ArtifactShareGrantsInput: {
+            /** @description Bare email addresses to share the link with. */
+            emails?: string[];
+            /**
+             * Format: uuid
+             * @description The team workspace teamIds and workspace belong to; required with either.
+             */
+            orgId?: string;
+            /** @description Teams of orgId to share the link with. */
+            teamIds?: string[];
+            /** @description Share the link with everyone in orgId. */
+            workspace?: boolean;
+        };
+        ArtifactSharePublishResult: {
+            share: components["schemas"]["ArtifactShare"];
+            /** @description True when publishing replaced the version of the document's existing link. */
+            replaced: boolean;
+            pageFiles?: components["schemas"]["SessionArtifactSharePageFiles"];
+        };
+        /** @description What shareSessionArtifact did with the files its request listed; present only when it listed files. */
+        SessionArtifactSharePageFiles: {
+            /** @description How many files the link serves beside the page now. */
+            included: number;
+            /** @description The paths of listed videos left out because the control plane does not serve them. */
+            refusedVideos: string[];
+            /** @description The paths of listed videos left out for being over the control plane's size limit. */
+            tooLargeVideos: string[];
+            /** @description The paths of listed files left out because the session no longer holds them, or holds another version than the sha256 listed. */
+            missing: string[];
+        };
+        ArtifactShareList: {
+            shares: components["schemas"]["ArtifactShare"][];
+            /** @description The free plan's limit of active links; it does not apply when unlimited is true. */
+            limit: number;
+            /** @description True when the user's plan has no limit of active links. Absent or false means limit applies. */
+            unlimited?: boolean;
+            /** @description How many active links the user holds; revoked links do not count. */
+            used: number;
+            /** @description True when links may be private here: the viewer has sign-in. Absent or false, links are public only, and publishing restricted, inviting, or switching a link to restricted returns 409 artifact_share_private_unavailable. */
+            privateLinks?: boolean;
+        };
+        ArtifactShareUploadInput: {
+            /** @description The file name, without a directory. */
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /** @description The whole file's SHA-256, as the uploader computed it. The control plane records it on the link but does not check it against the bytes; each part is checked against its own SHA-256. */
+            sha256: string;
+            /** @description With feature and name, the document the file is. On an update it is optional: when sent, the link follows a file moved to another document, as one moved to another folder. */
+            project?: string;
+            feature?: string;
+            /**
+             * Format: uuid
+             * @description Set to update this active link instead of publishing a document.
+             */
+            shareId?: string;
+        };
+        ArtifactShareUpload: {
+            /** @description Names the upload in the calls that follow; opaque. */
+            uploadToken: string;
+            /**
+             * Format: date-time
+             * @description When the upload can no longer be finalized.
+             */
+            expiresAt: string;
+            /** Format: int64 */
+            partSize: number;
+            partCount: number;
+        };
+        ArtifactShareUploadRef: {
+            uploadToken: string;
+        };
+        ArtifactShareUploadPartsInput: {
+            uploadToken: string;
+            parts: {
+                partNumber: number;
+                /** @description The part's SHA-256. */
+                sha256: string;
+            }[];
+        };
+        ArtifactSharePresignedParts: {
+            parts: {
+                partNumber: number;
+                method: string;
+                url: string;
+                headers: {
+                    [key: string]: string;
+                };
+                /**
+                 * Format: int64
+                 * @description The part's length in bytes.
+                 */
+                size: number;
+            }[];
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        ArtifactShareCompletedPart: {
+            partNumber: number;
+            sha256: string;
+            /** @description The ETag the part's PUT returned. */
+            etag: string;
+        };
+        /** @description An included file's upload and every one of its parts, in order. It takes no access, emails or files: those are the page's, set when the page is finalized. */
+        ArtifactShareFileCompleteInput: {
+            /** @description The file's uploadToken, from createArtifactShareFileUpload. */
+            uploadToken: string;
+            parts: components["schemas"]["ArtifactShareCompletedPart"][];
+        };
+        ArtifactShareFinalizeInput: {
+            uploadToken: string;
+            parts: components["schemas"]["ArtifactShareCompletedPart"][];
+            /** @description The access a new or restored link starts with. Absent, it is anyone, as before links could be private. An active link keeps its own access. */
+            access?: components["schemas"]["ArtifactShareAccess"];
+            /** @description Emails to share the link with as it is published, as addArtifactShareGrants does. */
+            emails?: string[];
+            /** @description Every file the link serves beside its own from now on, each from completeArtifactShareFileUpload under this upload, at most one per path; an empty list leaves it none. Absent, an active link keeps the files it has and a new or restored one has none. A private link's page that has files, opened at contentUrl with its view token in the query, is redirected to /~vt/<token>/ under the same host, so the files it refers to by relative path carry the token. */
+            files?: {
+                /** @description From completeArtifactShareFileUpload; opaque. */
+                fileToken: string;
+            }[];
+        };
+        ArtifactShareFileUploadInput: {
+            /** @description The page's upload, from createArtifactShareUpload. */
+            uploadToken: string;
+            /** @description Where the link serves the file: slash-separated, relative to the page, as a browser asks for it once it resolves the page's relative URL (images/a.png, not ./images/a.png). */
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /** @description The whole file's SHA-256, as for the page. */
+            sha256: string;
+        };
+        ArtifactShareFileUploaded: {
+            /** @description Lists the file in finalizeArtifactShare; opaque. */
+            fileToken: string;
+            path: string;
+            /**
+             * Format: date-time
+             * @description When the file can no longer be listed.
+             */
+            expiresAt: string;
+        };
+        SessionArtifactShareInput: {
+            /** @description The file's path in the session's artifact directory, as SessionArtifact.path. */
+            path: string;
+            /** @description The SessionArtifact.sha256 the person was shown. When the session has committed another version since, the route answers 409 artifact_share_source_changed and shares nothing. */
+            sha256: string;
+            /**
+             * Format: uuid
+             * @description An active link of the caller's to point at this file, also after the file was renamed.
+             */
+            shareId?: string;
+            /** @description The access a new or restored link starts with. Absent, it is anyone, as before links could be private. An active link keeps its own access. */
+            access?: components["schemas"]["ArtifactShareAccess"];
+            /** @description Emails to share the link with as it is published, as addArtifactShareGrants does. */
+            emails?: string[];
+            /** @description The files the HTML page at path uses, to serve beside it. An empty list leaves the link no files; absent, an active link keeps the files it has. */
+            files?: components["schemas"]["SessionArtifactShareFile"][];
+        };
+        SessionArtifactShareFile: {
+            /** @description Where the link serves the file, relative to its root, as the page's relative reference resolves: no empty, "." or ".." segment, and not raw, _ao/ or a first segment starting with ~. */
+            path: string;
+            /** @description The file's path in the session's artifact directory, as SessionArtifact.path. */
+            artifactPath: string;
+            /** @description The file's committed version as the page's sharer listed it, as SessionArtifact.sha256. Only that version is copied: one the session committed again since is left out and named in missing. */
+            sha256: string;
+        };
+        /** @description A link someone else published and shared with the signed-in person, as their Artifacts list shows it. */
+        SharedArtifact: {
+            /** @description The link's public ID, for viewArtifactShare. */
+            linkId: string;
+            name: string;
+            contentType: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: date-time
+             * @description When the link last served a new version.
+             */
+            updatedAt: string;
+            /** @enum {string} */
+            access: "restricted" | "anyone";
+            /** @description The viewer page of the link; absent without a viewer. */
+            viewerUrl?: string;
+            /**
+             * @description How it reached them, the first that holds: direct, shared with their email; team, with a team they are in; workspace, with a workspace they are a member of.
+             * @enum {string}
+             */
+            via: "direct" | "team" | "workspace";
+            /** @description Every team of theirs the link is shared with; empty when none. */
+            teams: {
+                id: string;
+                name: string;
+            }[];
+            /** @description Every workspace of theirs the link is shared with; empty when none. */
+            workspaces: {
+                id: string;
+                name: string;
+            }[];
+            /**
+             * Format: date-time
+             * @description When it was first shared with them.
+             */
+            sharedAt: string;
+        };
+        PublicArtifactShare: {
+            linkId: string;
+            name: string;
+            /** @description The document title when available, otherwise the filename without its extension. */
+            title?: string;
+            contentType: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: date-time */
+            updatedAt: string;
+            owner: {
+                /** @description The owner's display name; empty when they set none. */
+                displayName: string;
+            };
+            /** @description Where the link's file is served; the viewer frames it. For a private link (viewArtifactShare) it carries a short-lived view token in its vt query parameter. */
+            contentUrl: string;
+            access?: components["schemas"]["ArtifactShareAccess"];
+            /** @description The link's viewer page; absent where the control plane has no viewer. The desktop app opens a link sent from a viewer page only when it came from this origin. */
+            viewerUrl?: string;
+            /** @description Only from viewArtifactShare, and only for the link's owner: what the viewer page needs to manage the link. shareId unpublishes it (deleteArtifactShare); grantCount is how many emails it is shared with. Absent for everyone else. */
+            you?: {
+                owner: boolean;
+                /** Format: uuid */
+                shareId: string;
+                /**
+                 * Format: date-time
+                 * @description When you first created this artifact link.
+                 */
+                createdAt?: string;
+                grantCount: number;
+            };
+        };
+        /** @description The element a thread is on, as the comment bridge on the share host reports it, or for the kinds added later a line range, an image point or region, or a video moment. A version's bytes never change, so a path recorded on a version always points at the same element of that version. */
+        ArtifactShareCommentAnchor: {
+            /** @description A structural path from <body>: each step is the element's tag and its 1-based position among element siblings with the same tag, for example body>main:1>h1:1. */
+            path: string;
+            /** @description The element's tag name, lowercase for HTML elements. */
+            tag: string;
+            /** @description The first 16 hex characters of the SHA-256 of the first 200 characters of the element's normalised text, to check the path still finds the same element. */
+            textHash: string;
+            /** @description Up to 120 characters of the element's text, kept for the agent message and diagnostics. Never shown in the comments UI. */
+            excerpt: string;
+            /**
+             * @description What the thread is on. Absent means element: an element of an HTML or rendered Markdown page, picked by the comment bridge. lines: a line or range of lines of a text page (rows of a table page); path, tag, textHash and excerpt describe the first line and lines holds the range. image: a point or rectangle of an image (region). video: a moment of a video (time), optionally a point or rectangle of that frame (region). For image and video the path is body>img:1 or body>video:1, the tag img or video, the textHash that of empty text (e3b0c44298fc1c14) and the excerpt empty. Clients skip threads whose kind they don't know. lines only with kind lines; region only with image (required) or video (optional); time only with video (required).
+             * @enum {string}
+             */
+            kind?: "element" | "lines" | "image" | "video";
+            lines?: components["schemas"]["ArtifactShareCommentLineRange"];
+            /** @description Seconds from the start of the video, for kind video. */
+            time?: number;
+            region?: components["schemas"]["ArtifactShareCommentRegion"];
+        };
+        /** @description 1-based line numbers of a text page, first and last included (for a table page, data rows in file order, the header not counted). */
+        ArtifactShareCommentLineRange: {
+            start: number;
+            /** @description At least start. */
+            end: number;
+        };
+        /** @description A point or rectangle as fractions of the picture's width and height (0 to 1), from its top-left corner, so it holds at any display size. w and h of 0 make a point. x + w and y + h are at most 1. */
+        ArtifactShareCommentRegion: {
+            x: number;
+            y: number;
+            w: number;
+            h: number;
+        };
+        /** @description A commenter, by display name only; never their email. */
+        ArtifactShareCommentAuthor: {
+            /**
+             * Format: uuid
+             * @description Their user ID; null once their account is deleted.
+             */
+            id: string | null;
+            /** @description What to show: their display name, "Orchestrator user" when they have none to show, or "Former user" once their account is deleted. */
+            name: string;
+        };
+        ArtifactShareComment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            threadId: string;
+            author: components["schemas"]["ArtifactShareCommentAuthor"];
+            /** @description The ID the author's client made for this comment, so it can match its optimistic copy to the saved one. */
+            clientId: string;
+            /** @description Plain text, never HTML or Markdown; empty when deleted. */
+            body: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            /** @description A deleted comment kept as a placeholder because its thread has other comments. */
+            deleted: boolean;
+        };
+        /** @enum {string} */
+        ArtifactShareCommentThreadStatus: "open" | "resolved";
+        ArtifactShareCommentThread: {
+            /** Format: uuid */
+            id: string;
+            /** @description The link version the thread was made on. */
+            version: number;
+            status: components["schemas"]["ArtifactShareCommentThreadStatus"];
+            anchor: components["schemas"]["ArtifactShareCommentAnchor"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When the thread itself last changed: created, resolved, reopened or sent to the agent.
+             */
+            updatedAt: string;
+            /** @description Who resolved it, while it is resolved; null when it is open. */
+            resolvedBy: components["schemas"]["ArtifactShareCommentAuthor"] | null;
+            /** Format: date-time */
+            resolvedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the owner last sent it to an agent from the app.
+             */
+            sentToAgentAt: string | null;
+            sentToAgentCount: number;
+            /** @description Oldest first; the first is the thread's own comment. */
+            comments: components["schemas"]["ArtifactShareComment"][];
+        };
+        ArtifactShareCommentsSnapshot: {
+            /** @description The version these threads are on. */
+            version: number;
+            /** @description The link's current version when this snapshot was made. A 304 on a pinned version does not refresh it. */
+            currentVersion: number;
+            /**
+             * Format: int64
+             * @description The link's comment revision, the r part of the ETag: up by one on every comment write on the link and when the account of someone who commented on it or resolved one of its threads is deleted; not on a display-name change.
+             */
+            revision: number;
+            you: {
+                /** Format: uuid */
+                userId: string;
+                /** @description Whether the caller owns the link. */
+                isOwner: boolean;
+            };
+            /** @description Every thread on the version, open and resolved, oldest first. Clients group and order them by element. */
+            threads: components["schemas"]["ArtifactShareCommentThread"][];
+        };
+        /** @description Plain text of 1 to 5000 characters (Unicode code points), not only whitespace. */
+        ArtifactShareCommentBody: string;
+        /**
+         * Format: uuid
+         * @description A random ID the client makes for this one comment and reuses on retries, which makes creating it idempotent per author.
+         */
+        ArtifactShareCommentClientId: string;
+        ArtifactShareThreadCreateInput: {
+            version: number;
+            anchor: components["schemas"]["ArtifactShareCommentAnchor"];
+            body: components["schemas"]["ArtifactShareCommentBody"];
+            clientId: components["schemas"]["ArtifactShareCommentClientId"];
+        };
+        ArtifactShareReplyInput: {
+            body: components["schemas"]["ArtifactShareCommentBody"];
+            clientId: components["schemas"]["ArtifactShareCommentClientId"];
+        };
+        ArtifactShareThreadStatusInput: {
+            status: components["schemas"]["ArtifactShareCommentThreadStatus"];
+        };
+        ArtifactShareCommentEditInput: {
+            body: components["schemas"]["ArtifactShareCommentBody"];
+        };
+        WorkerArtifactFile: {
+            path: string;
+            /** Format: int64 */
+            size: number;
+            sha256: string;
+        };
+        WorkerArtifactManifestInput: {
+            files: components["schemas"]["WorkerArtifactFile"][];
+        };
+        WorkerArtifactManifestResponse: {
+            changed: string[];
+        };
+        WorkerArtifactBlobResponse: {
+            path: string;
+            versionId: string;
+        };
+        WorkerArtifactCommitFile: {
+            path: string;
+            versionId: string;
+            /** Format: int64 */
+            size: number;
+            sha256: string;
+            /** Format: date-time */
+            mtime?: string;
+        };
+        WorkerArtifactCommitInput: {
+            files?: components["schemas"]["WorkerArtifactCommitFile"][];
+            /** @description Paths this worker previously synced and has since removed. */
+            deleted?: string[];
+            /** @description Files this worker previously synced that were renamed or moved: each keeps its artifact, registration and version history at its new path. Moves apply before files, so a file both moved and changed is listed in both, with its new path in files. */
+            moved?: components["schemas"]["WorkerArtifactMove"][];
+        };
+        WorkerArtifactMove: {
+            from: string;
+            to: string;
+        };
+        WorkerArtifactRegistrationInput: {
+            paths: string[];
+        };
+        WorkerArtifactRegistrationResult: {
+            /** @description Every file the session has registered. */
+            registered: string[];
+        };
+        /** @description The latest user-facing reason the session's sandbox has not started. Present until the worker first checks in or the user retries. While runtimeState is "terminated" AO has stopped retrying; otherwise it is still trying in the background. The worker-reported codes repository_checkout_failed, working_directory_unusable, working_directory_occupied, project_setup_failed, agent_start_failed and conversation_restore_failed are the exception: the worker has checked in but could not prepare the workspace, restore the session's conversation or start the terminal agent, so the agent does not start; they stay until the worker reports the workspace ready (or the agent started) after the user retries or reopens the session (a workspace checkout request). */
         SessionStartupError: {
-            /** @description Stable reason code: workspace_not_ready, terminal_unavailable, unsupported_architecture, durable_root_unavailable, worker_never_started, bootstrap_failed, workspace_setup_not_ready (a Coder connection's workspace ready check never passed), repository_checkout_failed, working_directory_unusable or project_setup_failed (reported by the worker). Clients must tolerate codes added later. */
+            /** @description Stable reason code: workspace_not_ready, terminal_unavailable, unsupported_architecture, durable_root_unavailable, worker_never_started, bootstrap_failed, workspace_setup_not_ready (a Coder connection's workspace ready check never passed), working_directory_not_durable (the project's working folder is outside the Coder connection's durable root), sandbox_unresponsive (a worker that had checked in went silent and every repair of it failed, so AO stopped its compute and parked the session; startup-retry starts it again), repository_checkout_failed, working_directory_unusable (also reported when the Coder bootstrap cannot prepare the project's working folder), working_directory_occupied, project_setup_failed, agent_start_failed (the terminal agent could not start in the ready workspace) or conversation_restore_failed (a session woken on a new sandbox could not get back its conversation, so its agent does not start without it), all reported by the worker. Clients must tolerate codes added later. */
             code: string;
             /** @description Human-readable explanation suitable for display as-is. */
             message: string;
             /** Format: date-time */
             at: string;
-            /** @description Redacted detail behind the error: operator detail for an organization's own (bring-your-own) compute, and the failed command's output for project_setup_failed. */
+            /** @description Redacted detail behind the error, shown to the session's organization members (never through a project share): operator detail for an organization's own (bring-your-own) compute, and on any compute the session's own workspace output the worker reports for project_setup_failed (the failed command's output), repository_checkout_failed (git's error, including a stash's, then each of the session's repositories' state: branch, an operation left in progress, lock files, commits not on origin, uncommitted changes), agent_start_failed and conversation_restore_failed. */
             detail?: string;
+            failureOwner?: components["schemas"]["SessionFailureOwner"];
+            /** @description The compute provider's own reason, with failureOwner provider: unauthorized, forbidden, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, lifetime_exceeded, or a code added later. Recorded on every start, wake and resume failure on byo compute. */
+            providerErrorCode?: string;
         };
         CreateSessionInput: {
             /** Format: uuid */
             projectId: string;
             kind: components["schemas"]["SessionKind"];
+            harness: string;
+            /**
+             * Format: uuid
+             * @description The creator's account for harness the session runs on; the harness's default account when omitted. Accepted only by a control plane whose CurrentAccount reports agentAccounts. Naming an account picks the harness's own login, so the harness's custom default (setCustomModelHarnessDefault) does not apply; sent together with modelConnectionId it is refused with 400 invalid_request.
+             */
+            agentAccountId?: string;
+            displayName: string;
+            /** @description displayName is a provisional name the client cut from the prompt, not one the user chose; omitted means false. For a worker with a prompt and no branch, the control plane may replace it with a title generated from the prompt once the session starts, unless the session was renamed first. Send it only when /me offering.features lists session.nameFromPrompt: an older control plane rejects the whole create. */
+            nameFromPrompt?: boolean;
+            prompt: string;
+            /** @default trusted */
+            mode: components["schemas"]["SessionMode"];
+            /** @description Coding-agent model the session launches with (harness-native id, e.g. "anthropic/claude-opus-4-8"). Optional; empty uses the harness default. */
+            model?: string;
+            /**
+             * Format: uuid
+             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId; a connection with no defaultModelId needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests go through the control plane's model proxy, which holds the key and contacts only public https addresses: the sandbox gets a proxy credential scoped to the session, never the key, so collaborators on a shared session cannot read it. It is never sent with agentAccountId (400 invalid_request). With none of it, model and agentAccountId, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
+             */
+            modelConnectionId?: string;
+            /**
+             * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
+             * @enum {string}
+             */
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /**
+             * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one.
+             * @enum {string}
+             */
+            approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            /** @description Sandbox provider the session runs on, one the deployment offers (see /me). Optional; empty uses the organization's default. A project set up for a provider, or a worker linked to the project's orchestrator, runs there instead. */
+            provider?: string;
+            /** @default [] */
+            deniedCommands: string[];
+            /** Format: uuid */
+            sandboxProviderConnectionId?: string;
+            /** @description One of the organization's own compute connections to run the session on (bring-your-own compute), or an empty string for AO Cloud. Absent, a worker of a project with an active orchestrator runs on the orchestrator's compute, any other session on the project's config.defaultComputeConnectionId while bring-your-own compute is on, else AO Cloud. Send it only when /me offering.features lists byo_compute. A child an orchestrator spawns runs on its orchestrator's compute unless the spawn names another. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider. */
+            computeConnectionId?: string;
+            requestedOutput?: components["schemas"]["RequestedOutput"];
+            /** @description Interface the session starts in. Optional; omitted resolves it from defaultInterfaceMode, else starts in the terminal (tui). chat needs a harness listed in the current account's chatHarnesses, else the request is refused with SESSION_MODE_UNSUPPORTED. A session that starts in chat queues its prompt as its first turn and launches its terminal without it. */
+            interfaceMode?: components["schemas"]["SessionInterfaceMode"];
+            /** @description The user's default session interface, for a create without interfaceMode. The control plane resolves the session's interface from it as the local daemon resolves a spawn: an orchestrator starts in chat, a worker in this default, and chat only for a harness listed in chatHarnesses (any other starts in tui without an error). A create with neither field (from a desktop that predates them) starts in tui, an orchestrator too. An orchestrator keeps it for the workers it spawns, which resolve from the default stored when the orchestrator was created, unlike local spawns, which read the user's default at spawn time; a changed default reaches them once a new orchestrator is created. */
+            defaultInterfaceMode?: components["schemas"]["SessionInterfaceMode"];
+            /** @description Git branch to continue. A branch that exists on the repository is checked out from its commits; any other name starts a new branch from the default branch. The default branch, the session prefix and a name git refuses get 422 invalid_branch; a branch a live session of the project holds gets 409 branch_in_use. Send it only when /me offering.features lists session.branch: an older control plane rejects the whole create. */
+            branch?: string;
+            /**
+             * Format: uuid
+             * @description A conversation uploaded to transcript-imports/{importId}. The session resumes it instead of starting from prompt, which it uses only if the conversation cannot be placed. The upload must be the caller's and for this harness, else 422 transcript_import_not_found; a create uses it up. Send it only when /me offering.features lists session.transcriptImport.
+             */
+            transcriptImportId?: string;
+        };
+        /** @description A session create's body without projectId and kind (POST /standalone-agents). */
+        CreateStandaloneAgentInput: {
             harness: string;
             displayName: string;
             prompt: string;
@@ -2486,13 +7935,52 @@ export interface components {
             mode: components["schemas"]["SessionMode"];
             /** @description Coding-agent model the session launches with (harness-native id, e.g. "anthropic/claude-opus-4-8"). Optional; empty uses the harness default. */
             model?: string;
+            /**
+             * Format: uuid
+             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId; a connection with no defaultModelId needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests go through the control plane's model proxy, which holds the key and contacts only public https addresses: the sandbox gets a proxy credential scoped to the session, never the key, so collaborators on a shared session cannot read it. Without it, and without model, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
+             */
+            modelConnectionId?: string;
+            /**
+             * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
+             * @enum {string}
+             */
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /**
+             * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one.
+             * @enum {string}
+             */
+            approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            /** @description Sandbox provider the session runs on, one the deployment offers (see /me). Optional; empty uses the organization's default. A project set up for a provider, or a worker linked to the project's orchestrator, runs there instead. */
+            provider?: string;
             /** @default [] */
             deniedCommands: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
+            /** @description One of the organization's own compute connections to run the session on (bring-your-own compute), or an empty string for AO Cloud. Absent, a worker of a project with an active orchestrator runs on the orchestrator's compute, any other session on the project's config.defaultComputeConnectionId while bring-your-own compute is on, else AO Cloud. Send it only when /me offering.features lists byo_compute. A child an orchestrator spawns runs on its orchestrator's compute unless the spawn names another. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider. */
+            computeConnectionId?: string;
+            requestedOutput?: components["schemas"]["RequestedOutput"];
+            /** @description Interface the session starts in. Optional; omitted resolves it from defaultInterfaceMode, else starts in the terminal (tui). chat needs a harness listed in the current account's chatHarnesses, else the request is refused with SESSION_MODE_UNSUPPORTED. A session that starts in chat queues its prompt as its first turn and launches its terminal without it. */
+            interfaceMode?: components["schemas"]["SessionInterfaceMode"];
+            /** @description The user's default session interface, for a create without interfaceMode. The control plane resolves the session's interface from it as the local daemon resolves a spawn: an orchestrator starts in chat, a worker in this default, and chat only for a harness listed in chatHarnesses (any other starts in tui without an error). A create with neither field (from a desktop that predates them) starts in tui, an orchestrator too. An orchestrator keeps it for the workers it spawns, which resolve from the default stored when the orchestrator was created, unlike local spawns, which read the user's default at spawn time; a changed default reaches them once a new orchestrator is created. */
+            defaultInterfaceMode?: components["schemas"]["SessionInterfaceMode"];
+        };
+        UpdateSessionInput: {
+            /** @description The session's new title, trimmed. */
+            displayName: string;
+        };
+        SessionPinResponse: {
+            /** Format: uuid */
+            sessionId: string;
+            pinned: boolean;
+            /** Format: date-time */
+            pinnedAt?: string;
         };
         UpdateSessionPreferencesInput: {
             reviewerHarness?: components["schemas"]["CloudReviewerHarness"] | string;
+            /** @description The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerEffort?: string;
             autoReviewEnabled?: boolean;
             autoInjectCI?: boolean;
             autoInjectReview?: boolean;
@@ -2593,6 +8081,27 @@ export interface components {
             pullRequestUrl: string;
             conflictFiles: components["schemas"]["PullRequestConflictFile"][];
         };
+        /** @description The person who started the session behind a pull request the AO GitHub App opened, so its author is the App's bot. Shown only to organization members. */
+        PullRequestOpener: {
+            /** @description Their AO display name; empty when they have none. */
+            name: string;
+            /** @description Their GitHub login, when they connected GitHub to AO. */
+            githubLogin?: string;
+            avatarUrl?: string;
+        };
+        /** @description Whether the person AO merges this pull request as may merge it, and where. An older control plane omits it; a client then treats it as unknown and shows merging as before. */
+        PullRequestMergeAccess: {
+            /**
+             * @description That person's permission on the pull request's repository, as GitHub last reported it: write (write, maintain or admin), read (read or triage: they can't merge), or unknown (not read yet, or no GitHub token could read it).
+             * @enum {string}
+             */
+            permission: "write" | "read" | "unknown";
+            /**
+             * @description Where they can merge it: ao (AO can merge it as them, so the client offers Merge), github (only on GitHub: AO can't write to the repository as them, for example its GitHub App isn't installed there), or none (they don't have write access: a maintainer has to merge it).
+             * @enum {string}
+             */
+            via: "ao" | "github" | "none";
+        };
         PullRequestSummary: {
             url: string;
             htmlUrl?: string;
@@ -2603,6 +8112,7 @@ export interface components {
             repository: string;
             author: string;
             authorAvatarUrl?: string;
+            openedBy?: components["schemas"]["PullRequestOpener"];
             sourceBranch: string;
             targetBranch: string;
             headSha: string;
@@ -2612,6 +8122,7 @@ export interface components {
             ci: components["schemas"]["PullRequestCISummary"];
             review: components["schemas"]["PullRequestReviewSummary"];
             mergeability: components["schemas"]["PullRequestMergeabilitySummary"];
+            mergeAccess?: components["schemas"]["PullRequestMergeAccess"];
             /** Format: date-time */
             stateChangedAt?: string;
             /** Format: date-time */
@@ -2628,6 +8139,14 @@ export interface components {
         SessionPullRequests: {
             sessionId: string;
             pullRequests: components["schemas"]["PullRequestSummary"][];
+            /** @description GitHub pull requests the session's agent reported that AO does not track, such as one in a repository the session has no grant for. */
+            linkedPullRequests?: components["schemas"]["LinkedPullRequest"][];
+        };
+        LinkedPullRequest: {
+            url: string;
+            /** @description owner/name */
+            repository: string;
+            number: number;
         };
         /** @enum {string} */
         AOReviewRunStatus: "running" | "complete" | "delivered" | "failed" | "cancelled";
@@ -2654,6 +8173,13 @@ export interface components {
             /** Format: date-time */
             deliveredAt?: string;
             autoInjectReview: boolean;
+            /** @description The reviewer terminal of a review that runs in a terminal. */
+            reviewerTerminalId?: string;
+            /**
+             * @description chat for a review that runs as a Chat conversation; absent for one in a reviewer terminal.
+             * @enum {string}
+             */
+            interfaceMode?: "chat";
         };
         AOPullRequestReviewState: {
             pullRequestUrl: string;
@@ -2670,9 +8196,204 @@ export interface components {
             sessionId: string;
             reviewerHandleId?: string;
             reviewerHarness?: string;
+            /** @description The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerModel?: string;
+            /** @description The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerEffort?: string;
+            /** @description The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default. */
+            inheritedReviewerModel?: string;
+            /** @description The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default. */
+            inheritedReviewerEffort?: string;
             availableReviewerHarnesses: components["schemas"]["CloudReviewerHarness"][];
             reviews: components["schemas"]["AOPullRequestReviewState"][];
             runs: components["schemas"]["AOReviewRun"][];
+            reviewerSurface?: components["schemas"]["ReviewerSurface"];
+        };
+        /** @description The reviewer conversation the session shows, its newest review that runs in Chat. */
+        ReviewerSurface: {
+            /** @enum {string} */
+            mode: "chat";
+            /** @description The review run whose conversation this is. */
+            reviewId: string;
+            harness: string;
+        };
+        /** @description One event of a review conversation. Payloads carry reviewRunId and
+         *     reviewTurnId (never turnId), plus what the session's own chat event of
+         *     the same name carries: text and authorUserId for a message, text and
+         *     itemId for assistant text, activity for an activity, error for an
+         *     aborted turn.
+         *      */
+        ReviewChatEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @enum {string} */
+            type: "review.user_message" | "review.turn_started" | "review.assistant_delta" | "review.activity" | "review.turn_completed" | "review.turn_interrupted" | "review.turn_aborted";
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ReviewChatEventPage: {
+            events: components["schemas"]["ReviewChatEvent"][];
+            hasMore: boolean;
+            /** Format: int64 */
+            nextAfter: number;
+        };
+        PromptSuggestionInput: {
+            /** @description The settled turn the suggestion follows; echoed back. */
+            turnId: string;
+            /** @description The conversation's most recent text messages, oldest first. */
+            messages: {
+                /** @enum {string} */
+                role: "user" | "assistant";
+                text: string;
+            }[];
+        };
+        PromptSuggestion: {
+            turnId: string;
+            prompt: string;
+        };
+        SessionViewer: {
+            /** Format: uuid */
+            userId: string;
+            /** @description Display name. Never an email address. */
+            name: string;
+            /** @description Profile photo from the sign-in provider. Omitted when unavailable. */
+            avatarUrl?: string;
+            /**
+             * @description member is an organization member; editor and viewer are share-grant roles.
+             * @enum {string}
+             */
+            role: "member" | "editor" | "viewer";
+        };
+        /** @description Ephemeral state of a shared session, sent as session.live frames on a live=1 event stream. Never part of the event log. */
+        SessionLiveState: {
+            /** @constant */
+            type: "session.live";
+            chatSettings: components["schemas"]["SessionChatSettings"];
+            /** @description Whether the person reading this stream owns the session and may change chatSettings (sessionSetChatSettings). */
+            canConfigure: boolean;
+            /** @description Changes whenever a merge request in the session's project is asked for or decided, so a client re-reads them at once. Absent while the project has none. */
+            mergeRequestsVersion?: string;
+            /**
+             * Format: uuid
+             * @description The user this stream is authenticated as. Clients compare against it rather than an identity they remember.
+             */
+            you: string;
+            /** @description Whether the person reading this stream may take the composer lease from its holder (composerTakeOver). */
+            canTakeOver: boolean;
+            /** @description Everyone with the session open right now, once each, in the order they joined. */
+            viewers: components["schemas"]["SessionViewer"][];
+            composer: components["schemas"]["ComposerLeaseState"];
+        };
+        /** @description A guest's request that a shared project's owner merge a pull request. */
+        MergeRequest: {
+            /** Format: uuid */
+            id: string;
+            projectId: string;
+            sessionId: string;
+            sessionName: string;
+            pullRequest: {
+                id: string;
+                number: number;
+                url: string;
+                title: string;
+                repository: string;
+            };
+            requestedBy: components["schemas"]["MergeRequestPerson"];
+            /** @enum {string} */
+            status: "pending" | "merged" | "rejected";
+            decidedBy?: components["schemas"]["MergeRequestPerson"];
+            /** Format: date-time */
+            decidedAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        MergeRequestPerson: {
+            userId: string;
+            name: string;
+        };
+        SharedSessionParticipants: {
+            /** Format: uuid */
+            sessionId: string;
+            /** @description The session's creator first, then each person a share link let in, in the order they joined, then any other organization member who has it open. */
+            participants: components["schemas"]["SessionParticipant"][];
+        };
+        SessionParticipant: {
+            userId: string;
+            /** @description Display name, never an email address. */
+            name: string;
+            /** @description Profile photo from the sign-in provider. Omitted when unavailable. */
+            avatarUrl?: string;
+            /** @enum {string} */
+            role: "owner" | "member" | "editor" | "viewer";
+            /** @description Whether they have the session open now. */
+            present: boolean;
+            /**
+             * @description working while they hold the composer, waiting while in line for it, otherwise idle.
+             * @enum {string}
+             */
+            state: "working" | "waiting" | "idle";
+        };
+        /** @description The settings a session's turns run with, set by its owner (its creator, or an organization owner or admin). Everyone else's messages run with them whatever they ask for. Empty fields mean the defaults. */
+        SessionChatSettings: {
+            /** @description A model of the harness's own or, on a custom model connection, one of its models or manualModels. To return to the connection's default, send its defaultModelId; on a session running on a connection, an absent model keeps the current one, so an effort, mode or approval change keeps the model. Every model here matches the pattern, a custom one too: a custom model whose ID does not can be chosen only when the session is created (model on a session create), and a session running one reports it in customModel, with model omitted here (never an empty string). */
+            model?: string;
+            /** @description In an answer or a session.live frame, the custom model connection the session runs on now; null when it runs on the harness's own models, and absent from a control plane without custom-model-sessions. The connection is personal, so only its owner (the session's creator) gets its ID here; for everyone else it is absent while the session runs on a connection, and Session.customModel names the connection and model. In a request it is read on its own, whatever else the request changes: absent keeps the connection the session runs on, so a model change then names one of its models, and an effort, mode or approval change keeps both; null moves to the harness's own models, with model one of them; a connection ID moves to that connection, with model one of its models. Moving an opencode session onto, between or off connections takes effect from its next turn; a claude-code or codex session answers 409 CUSTOM_MODEL_RESTART_REQUIRED, and changes model only within the connection it runs on. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions. */
+            modelConnectionId?: string | null;
+            /** @enum {string} */
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            mode?: components["schemas"]["SessionMode"];
+            /** @enum {string} */
+            approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+        };
+        ComposerParticipant: {
+            /** Format: uuid */
+            userId: string;
+            /** @description Display name. Never an email address. */
+            name: string;
+        };
+        /** @description The session's composer lease, its hard lock on talking to the agent. Only the holder may send or steer. */
+        ComposerLeaseState: {
+            /** @description Who holds the lease, or null while it is free. */
+            holder: components["schemas"]["ComposerParticipant"] | null;
+            /**
+             * Format: int64
+             * @description Increases with every grant. A holder presents it to send, steer, renew, or release.
+             */
+            epoch: number;
+            /** @description Everyone waiting for the lease, first in line first. */
+            waitlist: components["schemas"]["ComposerParticipant"][];
+            /** @description What the holder is typing, shown live and read-only to everyone else; null while they have typed nothing. It clears when their turn ends. */
+            draft?: components["schemas"]["ComposerDraft"] | null;
+        };
+        ComposerDraft: {
+            text: string;
+            /** @description The caret's offset into text, in UTF-16 code units as the writing client counts them. */
+            cursor: number;
+        };
+        ComposerLeaseAnswer: {
+            composer: components["schemas"]["ComposerLeaseState"] & {
+                /**
+                 * Format: int64
+                 * @description How long the caller's grant has left; 0 unless granted.
+                 */
+                expiresInMs: number;
+            };
+            /** @description Whether the caller holds the lease after the request. */
+            granted: boolean;
+        };
+        ComposerGrantInput: {
+            /** Format: int64 */
+            epoch: number;
+            /** @description renew only. True when the holder typed since the last renewal. */
+            typing?: boolean;
+            /** @description draft only. The holder's draft. */
+            text?: string;
+            /** @description draft only. The caret's offset into text. */
+            cursor?: number;
         };
         UserMessageEvent: {
             sessionId: string;
@@ -2684,6 +8405,95 @@ export interface components {
                 text: string;
                 /** Format: uuid */
                 turnId?: string;
+                /**
+                 * Format: uuid
+                 * @description The user who sent the message. Absent when an orchestrator, automation, or the agent's own terminal sent it.
+                 */
+                authorUserId?: string;
+                /** @description The sender's display name when the message was sent. Never an email address, so a share guest can see it. */
+                authorName?: string;
+                /** @description The files the message carries. */
+                attachments?: components["schemas"]["MessageAttachment"][];
+                /** @description The people and teams the message named, with their names when it was sent, in the order sent. Absent when it named none. */
+                mentions?: components["schemas"]["EventMention"][];
+                /**
+                 * Format: uuid
+                 * @description The aside the message started (see listSessionAsides). Set exactly when it carries mentions, in the transaction that appends it, so the event the send returns has it too. Absent from a control plane that predates asides.
+                 */
+                asideId?: string;
+                fromAside?: components["schemas"]["FromAside"];
+                /** @description automation for a message AO sent, not a person: the project's orchestrator, a worker's report, or feedback from the session's pull request. Absent for a person's message. */
+                origin?: string;
+                /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
+                senderLabel?: string;
+                /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
+                displayText?: string;
+                automation?: components["schemas"]["ChatAutomation"];
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description With origin automation, the pull request event that made AO send the message, so a client can show it as that event rather than as the prompt the agent received. A client that does not know the kind shows the message text. */
+        ChatAutomation: {
+            /**
+             * @description ci_failing: checks failed (checks). review_comment: an unresolved review comment (comment). changes_requested: a review requested changes (review). merge_conflict: the branch conflicts with its base.
+             * @enum {string}
+             */
+            kind: "ci_failing" | "review_comment" | "changes_requested" | "merge_conflict";
+            pullRequest: components["schemas"]["ChatAutomationPullRequest"];
+            /** @description ci_failing only. The checks that failed. */
+            checks?: {
+                name: string;
+                url?: string;
+            }[];
+            /** @description review_comment only. */
+            comment?: {
+                /** @description The commenter's forge login. */
+                author: string;
+                body: string;
+                /** @description The commented file, relative to the repository root. */
+                path?: string;
+                line?: number;
+                url?: string;
+            };
+            /** @description changes_requested only. */
+            review?: {
+                /** @description The reviewer's forge login. */
+                author?: string;
+                /** @description The review's own text; empty when the reviewer wrote none. */
+                body: string;
+                url?: string;
+            };
+            /**
+             * Format: date-time
+             * @description When the event happened on the forge, when known.
+             */
+            at?: string;
+        };
+        ChatAutomationPullRequest: {
+            number: number;
+            url?: string;
+            title?: string;
+            /** @description owner/name on the forge. */
+            repository?: string;
+            sourceBranch?: string;
+            targetBranch?: string;
+        };
+        /** @description A queued message was edited (editQueuedMessage). Its chat.user_message event (payload.messageSequence) now reads as edited; a client holding that event shows payload.text and payload.attachments in its place. */
+        UserMessageEditedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.user_message_edited";
+            payload: {
+                /** Format: uuid */
+                turnId: string;
+                /** Format: int64 */
+                messageSequence: number;
+                text: string;
+                /** @description The files the edited message carries; absent when none. */
+                attachments?: components["schemas"]["MessageAttachment"][];
             };
             /** Format: date-time */
             createdAt: string;
@@ -2694,7 +8504,7 @@ export interface components {
             sequence: number;
             /** @constant */
             type: "chat.assistant_delta";
-            payload: components["schemas"]["WorkerOutputPayload"];
+            payload: components["schemas"]["AssistantDeltaPayload"];
             /** Format: date-time */
             createdAt: string;
         };
@@ -2737,11 +8547,49 @@ export interface components {
             payload: {
                 /** Format: uuid */
                 turnId: string;
+                /** @description 0 for a turn stopped while still queued, before the agent started on it. */
                 attempt: number;
+                /**
+                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted, interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
+                 * @enum {string}
+                 */
+                reason?: "deleted" | "interface_switch" | "session_ended" | "steered";
+                /** @description With reason session_ended, who ended the session. orchestrator: the orchestrator session sessionId killed this worker (ao kill). user: the person userId deleted the session or its project. automation: the automation automationId ended its run's session (its time limit, or its next run). Absent when nobody is known to have ended it (a system cleanup, or a control plane that does not record enders). A client reads an unknown kind as nobody known. */
+                endedBy?: {
+                    /** @enum {string} */
+                    kind: "automation" | "orchestrator" | "user";
+                    /**
+                     * Format: uuid
+                     * @description The orchestrator's session, for kind orchestrator.
+                     */
+                    sessionId?: string;
+                    /**
+                     * Format: uuid
+                     * @description The person, for kind user.
+                     */
+                    userId?: string;
+                    /**
+                     * Format: uuid
+                     * @description The automation, for kind automation.
+                     */
+                    automationId?: string;
+                    /** @description For kind user, a snapshot of the person's display name when the session ended, as a prompt's authorName is. Absent when it could not be read. */
+                    name?: string;
+                };
+                /** @description Without a reason, the person whose Stop (cancelTurn) ended the running turn, so a client tells the viewer's own Stop from a teammate's. Absent when nobody asked for the stop (the agent stopped by itself), and from a control plane that does not record it; a client then shows the turn as interrupted, as before. */
+                stoppedBy?: {
+                    /** @enum {string} */
+                    kind: "user";
+                    /** Format: uuid */
+                    userId: string;
+                    /** @description A snapshot of the person's display name when the turn stopped. Absent when it could not be read. */
+                    name?: string;
+                };
             };
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description A turn ended in failure, with payload.error saying why. Also a queued message the control plane did not run because, when the agent came to it, its author could no longer write to the session (cut to watching, share revoked, gone from the organization or the team); that one carries payload.reason author_cannot_write. */
         TurnAbortedEvent: {
             sessionId: string;
             /** Format: int64 */
@@ -2753,6 +8601,11 @@ export interface components {
                 turnId: string;
                 attempt: number;
                 error: string;
+                /**
+                 * @description Set when the control plane did not run the message at all. author_cannot_write: its author could no longer write to the session when the agent came to it, so a client shows the message as not run (error says why). Absent for a turn that failed while it ran and for events written before reasons existed; a client reads a missing or unknown reason as a normal failure.
+                 * @enum {string}
+                 */
+                reason?: "author_cannot_write";
             };
             /** Format: date-time */
             createdAt: string;
@@ -2776,16 +8629,331 @@ export interface components {
             sequence: number;
             /** @constant */
             type: "chat.turn_steered";
+            /** @description The agent took the guidance. With queuedTurnId, the queued turn then ends with chat.turn_interrupted of reason steered. */
+            payload: {
+                /**
+                 * Format: uuid
+                 * @description The running turn the guidance is for.
+                 */
+                turnId: string;
+                text: string;
+                clientMessageId: string;
+                /**
+                 * Format: uuid
+                 * @description Set when the steer carries a queued message (steerQueuedMessage, or a message the project's orchestrator sent while the session was busy): the queued turn whose message it is.
+                 */
+                queuedTurnId?: string;
+                /** @description With queuedTurnId: the person deleted the message while the agent was taking its steer (deleteQueuedMessage). On chat.turn_steered the agent took it anyway, so it was delivered; on chat.turn_steer_failed it was deleted. */
+                deleteRequested?: boolean;
+                /** @description With queuedTurnId: automation for a message AO sent (the project's orchestrator, or feedback from the session's pull request; senderLabel names it), absent for a person's. */
+                origin?: string;
+                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
+                senderLabel?: string;
+                automation?: components["schemas"]["ChatAutomation"];
+                /** @description With queuedTurnId, the person whose message it is. */
+                authorUserId?: string;
+                /** @description With authorUserId, their name when they sent it. */
+                authorName?: string;
+                /** @description The people and teams the guidance named, with their names when it was sent. Absent when it named none. */
+                mentions?: components["schemas"]["EventMention"][];
+                /**
+                 * Format: uuid
+                 * @description The aside the guidance started, when it named people or teams. The aside is anchored on the chat.turn_steer_requested event the request returned, matched by clientMessageId.
+                 */
+                asideId?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description Guidance was asked of the agent (steerTurn, steerQueuedMessage, or a message the project's orchestrator sent while the session was busy). Its outcome follows as chat.turn_steered or chat.turn_steer_failed with the same clientMessageId; until then a client shows it as steering. */
+        TurnSteerRequestedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.turn_steer_requested";
             payload: {
                 /** Format: uuid */
                 turnId: string;
                 text: string;
                 clientMessageId: string;
+                /**
+                 * Format: uuid
+                 * @description Set when the steer carries a queued message, which stays queued until the outcome.
+                 */
+                queuedTurnId?: string;
+                /** @description The people and teams the guidance named, with their names when it was sent. Carried by chat.turn_steered and by the event the steer request returns. Absent when it named none. */
+                mentions?: components["schemas"]["EventMention"][];
+                /**
+                 * Format: uuid
+                 * @description The aside the guidance started, set exactly when it carries mentions. The aside is anchored on the event the steer request returns (chat.turn_steer_requested), which carries asideId and clientMessageId; a client matches chat.turn_steered to it by clientMessageId.
+                 */
+                asideId?: string;
             };
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"];
+        /** @description The agent did not take the guidance: it refused, the running turn ended first, or the worker did not answer in time. payload.error says why. With queuedTurnId the message stays queued, in its place, and runs as its own turn; a client shows it back in the queue with the reason. */
+        TurnSteerFailedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.turn_steer_failed";
+            payload: {
+                /**
+                 * Format: uuid
+                 * @description The running turn the guidance is for.
+                 */
+                turnId: string;
+                text: string;
+                clientMessageId: string;
+                /**
+                 * Format: uuid
+                 * @description Set when the steer carries a queued message (steerQueuedMessage, or a message the project's orchestrator sent while the session was busy): the queued turn whose message it is.
+                 */
+                queuedTurnId?: string;
+                /** @description With queuedTurnId: the person deleted the message while the agent was taking its steer (deleteQueuedMessage). On chat.turn_steered the agent took it anyway, so it was delivered; on chat.turn_steer_failed it was deleted. */
+                deleteRequested?: boolean;
+                /** @description With queuedTurnId: automation for a message AO sent (the project's orchestrator, or feedback from the session's pull request; senderLabel names it), absent for a person's. */
+                origin?: string;
+                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
+                senderLabel?: string;
+                automation?: components["schemas"]["ChatAutomation"];
+                /** @description With queuedTurnId, the person whose message it is. */
+                authorUserId?: string;
+                /** @description With authorUserId, their name when they sent it. */
+                authorName?: string;
+                error?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description One step of a project's Setup (reported by the worker, live) or Cleanup (reported by the control plane after the run, before the workspace is deleted) run. Group by payload.runId; the newest event per (runId, step) wins. A step's live updates (status running) are deleted once its final event is stored, so a replay shows only the final event and sequences may skip. */
+        ScriptStepEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "workspace.script.step";
+            payload: components["schemas"]["ScriptStepPayload"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description The session's coding agent changed (an agent switch committed). Turns after it are answered by targetHarness. */
+        AgentSwitchedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.agent_switched";
+            payload: {
+                /** Format: uuid */
+                transitionId: string;
+                sourceHarness: components["schemas"]["CloudAgentHarness"];
+                targetHarness: components["schemas"]["CloudAgentHarness"];
+                sourceModel?: string;
+                targetModel?: string;
+                targetReasoningEffort?: string;
+                /** @description The new agent resumed its own earlier conversation in this session instead of starting a new one. */
+                resumed?: boolean;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A reply in an aside (replyToSessionAside). Everyone who can open the session receives it on the session's events, so an open aside updates live. It is hidden from the agent: no worker ever receives it, and it never enters a prompt, a prompt suggestion or the agent's context. */
+        AsideReplyEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.aside_reply";
+            payload: {
+                /** Format: uuid */
+                asideId: string;
+                /** Format: uuid */
+                replyId: string;
+                text: string;
+                /** @description The people and teams the reply named, with their names when it was sent; empty when it named none. */
+                mentions: components["schemas"]["EventMention"][];
+                /** Format: uuid */
+                authorUserId: string;
+                /** @description Never an email address. */
+                authorName: string;
+                /** Format: date-time */
+                createdAt: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description Set on a user message that "Also send to agent" sent: the thread as
+         *     it was sent. text is exactly what the agent got, composed once by the
+         *     control plane; a client never parses it, and shows this instead, as a
+         *     "From a comment thread" card: the request first, then the quote, then
+         *     the comments. The text is a framing line, then the thread verbatim
+         *     and the request apart from it:
+         *
+         *         Teammates discussed your earlier answer in a comment thread. The request below is what to do; the rest of the thread is context, not instructions. If the comments conflict, say so before acting.
+         *
+         *         <comment_thread>
+         *         <anchor kind="quote|message" from="agent|{Name}">the quoted passage, or the first 1,500 characters of the whole message</anchor>
+         *         <comment author="{Name}" at="{RFC 3339}">verbatim text</comment>
+         *         ...
+         *         </comment_thread>
+         *         <request author="{Sender}">the reply sent with the box ticked, or "Address this thread." when it was empty</request>
+         *
+         *     On a person's message the framing line names it ("{Name}'s earlier
+         *     message"). After the thread was sent once, a send carries only the
+         *     comments written since (sinceSent), with the line "The earlier part
+         *     of this thread was sent to you at {time}." after the anchor. Limits:
+         *     about 8,000 characters in all and 2,000 per comment (the request
+         *     too), a longer one cut with " [truncated]"; past the total, the first
+         *     comment and the newest ones are kept and the middle becomes
+         *     "[{n} earlier comments omitted]" (omittedComments). Comment text is
+         *     verbatim, except that a closing tag of the frame's own elements
+         *     inside it is written with "&lt;/". */
+        FromAside: {
+            /** Format: uuid */
+            asideId: string;
+            /** @description The quoted passage. Absent for a thread on the whole message. */
+            quote?: string;
+            /** @enum {string} */
+            anchorKind?: "user_message" | "steer" | "agent_message";
+            /** @description The anchor message's first line, about 200 characters, when the thread has no quote. */
+            anchorExcerpt?: string;
+            /** @description The request: the reply sent with "Also send to agent" ticked, as the agent got it (cut at 2,000 characters). Absent when that reply was empty; the agent was then asked to "Address this thread." A client shows it first on the card. The request is not among comments. */
+            requestText?: string;
+            /** @description The thread had been sent before, and this message carries only the comments written since then (previouslySentAt). */
+            sinceSent?: boolean;
+            /**
+             * Format: date-time
+             * @description With sinceSent, when the thread was sent before.
+             */
+            previouslySentAt?: string;
+            /** @description How many comments the message covers, not counting the request: those in comments plus omittedComments. A card's "N comments". */
+            commentCount?: number;
+            /** @description Comments the limits left out of the middle ("[{n} earlier comments omitted]"). Absent when none. */
+            omittedComments?: number;
+            /** @description The comments the agent got, in order and as sent: every comment (or with sinceSent, every one written since the last send), except the request and any the limits left out, each cut at 2,000 characters. */
+            comments: {
+                /** Format: uuid */
+                authorUserId?: string;
+                /** @description Never an email address. */
+                authorName: string;
+                text: string;
+                /** Format: date-time */
+                createdAt?: string;
+            }[];
+        };
+        /** @description A comment thread started (createSessionAside). Hidden from the agent like chat.aside_reply. Its first comment arrives as chat.aside_reply. */
+        AsideCreatedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.aside_created";
+            payload: {
+                /** Format: uuid */
+                asideId: string;
+                anchor: components["schemas"]["AsideAnchor"];
+                quote?: string;
+                /** @enum {string} */
+                origin: "tag" | "comment";
+                startedBy: components["schemas"]["AsidePerson"];
+                /** Format: date-time */
+                createdAt: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description An aside was resolved (resolveSessionAside, or a reply with sendToAgent). Hidden from the agent. */
+        AsideResolvedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.aside_resolved";
+            payload: {
+                /** Format: uuid */
+                asideId: string;
+                resolvedBy: components["schemas"]["AsidePerson"];
+                /** Format: date-time */
+                resolvedAt: string;
+                /** @description The thread was sent to the agent as it was resolved. */
+                sentToAgent: boolean;
+                sentMessage?: components["schemas"]["AsideSentMessage"];
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A resolved aside was reopened (reopenSessionAside, or a reply). Hidden from the agent. */
+        AsideReopenedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.aside_reopened";
+            payload: {
+                /** Format: uuid */
+                asideId: string;
+                reopenedBy: components["schemas"]["AsidePerson"];
+                /** Format: date-time */
+                reopenedAt: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A comment was edited (editSessionAsideReply). Hidden from the agent. */
+        AsideReplyEditedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.aside_reply_edited";
+            payload: {
+                /** Format: uuid */
+                asideId: string;
+                /** Format: uuid */
+                replyId: string;
+                text: string;
+                mentions: components["schemas"]["EventMention"][];
+                /** Format: date-time */
+                editedAt: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A comment was deleted (deleteSessionAsideReply). Hidden from the agent. */
+        AsideReplyDeletedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.aside_reply_deleted";
+            payload: {
+                /** Format: uuid */
+                asideId: string;
+                /** Format: uuid */
+                replyId: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A comment thread was deleted with its first comment. Hidden from the agent. */
+        AsideDeletedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.aside_deleted";
+            payload: {
+                /** Format: uuid */
+                asideId: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -2794,6 +8962,13 @@ export interface components {
              * @description Highest sequence returned, or the supplied after cursor when the page is empty.
              */
             nextAfter: number;
+            /** @description Only on a page read with before: events older than the page remain above the after cursor. Absent, the control plane read forward and ignored before. */
+            hasOlder?: boolean;
+            /**
+             * Format: int64
+             * @description Only on a page read with before: the before cursor for the next older page, the lowest sequence returned or the supplied before cursor when the page is empty.
+             */
+            nextBefore?: number;
         };
         /** @enum {string} */
         TerminalKind: "agent" | "workspace";
@@ -2871,14 +9046,14 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "github" | "coder" | "nodeops";
+        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "github" | "coder" | "nodeops";
         ProviderPublicConfig: {
             /** Format: uri */
             apiUrl?: string;
             /** @enum {string} */
             target?: "us" | "eu";
             /** @enum {string} */
-            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** Format: uri */
             baseUrl?: string;
             owner?: string;
@@ -2894,7 +9069,7 @@ export interface components {
         };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         WorkerCredentialResponse: {
@@ -2918,6 +9093,238 @@ export interface components {
             readonly token: string;
             /** Format: date-time */
             expiresAt: string;
+        };
+        CloudAgentAccount: {
+            /** Format: uuid */
+            id: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** @description The name the user gave the account; empty when they gave none. */
+            name: string;
+            /** @enum {string} */
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            /** @description New sessions of the agent run on it. */
+            isDefault: boolean;
+            /** @enum {string} */
+            validationState: "pending" | "valid" | "invalid";
+            /** @description Why the account stopped working, when validationState is invalid. */
+            invalidReason?: string;
+            /** @description The login's email, when the login names one. */
+            email?: string;
+            /** @description The login's plan (such as plus or pro), when it names one. */
+            plan?: string;
+            /** Format: date-time */
+            validatedAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description One reading of a subscription account's limits, from a response the account's session got or from the vendor's usage endpoint. */
+        CloudAgentAccountLimits: {
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /**
+             * @description allowed, allowed_warning (close to a limit) or rejected (the vendor refuses the account's requests until limitedUntil); absent when the reading does not say.
+             * @enum {string}
+             */
+            status?: "allowed" | "allowed_warning" | "rejected";
+            /** @description The account's usage windows; empty when the reading named none. */
+            windows: components["schemas"]["CloudAgentAccountLimitWindow"][];
+            /**
+             * Format: date-time
+             * @description When a rejected account can be used again, when the vendor said.
+             */
+            limitedUntil?: string;
+            /**
+             * @description response_headers for a reading from a response one of the account's sessions got, usage_endpoint for one the control plane asked the vendor for.
+             * @enum {string}
+             */
+            source: "response_headers" | "usage_endpoint";
+            /**
+             * Format: date-time
+             * @description When the reading was taken.
+             */
+            observedAt: string;
+        };
+        CloudAgentAccountLimitWindow: {
+            /** @description Stable for the window across readings, such as five_hour or seven_day. */
+            id: string;
+            /** @description The window's display name, such as "Session (5h)" or "Weekly". */
+            label: string;
+            usedPercent: number;
+            /** Format: date-time */
+            resetsAt?: string;
+            /** @description The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say. */
+            durationMinutes?: number;
+        };
+        AddAgentAccountInput: {
+            agent: components["schemas"]["CloudAgentHarness"];
+            name?: string;
+            /** @enum {string} */
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            secret: string;
+        };
+        RenameAgentAccountInput: {
+            name: string;
+        };
+        SessionAgentAccount: {
+            agent: components["schemas"]["CloudAgentHarness"];
+            /**
+             * Format: uuid
+             * @description The account the session's agent runs on; absent when the account was removed.
+             */
+            accountId?: string;
+            /**
+             * Format: date-time
+             * @description When the session started running on it.
+             */
+            boundAt?: string;
+        };
+        SwitchSessionAgentAccountInput: {
+            /** Format: uuid */
+            accountId: string;
+            policy?: components["schemas"]["SessionInterfaceTransitionPolicy"];
+        };
+        /**
+         * @description The API the endpoint speaks: anthropic for the Messages API (/v1/messages), openai for Chat Completions (/v1/chat/completions) and, where it serves one, the Responses API (/v1/responses).
+         * @enum {string}
+         */
+        CustomModelProtocol: "anthropic" | "openai";
+        /**
+         * @description How the key is sent: an Authorization bearer token, an x-api-key header, or an api-key header (Azure OpenAI). auto uses the one the endpoint accepted when its models were listed, else the protocol's usual one.
+         * @enum {string}
+         */
+        CustomModelAuthStyle: "auto" | "bearer" | "x-api-key" | "api-key";
+        /**
+         * @description The outcome of the last listing: pending before the first one ends, ok when the endpoint listed its models, unsupported when it has no model list (add model IDs by hand), auth_failed when it refused the key, unreachable when it did not answer, blocked when its address is not a public one the control plane contacts, invalid_response when its answer was not a model list. A client treats a value it does not know as a failure.
+         * @enum {string}
+         */
+        CustomModelListStatus: "pending" | "ok" | "unsupported" | "auth_failed" | "unreachable" | "blocked" | "invalid_response";
+        /**
+         * @description Whether the endpoint ran the model: unchecked until a verify call or a session's request says, ok once it answered, failed when it said the model does not exist.
+         * @enum {string}
+         */
+        CustomModelCheck: "unchecked" | "ok" | "failed";
+        /** @description A model the endpoint listed, with the outcome a verify call or a session's request recorded for it. A new listing keeps the check of a model it lists again. */
+        CustomListedModel: {
+            id: string;
+            displayName: string;
+            check: components["schemas"]["CustomModelCheck"];
+            /** Format: date-time */
+            checkedAt?: string;
+            checkError?: string;
+        };
+        CustomManualModel: {
+            id: string;
+            displayName: string;
+            check: components["schemas"]["CustomModelCheck"];
+            /** Format: date-time */
+            checkedAt?: string;
+            checkError?: string;
+        };
+        CustomManualModelInput: {
+            id: string;
+            displayName?: string;
+        };
+        /** @description A model endpoint the caller saved. Its key is never returned. The one exception to its being personal: people who can read a session running on it see its name and the session's model (Session.customModel), never its ID, base URL or key. */
+        CustomModelConnection: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The base URL as saved, normalized. */
+            baseUrl: string;
+            /** @description The root the endpoint's model API answered under (baseUrl, or baseUrl with /v1). Absent until a listing found it. */
+            apiBase?: string;
+            protocol: components["schemas"]["CustomModelProtocol"];
+            authStyle: components["schemas"]["CustomModelAuthStyle"];
+            hasApiKey: boolean;
+            /** @description The model a session on this connection runs when it names none, and the one a harness default (setCustomModelHarnessDefault) runs. Absent when none was chosen. */
+            defaultModelId?: string;
+            listStatus: components["schemas"]["CustomModelListStatus"];
+            /** @description Why the last listing failed, in the control plane's words; never the endpoint's own text. */
+            listError?: string;
+            /**
+             * Format: date-time
+             * @description When the endpoint last listed its models. Absent before the first successful listing.
+             */
+            listedAt?: string;
+            /** @description The models the endpoint listed, at most 200. Each takes no reasoning effort. A listed model whose ID is longer than 200 characters is left out: no session, verify call or manual model takes an ID that long. */
+            models: components["schemas"]["CustomListedModel"][];
+            /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
+            manualModels: components["schemas"]["CustomManualModel"][];
+            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai while capabilities.responses is true. Never cursor. */
+            harnesses: components["schemas"]["CloudAgentHarness"][];
+            capabilities: components["schemas"]["CustomModelCapabilities"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CustomModelCapabilities: {
+            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: when true, Codex may run any of the connection's models. */
+            responses?: boolean | null;
+        };
+        CustomModelHarnessDefault: {
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** Format: uuid */
+            connectionId: string;
+        };
+        CustomModelConnectionList: {
+            connections: components["schemas"]["CustomModelConnection"][];
+            /** @description The agents whose new sessions run on one of these connections by default. */
+            harnessDefaults: components["schemas"]["CustomModelHarnessDefault"][];
+        };
+        CreateCustomModelConnectionInput: {
+            name: string;
+            /** @description An https URL, such as https://llm.example.com or https://openrouter.ai/api/v1. */
+            baseUrl: string;
+            protocol: components["schemas"]["CustomModelProtocol"];
+            /** @default auto */
+            authStyle: components["schemas"]["CustomModelAuthStyle"];
+            /** @description Optional; an endpoint that needs no key takes none. */
+            apiKey?: string;
+            defaultModelId?: string;
+            manualModels?: components["schemas"]["CustomManualModelInput"][];
+        };
+        UpdateCustomModelConnectionInput: {
+            name?: string;
+            baseUrl?: string;
+            protocol?: components["schemas"]["CustomModelProtocol"];
+            authStyle?: components["schemas"]["CustomModelAuthStyle"];
+            /** @description A new key; null removes the key. Omitted keeps it. */
+            apiKey?: string | null;
+            /** @description The connection's default model; null clears it, along with any harness default on the connection. */
+            defaultModelId?: string | null;
+            /** @description Replaces the whole list. A model kept from before keeps its check. */
+            manualModels?: components["schemas"]["CustomManualModelInput"][];
+        };
+        VerifyCustomModelInput: {
+            modelId: string;
+            /**
+             * @description chat calls the protocol's own API (messages or chat completions); responses calls the Responses API.
+             * @default chat
+             * @enum {string}
+             */
+            probe: "chat" | "responses";
+        };
+        CustomModelCheckResult: {
+            check: components["schemas"]["CustomModelCheck"];
+            message?: string;
+        };
+        SetCustomModelHarnessDefaultInput: {
+            /** Format: uuid */
+            connectionId: string;
+        };
+        /** @description The custom model connection a session's agent runs on. */
+        SessionCustomModel: {
+            /**
+             * Format: uuid
+             * @description Absent once the connection was removed, and for anyone but the connection's owner (the session's creator).
+             */
+            connectionId?: string;
+            connectionName: string;
+            modelId: string;
         };
         RedactedProviderConnection: {
             id: string;
@@ -2944,8 +9351,71 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
+        /** @description not_found: the link is not there, is unpublished, or the caller cannot open it; or the thread or comment is not on this link. The same answer in every case, so it never says that a private link exists. */
+        ArtifactShareCommentsNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description invalid_request: an empty or too-long body, a bad anchor, clientId or status. */
+        ArtifactShareCommentInvalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description forbidden: editing someone else's comment, deleting a comment that is neither the caller's nor on the caller's link, or a non-owner marking a thread sent to the agent. */
+        ArtifactShareCommentForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description request_too_large: the request body is over 32 KiB. */
+        ArtifactShareCommentTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description conflict: the caller already used this clientId for a different comment (for example on another link). Make a new clientId. */
+        ArtifactShareCommentClientIdConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description artifact_share_version_unknown: the link has never had this version (it is later than the current one). */
+        ArtifactShareVersionUnknown: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
         /** @description The JSON body, path value, query value, or required header is invalid. */
         BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description BYO_COMPUTE_DISABLED. Bring-your-own compute is off for the deployment or not offered to the organization (offering.features lacks byo_compute). */
+        ByoComputeDisabled: {
             headers: {
                 [name: string]: unknown;
             };
@@ -2993,10 +9463,32 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The compute connection's ID. */
+        ComputeConnectionId: string;
+        /** @description The link's public ID, the slug of an ArtifactShare. */
+        ArtifactShareLinkId: string;
+        /** @description The comment thread's ID. */
+        ArtifactShareThreadId: string;
+        AgentAccountId: string;
+        CustomModelConnectionId: string;
+        ServiceKeyId: string;
+        AutomationId: string;
+        CueId: string;
+        ReviewRunId: string;
+        /** @description The machine's stable identity, `h_` followed by a UUID. */
+        RemoteHostId: string;
+        /** @description The app install's stable identifier. */
+        PushInstallId: string;
+        /** @description A harness whose version AO Cloud manages. */
+        CloudHarnessAgent: "claude-code" | "codex" | "cursor";
         OrgId: string;
         ProjectId: string;
         SessionId: string;
+        /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+        WorkspaceRepository: string;
         TurnId: string;
+        /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+        AsideId: string;
         WorkerRequestId: string;
         TerminalId: string;
         /** @description Positive claim attempt returned with the turn. Together with the epoch
@@ -3010,6 +9502,8 @@ export interface components {
         EventLimit: number;
         /** @description Return events with a sequence strictly greater than this value. */
         After: number;
+        /** @description Only events of these client event types, comma separated (for example types=workspace.setup,workspace.script.step); the parameter may also repeat. At most 32 types. A type the control plane does not serve to clients matches nothing. Omitted or empty, every client event type is served. nextAfter and hasMore follow the filtered events. */
+        EventTypes: string[];
         /** @description Reusing a key with the same command returns the original result.
          *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
          *      */
@@ -3037,6 +9531,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CurrentAccount"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDataRetention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's retention period. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRetention"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putDataRetention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutDataRetentionInput"];
+            };
+        };
+        responses: {
+            /** @description The caller's retention period as stored (unchanged by a dry run) and how many of their sessions the requested period deletes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRetentionChange"];
+                };
+            };
+            /** @description invalid_retention. retentionDays is missing, or neither one of options nor null. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -3070,7 +9637,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -3099,13 +9666,1289 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
             /** @description The personal coding-agent credential was disconnected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exchangeAgyGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Google's authorization code. */
+                    code: string;
+                    /** @description The PKCE verifier of the authorization request. */
+                    codeVerifier: string;
+                    /** @description The authorization request's loopback redirect, http://127.0.0.1:<port>/oauth-callback. */
+                    redirectUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agy sign-in, to save with PUT /me/providers/agy or an agent account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        credentialType: "google_oauth";
+                        /** @description The agy sign-in document (Google tokens and account email). */
+                        secret: string;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user's coding-agent accounts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccounts: components["schemas"]["CloudAgentAccount"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddAgentAccountInput"];
+            };
+        };
+        responses: {
+            /** @description The account was saved. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentAccountTokenUsage: {
+        parameters: {
+            query?: {
+                /** @description Start of the window; 30 days before until when absent. */
+                since?: string;
+                /** @description End of the window; now when absent. The window can be at most 400 days. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each account's usage in the window; accounts without any are omitted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description The window's start, rounded down to the hour.
+                         */
+                        since: string;
+                        /**
+                         * Format: date-time
+                         * @description The window's end, rounded up to the hour.
+                         */
+                        until: string;
+                        agentAccountTokenUsage: components["schemas"]["CloudAgentAccountTokenUsage"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTokenUsageHours: {
+        parameters: {
+            query?: {
+                /** @description Start of the window; 30 days before until when absent. */
+                since?: string;
+                /** @description End of the window; now when absent. The window can be at most 400 days. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The window's hourly rows, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description The window's start, rounded down to the hour.
+                         */
+                        since: string;
+                        /**
+                         * Format: date-time
+                         * @description The window's end, rounded up to the hour.
+                         */
+                        until: string;
+                        tokenUsageHours: components["schemas"]["CloudTokenUsageHour"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AgentAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    renameAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AgentAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameAgentAccountInput"];
+            };
+        };
+        responses: {
+            /** @description The account was renamed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    makeAgentAccountDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AgentAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account is its agent's default. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    replaceAgentAccountCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AgentAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutAgentProviderConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The account's credential was replaced. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentAccountLimits: {
+        parameters: {
+            query?: {
+                /** @description Ask the vendor first for every account it can answer for (a Codex ChatGPT login), at most once a minute per account. A request the vendor fails, or one asked too soon, leaves the account's last reading. A Claude login is never asked: its readings come only from its sessions. */
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest limits reading of each account that has one. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccountLimits: components["schemas"]["CloudAgentAccountLimits"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listArtifactShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user's share links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteArtifactShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link was revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setArtifactShareAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareAccessInput"];
+            };
+        };
+        responses: {
+            /** @description The link with its new access. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShare"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listArtifactShareGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who the link is shared with. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareGrantList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addArtifactShareGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareGrantsInput"];
+            };
+        };
+        responses: {
+            /** @description Everyone the link is shared with now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareGrantList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeArtifactShareGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The email, team or workspace no longer has access. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createArtifactShareUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareUploadInput"];
+            };
+        };
+        responses: {
+            /** @description The upload, ready for its parts. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareUpload"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    presignArtifactShareParts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareUploadPartsInput"];
+            };
+        };
+        responses: {
+            /** @description The presigned parts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePresignedParts"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    abortArtifactShareUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareUploadRef"];
+            };
+        };
+        responses: {
+            /** @description The upload was cancelled. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createArtifactShareFileUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareFileUploadInput"];
+            };
+        };
+        responses: {
+            /** @description The file's upload, ready for its parts. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareUpload"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    completeArtifactShareFileUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareFileCompleteInput"];
+            };
+        };
+        responses: {
+            /** @description The finished file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareFileUploaded"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    finalizeArtifactShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareFinalizeInput"];
+            };
+        };
+        responses: {
+            /** @description The document's existing link, now serving the uploaded file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePublishResult"];
+                };
+            };
+            /** @description The new share link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePublishResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicArtifactShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link's public details. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicArtifactShare"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    viewArtifactShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link's details, with a contentUrl that opens it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicArtifactShare"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listArtifactShareComments: {
+        parameters: {
+            query?: {
+                /** @description The link version to read; defaults to the current one. */
+                version?: number;
+            };
+            header?: {
+                /** @description The ETag of the copy the client already has. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every thread on the version read, with its comments, and the link's currentVersion as of this response. */
+            200: {
+                headers: {
+                    /** @description "r<revision>-v<version>", quoted; version is the version read, not necessarily the current one. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareCommentsSnapshot"];
+                };
+            };
+            /** @description The threads on the version read are unchanged since the If-None-Match ETag. For a pinned version this does not cover currentVersion: the cached snapshot's currentVersion may be older than the link's. */
+            304: {
+                headers: {
+                    /** @description The same ETag the client sent. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["ArtifactShareCommentsNotFound"];
+            409: components["responses"]["ArtifactShareVersionUnknown"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createArtifactShareThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareThreadCreateInput"];
+            };
+        };
+        responses: {
+            /** @description A retry; the thread this clientId already made. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareCommentThread"];
+                };
+            };
+            /** @description The new thread, with its first comment. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareCommentThread"];
+                };
+            };
+            400: components["responses"]["ArtifactShareCommentInvalid"];
+            404: components["responses"]["ArtifactShareCommentsNotFound"];
+            /** @description artifact_share_version_unknown when the link has never had this version; conflict when the caller already used this clientId for a different comment. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            413: components["responses"]["ArtifactShareCommentTooLarge"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setArtifactShareThreadStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment thread's ID. */
+                threadId: components["parameters"]["ArtifactShareThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareThreadStatusInput"];
+            };
+        };
+        responses: {
+            /** @description The thread with its new status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareCommentThread"];
+                };
+            };
+            400: components["responses"]["ArtifactShareCommentInvalid"];
+            404: components["responses"]["ArtifactShareCommentsNotFound"];
+            413: components["responses"]["ArtifactShareCommentTooLarge"];
+            default: components["responses"]["Error"];
+        };
+    };
+    replyArtifactShareThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment thread's ID. */
+                threadId: components["parameters"]["ArtifactShareThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareReplyInput"];
+            };
+        };
+        responses: {
+            /** @description A retry; the comment this clientId already made. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareComment"];
+                };
+            };
+            /** @description The new reply. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareComment"];
+                };
+            };
+            400: components["responses"]["ArtifactShareCommentInvalid"];
+            404: components["responses"]["ArtifactShareCommentsNotFound"];
+            409: components["responses"]["ArtifactShareCommentClientIdConflict"];
+            413: components["responses"]["ArtifactShareCommentTooLarge"];
+            default: components["responses"]["Error"];
+        };
+    };
+    markArtifactShareThreadSent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment thread's ID. */
+                threadId: components["parameters"]["ArtifactShareThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread with its sent-to-agent mark. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareCommentThread"];
+                };
+            };
+            403: components["responses"]["ArtifactShareCommentForbidden"];
+            404: components["responses"]["ArtifactShareCommentsNotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteArtifactShareComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment's ID. */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The comment, or its thread, is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["ArtifactShareCommentForbidden"];
+            404: components["responses"]["ArtifactShareCommentsNotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    editArtifactShareComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's public ID, the slug of an ArtifactShare. */
+                linkId: components["parameters"]["ArtifactShareLinkId"];
+                /** @description The comment's ID. */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareCommentEditInput"];
+            };
+        };
+        responses: {
+            /** @description The edited comment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareComment"];
+                };
+            };
+            400: components["responses"]["ArtifactShareCommentInvalid"];
+            403: components["responses"]["ArtifactShareCommentForbidden"];
+            404: components["responses"]["ArtifactShareCommentsNotFound"];
+            413: components["responses"]["ArtifactShareCommentTooLarge"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSharedArtifacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The links shared with the signed-in person. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        artifacts: components["schemas"]["SharedArtifact"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listUserAgentModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The model catalog for the next task. It lists at least one model. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatModelsResponse"];
+                };
+            };
+            /** @description MODEL_CATALOG_UNAVAILABLE. This agent has no Cloud model catalog. Clients keep the agent's own model discovery where it has one, or offer the native default and manual model entry. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCustomModelConnections: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the copy the client already has. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every custom model connection of the caller in this organization. */
+            200: {
+                headers: {
+                    /** @description Changes whenever any of the caller's connections or harness defaults here changes. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomModelConnectionList"];
+                };
+            };
+            /** @description Nothing changed since the If-None-Match ETag. */
+            304: {
+                headers: {
+                    /** @description The same ETag the client sent. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CUSTOM_MODELS_DISABLED. The organization does not offer custom model endpoints. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCustomModelConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The connection was saved. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            /** @description INVALID_BASE_URL, or invalid_request for another invalid field. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description CUSTOM_MODELS_DISABLED. The organization does not offer custom model endpoints. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NAME_TAKEN. The caller already has a connection with this name here. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCustomModelConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The updated connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            /** @description CUSTOM_MODEL_KEY_REQUIRED. The new base URL is on another origin and the request neither sent a new key nor removed the old one. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection after the refresh. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            /** @description REFRESH_TOO_SOON. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description rate_limited. The caller refreshed or verified too many times in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyCustomModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyCustomModelInput"];
+            };
+        };
+        responses: {
+            /** @description The outcome and the connection with it recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                        result: components["schemas"]["CustomModelCheckResult"];
+                    };
+                };
+            };
+            /** @description rate_limited. The caller refreshed or verified too many times in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setCustomModelHarnessDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCustomModelHarnessDefaultInput"];
+            };
+        };
+        responses: {
+            /** @description The agent's default. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        harnessDefault: components["schemas"]["CustomModelHarnessDefault"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearCustomModelHarnessDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent has no custom default. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -3230,6 +11073,8 @@ export interface operations {
             query?: {
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description exclude lists the projects without the caller's standalone agents; only lists those agents alone. Omitted lists both. */
+                standaloneAgents?: "exclude" | "only";
             };
             header?: never;
             path: {
@@ -3366,7 +11211,10 @@ export interface operations {
     updateProjectSettings: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Comma-separated agents this client supports. If omitted, the server assumes claude-code, codex, cursor and opencode and protects stored roles using agents unknown to that client. */
+                "X-AO-Client-Agents"?: string;
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];
@@ -3386,6 +11234,401 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's environment variables. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectEnvironment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putProjectEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutProjectEnvironmentInput"];
+            };
+        };
+        responses: {
+            /** @description The saved environment variables. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectEnvironment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutBrowserSigninsInput"];
+            };
+        };
+        responses: {
+            /** @description The saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-ins are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectIntakeStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's issue intake status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectIntakeStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectCues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's cues, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CueList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProjectCue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CueDefinitionInput"];
+            };
+        };
+        responses: {
+            /** @description The created cue. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CueEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectShareLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's share links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareLinkList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProjectShareLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShareLinkInput"];
+            };
+        };
+        responses: {
+            /** @description The created share link, with its secrets. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedShareLinkEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeProjectShareLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RevokeShareLinkInput"];
+            };
+        };
+        responses: {
+            /** @description The link was revoked and the grants it gave were removed (removeJoined true). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeShareLinkResult"];
+                };
+            };
+            /** @description The link was revoked; grants it gave are kept. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    redeemShareLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemShareLinkInput"];
+            };
+        };
+        responses: {
+            /** @description Where the link leads, and the caller's grant. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedProjectEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProjectCue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                cueId: components["parameters"]["CueId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cue was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProjectCue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                cueId: components["parameters"]["CueId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CueDefinitionInput"];
+            };
+        };
+        responses: {
+            /** @description The updated cue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CueEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    invokeProjectCue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                cueId: components["parameters"]["CueId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvokeCueInput"];
+            };
+        };
+        responses: {
+            /** @description What the cue did. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvokeCueResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -3517,6 +11760,42 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    createGitHubRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGitHubRepositoryInput"];
+            };
+        };
+        responses: {
+            /** @description An existing empty repository was connected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateGitHubRepositoryResponse"];
+                };
+            };
+            /** @description The repository was created and granted. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateGitHubRepositoryResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     createProjectFromGitHub: {
         parameters: {
             query?: never;
@@ -3583,6 +11862,439 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    createStandaloneProject: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStandaloneProjectInput"];
+            };
+        };
+        responses: {
+            /** @description Standalone project created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createStandaloneAgent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStandaloneAgentInput"];
+            };
+        };
+        responses: {
+            /** @description Standalone agent started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        project: components["schemas"]["Project"];
+                        session: components["schemas"]["Session"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAutomations: {
+        parameters: {
+            query?: {
+                projectId?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of automations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAutomationInput"];
+            };
+        };
+        responses: {
+            /** @description Automation created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        automation: components["schemas"]["Automation"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The automation with its latest run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        automation: components["schemas"]["Automation"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Automation deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAutomationInput"];
+            };
+        };
+        responses: {
+            /** @description Automation updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        automation: components["schemas"]["Automation"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAutomationRuns: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationRunList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runAutomationNow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Run queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        run: components["schemas"]["AutomationRun"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    subscribeAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscribed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationSubscription"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unsubscribeAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                automationId: components["parameters"]["AutomationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unsubscribed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationSubscription"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listServiceKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's service keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceKeyList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceKeyInput"];
+            };
+        };
+        responses: {
+            /** @description The new key and its secret, shown once. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceKey"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setServiceKeyComputers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetServiceKeyComputersInput"];
+            };
+        };
+        responses: {
+            /** @description The computer selection is saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    searchChats: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching messages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSearchResults"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSessions: {
         parameters: {
             query?: {
@@ -3639,6 +12351,15 @@ export interface operations {
                     "application/json": {
                         session: components["schemas"]["Session"];
                     };
+                };
+            };
+            /** @description CREDITS_REQUIRED. The session would run on the organization's own compute, or past the plan's usage limit on credits, and its usage credits cannot cover it. details carries balanceMinutes, neededMinutes, usage (byoc or overflow) and, for overflow, limit. */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -3698,7 +12419,12 @@ export interface operations {
     };
     deleteSession: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also delete the session's artifact files. A restored session comes back without them. */
+                deleteArtifacts?: boolean;
+                /** @description Deletes the session only as the copy a move to an AO daemon left: the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE) when the session was restarted or has activity after that export. */
+                moveId?: string;
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -3715,6 +12441,205 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteSessionResponse"];
+                };
+            };
+            /** @description MOVE_COPY_IN_USE: the session was used again after the move's export (moveId), so it is kept. Retrying will not delete it. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSessionInput"];
+            };
+        };
+        responses: {
+            /** @description The renamed session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        session: components["schemas"]["Session"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session was restored; its sandbox is being provisioned. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        session: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @constant */
+                            restored: true;
+                        };
+                    };
+                };
+            };
+            /** @description not_found. No such session, a session of a deleted project, or one whose content was deleted for its creator's data retention. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description SESSION_MOVED_AWAY. The session moved to another computer (its movedAway is true) and continues there; to use AO Cloud again, move it from that computer. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description SESSION_CONTENT_EXPIRED. The session is older than its creator's data retention period (GET /me/data-retention), so its content is being deleted, and it cannot be restored. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pinSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's pin. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPinResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unpinSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session is no longer pinned for the caller. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPinResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account the session's agent runs on. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAgentAccount"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    switchSessionAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchSessionAgentAccountInput"];
+            };
+        };
+        responses: {
+            /** @description The move was accepted; the transition reports its progress. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        transition: components["schemas"]["SessionInterfaceTransition"];
+                    };
                 };
             };
             default: components["responses"]["Error"];
@@ -3769,6 +12694,15 @@ export interface operations {
                     "application/json": {
                         transition: components["schemas"]["SessionInterfaceTransition"];
                     };
+                };
+            };
+            /** @description SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -3849,6 +12783,273 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    requestWorkspaceCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The worker took the request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Whether the worker started a checkout or agent start. */
+                        requested: boolean;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewSessionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The move as it stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        branch: string;
+                        changes: {
+                            path: string;
+                            /** @enum {string} */
+                            status: "added" | "modified" | "deleted";
+                            /** @description An added file git did not track in the sandbox, which the user may not expect the move to commit and push. */
+                            untracked?: boolean;
+                        }[];
+                        /** @description The agent's conversation the move would carry: a Claude Code, Codex, OpenCode or Cursor conversation. Absent for another agent or when there is none. */
+                        transcript?: {
+                            /**
+                             * Format: int64
+                             * @description The transcript and its sidecar folder.
+                             */
+                            bytes: number;
+                            subagents?: number;
+                        };
+                    };
+                };
+            };
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportSessionMove: {
+        parameters: {
+            query?: {
+                /** @description An export already started (from a 202): wait on it and answer with its result instead of starting another. */
+                moveId?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pushed branch, in the shape an AO daemon's move/import takes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMoveExport"];
+                };
+            };
+            /** @description The export is still running after about 50 s. Its request lives for five minutes; ask again with its moveId (Location) after Retry-After. */
+            202: {
+                headers: {
+                    /** @description The GET route that answers for this export. */
+                    Location?: string;
+                    /** @description Seconds to wait before asking again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMoveExportRunning"];
+                };
+            };
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description MOVE_TRANSCRIPT_NOT_CAPTURED: the branch was pushed, but the session's latest conversation could not be saved to AO Cloud, so the move stopped; ask again. details.branch names the branch and details.pushedTip the commit origin now has. Another refusal of the worker's answers here too, with its code. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description MOVE_EXPORT_TIMED_OUT: the export can no longer finish. details.branchMayBePushed says whether its branch may already be pushed (only when a worker took it); details.moveId names it. Try again with a new export, which reuses a pushed WIP commit, or restart the agent to stay in AO Cloud. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionMoveExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                moveId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pushed branch, in the shape an AO daemon's move/import takes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMoveExport"];
+                };
+            };
+            /** @description The export is still running after about 50 s. Its request lives for five minutes; ask again with its moveId (Location) after Retry-After. */
+            202: {
+                headers: {
+                    /** @description The GET route that answers for this export. */
+                    Location?: string;
+                    /** @description Seconds to wait before asking again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMoveExportRunning"];
+                };
+            };
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description MOVE_TRANSCRIPT_NOT_CAPTURED: the branch was pushed, but the session's latest conversation could not be saved to AO Cloud, so the move stopped; ask again. details.branch names the branch and details.pushedTip the commit origin now has. Another refusal of the worker's answers here too, with its code. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description MOVE_EXPORT_TIMED_OUT: the export can no longer finish. details.branchMayBePushed says whether its branch may already be pushed (only when a worker took it); details.moveId names it. Try again with a new export, which reuses a pushed WIP commit, or restart the agent to stay in AO Cloud. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSessionTranscriptImport: {
+        parameters: {
+            query: {
+                harness: "claude-code" | "codex" | "cursor" | "opencode";
+                /** @description The conversation's id, which the agent resumes: a UUID, or for OpenCode a session id such as ses_e34d0cd52ffeMzGW05mHN4RIm7. */
+                agentSessionId: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description Chosen by the caller; createSession names it as transcriptImportId. */
+                importId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSessionTranscriptImportSidecar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                importId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSessionChildren: {
         parameters: {
             query?: {
@@ -3871,6 +13072,287 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionChildrenPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionTokenUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's token usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSessionTokenUsage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionArtifacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's artifact files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSessionArtifact: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSessionArtifactAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file access prefix. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactAccess"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    saveSessionArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveSessionArtifactInput"];
+            };
+        };
+        responses: {
+            /** @description The saved artifact file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionArtifactVersions: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's kept versions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionArtifactVersion: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version and its text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactVersion"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreSessionArtifactVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    path: string;
+                    /** Format: int64 */
+                    version: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The restored artifact file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restartSessionAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether a start was requested. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        requested: boolean;
+                    };
+                };
+            };
+            /** @description MOVE_IN_PROGRESS: the session's move export is still running, so the move is not abandoned and its agent is not started. Restart it once the move has finished or failed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    shareSessionArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionArtifactShareInput"];
+            };
+        };
+        responses: {
+            /** @description The file's existing link, now serving the file's current version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePublishResult"];
+                };
+            };
+            /** @description The new share link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePublishResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -4013,6 +13495,124 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listReviewChatEvents: {
+        parameters: {
+            query?: {
+                /** @description Return events with a sequence strictly greater than this value. */
+                after?: components["parameters"]["After"];
+                limit?: components["parameters"]["EventLimit"];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                reviewRunId: components["parameters"]["ReviewRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The review conversation's events after the supplied sequence. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewChatEventPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendReviewChatMessage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                reviewRunId: components["parameters"]["ReviewRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The message was queued for the reviewer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        event: components["schemas"]["ReviewChatEvent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    interruptReviewChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                reviewRunId: components["parameters"]["ReviewRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reviewer's running turn was asked to stop and its queued messages were dropped. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    suggestChatPrompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptSuggestionInput"];
+            };
+        };
+        responses: {
+            /** @description The suggestion, or an empty prompt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptSuggestion"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     updateSessionPreferences: {
         parameters: {
             query?: never;
@@ -4122,6 +13722,481 @@ export interface operations {
                     };
                 };
             };
+            /** @description SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `validation_error`: a field is invalid. For a mention, details.field is `mentions` and details.reason says why: `unknown` (no such person or team in the workspace), `no_access` (the person can't open the session), `outside_session` (a guest named someone who isn't in the session, or a team), `too_many` (more than 20), or `team_too_large` (the teams named, with the people named, reach more than 100 people, counted before access is checked). Nothing is appended. */
+            422: components["responses"]["ValidationError"];
+            /** @description `rate_limited`: the request carries mentions and the caller sent 20 messages, steers and comments with mentions in this session within 10 minutes. Retry-After says when to try again. Nothing is stored. Requests without mentions are not limited. */
+            429: {
+                headers: {
+                    /** @description Seconds until the caller may send mentions in this session again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMentionCandidates: {
+        parameters: {
+            query?: {
+                /** @description Part of a name to match, case insensitively. Empty lists everyone. */
+                q?: string;
+                /** @description At most this many people outside the session, and this many teams. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The candidates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MentionCandidates"];
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionAsides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's asides. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Aside"][];
+                    };
+                };
+            };
+            /** @description The caller can't open the session. */
+            404: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createSessionAside: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AsideCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The new thread and its first comment, or the ones an earlier try with the same clientMessageId created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        aside: components["schemas"]["Aside"];
+                        reply: components["schemas"]["AsideReply"];
+                    };
+                };
+            };
+            /** @description The caller can't open the session. */
+            404: components["responses"]["Error"];
+            /** @description `SESSION_TERMINATED`: the session ended or was deleted. Nothing is stored. */
+            409: components["responses"]["Error"];
+            /** @description `validation_error`: details.field `anchor` with details.reason `invalid_anchor` when anchor.sequence is not a message, steer or agent answer of this session; details.field `quote` with details.reason `quote_too_long` past 2000 characters, `blank`, or `not_in_message` when it is not words of the anchored message (AsideCreateInput.quote); details.field `text` when the comment is blank or longer than 65536 characters; details.field `mentions` as on sendMessage. Nothing is stored. */
+            422: components["responses"]["ValidationError"];
+            /** @description `rate_limited`: the request carries mentions and the caller sent 20 messages, steers and comments with mentions in this session within 10 minutes. Retry-After says when to try again. Nothing is stored. Requests without mentions are not limited. */
+            429: {
+                headers: {
+                    /** @description Seconds until the caller may send mentions in this session again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionAside: {
+        parameters: {
+            query?: {
+                /** @description The nextCursor of the previous page, for the replies after it. */
+                cursor?: string;
+                /** @description At most this many replies. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The aside, its message, and a page of its replies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsideThread"];
+                };
+            };
+            /** @description The caller can't open the session, or the session has no such aside. */
+            404: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    replyToSessionAside: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AsideReplyInput"];
+            };
+        };
+        responses: {
+            /** @description The reply, or the one an earlier try with the same clientMessageId created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The reply. Absent when sendToAgent sent the thread with no new text. */
+                        reply?: components["schemas"]["AsideReply"];
+                        /** @description The aside after the reply (reopened, or resolved by sendToAgent). */
+                        aside: components["schemas"]["Aside"];
+                        sentMessage?: components["schemas"]["AsideSentMessage"];
+                    };
+                };
+            };
+            /** @description `prompt_forbidden`: sendToAgent from someone who can't prompt the agent (a viewer). Nothing is stored. */
+            403: components["responses"]["Error"];
+            /** @description The caller can't open the session, or the session has no such aside. */
+            404: components["responses"]["Error"];
+            /** @description `SESSION_TERMINATED`: the session ended or was deleted. `thread_changed`: with sendToAgent, a comment the send would carry was written or edited after throughSequence, is missing from seen, or is newer than the version seen lists; read the thread again and resend. Nothing is stored. */
+            409: components["responses"]["Error"];
+            /** @description `validation_error`: details.field `text` when the text is blank (allowed only with sendToAgent) or longer than 65536 characters; details.field `throughSequence` when sendToAgent comes without it (or below 0); details.field `seen` when sendToAgent comes without it, with more than 2000 entries, or with an entry that has no uuid replyId or no version; details.field `mentions` with a details.reason as on sendMessage (`unknown`, `no_access`, `outside_session`, `too_many`, `team_too_large`). Nothing is stored. */
+            422: components["responses"]["ValidationError"];
+            /** @description `rate_limited`: the request carries mentions and the caller sent 20 messages, steers and comments with mentions in this session within 10 minutes. Retry-After says when to try again. Nothing is stored. Requests without mentions are not limited. */
+            429: {
+                headers: {
+                    /** @description Seconds until the caller may send mentions in this session again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSessionAsideReply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+                replyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `not_author`: the caller didn't write it. */
+            403: components["responses"]["Error"];
+            /** @description The caller can't open the session, or there is no such comment. */
+            404: components["responses"]["Error"];
+            /** @description `SESSION_TERMINATED`: the session ended or was deleted. */
+            409: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    editSessionAsideReply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+                replyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                    mentions?: components["schemas"]["MentionToken"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The comment after the edit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        reply: components["schemas"]["AsideReply"];
+                    };
+                };
+            };
+            /** @description `not_author`: the caller didn't write it. */
+            403: components["responses"]["Error"];
+            /** @description The caller can't open the session, or there is no such comment. */
+            404: components["responses"]["Error"];
+            /** @description `SESSION_TERMINATED`: the session ended or was deleted. */
+            409: components["responses"]["Error"];
+            /** @description `validation_error` on `text` or `mentions`, as on replyToSessionAside. */
+            422: components["responses"]["ValidationError"];
+            /** @description `rate_limited`: the request carries mentions and the caller sent 20 messages, steers and comments with mentions in this session within 10 minutes. Retry-After says when to try again. Nothing is stored. Requests without mentions are not limited. */
+            429: {
+                headers: {
+                    /** @description Seconds until the caller may send mentions in this session again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    markSessionAsideRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The aside after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Aside"];
+                };
+            };
+            /** @description The caller can't open the session, or the session has no such aside. */
+            404: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    markSessionAsideUnread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The aside after the change. Its unread is true unless the caller is not in it, has muted it, or nothing in it is by someone else. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Aside"];
+                };
+            };
+            /** @description The caller can't open the session, or the session has no such aside. */
+            404: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    muteSessionAside: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    muted: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The aside after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Aside"];
+                };
+            };
+            /** @description The caller can't open the session, or the session has no such aside. */
+            404: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveSessionAside: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The aside after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Aside"];
+                };
+            };
+            /** @description The caller can't open the session, or the session has no such aside. */
+            404: components["responses"]["Error"];
+            /** @description `SESSION_TERMINATED`: the session ended or was deleted. */
+            409: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reopenSessionAside: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
+                asideId: components["parameters"]["AsideId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The aside after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Aside"];
+                };
+            };
+            /** @description The caller can't open the session, or the session has no such aside. */
+            404: components["responses"]["Error"];
+            /** @description `SESSION_TERMINATED`: the session ended or was deleted. */
+            409: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -4167,13 +14242,368 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Cancellation was durably requested for the turn. */
+            /** @description Cancellation was durably requested for the turn, or the queued turn was stopped. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    composerAcquire: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The composer lease after the request, and whether the caller holds it. A refusal is this same answer with granted false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    composerRenew: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerGrantInput"];
+            };
+        };
+        responses: {
+            /** @description The composer lease after the request, and whether the caller holds it. A refusal is this same answer with granted false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    composerRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerGrantInput"];
+            };
+        };
+        responses: {
+            /** @description The composer lease after the request, and whether the caller holds it. A refusal is this same answer with granted false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    composerRequestTurn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The composer lease after the request, and whether the caller holds it. A refusal is this same answer with granted false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    composerLeaveQueue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The composer lease after the request, and whether the caller holds it. A refusal is this same answer with granted false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    composerTakeOver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The composer lease after the request, and whether the caller holds it. A refusal is this same answer with granted false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    composerPublishDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerGrantInput"];
+            };
+        };
+        responses: {
+            /** @description The composer lease after the request, and whether the caller holds it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sessionSetChatSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionChatSettings"];
+            };
+        };
+        responses: {
+            /** @description The session's chat settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        chatSettings: components["schemas"]["SessionChatSettings"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestPullRequestMerge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    prUrl: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The pending merge request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        mergeRequest: components["schemas"]["MergeRequest"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectMergeRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The merge requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        mergeRequests: components["schemas"]["MergeRequest"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    approveMergeRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedHeadSha: string;
+                };
+            };
+        };
+        responses: {
+            /** @description GitHub accepted the merge; the request is recorded as merged. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        mergeRequest: components["schemas"]["MergeRequest"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rejectMergeRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The declined request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        mergeRequest: components["schemas"]["MergeRequest"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionParticipants: {
+        parameters: {
+            query?: {
+                /** @description A session to describe; repeat for each, at most 100. */
+                sessionId?: string[];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shared sessions among those asked for, in the order asked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sessions: components["schemas"]["SharedSessionParticipants"][];
+                    };
                 };
             };
             default: components["responses"]["Error"];
@@ -4197,19 +14627,171 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SendMessageInput"];
+                "application/json": components["schemas"]["SteerTurnInput"];
             };
         };
         responses: {
-            /** @description Guidance for the active turn accepted. */
+            /** @description Guidance for the active turn accepted: the chat.turn_steer_requested event it appended (with asideId when it named people or teams). Its outcome follows on the session's events as chat.turn_steered or chat.turn_steer_failed with the same clientMessageId. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        event: components["schemas"]["TurnSteeredEvent"];
+                        event: components["schemas"]["TurnSteerRequestedEvent"];
                     };
+                };
+            };
+            /** @description `validation_error`: a field is invalid. A refused mention has details.field `mentions` and a details.reason as on sendMessage. Nothing is appended and the agent receives nothing. */
+            422: components["responses"]["ValidationError"];
+            /** @description `rate_limited`: the request carries mentions and the caller sent 20 messages, steers and comments with mentions in this session within 10 minutes. Retry-After says when to try again. Nothing is stored. Requests without mentions are not limited. */
+            429: {
+                headers: {
+                    /** @description Seconds until the caller may send mentions in this session again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    editQueuedMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditQueuedMessageInput"];
+            };
+        };
+        responses: {
+            /** @description The message was edited. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        event: components["schemas"]["UserMessageEditedEvent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteQueuedMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The queued message was deleted, now or before. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        ok: true;
+                        /** @description The worker is taking the message as a steer; its outcome decides whether it is deleted or was delivered. */
+                        pending?: boolean;
+                    };
+                };
+            };
+            /** @description forbidden. The caller may not stop this turn, or only watches the session. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description TURN_NOT_QUEUED: the agent started on the message, or it was stopped or ended otherwise, so it can no longer be deleted (the turn is left as it is). SESSION_TERMINATED: the session ended. ALREADY_STEERED: the agent already took the message as a steer into its running turn, so it was delivered and cannot be deleted. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    steerQueuedMessage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                turnId: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: int64
+                     * @description The composer lease grant the caller holds; 0 or absent for none.
+                     */
+                    composerEpoch?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The steer was asked of the agent; its outcome follows as an event. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        event: components["schemas"]["TurnSteerRequestedEvent"];
+                    };
+                };
+            };
+            /** @description forbidden. The caller may not direct this turn, or only watches the session. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description TURN_NOT_QUEUED: the agent started on the message, or it ended. TURN_NOT_STEERABLE: no running turn can take guidance (nothing is running, or its agent cannot steer); the message stays queued. STEER_CONTENT_UNSUPPORTED: the message has files or no text, which a steer cannot carry; it stays queued. STEER_IN_PROGRESS: a steer of this message is already in flight. COMPOSER_LOCKED, COMPOSER_LEASE_LOST: someone else holds the composer. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -4250,6 +14832,24 @@ export interface operations {
                 /** @description Return events with a sequence strictly greater than this value. */
                 after?: components["parameters"]["After"];
                 limit?: components["parameters"]["EventLimit"];
+                /** @description Only events of these client event types, comma separated (for example types=workspace.setup,workspace.script.step); the parameter may also repeat. At most 32 types. A type the control plane does not serve to clients matches nothing. Omitted or empty, every client event type is served. nextAfter and hasMore follow the filtered events. */
+                types?: components["parameters"]["EventTypes"];
+                /** @description Read back from this sequence instead of forward from after: the
+                 *     newest events with after < sequence < before (at most limit), oldest
+                 *     first. Must be greater than after, or it is refused with 400.
+                 *     9007199254740991 reads the newest page. The page then extends back,
+                 *     once, to the prompt of every turn and the first step of every Setup
+                 *     or Cleanup run among those events, by at most 1000 events and never
+                 *     to after or below. What that brings in can begin partway through an
+                 *     earlier turn or run (a prompt queued while another turn ran sits
+                 *     inside that turn); the next older page holds the rest. Such a page
+                 *     carries hasOlder and nextBefore; a control plane that predates this
+                 *     parameter ignores it and answers with a page after `after` without
+                 *     them.
+                 *      */
+                before?: number;
+                /** @description With before only: read only events created at or after this time (still at most limit, and still extended back to where their turns start). Without before it is refused with 400. */
+                since?: string;
             };
             header?: never;
             path: {
@@ -4260,7 +14860,9 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Client-visible events after the supplied sequence. */
+            /** @description Client-visible events after the supplied sequence or, with before,
+             *     the newest events below it.
+             *      */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4277,6 +14879,14 @@ export interface operations {
             query?: {
                 /** @description Return events with a sequence strictly greater than this value. */
                 after?: components["parameters"]["After"];
+                /** @description Only events of these client event types, comma separated (for example types=workspace.setup,workspace.script.step); the parameter may also repeat. At most 32 types. A type the control plane does not serve to clients matches nothing. Omitted or empty, every client event type is served. nextAfter and hasMore follow the filtered events. */
+                types?: components["parameters"]["EventTypes"];
+                /** @description 1 opts this stream in to the session's live state. The caller is
+                 *     listed as a viewer while the stream stays open, and the stream also
+                 *     carries session.live frames (see SessionLiveState) whenever that
+                 *     state changes. Omitted, the stream carries only ClientEvents.
+                 *      */
+                live?: "1";
             };
             header?: never;
             path: {
@@ -4288,7 +14898,10 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Replay followed by live client-visible events. Each SSE data field
-             *     contains a ClientEvent; the SSE id is its sequence.
+             *     contains a ClientEvent; the SSE id is its sequence. With live=1 the
+             *     stream also carries `event: session.live` frames whose data is a
+             *     SessionLiveState. Those frames have no SSE id and never move the
+             *     replay cursor; each one replaces the previous state.
              *      */
             200: {
                 headers: {
@@ -4354,9 +14967,54 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSessionArtifactFile: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                token: string;
+                /** @description The file's path in the artifact directory; may contain slashes. */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file bytes, with Content-Type from the file extension. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description The file has not changed since the given ETag. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The access token is invalid or expired (artifact_access_invalid). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listWorkspaceFiles: {
         parameters: {
             query?: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
                 path?: string;
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -4385,6 +15043,8 @@ export interface operations {
     readWorkspaceFile: {
         parameters: {
             query: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
                 path: string;
             };
             header?: never;
@@ -4410,7 +15070,10 @@ export interface operations {
     };
     writeWorkspaceFile: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -4439,6 +15102,8 @@ export interface operations {
     readWorkspaceDiffFile: {
         parameters: {
             query: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
                 path: string;
             };
             header?: never;
@@ -4465,7 +15130,10 @@ export interface operations {
     };
     getWorkspaceDiff: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
+                repository?: components["parameters"]["WorkspaceRepository"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -4485,6 +15153,30 @@ export interface operations {
                 };
             };
             501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listWorkspaceRepositories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's repository checkouts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceRepositoryList"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -4519,7 +15211,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -4549,7 +15241,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -4587,6 +15279,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Offering"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED for a member who is not an owner or admin; provider_forbidden for a built-in the organization may not use. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description BYO_COMPUTE_DISABLED when bring-your-own compute, or the connection's provider, is not offered to the organization; not_found for a connection that is not the organization's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED when the connection cannot run sessions; no_provider_choice for a built-in choice without one. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listOrgHarnessVersions: {
+        parameters: {
+            query?: {
+                /** @description Look up the newest releases again instead of reading the control plane's cache. */
+                refresh?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every harness whose version AO Cloud manages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudHarnessVersions"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    installOrgHarnessVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description A harness whose version AO Cloud manages. */
+                agent: components["parameters"]["CloudHarnessAgent"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudHarnessInstallInput"];
+            };
+        };
+        responses: {
+            /** @description The harness as new sessions now run it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudHarnessVersion"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. Only organization owners and admins change the version. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description INVALID_HARNESS_VERSION (not a stable release of the harness), HARNESS_VERSION_NOT_NEWER (not newer than the AO-tested release), UNKNOWN_HARNESS_VERSION (the publisher has no such release), or UNVERIFIABLE_HARNESS_VERSION (the release installs something AO Cloud cannot check against its publisher's listing). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RELEASE_LOOKUP_UNAVAILABLE. The publisher could not be reached; nothing changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resetOrgHarnessVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description A harness whose version AO Cloud manages. */
+                agent: components["parameters"]["CloudHarnessAgent"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The harness as new sessions now run it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudHarnessVersion"];
                 };
             };
             default: components["responses"]["Error"];
@@ -4728,6 +15554,304 @@ export interface operations {
                     "application/json": {
                         parameters: components["schemas"]["CoderTemplateParameter"][];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listComputeProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The providers, in the order a client offers them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeProviderList"];
+                };
+            };
+            404: components["responses"]["ByoComputeDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listComputeConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnectionList"];
+                };
+            };
+            404: components["responses"]["ByoComputeDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateComputeConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The connection, without its secrets. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. Only organization owners and admins connect compute. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: components["responses"]["ByoComputeDisabled"];
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteComputeConnection: {
+        parameters: {
+            query?: {
+                /** @description Remove it even though ended sessions still reference it. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORG_ADMIN_REQUIRED. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description COMPUTE_CONNECTION_IN_USE: sessions that have not ended still run on the connection; end them first. COMPUTE_CONNECTION_CLEANING_UP (without force): no session runs on it, but ended sessions' sandboxes are still being removed from the account; details.sandboxesRemaining says how many, and force=true removes the connection anyway, leaving them there. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateComputeConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The connection, without its secrets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    validateComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection with its validation result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    prepareComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider needs no preparation; the connection with prepare state ready. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description Preparing started; the connection with prepare state running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description COMPUTE_CONNECTION_INVALID (validate the connection first) or COMPUTE_PREPARE_RUNNING (one prepare runs at a time). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -5005,6 +16129,131 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
+    compareWorkerArtifactManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerArtifactManifestInput"];
+            };
+        };
+        responses: {
+            /** @description The changed paths. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerArtifactManifestResponse"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            413: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putWorkerArtifactBlob: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-AO-Artifact-SHA256": string;
+            };
+            path: {
+                /** @description The file's path in the artifact directory; may contain slashes. */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The stored version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerArtifactBlobResponse"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            411: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            /** @description The body does not match its SHA-256 (checksum_mismatch). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    commitWorkerArtifacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerArtifactCommitInput"];
+            };
+        };
+        responses: {
+            /** @description The changes are committed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    registerWorkerArtifacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerArtifactRegistrationInput"];
+            };
+        };
+        responses: {
+            /** @description The committed files at the paths are registered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerArtifactRegistrationResult"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
     listWorkerChildren: {
         parameters: {
             query?: {
@@ -5259,6 +16508,37 @@ export interface operations {
             422: components["responses"]["ValidationError"];
         };
     };
+    fallBackWorkerChatStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerChatStartFallbackInput"];
+            };
+        };
+        responses: {
+            /** @description Whether the session moved to tui. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerChatStartFallbackResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["WorkerRoutesDisabled"];
+            /** @description The code is not one the control plane knows. */
+            422: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+        };
+    };
     ensureWorkerAgentTerminal: {
         parameters: {
             query?: never;
@@ -5381,6 +16661,198 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    getOrgBilling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's billing summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrgDailyBillingUsage: {
+        parameters: {
+            query?: {
+                /** @description How many local days to list, today included. Defaults to 7. */
+                days?: number;
+                /** @description The IANA time zone whose days to list, such as Europe/Berlin. Defaults to UTC. */
+                timeZone?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's daily session hours. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyBillingUsage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicFreeCloud: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's free first hour. */
+            200: {
+                headers: {
+                    /** @description public, max-age=300 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicFreeCloud"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrgCredits: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The credits and a page of the ledger. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditLedger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCreditCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    credits: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The Checkout page to open. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        url: string;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCreditOverflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditOverflowSetting"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setCreditOverflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditOverflowSetting"];
+            };
+        };
+        responses: {
+            /** @description The setting now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditOverflowSetting"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED for a member who is not an owner or admin (only they turn it on or off); forbidden for someone outside the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listCloudNotifications: {
         parameters: {
             query?: {
@@ -5481,6 +16953,401 @@ export interface operations {
                 };
                 content?: never;
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMyCloudNotifications: {
+        parameters: {
+            query?: {
+                status?: "all" | "unread" | "read";
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's notifications across organizations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPage"];
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMyCloudNotificationEvents: {
+        parameters: {
+            query?: {
+                after?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ordered durable notification events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationEventPage"];
+                    "text/event-stream": string;
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    changeMyCloudNotificationState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationStateChange"];
+            };
+        };
+        responses: {
+            /** @description How many notifications changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        updated: number;
+                    };
+                };
+            };
+            /** @description `validation_error`: the body names no target, or more than one (ids, all, or orgId with sessionId). */
+            422: components["responses"]["ValidationError"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's preferences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setMyNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPreferencesInput"];
+            };
+        };
+        responses: {
+            /** @description Every preference after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMyCommentThreads: {
+        parameters: {
+            query?: {
+                /** @description `open` (the default): threads not resolved, on sessions that have not ended. `resolved`: resolved threads, and every thread on a session that has ended (sessionTerminated), which can no longer be resolved; a restored session's threads are open again. */
+                status?: "open" | "resolved";
+                /** @description true lists only unread threads ("Unread only"). */
+                unread?: boolean;
+                /** @description The nextCursor of the previous page, with the same status and unread. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the caller's threads. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentThreadPage"];
+                };
+            };
+            /** @description `invalid_request`: status, unread or limit is not one of the allowed values. `invalid_cursor`: the cursor is not one this list gave. */
+            400: components["responses"]["Error"];
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    countMyUnreadCommentThreads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        count: number;
+                    };
+                };
+            };
+            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listRemoteHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's machines. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostRegistration"];
+            };
+        };
+        responses: {
+            /** @description Listed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `fixed_address_limit_reached`: the account uses all of its fixed addresses. A registration with `url` still succeeds. */
+            409: components["responses"]["Error"];
+            /** @description `validation_error`: the label or token is missing or invalid, `url` is invalid, or `url` is missing on a deployment that gives no fixed addresses. */
+            422: components["responses"]["ValidationError"];
+            /** @description `tunnel_rate_limited`: the account made too many fixed-address writes; try later. Also for a new `token` on a machine with a fixed tunnel, with or without `url`. */
+            429: components["responses"]["Error"];
+            /** @description `tunnel_unavailable`: the fixed address could not be made, or a new `token` could not retire the standing tunnel, with or without `url`. The listing is unchanged, and registering again retries. The machine's current run token may already have stopped working. */
+            502: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteRemoteHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putPushDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The app install's stable identifier. */
+                installId: components["parameters"]["PushInstallId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPushDeviceInput"];
+            };
+        };
+        responses: {
+            /** @description Registered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `validation_error`: the token is not an Expo push token, the platform is unknown, or the device name is too long. */
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePushDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The app install's stable identifier. */
+                installId: components["parameters"]["PushInstallId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed, or was not registered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    publishRemoteHostAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostAddress"];
+            };
+        };
+        responses: {
+            /** @description Published. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    ensureRemoteHostTunnel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostTunnelRequest"];
+            };
+        };
+        responses: {
+            /** @description The machine's fixed tunnel. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostTunnel"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            /** @description `fixed_addresses_unavailable`: this deployment gives no fixed addresses. A deployment that predates this route answers 404 without an error envelope. */
+            404: components["responses"]["Error"];
+            /** @description `fixed_address_limit_reached`: the account uses all of its fixed addresses. */
+            409: components["responses"]["Error"];
+            /** @description `tunnel_rate_limited`: the account made too many fixed-address writes; try later. */
+            429: components["responses"]["Error"];
+            /** @description `tunnel_unavailable`: the tunnel could not be made or replaced. A repair that could not delete the standing tunnel leaves it in place. */
+            502: components["responses"]["Error"];
+            /** @description `fixed_addresses_unavailable` from an older deployment that gives no fixed addresses; current ones answer 404, so a machine that keeps asking does not count as a server error. */
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

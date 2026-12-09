@@ -5,6 +5,22 @@ description: Commands provided by the current Go CLI.
 
 The `ao` CLI is a thin client for the local desktop app's daemon. Commands that operate on projects and sessions require the app and its daemon to be running. `ao start` opens or downloads the app, `ao status` inspects daemon state even when it is stopped, and `ao doctor` checks the local environment without requiring a running daemon. Run `ao <command> --help` to see flags supported by your installed version.
 
+**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and `ao task status <task-id>` or `ao task wait <task-id>` follows it. Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
+
+## Run the CLI
+
+The desktop app bundles the CLI and does not add it to your PATH. Until you link it, run it by its full path. On macOS:
+
+```bash
+"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao" status
+```
+
+On Windows and Linux the binary is `daemon/ao` (`ao.exe` on Windows) inside the app's `resources` folder.
+
+To use the short `ao` name in any terminal on macOS or Linux, open **Settings → General** and choose **Install** beside **ao command**. A new install makes this link by itself on first launch, when no `ao` is on your `PATH` yet and one of `/usr/local/bin`, `/opt/homebrew/bin` (macOS), `~/.local/bin` or `~/bin` is on your `PATH` and writable without a password. When none of those folders can be used, **Install** puts the link in `~/.local/bin` and offers **Add to PATH**, which adds one line to your shell startup file (`.zshrc`, fish's `config.fish`, or `.bashrc` on Linux). The link stays up to date with the app. On macOS, move the app to Applications first; an AppImage install does not show this row. Sessions that Orchestrator starts already have `ao` on their PATH.
+
+To have a coding agent run these commands for you, see [Set up with your coding agent](/guides/agent-setup).
+
 ## Command tree
 
 ```text
@@ -12,14 +28,17 @@ ao
 ├── start                         Open the desktop app (download it when needed)
 ├── stop                          Stop the local daemon
 ├── status                        Show daemon health
+├── serve                         Run the daemon without the desktop app
+├── service                       install, status, uninstall (keep serve running)
+├── setup                         Set up the daemon, agent, GitHub and project in one command
 ├── doctor                        Check the local Orchestrator environment
 ├── agent ls                      List built-in agent adapters and readiness
 ├── project                       add, ls, get, set-config, rm
 ├── spawn                         Create a worker or orchestrator session
-├── session                       ls, get, kill, restore, rename, cleanup, claim-pr,
-│                                 exit-agent, resume-agent, switch-agent, agent-switch
-├── automation                    create, list, get, update, delete, runs
-├── cue                           create, list
+├── task                          start, status, wait: hand off a task and check it started
+├── session                       ls, get, kill, restore, rename, cleanup, delete,
+│                                 claim-pr, exit-agent, resume-agent
+├── automation                    create, list, get, update, delete, run, runs
 ├── report                        Report worker progress or artifacts
 ├── orchestrator ls               List orchestrator sessions
 ├── send                           Send a message to a session
@@ -27,6 +46,8 @@ ao
 ├── review                         ls, trigger, cancel, submit
 ├── preview                        select/clear a target; start, status, stop a server
 ├── browser                        Control the selected session browser
+├── login, logout                  Sign in to your Orchestrator account
+├── hosts                          List your machines; status, share, pair, devices
 ├── import                         Import projects from legacy product data
 ├── completion                     Generate shell completions
 └── version                        Print build information
@@ -38,11 +59,14 @@ This reference omits internal commands such as `daemon`, `hooks`, `launch`, `age
 
 ### `ao start`
 
-Opens the installed desktop app. If the app is missing, the legacy launcher can download the latest release first. The desktop app starts and supervises the daemon.
+Opens the installed desktop app. If the app is missing, the legacy launcher can download the latest release first. The desktop app starts and supervises the daemon. After opening the app, `ao start` waits up to 30 seconds for the daemon to be ready, then says whether it is. If it isn't ready, it prints the daemon's state and what to run next.
 
 | Flag | Purpose |
 | --- | --- |
-| `--json` | Print the launch result as JSON. |
+| `--json` | Print the launch result as JSON, including the daemon's state as `daemon`. |
+| `--no-wait` | Exit right after opening the app, without waiting for the daemon. |
+
+`ao start --json` waits for the daemon too, so it can take up to 30 seconds to return. Before this release it returned as soon as the app opened. Scripts and agents that need that instant return should add `--no-wait`; the JSON then has no `daemon` field.
 
 For a new installation, download the desktop app from the [installation guide](/installation). The frozen npm package is a legacy launcher, not the current distribution channel.
 
@@ -65,13 +89,123 @@ Reports daemon state, process identity, run-file location, health, and readiness
 
 Use `ao session ls` for sessions.
 
+### `ao serve`
+
+Runs the Orchestrator daemon without the desktop app, for servers, scripts, and coding agents. It first checks the run file and `/readyz`: if a daemon already serves this data directory, `ao serve` reports it and exits 0 without starting another. If the run file points at a daemon for a different data directory (for example, you changed only `AO_DATA_DIR`), it exits 1 and asks you to set `AO_RUN_FILE` and `AO_PORT` too. Otherwise it starts the daemon in the background, waits until it is ready, and prints its URL.
+
+| Flag | Purpose |
+| --- | --- |
+| `--port <n>` | Loopback port for a new daemon. Defaults to `AO_PORT`, else `3001`. Ignored, with a warning, when a daemon is already running. |
+| `--background` | Start the daemon in the background and return once it is ready. This is the default; the flag exists for scripts that name it. |
+| `--foreground` | Run the daemon in this process, or watch the one already running, until no daemon is left (for launchd, systemd, or a terminal). |
+| `--timeout <duration>` | How long to wait for a background or still-booting daemon to become ready. A `--foreground` daemon run in this process starts without this limit. Default `2m`. |
+| `--json` | Print the result as JSON. |
+
+With `--json`, `ao serve` prints one object. Scripts can rely on these fields; new fields may be added, but none are renamed or removed:
+
+```json
+{
+  "status": "ready",
+  "port": 3001,
+  "pid": 12345,
+  "url": "http://127.0.0.1:3001",
+  "reused": false,
+  "runFile": "/Users/you/.ao/running.json",
+  "dataDir": "/Users/you/.ao/data"
+}
+```
+
+`reused` is `true` when an existing daemon was found. With `--foreground`, the object is printed only when `ao serve` reuses or follows a daemon. When it runs its own daemon in the process it prints nothing, so scripts should read the result from the default background mode. A failure exits 1 with the reason on stderr. With `--foreground`, a daemon that cannot take the data-directory lock because another Orchestrator process holds it exits 75. A bad flag exits 2.
+
+When you open the desktop app while this daemon runs, the app swaps in its own daemon on the same data directory. Because it replaced a headless daemon, the app keeps that one running after it quits. A daemon the app starts when no `ao serve` daemon is running quits with the app, and the service section below covers that case. Stop either with `ao stop`.
+
+With `--foreground`, `ao serve` stays running for as long as a daemon serves the data directory, following the app's swap. It exits 0 after a clean stop such as `ao stop`, and 1 when the daemon crashed or was the desktop app's own and quit with the app, so a service manager starts a new one.
+
+Usage analytics are on by default for release builds outside CI and containers. Source builds have no default PostHog key. Analytics stay off when you turn off **Share usage analytics** in the app or set `DO_NOT_TRACK=1` or `AO_TELEMETRY_REMOTE=off`. Local daemon events remain available. For deliberate export tests, `AO_TELEMETRY_REMOTE=posthog` requires a PostHog key and respects opt-outs.
+
+### `ao service`
+
+Keeps `ao serve` running across logins and reboots, as a user service that never needs `sudo`. On Linux it keeps running while you are logged out only with lingering; see below.
+
+| Command | Purpose |
+| --- | --- |
+| `ao service install` | Write the service, start it, and wait until the daemon is ready. |
+| `ao service status` | Show whether the service is installed and loaded, and the daemon's state. |
+| `ao service uninstall` | Stop the service and remove the file `install` wrote. |
+
+| Platform | Service |
+| --- | --- |
+| macOS | launchd user agent `~/Library/LaunchAgents/dev.agent-orchestrator.serve.plist` |
+| Linux | systemd user unit `~/.config/systemd/user/agent-orchestrator-serve.service` |
+| Windows | Not supported yet. Run `ao serve` from a logon task instead. |
+
+The service runs `ao serve --foreground` with the `PATH`, `AO_DATA_DIR`, `AO_RUN_FILE`, `AO_PORT`, `DO_NOT_TRACK`, and `AO_TELEMETRY_*` values of the shell you install from, so the daemon finds the same agents and tools. Run `ao service install` again after changing them. A custom `AO_DATA_DIR` or `AO_RUN_FILE` gets its own service name, so it never replaces your main one. The service restarts the daemon if it crashes; `ao stop` stops it until the next login. When a daemon is already running for the same data directory (for example, the desktop app's), the service watches it instead of starting a second one, and starts its own if that daemon crashes or quits with the app. Because the service cannot tell `ao stop` from the app quitting, stopping the desktop app's own daemon also makes the service start one; run `ao service uninstall` first to keep Orchestrator stopped. `install` and `uninstall` only touch a file that `ao service install` wrote. If the self-hosted host setup script already installed its own service (`dev.aoagents.self-hosted` / `ao-self-hosted.service`) for the same data directory, `install` refuses and prints how to remove it, since that service already keeps the daemon running.
+
+`install` accepts `--port`, `--no-wait`, `--timeout`, and `--json`; `status` and `uninstall` accept `--json`. On Linux, a user service starts when you log in and stops when you log out unless lingering is on; `install` and `status` report it (`"linger"` in `--json`) with the command to turn it on, `loginctl enable-linger <user>`. On a headless server, turn it on so the service runs from boot. `journalctl --user -u agent-orchestrator-serve` shows early `ao serve` failures for the default service; for a custom `AO_DATA_DIR` or `AO_RUN_FILE`, use the name `ao service status` prints.
+
+### `ao setup`
+
+Takes Orchestrator from installed to ready for a task in one command. It is built for coding agents asked to "set up Orchestrator", and works the same from a terminal.
+
+```bash
+ao setup --path ~/code/my-app --json
+```
+
+It runs these steps in order and reports each as `{step, status, detail, fix}`, where `status` is `ok`, `fixed`, `skipped`, `needs_human`, or `failed`:
+
+| Step | What it does |
+| --- | --- |
+| `daemon` | Reuses the daemon serving this data directory, or starts one in the background the same way `ao serve` does. |
+| `agent` | Picks an agent for each role. `--worker-agent`/`--orchestrator-agent` set one role each, and `--agent` sets every other role. Without them, a registered project keeps its saved agents. On a registered project, a flag that differs from a saved agent takes effect only with `--yes`; without it, setup reports `needs_human` and does not replace the saved agents. A role that still has none gets the coding agent running the command (detected from its environment, `AI_AGENT` first), otherwise the first ready agent. Checks that it is installed and signed in, asking the agent's own sign-in status command when the daemon cannot tell. It never installs an agent or signs one in. |
+| `github` | Checks that the GitHub CLI is signed in. It never runs `gh auth login`. For a repository with a `github.com` remote, a missing or signed-out `gh` needs you (`needs_human`). Otherwise the step is advisory: `skipped`, with its fix in `next_actions`, and setup can still be ready. |
+| `project` | Registers `--path` (default: `AO_PROJECT_ID`'s project inside an Orchestrator session, otherwise the Git repository containing the current directory; a linked worktree resolves to its main repository) with the chosen agent for workers and the orchestrator, or reuses its registration. A repository with no remote gets its checked-out branch as the default branch, as `ao project set-config --default-branch` would. Setup uses `origin`, else the first remote, and saves another remote's branch remote-qualified (`upstream/main`). If that remote's default branch cannot be resolved (never fetched, unreachable), setup uses its `main` or `master` tracking branch if present. Otherwise it reports `needs_human` with `git -C <repo> fetch <remote> && git -C <repo> remote set-head <remote> --auto` (or `ao project set-config <id> --default-branch <branch>` if the remote stays unreachable). It never picks the checked-out branch there. |
+| `first-run` | Reports that a registered project makes the desktop app skip its first-run screens. |
+| `start` | Only with `--start "<task>"`: starts the task as `ao task start --wait` does, on the project's orchestrator or, with `--worker`, on one worker. |
+| `verify` | Sums up: `ready` is true when nothing is left to do. |
+
+| Flag | Purpose |
+| --- | --- |
+| `--path <repo>` | Repository to register. |
+| `--agent <id>` | Agent to use. `--worker-agent` and `--orchestrator-agent` override one role. |
+| `--start "<task>"` | Start this task once setup is ready. Add `--worker` for a single worker. |
+| `--yes` | Replace agents already saved on a registered project with the ones you passed. Without it, setup keeps them and reports `needs_human`. |
+| `--check` | Report what is set up and what is missing. Changes no setup state and never starts the daemon. It still runs read-only checks, such as the agents' own sign-in status commands and a bounded, non-interactive `git ls-remote` for the default branch, and records the usual CLI usage event. |
+| `--dry-run` | Show what setup would do, without changing anything. |
+| `--json` | Print one object: `{ready, agent, project, steps, next_actions, task}`. |
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Ready, and the task started when `--start` was given. `--dry-run` also exits 0 when it only found work to do; its `ready` stays `false`. |
+| `10` | A person must act first. `next_actions` lists the exact commands, such as the agent's login command or `gh auth login`. With `--check`, also when `ao setup` still has work to do. |
+| `1` | A step failed, or the task started with `--start` failed. If `task.taskId` is set, check it with `ao task status` before starting the task again. |
+| `2` | Usage error. |
+| `3` | The task started with `--start` is waiting on you. |
+| `4` | The task started with `--start` was submitted, but the wait ended before it was confirmed (still queued, not confirmed in time, or interrupted). Do not start it again; follow it with `ao task wait <taskId>`. |
+
+```json
+{
+  "ready": false,
+  "agent": { "id": "my-agent", "source": "caller", "detectedFrom": "AI_AGENT", "authStatus": "unauthorized", "worker": "my-agent", "orchestrator": "my-agent" },
+  "project": { "id": "my-app", "path": "/Users/me/code/my-app", "defaultBranch": "main", "reused": false },
+  "steps": [
+    { "step": "daemon", "status": "ok", "detail": "daemon running at http://127.0.0.1:3001 (pid 4242)", "fix": "" },
+    { "step": "agent", "status": "needs_human", "detail": "using my-agent (the calling agent, detected from AI_AGENT): agent my-agent is not signed in (or use `ao setup --path /Users/me/code/my-app --yes --agent other-agent`)", "fix": "my-agent login" }
+  ],
+  "next_actions": ["my-agent login"],
+  "task": null
+}
+```
+
+The `steps` list above is shortened. A daemon that `ao setup` starts follows the same usage-analytics setting as `ao serve`. Once setup is ready, open the app on macOS with `open "/Applications/Agent Orchestrator.app"`.
+
 ### `ao doctor`
 
 Checks Orchestrator configuration, the data directory and database, daemon state, Git, GitHub authentication, and the platform runtime (`tmux` on macOS/Linux; ConPTY is built into Windows).
 
 | Flag | Purpose |
 | --- | --- |
-| `--json` | Print checks as JSON. |
+| `--json` | Print checks as JSON, one entry per agent harness. |
+| `--verbose` | List every agent harness. Without it, agents that aren't installed are summarized on one line. |
 
 ## Projects and agents
 
@@ -90,17 +224,15 @@ Agent adapters are compiled into Orchestrator. There is no plugin marketplace or
 
 | Command | Purpose |
 | --- | --- |
-| `ao project add` | Register a local Git repository or multi-repository workspace. Scratch is an Orchestrator-managed built-in project. |
+| `ao project add` | Register a local Git repository or multi-repository workspace. Pass `--default-branch <branch>` for a repository with no remote. Scratch is an Orchestrator-managed built-in project. |
 | `ao project ls` | List registered projects. |
 | `ao project get <id>` | Show one project and its resolved configuration. |
 | `ao project set-config <id>` | Update typed per-project configuration. |
 | `ao project rm <id>` | Remove a project registration. |
 
-`set-config` replaces the entire project config, even when you use a focused flag. Its JSON decoder ignores unknown keys, and it drops existing `effort` values; `ao project get --json` cannot show effort. See [Projects: update from the CLI](/configuration/projects#update-from-the-cli) for safe alternatives and details. This command does not edit the old `agent-orchestrator.yaml` file.
+Focused `set-config` flags change only the fields they name and keep the rest of the saved config. `--config-json` replaces the entire project config, and its JSON decoder ignores unknown keys. See [Projects: update from the CLI](/configuration/projects#update-from-the-cli) for safe alternatives and details. This command does not edit the old `agent-orchestrator.yaml` file.
 
-Use `ao automation create`, `list`, `get`, `update`, `delete`, and `runs` to manage recurring work. To create one, provide a project, name, prompt, and exactly one schedule: `--cron` or `--rrule`. Set `--timezone` to an IANA time-zone name such as `America/New_York`. Pause a definition with `ao automation update <id> --enabled=false`. See [schedule behavior](/configuration/lifecycle-automation#what-ao-handles).
-
-`ao cue create --project <id> --name <name>` requires exactly one `--command` or `--prompt`. `ao cue list --project <id>` lists definitions. Editing, deleting, and invoking Cues is available in the desktop; the CLI does not have a `cue run` command.
+Use `ao automation create`, `list`, `get`, `update`, `delete`, `run`, and `runs` to manage recurring work. To create one, provide a project, name, prompt, and exactly one schedule: `--cron`, `--rrule`, or `--when-called` to run on each POST to the automation's [hook address](/configuration/lifecycle-automation#run-when-called). With `--cron` or `--rrule`, set `--timezone` to an IANA time-zone name such as `America/New_York`. Pause a definition with `ao automation update <id> --enabled=false`. Start one run now with `ao automation run <id>`; it works while the definition is paused and leaves its schedule unchanged. Add `--continue-session` to send each run's prompt to the last run's chat instead of starting a new session. See [schedule behavior](/configuration/lifecycle-automation#what-ao-handles).
 
 ## Sessions
 
@@ -125,13 +257,68 @@ Important flags include:
 | `--prompt <text>` | Initial prompt. |
 | `--standalone` | Projectless worker; requires an explicit agent and excludes project, branch, issue, PR, and orchestrator options. |
 | `--model <model>` | Override the selected provider model for this spawn. |
+| `--permission <mode>` | Permission mode for this spawn: `default`, `accept-edits`, `auto`, or `bypass-permissions`. A spawn from a session in the same project may choose an equal or stricter mode than the project's role setting. When the project sets none, an orchestrator cannot exceed its own mode. |
 | `--tracker-provider github\|gitlab` | Select the issue provider for `--issue`. |
 | `--issue <id>` | Associate a tracker issue. |
 | `--claim-pr <ref>` | Claim an existing pull request after spawning. |
 | `--no-takeover` | Refuse a PR already owned by another active session. |
+| `--review` | Claim the PR to review it, not work on it: automatic CI and review-comment fixing and native auto-review are turned off first. Implies `--no-takeover`. Requires `--claim-pr`. |
 | `--skip-agent-check` | Skip only the CLI-side install/auth preflight. |
 
 Orchestrator chooses a project in this order: `--project`, `AO_PROJECT_ID`, the project for `AO_SESSION_ID`, then the closest registered project containing the current directory. Before spawning, Orchestrator refreshes the selected agent's readiness unless you use `--skip-agent-check`. Readiness is advisory.
+
+### `ao task`
+
+Hands a task to Orchestrator and reports, through its exit code, whether the agent really picked it up. It is meant for scripts and for other coding agents.
+
+```bash
+ao task start "Fix the failing login test" --wait --json
+```
+
+By default the project's orchestrator receives the task, plans it, and starts workers. With `--worker`, a single worker session takes the task directly. Without `--project`, Orchestrator uses `AO_PROJECT_ID`, then the closest (most specific) registered project that contains the current directory. It exits `2` as a usage error when no project contains it, or when several tie for the closest match.
+
+| Command | Purpose |
+| --- | --- |
+| `ao task start "<brief>"` | Start the task. Flags: `--project <id>`, `--worker`, `--agent <id>` and `--base <branch>` (only with `--worker`), `--wait`, `--timeout <duration>` (default `120s`), `--json`. |
+| `ao task status <task-id>` | Report the task's status once. Supports `--json`. |
+| `ao task wait <task-id>` | Wait until the task has started, failed, or needs you. Supports `--timeout` and `--json`. |
+
+Without `--json`, `start` also prints the agent, model and effort the session got, and the setting each one came from when it matches one, for example `model: opus (project worker model)`. `agent default` means none is set, so the agent uses its own. The orchestrator path reports the project's orchestrator, which may have been running already, so it prints the values without a setting.
+
+`start --wait` behaves like `start` followed by `wait`. A status read that fails for a passing reason, such as the daemon being briefly unreachable, doesn't end a wait; it keeps polling within `--timeout`. A task has started once its turn has finished, or has stayed running for a few seconds before `--timeout` ends. `wait` confirms that the task started, not that it finished, so an approval the agent asks for later is not seen by that call. Once it has started, poll `ao task status` every so often until it reports `done`, `failed` or `needs_input`; another `ao task wait` would return again as soon as the task is running. For a terminal (TUI) task this works when its agent records turns (Claude Code does); otherwise check the session with `ao session get <id>`. If a terminal agent's turn records no reply and it has been back at its prompt for about 20 seconds, the task reads `needs_input`: the turn most likely ended on an error, such as a usage limit, that shows only in that session. Until then it reads `starting`, so a wait does not report it as started. It keeps reading `needs_input` after the session records later work, since that work is not proof the task was done. Before starting, Orchestrator checks that each agent involved is signed in, and stops if one definitely is not. Without `--worker`, `--agent` and `--base` exit `2` as a usage error, because the orchestrator chooses agents and branches for its workers; set project defaults with `ao project set-config` instead.
+
+For a task sent to a Chat orchestrator, the status includes the workers it started: `needs_input` if any of them needs you, `running` while the orchestrator or any worker is still working, `failed` if a worker failed after the orchestrator's turn ended, and `done` only when the orchestrator and all its workers have finished. Each worker is read at the turn it is running now (otherwise its latest), so follow-up work the orchestrator sends it keeps the task `running`, and an approval on its running turn reads `needs_input` even when a follow-up is queued. A worker that cannot be read keeps the task `running`. After a retry of the orchestrator's turn, only the current attempt's workers can fail the task. Workers that existed before the task are not tracked. A terminal (TUI) worker is read from its recorded turns too; one whose agent records none never reads `done`, so the task stays `running`. A terminal orchestrator's history does not name the workers it started, so its status covers its own turn only: its `done` does not mean its workers have finished.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | With `--wait` or `ao task wait`: the task started, running or done. A one-shot read (`ao task status`, or `start` without `--wait`) also exits `0` while the task is `starting` or `queued`, so check `status`. |
+| `1` | The task failed: the session could not start, or the agent's turn failed. Also a lookup that cannot succeed, such as a 404 for the session (this ends `ao task wait` too), or a status read that failed outside a wait. Transient read errors during a wait are retried within `--timeout`. A failed read does not prove the task failed, so when `taskId` is set, check it with `ao task status` before submitting again. |
+| `2` | Usage error: the command itself needs fixing. It prints no JSON. |
+| `3` | The task is waiting on you, for example for an approval, or a terminal agent stopped without replying (its turn likely ended on an error such as a usage limit). Look at it in Orchestrator; starting the task again would run it twice. |
+| `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a caller's timeout). The output still has the `taskId`; don't start the task again, follow it with `ao task wait`. If `fix` says the brief was typed into a terminal orchestrator but not submitted, submit it in that session first: waiting doesn't submit it. |
+
+With `--json`, the command prints one object:
+
+```json
+{
+  "status": "failed",
+  "taskId": "my-app-3",
+  "sessionIds": ["my-app-3"],
+  "reason": "Not logged in · Please run /login (auth_required)",
+  "fix": "run `claude auth login`, then retry"
+}
+```
+
+`status` is `starting`, `queued` (accepted; runs after the agent's current turn), `running`, `done`, `failed`, or `needs_input`. `taskId` is what you pass to `ao task status` or `ao task wait`:
+
+- a worker task: the worker's session ID;
+- a task sent to a Chat orchestrator: `<orchestrator-session>:<turn>`;
+- a task sent to a terminal (TUI) orchestrator: `<orchestrator-session>:tui-<unix ms>-<length>-<hash>`, the first turn that session recorded from when the brief was sent that carries this brief (other work recorded after the send is never taken for it, and session activity alone never confirms it);
+- empty when no task id could be reported. That does not prove no task exists: if the reason says the daemon accepted the task without a turn id, or that delivery could not be confirmed, check the session with `ao session history <id>` before starting it again.
+
+For `needs_input`, `fix` names the session that owns the pending request: the orchestrator when its own turn asks, or the worker when a tracked worker asks. Answer in the session `fix` names.
+
+A terminal (TUI) session is judged by the turns its agent records, as `ao session history` shows them (Claude Code records them): a task reads `done` once its turn is recorded with a reply, even if it finished between polls. A very long brief is recorded shortened. The brief's first record wins: once a complete record of it appears, an earlier shortened record that agrees with it is its turn, and shortened records that disagree were another brief. Without a complete record, if two different shortened records match it, the task stays `starting` rather than guess. For a terminal orchestrator, `done` confirms its own turn only; its history has no records of the workers it started, so check those with `ao session ls --include-terminated`. A terminal orchestrator that was just started gets about 15 seconds to boot before the brief is typed in; if the brief still lands unsubmitted, the command exits `4` with the task id, and you submit it in that session rather than starting the task again. A terminal session whose agent records no turns only shows idle or working, so it is never `done`; if `ao task wait` sees a terminal worker (followed by its session id) working and then back at its prompt, it reports `running`. A terminal orchestrator's task is never confirmed that way, since activity cannot show that it took the brief: without a matching recorded turn, a blocked session reads `needs_input` (check it for an approval prompt), an exited or archived one reads `failed`, and otherwise it stays `starting`, so the wait can end with exit `4`. If the wait times out, the reason says which case it was. `sessionIds` lists the session that runs the task and any workers the orchestrator started for it; their state is part of `status`. A task that finished stays `done` after its session or a worker is archived; only a session archived before its turn finished makes it `failed`. A chat task id whose turn is not in the session's history fails once the CLI has read back to the start of that history; until then it reads `starting`. When the agent is not signed in, `fix` gives the agent's own login command. `ao spawn`, `ao send`, and the session states are unchanged.
 
 ### `ao session`
 
@@ -142,12 +329,11 @@ Orchestrator chooses a project in this order: `--project`, `AO_PROJECT_ID`, the 
 | `ao session kill <id>` | Terminate a session. Dirty workspaces are preserved. |
 | `ao session restore <id>` | Relaunch a terminated session when recovery is supported. |
 | `ao session exit-agent <id>` | Stop the controller while retaining the session. |
-| `ao session resume-agent <id>` | Start the controller again in that session. |
+| `ao session resume-agent <id>` | Start the controller again in that session. Also retries a session that failed to start. |
 | `ao session rename <id> <name>` | Change its display name. The project orchestrator cannot be renamed. |
-| `ao session cleanup` | Reclaim eligible terminated workspaces; supports `--dry-run`. |
-| `ao session claim-pr [<session-id>] <pr-ref>` | Attach an existing PR; omitting the session uses `AO_SESSION_ID`. |
-| `ao session switch-agent <id> <target-harness>` | Switch a compatible session to another harness. |
-| `ao session agent-switch ls <session-id>` | Inspect agent-switch attempts. |
+| `ao session cleanup` | Reclaim eligible terminated workspaces; supports `--dry-run`. Workspaces already released are not listed again. |
+| `ao session delete <id>` | Permanently delete a terminated session and its AO history once its worktree is cleaned up; `--cleanup` cleans it up first, never forced; `--keep-artifacts` keeps its artifact files, view only, on the Artifacts page. Branches, PRs and agent account usage totals are kept. |
+| `ao session claim-pr [<session-id>] <pr-ref>` | Attach an existing PR; omitting the session uses `AO_SESSION_ID`. `--review` claims it to review: automatic CI and review-comment fixing and native auto-review are turned off first, and it never takes the PR from another active session. `--review=false` turns fixing back on to take it over. |
 
 Most lookup commands accept `--project` to disambiguate a session ID.
 
@@ -179,7 +365,7 @@ Inside a worker, `ao report "Progress summary"` sends a report to its existing o
 
 Needs-input reports are sent immediately. Stuck reports may interrupt or combine with other reports. Done reports wait five minutes before delivery; ordinary checkpoints can wait up to one hour.
 
-For a structured report, choose one state flag: `--checkpoint`, `--needs-input`, `--stuck`, or `--done`. Include `--note` with it. Attach reviewable deliverables with `--artifact`, `--pr-created`, or `--pr-reviewed`; pull-request flags require full URLs. Do not combine free-form text with structured state or output flags.
+For a structured report, choose one state flag: `--checkpoint`, `--needs-input`, `--stuck`, or `--done`. Include `--note` with it. `--note` and free-form text are each limited to 1000 characters. Attach reviewable deliverables with `--artifact`, `--pr-created`, or `--pr-reviewed`; pull-request flags require full URLs. Do not combine free-form text with structured state or output flags.
 
 ```bash
 ao report --done --note "Focused tests passed"
@@ -187,11 +373,41 @@ ao report --done --note "Focused tests passed"
 
 `ao report` must run in a worker environment that provides `AO_SESSION_ID`.
 
+## Agent tokens and limits
+
+Unreleased: an agent that runs `ao` from outside the app can have its own token, and the daemon holds that token to a limit. A caller with no token on this machine is still you, with no limit.
+
+```bash
+ao token create ci-bot --level operate --project my-app --expires 30d
+export AO_TOKEN=aoa_...   # printed once by the command above
+ao whoami
+```
+
+| Command | Purpose |
+| --- | --- |
+| `ao token create <name>` | Create a token. `--level read\|operate\|manage` sets what it may do, `--project <id>` limits it to projects, and `--expires 12h` sets when it ends (30 days by default, `never` for no end). |
+| `ao token ls` / `ao token revoke <id-or-name>` | List or end tokens. |
+| `ao whoami` | Show who the daemon takes the caller to be, and its limit. |
+| `ao actions ls` / `ao actions show <action>` | List the actions a limited caller can reach, with each action's input. |
+| `ao call <action> --input '<json>'` | Run one listed action that has no command of its own. |
+| `ao session wait <id>...` | Block until a session stops working or asks for an answer. `--timeout` defaults to 10 minutes. |
+| `ao send --session <id> --message "..." --wait` | Send a message and block until the session answers it. |
+
+`read` can look at sessions, projects and settings. `operate` can also start, message and stop sessions, answer their questions, merge pull requests, add a project, create and edit automations, and run an automation now. `manage` can also change project settings and machine settings, and remove projects, automations and sessions. A call above the limit is refused and never asks for approval.
+
+Only `read` is a hard limit. A token that can start or message a session can have that session run any command as you, so give `operate` or `manage` only to an agent you trust with this machine. A session has no limit of its own, and it keeps running when the token that started it is ended.
+
+Inside a session, `AO_TOKEN` is not used: the session is the caller, so a token exported in your shell profile does not change the sessions the app starts.
+
+Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage or an unknown action, `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the limit or the token. A wait on a session that was terminated exits `1`.
+
+The limit covers calls to the daemon. It does not confine a process that runs as your OS user, and an agent's permission mode stays separate.
+
 ## Pull requests and reviews
 
 | Command | Purpose |
 | --- | --- |
-| `ao pr merge <pr-number>` | Request a merge through the owning SCM provider. |
+| `ao pr merge <pr-number> --url <pr-url> --expected-head-sha <sha>` | Request a merge through the owning SCM provider. |
 | `ao pr resolve-comments <pr-number> [comment-id...]` | Resolve selected or eligible review comments. |
 | `ao review ls [worker-session-id]` | List review state for a worker. Defaults to the calling session. |
 | `ao review trigger [worker-session-id]` | Start Orchestrator's reviewer on a worker's PR heads; defaults to the calling session. Fetches the PRs fresh from the provider first; `--pr <url>` reviews only that PR, attaching it if needed. Fails on a head that already has a review unless `--rerun`. `--agent`, `--model`, `--effort` pick the reviewer for one pass; `--no-inject` keeps auto-inject unchanged. Aliases: `execute`, `restart`. |
@@ -229,6 +445,24 @@ The first `ao browser snapshot --delta` returns the full page tree. Later calls 
 
 Network capture is off by default. When enabled, it records bounded metadata only, excludes request and response bodies and sensitive values, and expires automatically.
 
+## Remote access
+
+### `ao login`, `ao hosts`, `ao remote`
+
+Sign in to your Orchestrator account, run commands on any of its machines, and let your other devices use this machine through its authenticated remote listener.
+
+| Command | Purpose |
+| --- | --- |
+| `ao login` | Sign in to your Orchestrator account from this machine: it prints a sign-in link and a QR code, and waits up to 5 minutes for you to sign in from any device. It does not add this machine to the account; `ao remote on` does. `--no-qr` prints only the link. |
+| `ao logout` | Forget this machine's sign-in. The machine stays on the account. |
+| `ao hosts` | List your account's machines and whether each is online. Add `--host NAME` to `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` or `search` to run it on one of them. |
+| `ao remote` | Show the host ID, addresses, and whether the address is fixed. Add `--show-password` to also print the pairing password; treat that output as a credential. |
+| `ao remote on\|off` | Turn remote access on or off. `on` serves it through a Cloudflare tunnel, signs in first when needed, and adds this machine to your account, so it gets a fixed address and appears on every device signed in to it. `--lan` keeps a LAN listener too; `--lan-only` serves only the LAN and needs no account. `--label` sets its name (default: the name the account already has for it, else the hostname); `--no-qr` prints only the sign-in link. Turning it off keeps sessions running. |
+| `ao remote pair` | Print the address and a one-time pairing code. One device can use it, within 10 minutes, and gets its own token. |
+| `ao remote devices` | List the devices that can reach this machine. `devices revoke <ID>` revokes one; `devices revoke --all` revokes every device and rotates the pairing password. A machine signed in with `ao login` stays on the account; otherwise the account is unlinked too. |
+
+`ao remote on` is how a VM or other machine without the desktop app joins your account. See [Connect a VM or other headless machine](/configuration/remote-access#connect-a-vm-or-other-headless-machine). Releases before these commands name them `ao remote-host link`, `status`, `enable`, `disable`, `pair`, `devices` and `require-device-credentials`, and have no `ao login` or `ao hosts`. Newer releases still accept `ao remote-host` for now and print the new name.
+
 ## Migration and shell integration
 
 | Command | Purpose |
@@ -245,8 +479,17 @@ Network capture is off by default. When enabled, it records bounded metadata onl
 | `AO_RUN_FILE` | `~/.ao/running.json` | Daemon identity and port handshake. |
 | `AO_DATA_DIR` | `~/.ao/data` | Daemon data directory. |
 | `AO_REQUEST_TIMEOUT` | `60s` | REST request timeout. |
-| `AO_SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown limit. |
+| `AO_SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown limit. It also scales how long a starting daemon waits for a previous daemon to release the data directory (9 × this + 18 s). |
 | `AO_SESSION_ID` | unset | Current session context for preview, browser, and in-session calls. |
 | `AO_PROJECT_ID` | unset | Current project context for spawn resolution. |
+| `AO_TOKEN` | unset | Unreleased: the agent token the CLI presents. The caller is then held to that token's limit. |
 
-All current Orchestrator application state stays under `~/.ao` unless `AO_DATA_DIR` or `AO_RUN_FILE` overrides it.
+All current Orchestrator application state stays under `~/.ao` unless `AO_DATA_DIR` or `AO_RUN_FILE` overrides it. The one file outside it is the service definition that `ao service install` writes, which holds no state.
+
+## Report a problem
+
+Unreleased: `ao triage` collects bounded, redacted diagnostics and opens Claude Code
+or Codex to help draft a report, even with the daemon down. Files go under
+`$AO_DATA_DIR/triage` when set, otherwise `~/.ao/triage`. After the agent exits,
+review the text and answer `[y/N]` before posting. Use `--no-launch` to prepare
+files only, or `--agent claude|codex` to choose an installed agent.

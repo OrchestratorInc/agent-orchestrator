@@ -17,6 +17,7 @@ type reportOptions struct {
 	noteSet                             bool
 	artifacts, prsCreated, prsReviewed  []string
 	checkpoint, needsInput, stuck, done bool
+	json                                bool
 }
 
 type reportAPIOutput struct {
@@ -43,7 +44,7 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 		return ctx.report(cmd.Context(), args, o)
 	}}
 	f := cmd.Flags()
-	f.StringVar(&o.note, "note", "", "Structured state note")
+	f.StringVar(&o.note, "note", "", "Structured state note (maximum 1000 characters)")
 	f.StringArrayVar(&o.artifacts, "artifact", nil, "Attach an opaque artifact reference (repeatable)")
 	f.StringArrayVar(&o.prsCreated, "pr-created", nil, "Attach a created GitHub PR or GitLab MR (repeatable)")
 	f.StringArrayVar(&o.prsReviewed, "pr-reviewed", nil, "Attach a reviewed GitHub PR or GitLab MR (repeatable)")
@@ -51,6 +52,7 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&o.needsInput, "needs-input", false, "Report that input is needed")
 	f.BoolVar(&o.stuck, "stuck", false, "Report that work is stuck")
 	f.BoolVar(&o.done, "done", false, "Report that work is done")
+	f.BoolVar(&o.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -121,7 +123,10 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		apiOutputs[i] = reportAPIOutput{Kind: string(output.Kind), Reference: output.Reference}
 	}
 	var response reportAPIResponse
-	return c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response)
+	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response); err != nil || !o.json {
+		return err
+	}
+	return writeJSON(c.deps.Out, response)
 }
 
 func legacyReportStatus(value string) bool {

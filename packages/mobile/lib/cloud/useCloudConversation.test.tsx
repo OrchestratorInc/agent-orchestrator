@@ -1,0 +1,722 @@
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetCloudAccountCaches } from "./accountCaches";
+import type { ConversationSnapshot } from "../chat/types";
+import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
+import type { CloudClient } from "./client";
+import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
+import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
+
+const storage = vi.hoisted(() => ({
+	getItem: (async (_key: string) => null) as (key: string) => Promise<string | null>,
+	setItem: (async (_key: string, _value: string) => undefined) as (key: string, value: string) => Promise<void>,
+	removeItem: (async (_key: string) => undefined) as (key: string) => Promise<void>,
+}));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getItem: (key: string) => storage.getItem(key),
+	setItem: (key: string, value: string) => storage.setItem(key, value),
+	removeItem: (key: string) => storage.removeItem(key),
+} }));
+vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
+const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
+vi.mock("./eventStream", () => ({
+	followCloudSessionEvents: (input: { onEvents(events: unknown[]): void; onLive?(live: unknown): void }) => {
+		streams.onEvents = input.onEvents;
+		streams.onLive = input.onLive;
+		return () => { streams.onEvents = undefined; streams.onLive = undefined; };
+	},
+}));
+
+// Cursor's worker lists no chat models, so no catalog is asked for.
+const SESSION = {
+	id: "s1", orgId: "org", projectId: "p", kind: "worker", harness: "cursor", displayName: "Long task", branch: "ao/long",
+	mode: "trusted", interfaceMode: "chat", activityState: "active", status: "working", runtimeConnected: true, observedState: "running",
+	isTerminated: false, createdAt: "2026-11-09T10:00:00Z", updatedAt: "2026-11-09T12:00:00Z",
+} as unknown as CloudSession;
+
+// One turn per 50 events, each opened by its prompt, as the control plane pages them.
+const event = (sequence: number): CloudClientEvent => {
+	const turnId = `t${Math.ceil(sequence / 50)}`;
+	const opens = sequence % 50 === 1;
+	return {
+		sessionId: "s1", sequence, createdAt: new Date(Date.UTC(2026, 10, 9, 10, 0, sequence)).toISOString(),
+		type: opens ? "chat.user_message" : sequence % 50 === 0 ? "chat.turn_completed" : "chat.assistant_delta",
+		payload: opens ? { turnId, text: `Prompt ${turnId}` } : { turnId, itemId: "a", text: "." },
+	};
+};
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => event(from + index));
+const page = (events: CloudClientEvent[], extra: Partial<CloudChatEventsPage> = {}): CloudChatEventsPage => ({ events, hasMore: false, nextAfter: events.at(-1)?.sequence ?? 0, ...extra });
+
+type Query = { after?: number; before?: number; since?: string; limit?: number };
+/** A control plane holding events 1–450 that reads back. */
+function cloud(newest = 450) {
+	const listChatEvents = vi.fn(async (_org: string, _session: string, query: Query): Promise<CloudChatEventsPage> => {
+		if (query.after !== undefined) return page(range(query.after + 1, newest), { hasOlder: false, nextBefore: query.after + 1 });
+		if (query.before === CLOUD_CHAT_NEWEST) return page(range(newest - 149, newest), { hasOlder: true, nextBefore: newest - 149 });
+		if (query.since) return page(range(201, 300), { hasOlder: true, nextBefore: 201 });
+		return page(range(1, 200), { hasOlder: false, nextBefore: 1 });
+	});
+	return {
+		baseUrl: "https://cloud",
+		listChatEvents,
+		getSession: vi.fn(async () => ({ session: SESSION })),
+		touchPresence: vi.fn(async () => undefined),
+	} as unknown as CloudClient & { listChatEvents: typeof listChatEvents };
+}
+
+let renderer: ReactTestRenderer | undefined;
+let chat: CloudConversation;
+function Probe({ client }: { client: CloudClient }) {
+	chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active: true });
+	return null;
+}
+const settle = () => act(async () => { for (let tick = 0; tick < 6; tick++) await new Promise((resolve) => setTimeout(resolve, 0)); });
+const open = async (client: CloudClient) => {
+	act(() => { renderer = create(<Probe client={client} />); });
+};
+const close = () => { act(() => renderer?.unmount()); renderer = undefined; };
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	forgetCloudAccountCaches();
+});
+afterEach(() => {
+	close(); vi.unstubAllGlobals(); vi.useRealTimers();
+	storage.getItem = async () => null;
+	storage.setItem = async () => undefined;
+	storage.removeItem = async () => undefined;
+});
+
+// Seen on the desktop: a long Cloud chat showed nothing for seconds while its
+// whole history was read from the start, though each read took milliseconds.
+it("opens a long chat on its newest page and the half hour before it, and reads older pages on request", async () => {
+	const client = cloud();
+	await open(client);
+	await settle();
+	expect(client.listChatEvents.mock.calls[0]?.[2]).toEqual({ before: CLOUD_CHAT_NEWEST, limit: 150 });
+	expect(client.listChatEvents.mock.calls[1]?.[2]).toMatchObject({ before: 301, limit: 500, since: expect.any(String) });
+	expect(chat.snapshot).toMatchObject({ oldestSequence: 201, latestSequence: 450, hasMoreBefore: true });
+
+	await act(async () => { await chat.loadOlder(); });
+	expect(chat.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: false });
+	expect(chat.snapshot?.turns.map((turn) => turn.id)).toEqual(["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]);
+});
+
+it("drops streamed events below a page that lacks older history", async () => {
+	await open(cloud());
+	await settle();
+	act(() => streams.onEvents?.([event(100), event(451)]));
+	expect(chat.snapshot).toMatchObject({ oldestSequence: 201, latestSequence: 451 });
+});
+
+it("reopens a chat from what it held and reads only what is newer, until the account changes", async () => {
+	await open(cloud());
+	await settle();
+	close();
+
+	const again = cloud(455);
+	await open(again);
+	// From the first frame, before any read.
+	expect(chat.snapshot).toMatchObject({ oldestSequence: 201, latestSequence: 450 });
+	await settle();
+	expect(again.listChatEvents.mock.calls[0]?.[2]).toEqual({ after: 450, before: CLOUD_CHAT_NEWEST, limit: 500 });
+	expect(chat.snapshot?.latestSequence).toBe(455);
+	close();
+
+	forgetCloudAccountCaches();
+	await open(cloud());
+	expect(chat.snapshot).toBeNull();
+});
+
+describe("a newest page of only pull request updates", () => {
+	// A paused session's newest events can all be scm.updated: every push to the
+	// repository refreshed its open pull request while nobody talked to it.
+	const update = (sequence: number): CloudClientEvent => ({
+		sessionId: "s1", sequence, type: "scm.updated", createdAt: new Date(Date.UTC(2026, 10, 9, 10, sequence)).toISOString(),
+		payload: { pullRequestId: "pr-1", number: 7, repository: "octo/widgets" },
+	});
+	const chatThen = (chatThrough: number, total: number) => Array.from({ length: total }, (_, index) => {
+		const sequence = index + 1;
+		return sequence > chatThrough ? update(sequence) : { ...event(sequence), createdAt: new Date(Date.UTC(2026, 10, 9, 10, sequence)).toISOString() };
+	});
+	/** The control plane's read back: the newest limit before `before`, cut at since. */
+	function serving(events: CloudClientEvent[]) {
+		const client = cloud();
+		client.listChatEvents.mockImplementation(async (_org, _session, query) => {
+			let held = events.filter((item) => item.sequence > (query.after ?? 0) && item.sequence < (query.before ?? Number.MAX_SAFE_INTEGER)).slice(-(query.limit ?? 500));
+			if (query.since) held = held.filter((item) => item.createdAt >= query.since!);
+			const first = held[0]?.sequence ?? query.before ?? 0;
+			return page(held, { hasOlder: events.some((item) => item.sequence < first && item.sequence > (query.after ?? 0)), nextBefore: first });
+		});
+		return client;
+	}
+	const readBacks = (client: ReturnType<typeof cloud>) => client.listChatEvents.mock.calls.filter(([, , query]) => query.limit === 200);
+	const settleLong = () => act(async () => { for (let tick = 0; tick < 60; tick++) await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+	it("reads back to the conversation, loading until it does", async () => {
+		const client = serving(chatThen(100, 1000));
+		await open(client);
+		const frames: (ConversationSnapshot | null)[] = [];
+		for (let round = 0; round < 10 && !chat.snapshot; round++) {
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+			frames.push(chat.snapshot);
+		}
+		await settleLong();
+		// No frame showed the chat without its conversation.
+		expect(frames.every((frame) => frame === null || frame.turns.length > 0)).toBe(true);
+		expect(chat.snapshot?.turns.length).toBeGreaterThan(0);
+		expect(readBacks(client).length).toBeGreaterThan(0);
+		expect(readBacks(client).length).toBeLessThanOrEqual(CLOUD_CHAT_READ_BACK_PAGES);
+	});
+
+	it("stops at the bound and offers the earlier messages", async () => {
+		const client = serving(chatThen(0, 3000));
+		await open(client);
+		await settleLong();
+		expect(readBacks(client)).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES);
+		expect(chat.snapshot).toMatchObject({ hasMoreBefore: true, turns: [] });
+		await act(async () => { await chat.loadOlder(); });
+		expect(readBacks(client)).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES + 1);
+	});
+
+	it("does not read back a newest page that holds the conversation", async () => {
+		const client = cloud();
+		await open(client);
+		await settle();
+		expect(readBacks(client)).toHaveLength(0);
+	});
+
+	/** Each session's events, read back as the control plane does (see serving). */
+	function serveSessions(client: ReturnType<typeof cloud>, bySession: Record<string, CloudClientEvent[]>, hold?: (query: Query) => Promise<void> | undefined) {
+		client.listChatEvents.mockImplementation(async (_org, sessionId, query) => {
+			await hold?.(query);
+			const events = bySession[sessionId] ?? [];
+			let held = events.filter((item) => item.sequence > (query.after ?? 0) && item.sequence < (query.before ?? Number.MAX_SAFE_INTEGER)).slice(-(query.limit ?? 500));
+			if (query.since) held = held.filter((item) => item.createdAt >= query.since!);
+			const first = held[0]?.sequence ?? query.before ?? 0;
+			return page(held, { hasOlder: events.some((item) => item.sequence < first && item.sequence > (query.after ?? 0)), nextBefore: first });
+		});
+	}
+	const waitPoll = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_300)); });
+	const messageCount = () => chat.snapshot?.items.filter((item) => item.kind === "message").length ?? 0;
+
+	it("reads back a session opened in the same view after one that read back to its bound", async () => {
+		// The view moves from a session of only updates (its read back ended at the
+		// bound) to one not read yet: its first render still holds the last list.
+		const client = cloud();
+		serveSessions(client, { s1: chatThen(0, 3000), s2: chatThen(100, 1000) });
+		function Switching({ sessionId }: { sessionId: string }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId, initial: SESSION, active: true });
+			return null;
+		}
+		act(() => { renderer = create(<Switching sessionId="s1" />); });
+		await settleLong();
+		expect(client.listChatEvents.mock.calls.filter(([, session, query]) => session === "s1" && query.limit === 200)).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES);
+		act(() => { renderer!.update(<Switching sessionId="s2" />); });
+		await settleLong();
+		expect(client.listChatEvents.mock.calls.filter(([, session, query]) => session === "s2" && query.limit === 200).length).toBeGreaterThan(0);
+		expect(messageCount()).toBeGreaterThan(0);
+	});
+
+	it("reads back past comments and an edit whose message is older, which show none of the conversation", async () => {
+		const events = chatThen(100, 1000);
+		events[989] = { ...update(990), type: "chat.aside_reply", payload: { asideId: "aside-1", text: "looks good" } };
+		events[994] = { ...update(995), type: "chat.user_message_edited", payload: { turnId: "t1", text: "edited" } };
+		const client = cloud();
+		serveSessions(client, { s1: events });
+		await open(client);
+		await settleLong();
+		expect(readBacks(client).length).toBeGreaterThan(0);
+		expect(messageCount()).toBeGreaterThan(0);
+	});
+
+	it("reads back again when the open chat's list starts over on a newest page of only updates", async () => {
+		const client = cloud();
+		serveSessions(client, { s1: chatThen(100, 400) });
+		await open(client);
+		await settleLong();
+		expect(messageCount()).toBeGreaterThan(0);
+		// More than a page of pull request updates arrive while the chat is open:
+		// the next poll starts the list over at a newest page that shows none of it.
+		serveSessions(client, { s1: chatThen(100, 1200) });
+		await waitPoll();
+		await settleLong();
+		expect(chat.snapshot?.latestSequence).toBe(1200);
+		expect(messageCount()).toBeGreaterThan(0);
+	});
+
+	it("still reads the half hour when the list starts over while an older page is being read", async () => {
+		const client = cloud();
+		let release: (() => void) | undefined;
+		const holding = (query: Query) => query.limit === 200 && !release ? new Promise<void>((resolve) => { release = resolve; }) : undefined;
+		serveSessions(client, { s1: chatThen(450, 450) }, holding);
+		await open(client);
+		await settle();
+		// The reader asks for an older page, which is slow to come back.
+		act(() => { void chat.loadOlder(); });
+		await settle();
+		expect(release).toBeDefined();
+		// Meanwhile more than a page arrives: the next poll starts the list over.
+		serveSessions(client, { s1: chatThen(450, 1500) }, holding);
+		await waitPoll();
+		const startedOver = client.listChatEvents.mock.calls.length;
+		act(() => release!());
+		await settleLong();
+		// The half hour before the new newest page was read once the slow page landed.
+		expect(client.listChatEvents.mock.calls.slice(startedOver).some(([, , query]) => query.since !== undefined)).toBe(true);
+	});
+});
+
+// A turn takes its model and effort from the session row, so a late answer for
+// the session the view just left must not replace the one it shows now.
+it("drops a session read that answers after the view moved to another session", async () => {
+	const client = cloud();
+	const S2 = { ...SESSION, id: "s2", displayName: "Next task" } as CloudSession;
+	let answerS1: (value: { session: CloudSession }) => void = () => {};
+	(client.getSession as ReturnType<typeof vi.fn>).mockImplementation((_org: string, id: string) => id === "s1"
+		? new Promise((resolve) => { answerS1 = resolve; })
+		: Promise.resolve({ session: S2 }));
+	function Switching({ sessionId, initial }: { sessionId: string; initial: CloudSession }) {
+		chat = useCloudConversation({ client, orgId: "org", sessionId, initial, active: true });
+		return null;
+	}
+	act(() => { renderer = create(<Switching sessionId="s1" initial={SESSION} />); });
+	await settle();
+	act(() => { renderer!.update(<Switching sessionId="s2" initial={S2} />); });
+	await settle();
+	await act(async () => { answerS1({ session: SESSION }); });
+	await settle();
+	expect(chat.session?.id).toBe("s2");
+});
+
+// Seen on the phone: a Cloud chat sat on "Starting agent" far longer than the
+// same session opened on the desktop, which resumes every session it opens.
+// A resume makes the control plane reconcile the sandbox now, not after its
+// retry backoff, so the phone asks too, and reads the row as soon as the
+// worker's connect arrives in the chat's events.
+describe("opening a session whose agent is not connected", () => {
+	const STARTING = { ...SESSION, runtimeConnected: false, desiredState: "running", observedState: "failed" } as CloudSession;
+	const PAUSED = { ...SESSION, runtimeConnected: false, desiredState: "paused", observedState: "stopped" } as CloudSession;
+	function withSession(row: CloudSession) {
+		const client = cloud();
+		(client.getSession as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ session: row }));
+		const resumeSession = vi.fn(async () => ({ session: { id: "s1" } }));
+		Object.assign(client, { resumeSession });
+		return { client, resumeSession };
+	}
+	function Opened({ client, initial }: { client: CloudClient; initial: CloudSession }) {
+		chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial, active: true });
+		return null;
+	}
+
+	it("nudges a session still starting, once, without the waking notice", async () => {
+		const { client, resumeSession } = withSession(STARTING);
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		expect(resumeSession).toHaveBeenCalledTimes(1);
+		expect(chat.wake.phase).toBe("idle");
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(resumeSession).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps quiet when the nudge is refused, and reads the row again", async () => {
+		const { client, resumeSession } = withSession(STARTING);
+		resumeSession.mockRejectedValueOnce(new Error("startup_retry_required"));
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		expect(chat.wake.phase).toBe("idle");
+		expect(chat.error).toBeNull();
+		expect((client.getSession as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it("wakes a paused session once, not again as it starts", async () => {
+		const { client, resumeSession } = withSession(PAUSED);
+		act(() => { renderer = create(<Opened client={client} initial={PAUSED} />); });
+		await settle();
+		(client.getSession as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ session: STARTING }));
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(resumeSession).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves a connected session alone", async () => {
+		const { client, resumeSession } = withSession(SESSION);
+		act(() => { renderer = create(<Opened client={client} initial={SESSION} />); });
+		await settle();
+		expect(resumeSession).not.toHaveBeenCalled();
+	});
+
+	it("reads the row as soon as the worker's connect is streamed", async () => {
+		const { client } = withSession(STARTING);
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		const reads = (client.getSession as ReturnType<typeof vi.fn>).mock.calls.length;
+		const connect = { sessionId: "s1", sequence: 451, createdAt: "2026-11-09T12:00:00Z", type: "worker.connected", payload: {} };
+		await act(async () => { streams.onEvents?.([connect]); });
+		await settle();
+		expect((client.getSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads + 1);
+	});
+
+	it("reads the row when the first streamed event of an empty chat is the worker's connect", async () => {
+		const { client } = withSession(STARTING);
+		(client as unknown as { listChatEvents: ReturnType<typeof vi.fn> }).listChatEvents.mockImplementation(async () => page([], { hasOlder: false }));
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		const reads = (client.getSession as ReturnType<typeof vi.fn>).mock.calls.length;
+		const connect = { sessionId: "s1", sequence: 1, createdAt: "2026-11-09T12:00:00Z", type: "worker.connected", payload: {} };
+		await act(async () => { streams.onEvents?.([connect]); });
+		await settle();
+		expect((client.getSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads + 1);
+	});
+
+	it("keeps the newest row when an older read answers last", async () => {
+		const { client } = withSession(STARTING);
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		let answerOld: (value: { session: CloudSession }) => void = () => {};
+		const getSession = client.getSession as ReturnType<typeof vi.fn>;
+		getSession.mockImplementationOnce(() => new Promise((resolve) => { answerOld = resolve; }));
+		getSession.mockImplementationOnce(async () => ({ session: SESSION }));
+		const older = chat.refresh();
+		await act(async () => { await chat.refresh(); });
+		expect(chat.session?.runtimeConnected).toBe(true);
+		await act(async () => { answerOld({ session: STARTING }); await older; });
+		expect(chat.session?.runtimeConnected).toBe(true);
+	});
+
+	it("applies a read that answers while a later one is still out", async () => {
+		const { client } = withSession(STARTING);
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		let answerFirst: (value: { session: CloudSession }) => void = () => {};
+		const getSession = client.getSession as ReturnType<typeof vi.fn>;
+		getSession.mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }));
+		getSession.mockImplementationOnce(() => new Promise(() => {}));
+		void chat.refresh();
+		void chat.refresh();
+		await act(async () => { answerFirst({ session: SESSION }); });
+		await settle();
+		expect(chat.session?.runtimeConnected).toBe(true);
+	});
+
+	it("keeps the new session's first read when the last session's wake settles late", async () => {
+		const { client, resumeSession } = withSession(STARTING);
+		let settleWake: () => void = () => {};
+		resumeSession.mockImplementationOnce(() => new Promise((resolve) => { settleWake = () => resolve({ session: { id: "s1" } }); }));
+		function Switching({ id, initial }: { id: string; initial: CloudSession }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: id, initial, active: true });
+			return null;
+		}
+		act(() => { renderer = create(<Switching id="s1" initial={STARTING} />); });
+		await settle();
+		const getSession = client.getSession as ReturnType<typeof vi.fn>;
+		const OTHER = { ...SESSION, id: "s2" } as CloudSession;
+		let answerOther: (value: { session: CloudSession }) => void = () => {};
+		getSession.mockImplementation((_org: string, id: string) => id === "s2" ? new Promise((resolve) => { answerOther = resolve; }) : Promise.resolve({ session: STARTING }));
+		act(() => { renderer!.update(<Switching id="s2" initial={{ ...STARTING, id: "s2" }} />); });
+		await settle();
+		await act(async () => { settleWake(); });
+		await settle();
+		await act(async () => { answerOther({ session: OTHER }); });
+		await settle();
+		expect(chat.session?.id).toBe("s2");
+		expect(chat.session?.runtimeConnected).toBe(true);
+	});
+});
+
+describe("a shared session's owner-set settings", () => {
+	const live = (extra: Record<string, unknown>) => ({
+		type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "u", chatSettings: {}, canConfigure: false, ...extra,
+	});
+	const withSettings = () => Object.assign(cloud(), { setSessionChatSettings: vi.fn(async () => ({})) });
+
+	it("shows a guest the owner's settings, read-only", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { model: "opus", reasoningEffort: "high", mode: "read-only" } })));
+		expect(chat.settingsLocked).toBe(true);
+		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high", plan: true });
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		expect(chat.settings.model).toBe("opus");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		// The stream dropping hands the composer back to the phone's own settings.
+		act(() => streams.onLive?.(undefined));
+		expect(chat.settingsLocked).toBe(false);
+	});
+
+	// A session's effort may be "default", which a message can't carry: the server refused the turn.
+	it("sends no \"default\" effort from the owner's settings", async () => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		const client = Object.assign(withSettings(), { sendMessage });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { model: "opus", reasoningEffort: "default" } })));
+		expect(chat.settings).toEqual({ model: "opus" });
+		await act(async () => { await chat.send("hi"); });
+		expect(sendMessage).toHaveBeenCalledTimes(1);
+		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
+	});
+
+	// The new agent answers a message sent with an agent switch, on the model the
+	// switch named: Claude's "opus" went to Codex before.
+	it("sends none of the old agent's picks with a message sent after an agent switch", async () => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		const client = Object.assign(withSettings(), { sendMessage });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { model: "opus", reasoningEffort: "high", mode: "read-only" } })));
+		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high", plan: true });
+		await act(async () => { await chat.send("hi", [], { afterSwitch: true }); });
+		expect(sendMessage.mock.calls[0]?.[2]).toEqual({ text: "hi" });
+		await act(async () => { await chat.send("again"); });
+		expect(sendMessage.mock.calls[1]?.[2]).toMatchObject({ model: "opus", reasoningEffort: "high", mode: "read-only" });
+	});
+
+	// The saved choice was the session's, so after a switch to Codex the next
+	// plain message carried Claude's "opus" and effort again. (OpenCode stands in
+	// for the new agent: it lists no catalog this test would have to answer.)
+	it("keeps each agent's own choice, so a switched session drops the old agent's", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus", reasoningEffort: "high" })],
+			["ao.cloud.turnSettings.org.s1.opencode", JSON.stringify({ model: "zen" })],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		const client = cloud();
+		await open(client);
+		await settle();
+		// A choice from before choices were the agent's goes to the agent running now.
+		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "zen" });
+		await act(async () => { await chat.chooseSettings({ model: "zen-mini" }); });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.opencode") ?? "{}")).toEqual({ model: "zen-mini" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
+	});
+
+	// A move whose removal failed left the older choice behind for the next agent to import too.
+	it("never hands an older choice another agent already took to the agent switched to", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+			["ao.cloud.turnSettings.org.s1.claude-code", JSON.stringify({ model: "opus" })],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+		expect(saved.has("ao.cloud.turnSettings.org.s1.cursor")).toBe(false);
+	});
+
+	// A move whose copy failed after its claim left the older choice as its only copy, and the next agent deleted it.
+	it("keeps an older choice another agent claimed but never copied", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+			["ao.cloud.turnSettings.org.s1.cursor", JSON.stringify({ model: "composer" })],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({ model: "composer" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
+	});
+
+	it("keeps an older choice another agent claimed but never copied, for an agent with no choice of its own", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(saved.has("ao.cloud.turnSettings.org.s1.cursor")).toBe(false);
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
+	});
+
+	// A choice made while the older one was read, whose save failed, let the move delete the older one too.
+	it("keeps an older choice when a newer one made while it was read failed to save", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerLegacy: () => void = () => {};
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1" && !saved.has("ao.cloud.turnSettings.org.s1.claimedBy")) await new Promise<void>((resolve) => { answerLegacy = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => {
+			if (key === "ao.cloud.turnSettings.org.s1.cursor") throw new Error("disk full");
+			saved.set(key, value);
+		};
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { answerLegacy(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "sonnet" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
+	});
+
+	// The picker kept Claude's models after a switch (catalogs were the session's,
+	// not its agent's), so an Opus pick went out with the new agent's messages.
+	it("offers only the running agent's models across a switch", async () => {
+		const model = (id: string) => ({ id, displayName: id, default: true });
+		const catalogs: Record<string, string[]> = { "claude-code": ["opus"], codex: ["gpt-5.5"] };
+		let running = "claude-code";
+		const client = Object.assign(cloud(), {
+			listChatModels: vi.fn(async () => ({ models: (catalogs[running] ?? []).map(model) })),
+			listAgentModels: vi.fn(async (_org: string, agent: string) => ({ models: (catalogs[agent] ?? []).map(model) })),
+		});
+		const switchTo = async (harness: string) => {
+			running = harness;
+			vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness, workerEpoch: 1 } } as never);
+			await act(async () => { await chat.refresh(); });
+			await settle();
+		};
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "claude-code", workerEpoch: 1 } } as never);
+		await open(client);
+		await settle();
+		expect(chat.models.map((item) => item.id)).toEqual(["opus"]);
+		await switchTo("codex");
+		expect(chat.models.map((item) => item.id)).toEqual(["gpt-5.5"]);
+		await switchTo("opencode");
+		expect(chat.models).toEqual([]);
+	});
+
+	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
+	it("never hands an older choice to two agents whose reads overlap", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerClaim: () => void = () => {};
+		let claimReads = 0;
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1.claimedBy" && claimReads++ === 0) await new Promise<void>((resolve) => { answerClaim = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		const client = cloud();
+		await open(client);
+		await settle();
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		await act(async () => { answerClaim(); });
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1.opencode")).toBe(false);
+	});
+
+	// Moving the older choice across wrote it over one made while it was being read.
+	it("never moves an older choice over one made while it was read", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerLegacy: () => void = () => {};
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1") await new Promise<void>((resolve) => { answerLegacy = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { answerLegacy(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "sonnet" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "sonnet" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+	});
+
+	// Live state that arrived before the phone read its stored choice marked the
+	// session seeded with nothing, and the restored choice never reached anyone.
+	it("seeds the session with the owner's stored choice once it has been read", async () => {
+		let answerRead: (value: string | null) => void = () => {};
+		storage.getItem = () => new Promise((resolve) => { answerRead = resolve; });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		await act(async () => { answerRead(JSON.stringify({ model: "sonnet" })); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
+	});
+
+	// The read started on open could land after the person chose, putting the
+	// old model back on their screen and in the turns they send.
+	it("keeps a choice made while the stored settings were still being read", async () => {
+		let answerRead: (value: string | null) => void = () => {};
+		storage.getItem = () => new Promise((resolve) => { answerRead = resolve; });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { answerRead(JSON.stringify({ model: "opus" })); });
+		await settle();
+		expect(chat.settings.model).toBe("sonnet");
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+	});
+
+	// A refused write left everyone else on the old settings, with nothing said and no retry.
+	it("says when the owner's choice didn't reach the session, and offers it again", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("Network request failed"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(chat.settings.model).toBe("sonnet");
+		expect(chat.settingsShareError).toBe("Network request failed");
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+		expect(chat.settingsShareError).toBeUndefined();
+	});
+
+	// A share still retrying after a switch put the old agent's model back on the session.
+	it("drops the old agent's choice still waiting to be shared when the session switches agents", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("Network request failed"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(chat.settingsShareError).toBe("Network request failed");
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS * 2); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+		expect(chat.settingsShareError).toBeUndefined();
+		expect(chat.settings).toEqual({});
+	});
+
+	it("makes the owner's choice the session's", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		expect(chat.settingsLocked).toBe(false);
+		await act(async () => { await chat.chooseSettings({ model: "sonnet", plan: true }); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", mode: "read-only" });
+	});
+});

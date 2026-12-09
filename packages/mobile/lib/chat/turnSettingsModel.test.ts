@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
-import { effortSliderIndex, effortSliderWrite, fastControlEnabled, fastControlValue, nativeModelLabel, NOT_REPORTED, orderedProviderControls, providerChoiceLabel, providerTurnControlKind, resolveDefaultChoices, turnSettingsModelLabel, turnSettingsRows, turnSettingsSummary } from "./turnSettingsModel";
+import { nativeModelLabel, NOT_REPORTED, providerChoiceLabel, providerTurnControlKind, resolveDefaultChoices, splitModelChoices,
+	turnSettingsParts, turnSettingsRows, turnSettingTopic, turnSettingWrite, readableModelId } from "./turnSettingsModel";
+
+// What the controls row names, all three parts read together: the model's
+// capsule, the effort's speedometer and the approval mode's symbol.
+const turnSettingsSummary = (...args: Parameters<typeof turnSettingsParts>) => {
+	const parts = turnSettingsParts(...args);
+	return [parts.model, parts.effort, parts.approval].filter(Boolean).join(" · ");
+};
+const turnSettingsModelLabel = (...args: Parameters<typeof turnSettingsParts>) => turnSettingsParts(...args).model;
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 	conversationId: "c",
@@ -28,12 +37,6 @@ describe("turnSettingsRows", () => {
 		];
 
 		expect(controls.map(providerTurnControlKind)).toEqual(["fast", "model", "effort", "permissions"]);
-		expect(orderedProviderControls([...controls].reverse()).map((option) => option.id)).toEqual([
-			"fast",
-			"model",
-			"effort",
-			"permission_mode",
-		]);
 	});
 
 	it("treats a provider's binary Fast mode select as one direct on/off control", () => {
@@ -49,9 +52,6 @@ describe("turnSettingsRows", () => {
 		};
 
 		expect(providerTurnControlKind(fastMode)).toBe("fast");
-		expect(fastControlEnabled(fastMode)).toBe(false);
-		expect(fastControlValue(fastMode, true)).toBe("on");
-		expect(fastControlValue(fastMode, false)).toBe("off");
 	});
 
 	it("orders provider controls as fast mode, model, effort, permissions, then remaining controls", () => {
@@ -78,7 +78,18 @@ describe("turnSettingsRows", () => {
 		];
 		const rows = turnSettingsRows(snapshot({ settings: { approvalMode: "bypass-permissions" } }), [], options);
 		expect(rows.map((row) => row.label)).toContain("Approvals");
-		expect(rows.find((row) => row.label === "Approvals")?.value).toBe("Never ask");
+		expect(rows.find((row) => row.label === "Approvals")?.value).toBe("Bypass permissions");
+	});
+
+	it("uses a remembered provider catalog alone while the chat's snapshot still reports no capabilities", () => {
+		const options: ChatConfigOption[] = [
+			{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "auto", choices: [{ value: "auto", name: "Auto" }, { value: "default", name: "Default" }] },
+			{ id: "model", name: "Model", category: "model", type: "select", currentValue: "opus", choices: [{ value: "opus", name: "Opus 5.5" }] },
+		];
+		const hibernated = snapshot({ harness: "claude-code", controller: { state: "hibernated" }, capabilities: [], settings: { approvalMode: "auto" } });
+
+		expect(turnSettingsRows(hibernated, [], options).map((row) => row.id)).toEqual(["option:model", "option:mode"]);
+		expect(turnSettingsSummary(hibernated, [], options)).toBe("Opus 5.5 · Auto");
 	});
 
 	it("builds model, effort, and approvals drill-down rows when provider controls are unavailable", () => {
@@ -105,7 +116,16 @@ describe("turnSettingsRows", () => {
 			snapshot({ harness: "claude-code", capabilities: [], settings: { model: "opus", approvalMode: "auto" } }),
 			models,
 			[],
-		)).toBe("Opus · Ask when unsure");
+		)).toBe("Opus · Auto-approve");
+	});
+
+	it("names the model that answered when the provider rerouted the pick", () => {
+		const models: ChatModel[] = [{ id: "opus", displayName: "Opus", default: true }, { id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", default: false }];
+		const modelReroute = { fromModel: "opus", toModel: "claude-sonnet-5-5", at: "" };
+		expect(turnSettingsModelLabel(snapshot({ harness: "claude-code", capabilities: [], settings: { model: "opus" }, modelReroute }), models, [])).toBe("Sonnet 5.5");
+		// Picking another model leaves the old reroute behind.
+		models.push({ id: "haiku", displayName: "Haiku", default: false });
+		expect(turnSettingsModelLabel(snapshot({ harness: "claude-code", capabilities: [], settings: { model: "haiku" }, modelReroute }), models, [])).toBe("Haiku");
 	});
 
 	it("uses a provider permission control in the turn-settings summary", () => {
@@ -114,6 +134,36 @@ describe("turnSettingsRows", () => {
 			{ id: "permission_mode", name: "Permissions", category: "mode", type: "select", currentValue: "plan", choices: [{ value: "plan", name: "Plan only" }] },
 		];
 		expect(turnSettingsSummary(snapshot(), [], options)).toBe("Sonnet · Plan only");
+	});
+});
+
+describe("turn settings menus", () => {
+	const options: ChatConfigOption[] = [
+		{ id: "agent", name: "Agent", category: "model", type: "select", currentValue: "build", choices: [{ value: "build", name: "Build" }] },
+		{ id: "model", name: "Model", category: "model", type: "select", currentValue: "gpt", choices: [{ value: "gpt", name: "GPT" }, { value: "o3", name: "o3" }] },
+		{ id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "high", choices: [{ value: "high", name: "High" }] },
+		{ id: "fast", name: "Fast mode", type: "boolean", currentBoolean: false, choices: [] },
+		{ id: "sandbox", name: "Sandbox", type: "select", currentValue: "safe", choices: [{ value: "safe", name: "Safe" }] },
+	];
+	const rows = () => turnSettingsRows(snapshot(), [], options);
+
+	it("draws a glyph for what each row adjusts, and none for an agent picker", () => {
+		expect(rows().map((row) => [row.id, turnSettingTopic(row)])).toEqual([
+			["option:fast", "fast"],
+			["option:agent", undefined],
+			["option:model", "model"],
+			["option:effort", "effort"],
+			["approvals", "permissions"],
+			["option:sandbox", "setting"],
+		]);
+	});
+
+	it("saves a provider choice by option and AO's own by settings", () => {
+		const [fast, , model] = rows();
+		expect(turnSettingWrite({}, model, "o3")).toEqual({ kind: "option", id: "model", value: { value: "o3" } });
+		expect(turnSettingWrite({}, fast, true)).toEqual({ kind: "option", id: "fast", value: { enabled: true } });
+		const approvals = rows().find((row) => row.id === "approvals")!;
+		expect(turnSettingWrite({ model: "gpt" }, approvals, "auto")).toEqual({ kind: "settings", settings: { model: "gpt", approvalMode: "auto" } });
 	});
 });
 
@@ -192,19 +242,86 @@ describe("default labels", () => {
 		const options = resolveDefaultChoices(claude({ model: "default", effort: "default" }));
 		for (const row of turnSettingsRows(claudeChat, [], options)) {
 			expect(row.value).not.toMatch(/\bdefault\b/i);
-			for (const choice of row.choices) expect(choice.label).not.toMatch(/\bdefault\b/i);
+			// The one "Default" is the tag on the model the agent runs by itself.
+			for (const choice of row.choices) expect(choice.label.replace(/ · Default$/, "")).not.toMatch(/\bdefault\b/i);
 		}
+		const model = turnSettingsRows(claudeChat, [], options).find((row) => row.id === "option:model");
+		expect(model?.choices[0]).toMatchObject({ value: "default", label: "Opus 5.5 · Default", selected: true });
 		expect(turnSettingsSummary(claudeChat, [], options)).toBe("Opus 5.5 · Auto");
 		expect(turnSettingsModelLabel(claudeChat, [], options)).toBe("Opus 5.5");
 	});
 
-	it("keeps a way back to following the agent once its model is picked explicitly", () => {
+	// The menu never lists a model twice: the agent's own choice stands in for
+	// the model it names, and is ticked while that model runs.
+	it("lists the agent's model once when it is picked explicitly", () => {
 		const options = resolveDefaultChoices(claude());
-		expect(choices(options, "model")?.slice(0, 2)).toEqual([
-			["default", "Use agent model (Opus 5.5)"],
-			["opus", "Opus 5.5"],
-		]);
+		expect(choices(options, "model")?.filter(([, name]) => name === "Opus 5.5")).toEqual([["default", "Opus 5.5"]]);
+		const picked = snapshot({ harness: "claude-code", settings: { model: "opus" } });
+		const model = turnSettingsRows(picked, [], options).find((row) => row.id === "option:model");
+		expect(model?.choices.filter((choice) => choice.selected).map((choice) => choice.value)).toEqual(["default"]);
 		expect(turnSettingsSummary(claudeChat, [], options)).toBe("Opus 5.5 · Xhigh · Auto");
+	});
+
+	// Claude Code reports "opus" for a session nobody pointed at Opus when its
+	// own settings name it. Nothing was picked in AO, so the chat follows the
+	// agent's model, and the menu says so (review on #7419).
+	it("ticks the agent's model when nothing was picked, whatever the provider reports", () => {
+		const options = resolveDefaultChoices(claude());
+		const model = turnSettingsRows(claudeChat, [], options).find((row) => row.id === "option:model");
+		expect(model?.choices.filter((choice) => choice.selected).map((choice) => choice.label)).toEqual(["Opus 5.5 · Default"]);
+		expect(model?.value).toBe("Opus 5.5");
+		expect(turnSettingsModelLabel(claudeChat, [], options)).toBe("Opus 5.5");
+	});
+
+	// #9295: the account's default (the "default" choice's description) is
+	// Sonnet, while Claude's own settings run Opus and AO picked nothing. The
+	// menu ticked "Sonnet 5.5 · Default" under an "Opus 5.5" capsule. Both name
+	// the model that runs, as on desktop.
+	describe("when the agent runs another model than its default names (#9295)", () => {
+		const withDefault = (named: string, current: string): ChatConfigOption[] => claude({ model: current }).map((option) => option.id === "model"
+			? { ...option, choices: option.choices.map((choice) => choice.value === "default" ? { ...choice, description: named } : choice) }
+			: option);
+		const ticked = (options: ChatConfigOption[]) => {
+			const model = turnSettingsRows(claudeChat, [], options).find((row) => row.id === "option:model");
+			return splitModelChoices(model?.choices ?? []).latest.filter((choice) => choice.selected).map((choice) => choice.label);
+		};
+
+		it("ticks the running Opus under the Opus capsule when the default is Sonnet", () => {
+			const options = resolveDefaultChoices(withDefault("Sonnet 5.5", "opus"));
+			expect(ticked(options)).toEqual(["Opus 5.5"]);
+			expect(turnSettingsModelLabel(claudeChat, [], options)).toBe("Opus 5.5");
+			// The account's default stays one pick away, tagged as such.
+			const model = turnSettingsRows(claudeChat, [], options).find((row) => row.id === "option:model");
+			expect(model?.choices.find((choice) => choice.value === "default")).toMatchObject({ label: "Sonnet 5.5 · Default", selected: false });
+		});
+
+		it("ticks the running Sonnet under the Sonnet capsule when the default is Opus", () => {
+			const options = resolveDefaultChoices(withDefault("Opus 5.5", "sonnet"));
+			expect(ticked(options)).toEqual(["Sonnet 5.5"]);
+			expect(turnSettingsModelLabel(claudeChat, [], options)).toBe("Sonnet 5.5");
+		});
+
+		it("still follows the agent when the reported model is none of the choices", () => {
+			const options = resolveDefaultChoices(withDefault("Opus 5.5", "claude-opus-9-9"));
+			expect(ticked(options)).toEqual(["Opus 5.5 · Default"]);
+		});
+	});
+
+	// AO hands Claude Code its catalog's full ids on top of the aliases Claude
+	// lists by itself, so the newest Opus arrives twice as "Opus 5.5" (review
+	// on #7419). Both fold into the agent's own choice, which names them.
+	describe("with a model listed by alias and by id", () => {
+		const twice = (current: string): ChatConfigOption[] => claude({ model: current }).map((option) => option.id === "model"
+			? { ...option, choices: [...option.choices, { value: "claude-opus-5-5", name: "Opus 5.5", description: "Best for everyday, complex tasks" }] }
+			: option);
+		const opusRows = (current: string) => choices(resolveDefaultChoices(twice(current)), "model")?.filter(([, name]) => name.includes("Opus 5.5"));
+
+		it("folds both into the agent's own choice, whichever runs", () => {
+			expect(opusRows("opus")).toEqual([["default", "Opus 5.5"]]);
+			expect(opusRows("claude-opus-5-5")).toEqual([["default", "Opus 5.5"]]);
+			expect(opusRows("default")).toEqual([["default", "Opus 5.5"]]);
+			expect(opusRows("sonnet")).toEqual([["default", "Opus 5.5"]]);
+		});
 	});
 
 	// Same as desktop: with another model picked, the one Opus row is the
@@ -271,18 +388,18 @@ describe("default labels", () => {
 		}]);
 		expect(choices(options, "mode")).toEqual([
 			["default", "Use agent permissions"],
-			["yolo", "Never ask"],
-			["edits", "Ask outside worktree"],
-			["ao-auto", "Ask when unsure"],
-			["trust", "Never ask"],
+			["yolo", "Bypass permissions"],
+			["edits", "Accept edits"],
+			["ao-auto", "Auto-approve"],
+			["trust", "Bypass permissions"],
 			["bypassPermissions", "Bypass Permissions"],
 		]);
 		const [mode] = options;
 		expect(mode.currentValue).toBe("yolo");
 		expect(mode.choices[1]).toMatchObject({ description: "Skips every prompt", permissionMode: "bypass-permissions" });
 		// The row and the summary print the selected choice's name.
-		expect(providerChoiceLabel(mode)).toBe("Never ask");
-		expect(turnSettingsSummary(claudeChat, [], options)).toContain("Never ask");
+		expect(providerChoiceLabel(mode)).toBe("Bypass permissions");
+		expect(turnSettingsSummary(claudeChat, [], options)).toContain("Bypass permissions");
 		expect(resolveDefaultChoices(options)[0]).toBe(mode);
 	});
 
@@ -309,7 +426,7 @@ describe("default labels", () => {
 		expect(providerChoiceLabel(effort("default"))).toBe(NOT_REPORTED);
 		expect(providerChoiceLabel(effort(undefined))).toBe(NOT_REPORTED);
 		expect(providerChoiceLabel(effort("ultra"))).toBe("ultra");
-		expect(turnSettingsSummary(snapshot({ harness: "claude-code", settings: { approvalMode: "auto" } }), [], [effort("default")])).toBe("Ask when unsure");
+		expect(turnSettingsSummary(snapshot({ harness: "claude-code", settings: { approvalMode: "auto" } }), [], [effort("default")])).toBe("Auto-approve");
 	});
 
 	it("names Codex's default approval mode as the full access it is", () => {
@@ -317,8 +434,62 @@ describe("default labels", () => {
 		expect(codex.find((row) => row.id === "approvals")?.value).toBe("Full access");
 		const other = turnSettingsRows(snapshot({ harness: "gemini", capabilities: [], settings: {} }), [], []);
 		expect(other.find((row) => row.id === "approvals")?.choices.map((choice) => choice.label)).toEqual([
-			"Use agent permissions", "Ask outside worktree", "Ask when unsure", "Never ask",
+			"Accept edits", "Auto-approve", "Bypass permissions", "Use agent permissions",
 		]);
+	});
+
+	// Desktop's names, per agent (TurnSettingsBar's APPROVAL_COPY and its
+	// variants), each described in one short line.
+	it("names each mode as desktop does, per agent, with a line on what it does", () => {
+		const approvals = (harness: string) => turnSettingsRows(snapshot({ harness, capabilities: [], settings: {} }), [], [])
+			.find((row) => row.id === "approvals")?.choices.map((choice) => [choice.value, choice.label, choice.description]);
+		// "Use agent permissions" hands the choice back, so it comes last.
+		expect(approvals("claude-code")).toEqual([
+			["accept-edits", "Accept edits", "Edits files without asking"],
+			["auto", "Auto-approve", "Asks only about risky actions"],
+			["bypass-permissions", "Bypass permissions", "Never asks before acting"],
+			["default", "Use agent permissions", "Follows the agent's own settings"],
+		]);
+		expect(approvals("codex")).toEqual([
+			["default", "Full access", "Edits and runs commands freely"],
+			["accept-edits", "Ask for approval", "Asks before edits and commands"],
+			["auto", "Approve for me", "Asks only about unsafe actions"],
+			["bypass-permissions", "Bypass permissions", "Never asks before acting"],
+		]);
+		// Antigravity has no mode that never asks.
+		expect(approvals("agy")).toEqual([
+			["default", "Ask for approval", "Asks before acting"],
+			["accept-edits", "Accept edits", "Edits files without asking"],
+			["auto", "Auto-approve", "Asks only about risky actions"],
+		]);
+		expect(approvals("hermes")?.map(([value]) => value)).toEqual(["accept-edits", "auto", "bypass-permissions", "default"]);
+		expect(approvals("hermes")?.at(-1)?.[2]).toBe("Asks before file edits only");
+	});
+
+	// Antigravity is not offered bypass-permissions, but a chat saved with it
+	// still runs in it: the picker must show it as the mode in force.
+	it("keeps a saved mode the agent is not offered, selected, rather than showing none", () => {
+		const approvals = turnSettingsRows(snapshot({ harness: "agy", capabilities: [], settings: { approvalMode: "bypass-permissions" } }), [], []).find((row) => row.id === "approvals");
+		// Named generically: Antigravity's copy calls it "Auto-approve", as `auto` is.
+		expect(approvals?.value).toBe("Bypass permissions");
+		expect(approvals?.choices.map((choice) => [choice.value, choice.selected])).toEqual([
+			["default", false], ["accept-edits", false], ["auto", false], ["bypass-permissions", true],
+		]);
+		expect(approvals?.choices.at(-1)).toMatchObject({ label: "Bypass permissions", description: "Never asks before acting", permissionMode: "bypass-permissions" });
+		const labels = approvals?.choices.map((choice) => choice.label) ?? [];
+		expect(new Set(labels).size).toBe(labels.length);
+		// A mode the agent offers adds nothing.
+		const offered = turnSettingsRows(snapshot({ harness: "agy", capabilities: [], settings: { approvalMode: "auto" } }), [], []).find((row) => row.id === "approvals");
+		expect(offered?.choices.map((choice) => choice.value)).toEqual(["default", "accept-edits", "auto"]);
+	});
+
+	// A chat that never set a mode runs in the agent's default; the picker
+	// must show that as the mode in force and offer the way back to it.
+	it("shows the agent's own permissions as in force for a chat that never set a mode", () => {
+		const approvals = turnSettingsRows(snapshot({ harness: "claude-code", capabilities: [], settings: {} }), [], []).find((row) => row.id === "approvals");
+		expect(approvals?.choices.filter((choice) => choice.selected).map((choice) => choice.value)).toEqual(["default"]);
+		const set = turnSettingsRows(snapshot({ harness: "claude-code", capabilities: [], settings: { approvalMode: "auto" } }), [], []).find((row) => row.id === "approvals");
+		expect(set?.choices.map((choice) => choice.value)).toContain("default");
 	});
 
 	it("shows the provider's model as selected instead of hinting at it", () => {
@@ -378,22 +549,39 @@ describe("default labels", () => {
 	});
 });
 
-// Review on #6071: the fix for the Android slider's unasked save lived only in
-// the component. These are the two decisions it now delegates.
-describe("effort slider", () => {
-	const levels = [{ value: "low" }, { value: "medium" }, { value: "high" }];
-
-	it("saves nothing when the sheet opens on an effort that is none of its levels", () => {
-		for (const selected of ["default", "ultra", ""]) {
-			const index = effortSliderIndex(levels, selected);
-			expect(index).toBe(-1);
-			expect(effortSliderWrite(levels, selected, index)).toBeUndefined();
-		}
+describe("readableModelId", () => {
+	// A stopped session reports no catalog, so the control named the model by
+	// its raw id ("claude-opus-5-5"); a Claude id reads as the model's name.
+	it("names a Claude model id the way its catalog would", () => {
+		expect(readableModelId("claude-opus-5-5")).toBe("Opus 5.5");
+		expect(readableModelId("claude-sonnet-4-5-20250929")).toBe("Sonnet 4.5");
+		expect(readableModelId("claude-haiku-5")).toBe("Haiku 5");
 	});
 
-	it("saves the level it is moved to, the first one included, and nothing once that level is current", () => {
-		expect(effortSliderWrite(levels, "default", 0)).toBe("low");
-		expect(effortSliderWrite(levels, "low", 2)).toBe("high");
-		expect(effortSliderWrite(levels, "high", effortSliderIndex(levels, "high"))).toBeUndefined();
+	it("leaves any other id as sent", () => {
+		expect(readableModelId("gpt-5.6-sol")).toBe("gpt-5.6-sol");
+		expect(readableModelId("claude-3-5-sonnet")).toBe("claude-3-5-sonnet");
+	});
+});
+
+describe("splitModelChoices", () => {
+	const list = (labels: string[], selected?: string) => labels.map((label) => ({ value: label, label, selected: label === selected }));
+	const labels = (choices: { label: string }[]) => choices.map((choice) => choice.label);
+
+	it("keeps the newest of each family on top and the rest below", () => {
+		const { latest, older } = splitModelChoices(list(["Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5", "Haiku 4.5", "Sonnet 5", "Opus 4.8"]));
+		expect(labels(latest)).toEqual(["Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5"]);
+		expect(labels(older)).toEqual(["Haiku 4.5", "Sonnet 5", "Opus 4.8"]);
+	});
+
+	it("keeps the running model on top wherever it is listed", () => {
+		const { latest, older } = splitModelChoices(list(["Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5", "Haiku 4.5", "Sonnet 5", "Opus 4.8"], "Opus 4.8"));
+		expect(labels(latest)).toEqual(["Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5", "Opus 4.8"]);
+		expect(labels(older)).toEqual(["Haiku 4.5", "Sonnet 5"]);
+	});
+
+	it("leaves a short menu, or one with no older versions, whole", () => {
+		expect(splitModelChoices(list(["Opus 5.5", "Opus 4.8", "Sonnet 5"])).older).toEqual([]);
+		expect(splitModelChoices(list(["a", "b", "c", "d", "e", "f", "g"])).older).toEqual([]);
 	});
 });

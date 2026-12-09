@@ -2,8 +2,8 @@ package codexappserver
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -51,7 +51,7 @@ type skillsListResponse struct {
 func (c *conversation) ListSkills(ctx context.Context) ([]ports.ChatSkill, error) {
 	var resp skillsListResponse
 	if err := c.conn.request(ctx, "skills/list", map[string]any{}, &resp); err != nil {
-		return nil, fmt.Errorf("skills/list: %w", err)
+		return nil, errors.Errorf("skills/list: %w", err)
 	}
 
 	skills := make([]ports.ChatSkill, 0)

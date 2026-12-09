@@ -3,9 +3,8 @@ import {
 	isLinuxPlatform,
 	isMacPlatform,
 	isWindowsPlatform,
-	usesFramedAppTopbar,
 	hidesShellTopbar,
-	usesBoardActionsInPanel,
+	primaryModifierPrefix,
 } from "./platform";
 
 const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
@@ -47,9 +46,7 @@ describe("renderer platform behavior", () => {
 
 		expect(isMacPlatform()).toBe(true);
 		expect(isWindowsPlatform()).toBe(false);
-		expect(usesFramedAppTopbar()).toBe(true);
 		expect(hidesShellTopbar()).toBe(true);
-		expect(usesBoardActionsInPanel()).toBe(true);
 	});
 
 	it("keeps Windows board controls in the inset panel topbar", () => {
@@ -57,9 +54,7 @@ describe("renderer platform behavior", () => {
 
 		expect(isWindowsPlatform()).toBe(true);
 		expect(isMacPlatform()).toBe(false);
-		expect(usesFramedAppTopbar()).toBe(true);
 		expect(hidesShellTopbar()).toBe(false);
-		expect(usesBoardActionsInPanel()).toBe(false);
 	});
 
 	it("shows the shell topbar on Linux (same as Windows, not macOS)", () => {
@@ -67,8 +62,15 @@ describe("renderer platform behavior", () => {
 
 		expect(isLinuxPlatform()).toBe(true);
 		expect(isWindowsPlatform()).toBe(false);
-		expect(usesFramedAppTopbar()).toBe(true);
 		expect(hidesShellTopbar()).toBe(false);
-		expect(usesBoardActionsInPanel()).toBe(false);
+	});
+
+	it("shows the primary shortcut modifier as the platform names it", () => {
+		spoofPlatform("MacIntel", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+		expect(primaryModifierPrefix()).toBe("⌘");
+		spoofPlatform("Win32");
+		expect(primaryModifierPrefix()).toBe("Ctrl+");
+		spoofPlatform("Linux x86_64");
+		expect(primaryModifierPrefix()).toBe("Ctrl+");
 	});
 });

@@ -1,0 +1,252 @@
+package agentaccount
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// TestAgyPrepareSharesHistoryNotLogin pins what lets a conversation
+// resume under another agy account without one account's sign-in reaching
+// another: conversations, settings and MCP config are links, while the sign-in,
+// the Google account list, caches and SQLite indexes stay in the account.
+func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
+	device, home := t.TempDir(), filepath.Join(t.TempDir(), "acct")
+	cli := filepath.Join(device, "antigravity-cli")
+	write(t, filepath.Join(cli, "antigravity-oauth-token"), `{"token":{"refresh_token":"device"}}`)
+	write(t, filepath.Join(cli, "conversations", "c1.db"), "db")
+	write(t, filepath.Join(cli, "settings.json"), `{"theme":"dark"}`)
+	write(t, filepath.Join(cli, "conversation_summaries.db"), "")
+	write(t, filepath.Join(cli, "jetski_state.pbtxt"), "")
+	write(t, filepath.Join(cli, "log", "cli.log"), "")
+	write(t, filepath.Join(cli, "cache", "onboarding.json"), `{"onboardingComplete":true}`)
+	write(t, filepath.Join(device, "config", "mcp.json"), "{}")
+	write(t, filepath.Join(device, "projects.json"), "{}")
+	write(t, filepath.Join(device, "projects.json.1234.tmp"), "{}")
+	write(t, filepath.Join(device, "google_accounts.json"), `{"active":"me@example.com"}`)
+	write(t, filepath.Join(device, "mcp-oauth-tokens.json"), "{}")
+
+	a := &Agy{DeviceHome: device}
+	for range 2 {
+		if err := a.Prepare(home); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"conversations", "settings.json", "brain", "annotations", "knowledge", "skills"} {
+		linksTo(t, filepath.Join(home, "antigravity-cli", name), filepath.Join(cli, name))
+		absentLink(t, filepath.Join(home, "antigravity-acp", name), filepath.Join(device, "antigravity-acp", name), name != "settings.json")
+	}
+	for _, name := range []string{"config", "projects.json"} {
+		linksTo(t, filepath.Join(home, name), filepath.Join(device, name))
+	}
+	for _, name := range []string{"antigravity-oauth-token", "conversation_summaries.db", "jetski_state.pbtxt", "log"} {
+		absent(t, filepath.Join(home, "antigravity-cli", name))
+	}
+	for _, name := range []string{"google_accounts.json", "mcp-oauth-tokens.json", "projects.json.1234.tmp"} {
+		absent(t, filepath.Join(home, name))
+	}
+	for _, dir := range []string{"antigravity-cli", "antigravity-acp"} {
+		if info, err := os.Lstat(filepath.Join(home, dir)); err != nil || !info.IsDir() {
+			t.Fatalf("%s is not a real folder of the account: %v", dir, err)
+		}
+	}
+	// The first-run screens done on the computer are done on the account.
+	if data, err := os.ReadFile(filepath.Join(home, "antigravity-cli", "cache", "onboarding.json")); err != nil || !strings.Contains(string(data), "true") {
+		t.Fatalf("onboarding not carried: %q %v", data, err)
+	}
+}
+
+// absentLink checks that a known shared name links into device, and that an
+// entry the computer does not have is not shared.
+func absentLink(t *testing.T, link, target string, known bool) {
+	t.Helper()
+	if known {
+		linksTo(t, link, target)
+		return
+	}
+	absent(t, link)
+}
+
+// TestAgyPrepareLetsACPFindTheSignIn: a sign-in agy made in its
+// terminal is found by the account's ACP server too.
+func TestAgyPrepareLetsACPFindTheSignIn(t *testing.T) {
+	device, home := t.TempDir(), filepath.Join(t.TempDir(), "acct")
+	token := filepath.Join(home, "antigravity-cli", "antigravity-oauth-token")
+	write(t, token, `{"token":{"refresh_token":"r"}}`)
+	if err := (&Agy{DeviceHome: device}).Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	linksTo(t, filepath.Join(home, "antigravity-acp", "antigravity-oauth-token"), token)
+	absent(t, filepath.Join(device, "antigravity-cli", "antigravity-oauth-token"))
+}
+
+func TestAgyPrepareNeedsTheComputersFolder(t *testing.T) {
+	err := (&Agy{}).Prepare(filepath.Join(t.TempDir(), "acct"))
+	if !errors.Is(err, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("Prepare without a device folder = %v, want ErrAgentAccountUnshared", err)
+	}
+}
+
+// TestAgyPrepareRefusesAFolderItCannotSetUp: a folder Prepare could
+// not finish would keep history of its own, so any failure is unshared and no
+// launch runs there.
+func TestAgyPrepareRefusesAFolderItCannotSetUp(t *testing.T) {
+	device, home := t.TempDir(), filepath.Join(t.TempDir(), "acct")
+	// A file where agy's storage folder belongs: the folder cannot be made.
+	write(t, filepath.Join(home, "antigravity-cli"), "")
+	err := (&Agy{DeviceHome: device}).Prepare(home)
+	if !errors.Is(err, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("Prepare = %v, want ErrAgentAccountUnshared", err)
+	}
+}
+
+func jwt(t *testing.T, claims string) string {
+	t.Helper()
+	return "h." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".s"
+}
+
+// TestAgyIdentityReadsTheFolderSignIn: a saved account is who its own
+// sign-in file names, by the email agy records, or by an older agy's ID token.
+// A folder without a sign-in never runs agy, which would wait for a browser
+// sign-in; a signed-in folder whose /usage fails stays signed in, with only its
+// limits unknown.
+func TestAgyIdentityReadsTheFolderSignIn(t *testing.T) {
+	runs := 0
+	noUsage := errors.New("no agy here")
+	a := &Agy{DeviceHome: t.TempDir(), Binary: func(context.Context) (string, error) {
+		runs++
+		return "", noUsage
+	}}
+	for _, tc := range []struct {
+		name, file, email string
+		signedIn          bool
+	}{
+		{"email", `{"token":{"access_token":"a","refresh_token":"r"},"id_token_email":"me@example.com"}`, "me@example.com", true},
+		{"id token", `{"token":{"refresh_token":"r"},"id_token":"` + jwt(t, `{"email":"old@example.com","sub":"1"}`) + `"}`, "old@example.com", true},
+		{"no token", `{"token":{},"id_token_email":"me@example.com"}`, "me@example.com", false},
+	} {
+		home := t.TempDir()
+		write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token"), tc.file)
+		runs = 0
+		probe := a.ReadAccount(context.Background(), home)
+		got := probe.Identity
+		if probe.IdentityErr != nil || got.SignedIn != tc.signedIn || got.LoggedIn != tc.signedIn || got.Email != tc.email {
+			t.Fatalf("%s: identity = %+v, %v", tc.name, got, probe.IdentityErr)
+		}
+		if want := map[bool]int{true: 1, false: 0}[tc.signedIn]; runs != want {
+			t.Fatalf("%s: agy ran %d times, want %d", tc.name, runs, want)
+		}
+		if tc.signedIn && (!errors.Is(probe.LimitsErr, noUsage) || probe.Limits != nil) {
+			t.Fatalf("%s: limits = %+v, %v, want the /usage failure", tc.name, probe.Limits, probe.LimitsErr)
+		}
+	}
+
+	runs = 0
+	got, err := a.Identity(context.Background(), t.TempDir())
+	if err != nil || got.SignedIn || got.LoggedIn || runs != 0 {
+		t.Fatalf("a folder with no sign-in = %+v, %v after %d agy runs, want signed out without agy", got, err, runs)
+	}
+
+	home := t.TempDir()
+	write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token"), `not json SECRET`)
+	if _, err := a.Identity(context.Background(), home); err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("an unreadable sign-in = %v, want an error that does not quote the file", err)
+	}
+}
+
+// TestAgyFolderUsageRunsInTheFolder: a signed-in folder's limits come from
+// /usage run with the folder as --gemini_dir and its file sign-in, and its
+// email stays the one its sign-in file names.
+func TestAgyFolderUsageRunsInTheFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the CLI")
+	}
+	home := t.TempDir()
+	write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token"), `{"token":{"refresh_token":"r"},"id_token_email":"b@example.com"}`)
+	bin := filepath.Join(t.TempDir(), "agy")
+	write(t, bin, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.5.22"; exit 0; fi
+[ "$1" = "--gemini_dir=`+home+`" ] || { echo "not run in the folder: $1" >&2; exit 9; }
+[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "true" ] || { echo "no file sign-in" >&2; exit 9; }
+printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-01T00:00:00Z"}]}]}}}'
+`)
+	if err := os.Chmod(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+	probe := a.ReadAccount(context.Background(), home)
+	if probe.IdentityErr != nil || probe.LimitsErr != nil || !probe.Identity.SignedIn || probe.Identity.Email != "b@example.com" {
+		t.Fatalf("probe = %+v", probe)
+	}
+	if probe.Limits == nil || len(probe.Limits.Windows) != 1 || probe.Limits.Windows[0].UsedPercent != 25 {
+		t.Fatalf("limits = %+v, want the folder's 5h window at 25%%", probe.Limits)
+	}
+}
+
+// TestAgyDeviceIdentityIgnoresAFileSignIn: a sign-in file in the
+// computer's own folder is not the computer's login, which agy keeps in the
+// keyring; only agy answers for it.
+func TestAgyDeviceIdentityIgnoresAFileSignIn(t *testing.T) {
+	device := t.TempDir()
+	write(t, filepath.Join(device, "antigravity-cli", "antigravity-oauth-token"), `{"token":{"refresh_token":"r"},"id_token_email":"stray@example.com"}`)
+	asked := errors.New("agy asked")
+	a := &Agy{DeviceHome: device, Binary: func(context.Context) (string, error) { return "", asked }}
+	if got, err := a.Identity(context.Background(), ""); !errors.Is(err, asked) || got.SignedIn || got.Email != "" {
+		t.Fatalf("device identity = %+v, %v, want agy asked and the file ignored", got, err)
+	}
+}
+
+func TestAgyLogoutRemovesOnlyTheFolderSignIn(t *testing.T) {
+	home := t.TempDir()
+	for _, dir := range []string{"antigravity-cli", "antigravity-acp"} {
+		write(t, filepath.Join(home, dir, "antigravity-oauth-token"), "{}")
+	}
+	write(t, filepath.Join(home, "antigravity-cli", "settings.json"), "{}")
+	a := &Agy{}
+	if err := a.Logout(context.Background(), home); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"antigravity-cli", "antigravity-acp"} {
+		absent(t, filepath.Join(home, dir, "antigravity-oauth-token"))
+	}
+	if _, err := os.Stat(filepath.Join(home, "antigravity-cli", "settings.json")); err != nil {
+		t.Fatalf("logout removed more than the sign-in: %v", err)
+	}
+	if err := a.Logout(context.Background(), ""); err == nil {
+		t.Fatal("signing out the computer's own login succeeded")
+	}
+}
+
+func TestAgyLaunchAndSignInNameTheFolder(t *testing.T) {
+	a := &Agy{Binary: func(context.Context) (string, error) { return "/bin/agy", nil }}
+	if env := a.LaunchEnv(""); env != nil {
+		t.Fatalf("device launch env = %v, want none", env)
+	}
+	want := map[string]string{"GEMINI_HOME": "/acct", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true"}
+	if env := a.LaunchEnv("/acct"); !reflect.DeepEqual(env, want) {
+		t.Fatalf("launch env = %v, want %v", env, want)
+	}
+	if args := a.HomeArgs("/acct"); !reflect.DeepEqual(args, []string{"--gemini_dir=/acct"}) {
+		t.Fatalf("folder args = %v", args)
+	}
+	if args := a.HomeArgs(""); args != nil {
+		t.Fatalf("device folder args = %v, want none", args)
+	}
+	if !a.HarnessScoped() {
+		t.Fatal("agy's environment reaches other harnesses")
+	}
+	if argv, err := a.LoginArgv(context.Background()); err != nil || !reflect.DeepEqual(argv, []string{"/bin/agy"}) {
+		t.Fatalf("sign-in argv = %v, %v", argv, err)
+	}
+	if !a.OptionalCLI() {
+		t.Fatal("agy's computer login is listed without agy installed")
+	}
+}

@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -24,7 +23,7 @@ func (s *Store) UpsertAgentInstallJob(ctx context.Context, job ports.AgentInstal
 		ExpectedDestination: job.ExpectedDestination, Output: job.Output, Error: job.Error,
 		StartedAt: job.StartedAt.UTC(), FinishedAt: finishedAt, UpdatedAt: job.UpdatedAt.UTC(),
 	}); err != nil {
-		return fmt.Errorf("upsert agent install job: %w", err)
+		return errors.Errorf("upsert agent install job: %w", err)
 	}
 	return nil
 }
@@ -36,7 +35,7 @@ func (s *Store) GetAgentInstallJob(ctx context.Context, target string) (ports.Ag
 		return ports.AgentInstallJobRecord{}, false, nil
 	}
 	if err != nil {
-		return ports.AgentInstallJobRecord{}, false, fmt.Errorf("get agent install job: %w", err)
+		return ports.AgentInstallJobRecord{}, false, errors.Errorf("get agent install job: %w", err)
 	}
 	return mapAgentInstallJob(row), true, nil
 }
@@ -45,7 +44,7 @@ func (s *Store) GetAgentInstallJob(ctx context.Context, target string) (ports.Ag
 func (s *Store) ListAgentInstallJobs(ctx context.Context) ([]ports.AgentInstallJobRecord, error) {
 	rows, err := s.qr.ListAgentInstallJobs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list agent install jobs: %w", err)
+		return nil, errors.Errorf("list agent install jobs: %w", err)
 	}
 	out := make([]ports.AgentInstallJobRecord, 0, len(rows))
 	for _, row := range rows {
@@ -62,7 +61,7 @@ func (s *Store) InterruptActiveAgentInstallJobs(ctx context.Context, interrupted
 		FinishedAt: sql.NullTime{Time: interruptedAt.UTC(), Valid: true},
 		UpdatedAt:  interruptedAt.UTC(),
 	}); err != nil {
-		return fmt.Errorf("interrupt active agent install jobs: %w", err)
+		return errors.Errorf("interrupt active agent install jobs: %w", err)
 	}
 	return nil
 }

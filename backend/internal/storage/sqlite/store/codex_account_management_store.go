@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -32,7 +31,7 @@ func (s *Store) CreateCodexAccountSwitch(ctx context.Context, rec domain.CodexAc
 		return insertErr
 	})
 	if err != nil {
-		return domain.CodexAccountSwitch{}, false, fmt.Errorf("create Codex account switch %s: %w", rec.ID, err)
+		return domain.CodexAccountSwitch{}, false, errors.Errorf("create Codex account switch %s: %w", rec.ID, err)
 	}
 	if n > 0 {
 		return rec, true, nil
@@ -61,7 +60,7 @@ func (s *Store) GetCodexAccountSwitch(ctx context.Context, id string) (domain.Co
 		return domain.CodexAccountSwitch{}, false, nil
 	}
 	if err != nil {
-		return domain.CodexAccountSwitch{}, false, fmt.Errorf("get Codex account switch %s: %w", id, err)
+		return domain.CodexAccountSwitch{}, false, errors.Errorf("get Codex account switch %s: %w", id, err)
 	}
 	return codexAccountSwitchFromGen(row), true, nil
 }
@@ -73,7 +72,7 @@ func (s *Store) GetCodexAccountSwitchByIdempotency(ctx context.Context, key stri
 		return domain.CodexAccountSwitch{}, false, nil
 	}
 	if err != nil {
-		return domain.CodexAccountSwitch{}, false, fmt.Errorf("get Codex account switch by idempotency key: %w", err)
+		return domain.CodexAccountSwitch{}, false, errors.Errorf("get Codex account switch by idempotency key: %w", err)
 	}
 	return codexAccountSwitchFromGen(row), true, nil
 }
@@ -85,7 +84,7 @@ func (s *Store) GetActiveCodexAccountSwitch(ctx context.Context) (domain.CodexAc
 		return domain.CodexAccountSwitch{}, false, nil
 	}
 	if err != nil {
-		return domain.CodexAccountSwitch{}, false, fmt.Errorf("get active Codex account switch: %w", err)
+		return domain.CodexAccountSwitch{}, false, errors.Errorf("get active Codex account switch: %w", err)
 	}
 	return codexAccountSwitchFromGen(row), true, nil
 }
@@ -96,12 +95,12 @@ func (s *Store) UpdateCodexAccountSwitch(ctx context.Context, rec domain.CodexAc
 	defer s.writeMu.Unlock()
 	n, err := s.qw.UpdateCodexAccountSwitchPhase(ctx, gen.UpdateCodexAccountSwitchPhaseParams{
 		NextPhase: string(rec.Phase), FailureCode: rec.FailureCode,
-		CredentialsCommittedAt: timePtrToNull(rec.CredentialsCommittedAt),
-		UpdatedAt:              rec.UpdatedAt.UTC(), CompletedAt: timePtrToNull(rec.CompletedAt),
+		CredentialsCommittedAt: timePtrToNullTime(rec.CredentialsCommittedAt),
+		UpdatedAt:              rec.UpdatedAt.UTC(), CompletedAt: timePtrToNullTime(rec.CompletedAt),
 		ID: rec.ID, ExpectedPhase: string(expected),
 	})
 	if err != nil {
-		return false, fmt.Errorf("update Codex account switch %s: %w", rec.ID, err)
+		return false, errors.Errorf("update Codex account switch %s: %w", rec.ID, err)
 	}
 	return n > 0, nil
 }
@@ -110,8 +109,8 @@ func codexAccountSwitchFromGen(row gen.CodexAccountSwitch) domain.CodexAccountSw
 	return domain.CodexAccountSwitch{
 		ID: row.ID, SourceKind: domain.CodexAccountSwitchSourceKind(row.SourceKind), SourceAccountID: row.SourceAccountID, TargetAccountID: row.TargetAccountID,
 		Phase: domain.CodexAccountSwitchPhase(row.Phase), FailureCode: row.FailureCode,
-		CredentialsCommittedAt: nullTimeToPtr(row.CredentialsCommittedAt),
-		CreatedAt:              row.CreatedAt, UpdatedAt: row.UpdatedAt, CompletedAt: nullTimeToPtr(row.CompletedAt),
+		CredentialsCommittedAt: nullTimeToTimePtr(row.CredentialsCommittedAt),
+		CreatedAt:              row.CreatedAt, UpdatedAt: row.UpdatedAt, CompletedAt: nullTimeToTimePtr(row.CompletedAt),
 		IdempotencyKey: row.IdempotencyKey,
 	}
 }

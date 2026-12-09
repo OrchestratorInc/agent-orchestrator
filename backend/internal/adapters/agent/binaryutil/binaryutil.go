@@ -6,7 +6,6 @@ package binaryutil
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -92,6 +92,10 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 	if runtime.GOOS == "windows" {
 		names = spec.WinNames
 	}
+	if managed, ok := ManagedBinary(names...); ok &&
+		(spec.ValidateIdentity == nil || spec.ValidateIdentity(ctx, managed)) {
+		return managed, nil
+	}
 
 	var pathHits map[string]struct{}
 	if spec.ValidateIdentity != nil {
@@ -138,7 +142,7 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("%s: %w", spec.Label, ports.ErrAgentBinaryNotFound)
+	return "", errors.Errorf("%s: %w", spec.Label, ports.ErrAgentBinaryNotFound)
 }
 
 // resolveBinaryCandidates returns every binary location in the resolver's

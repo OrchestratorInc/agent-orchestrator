@@ -1,0 +1,830 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
+import { shouldPoll } from "../appStatePoll";
+import type { ConversationSnapshot } from "../chat/types";
+import type { CloudClient } from "./client";
+import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
+import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
+import { followCloudSessionEvents } from "./eventStream";
+import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
+import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
+import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
+import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
+import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
+import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
+
+// Chat events arrive over the session's event stream as they are committed.
+// The poll is the safety net, as on the desktop: every second while the
+// stream is down or still opening (a carrier proxy can cut or hold one), and
+// every ten seconds while it is up.
+const EVENT_POLL_MS = 1_000;
+const EVENT_SAFETY_POLL_MS = 10_000;
+const SESSION_POLL_MS = 5_000;
+/** While its agent is on its way, the row is read this often, as the desktop's startup screen does. */
+const SESSION_STARTING_POLL_MS = 2_000;
+/** Events that say a worker (or its agent) just came up: the row is read at once, not at the next poll. */
+const WORKER_UP_EVENTS: ReadonlySet<string> = new Set(["worker.connected", "worker.ready", "agent.ready"]);
+const PRESENCE_MS = 60_000;
+/** How soon an owner's settings the server refused to take are offered again. */
+export const SETTINGS_SHARE_RETRY_MS = 5_000;
+
+/** A catalog is its agent's: after a switch, the old agent's never shows. */
+type ShownCatalog = { catalog: CloudChatModels; source: "session" | "agent"; harness: string };
+
+/** Agents whose worker lists chat models. */
+function listsModels(harness: string | undefined): harness is "claude-code" | "codex" {
+	return harness === "claude-code" || harness === "codex";
+}
+
+/** What the picker can show before asking anyone: this worker's last answer, else the agent's catalog. */
+function knownCatalog(orgId: string | undefined, sessionId: string, session: CloudSession | null | undefined): ShownCatalog | undefined {
+	if (!orgId || !session || !listsModels(session.harness)) return undefined;
+	const worker = cachedSessionCatalog(sessionCatalogKey(orgId, sessionId, session.workerEpoch, session.harness));
+	if (worker) return { catalog: worker, source: "session", harness: session.harness };
+	const agent = session.isTerminated ? undefined : cachedAgentCatalog(orgId, session.harness);
+	return agent ? { catalog: agent, source: "agent", harness: session.harness } : undefined;
+}
+
+export type CloudTurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: CloudApprovalMode; plan?: boolean };
+
+/**
+ * A shared session's owner-set settings, as the composer's turn settings (the
+ * desktop's fromSessionChatSettings). A session's effort may be "default",
+ * which a message can't carry: it reads as no pick, so the composer shows the
+ * model's default level and the turn sends that.
+ */
+export function fromSessionChatSettings(shared: CloudSessionChatSettings | undefined): CloudTurnSettings {
+	const effort = shared?.reasoningEffort?.trim();
+	return {
+		...(shared?.model ? { model: shared.model } : {}),
+		...(effort && effort.toLowerCase() !== "default" ? { reasoningEffort: effort } : {}),
+		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
+		...(shared?.mode === "read-only" ? { plan: true } : {}),
+	};
+}
+
+/** The composer's turn settings, as the session's owner-set settings. */
+export function toSessionChatSettings(settings: CloudTurnSettings): CloudSessionChatSettings {
+	return {
+		...(settings.model ? { model: settings.model } : {}),
+		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
+		...(settings.plan ? { mode: "read-only" as const } : {}),
+	};
+}
+
+/** What a send or steer presents in a session someone else has open: the composer lease's grant. */
+export type CloudSendOptions = {
+	composerEpoch?: number;
+	/**
+	 * Sent with an agent switch: the new agent answers it, starting on the model
+	 * and effort the switch named, so the old agent's picks (model, effort, Plan
+	 * mode, approvals) don't go with it, as on the desktop.
+	 */
+	afterSwitch?: boolean;
+};
+
+/**
+ * Waking a paused sandbox, kept apart from load errors: a plan refusing the
+ * wake is not a connection problem, and the person needs to know when the
+ * limit lifts rather than watch a spinner.
+ */
+export type CloudWake =
+	| { phase: "idle" }
+	| { phase: "waking" }
+	| { phase: "refused"; message: string; reset?: string }
+	| { phase: "failed"; message: string };
+
+/** Before agent switching, one choice per session; now each agent of the session has its own. */
+const legacySettingsKey = (orgId: string, sessionId: string) => `ao.cloud.turnSettings.${orgId}.${sessionId}`;
+/**
+ * The choice is the agent's: a session switched to another agent starts on
+ * that agent's own (its saved one from an earlier spell, else none), never the
+ * old agent's model and effort, as the desktop keys it.
+ */
+export const settingsKey = (orgId: string, sessionId: string, harness: string) => `${legacySettingsKey(orgId, sessionId)}.${harness}`;
+
+function parseSettings(raw: string | null): CloudTurnSettings {
+	const parsed = raw ? JSON.parse(raw) as CloudTurnSettings : {};
+	return typeof parsed === "object" && parsed ? parsed : {};
+}
+
+/** Choices written to each agent's key this app run, so moving an older choice never replaces a newer one. */
+const settingsWrites = new Map<string, number>();
+function writeSettings(key: string, settings: CloudTurnSettings): Promise<void> {
+	settingsWrites.set(key, (settingsWrites.get(key) ?? 0) + 1);
+	return AsyncStorage.setItem(key, JSON.stringify(settings));
+}
+
+/**
+ * Each session's reads, one after another: a read for the agent a session left
+ * still runs after a switch, and two moving the older choice at once could both
+ * find it unclaimed and copy it to both agents.
+ */
+const settingsReads = new Map<string, Promise<unknown>>();
+
+function readSettings(orgId: string, sessionId: string, harness: string): Promise<CloudTurnSettings> {
+	const legacyKey = legacySettingsKey(orgId, sessionId);
+	// A choice made once this read was asked for is newer than the older one it may move.
+	const writesAtRead = settingsWrites.get(settingsKey(orgId, sessionId, harness)) ?? 0;
+	const run = () => readSettingsNow(orgId, sessionId, harness, writesAtRead);
+	const read = (settingsReads.get(legacyKey) ?? Promise.resolve()).then(run, run);
+	settingsReads.set(legacyKey, read);
+	void read.finally(() => { if (settingsReads.get(legacyKey) === read) settingsReads.delete(legacyKey); });
+	return read;
+}
+
+async function readSettingsNow(orgId: string, sessionId: string, harness: string, writesAtRead: number): Promise<CloudTurnSettings> {
+	const key = settingsKey(orgId, sessionId, harness);
+	const legacyKey = legacySettingsKey(orgId, sessionId);
+	// The agent the older choice went to, recorded before it moves: a move cut
+	// short (its removal failed) never hands the same choice to another agent.
+	const claimKey = `${legacyKey}.claimedBy`;
+	// Finishes a move cut short after its copy landed. One whose copy failed
+	// keeps the older choice for the agent that claimed it to move again.
+	const dropLegacyOnceCopied = async (claimant: string, check = claimant !== harness) => {
+		if (!check || await AsyncStorage.getItem(settingsKey(orgId, sessionId, claimant)) !== null) await AsyncStorage.removeItem(legacyKey);
+	};
+	try {
+		const own = await AsyncStorage.getItem(key);
+		if (own !== null) {
+			void (async () => {
+				if (await AsyncStorage.getItem(legacyKey) !== null) await dropLegacyOnceCopied(await AsyncStorage.getItem(claimKey) ?? harness);
+			})().catch(() => {});
+			return parseSettings(own);
+		}
+		const legacy = await AsyncStorage.getItem(legacyKey);
+		if (legacy === null) return {};
+		const claimedBy = await AsyncStorage.getItem(claimKey);
+		if (claimedBy !== null && claimedBy !== harness) {
+			await dropLegacyOnceCopied(claimedBy);
+			return {};
+		}
+		// A choice saved before choices were the agent's goes to the agent the session runs now, once,
+		// unless the person chose while it was read: AsyncStorage keeps writes in order, so a choice
+		// made after this check still lands last.
+		await AsyncStorage.setItem(claimKey, harness);
+		if ((settingsWrites.get(key) ?? 0) === writesAtRead) await AsyncStorage.setItem(key, legacy);
+		// A newer choice whose save failed leaves the older one in place, for the next read to move.
+		await dropLegacyOnceCopied(harness, true);
+		return parseSettings(legacy);
+	} catch {
+		return {};
+	}
+}
+
+export type CloudConversation = {
+	session: CloudSession | null;
+	snapshot: ConversationSnapshot | null;
+	loading: boolean;
+	error: string | null;
+	wake: CloudWake;
+	/** Ask to wake the sandbox again (after a limit lifted, or a failed wake). */
+	retryWake(): void;
+	models: CloudChatModel[];
+	modelsLoading: boolean;
+	settings: CloudTurnSettings;
+	/** The session's owner set its model and settings, and the reader isn't its owner: they show read-only. */
+	settingsLocked: boolean;
+	/** Why the owner's choice didn't reach the session yet; it is offered again until it does. */
+	settingsShareError?: string;
+	/**
+	 * The session's live state while its stream is open: who has it open, its
+	 * composer lease, its owner's settings. Undefined until the first frame and
+	 * again after the stream drops, as on the desktop.
+	 */
+	live: CloudSessionLive | undefined;
+	/** Plan mode is offered by this worker (Claude Code). */
+	planAvailable: boolean;
+	sending: boolean;
+	stopping: boolean;
+	/**
+	 * Appends a message. While a turn runs it waits behind it: the control plane
+	 * keeps the session's messages in order, as the composer's "Send after this" says.
+	 */
+	send(text: string, attachmentIds?: readonly string[], options?: CloudSendOptions): Promise<void>;
+	/** Adds the text to the running turn; with no turn running it is sent as a message. */
+	steer(text: string, options?: CloudSendOptions): Promise<void>;
+	stop(): Promise<void>;
+	decide(requestId: string, decisionId: string): Promise<void>;
+	chooseSettings(settings: CloudTurnSettings): Promise<void>;
+	refresh(): Promise<void>;
+	retryStartup(): Promise<void>;
+	/** An older page of the history is being read. */
+	loadingOlder: boolean;
+	/** Reads the page before the oldest loaded event (the chat opens on its newest page). */
+	loadOlder(): Promise<void>;
+};
+
+/**
+ * One cloud session's conversation, live while its screen is open: the session
+ * row every few seconds, chat events as the session's stream delivers them
+ * (with a poll behind it), a presence heartbeat so the sandbox does not
+ * idle-pause under a reader, and a wake on open.
+ *
+ * Its history reads newest first (chatHistory.ts): the newest page, then the
+ * half hour before it, and older pages on request. A chat reopened within the
+ * hour shows what it held at once and reads only what is newer.
+ */
+export function useCloudConversation(input: {
+	client: CloudClient; orgId: string | undefined; sessionId: string; initial?: CloudSession; active: boolean;
+	/** The reader's control-plane user id (GET /me), until the live stream says it. */
+	viewerUserId?: string;
+}): CloudConversation {
+	const { client, orgId, sessionId, initial, active } = input;
+	const [session, setSession] = useState<CloudSession | null>(initial ?? null);
+	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId) : undefined;
+	const [events, setEvents] = useState<CloudClientEvent[]>(() => (chatKey && retainedCloudChat(chatKey)?.events) || []);
+	const [history, setHistory] = useState<CloudChatHistory | undefined>(() => chatKey ? retainedCloudChat(chatKey)?.history : undefined);
+	const [eventsLoaded, setEventsLoaded] = useState(() => Boolean(chatKey && retainedCloudChat(chatKey)));
+	const [loadingOlder, setLoadingOlder] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [heldCatalog, setShown] = useState<ShownCatalog | undefined>(() => knownCatalog(orgId, sessionId, initial));
+	// Only the running agent's: a session switched to another agent never offers the old one's models.
+	const shown = heldCatalog && heldCatalog.harness === session?.harness ? heldCatalog : undefined;
+	// Named as New task names them ("Opus 5.5", not Claude's bare "Opus"), as the desktop's chat does.
+	const listedModels: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown?.catalog.models ?? []), [session?.harness, shown]);
+	const modes: string[] = shown?.catalog.modes ?? [];
+	const [modelsLoading, setModelsLoading] = useState(false);
+	const [ownSettings, setSettings] = useState<CloudTurnSettings>({});
+	// The session (`org/session`) whose stored choice `ownSettings` holds, once read.
+	const [settingsRead, setSettingsRead] = useState<string>();
+	// The owner's choice the session should hold, until the server takes it.
+	const [unshared, setUnshared] = useState<{ key: string; settings: CloudSessionChatSettings }>();
+	const [settingsShareError, setSettingsShareError] = useState<string>();
+	const [live, setLive] = useState<CloudSessionLive | undefined>();
+	// An archived session has no one to be present with: its stream asks for no live state.
+	const terminatedNow = Boolean(session?.isTerminated);
+	// The owner sets a shared session's model and settings; everyone else sees
+	// them read-only and their turns run with them, as on the desktop.
+	const lockedSettings = useMemo(() => live && !live.canConfigure ? fromSessionChatSettings(live.chatSettings) : undefined, [live]);
+	const settings = lockedSettings ?? ownSettings;
+	const viewerUserId = live?.you || input.viewerUserId;
+	// The session's own level shows as its model's default, not the level a woken worker reset to.
+	const models: CloudChatModel[] = useMemo(() => session ? withSessionEffort(listedModels, session, settings) : listedModels, [listedModels, session, settings]);
+	const [sending, setSending] = useState(false);
+	const [stopping, setStopping] = useState(false);
+	const [wake, setWake] = useState<CloudWake>({ phase: "idle" });
+	const [wakeAttempt, setWakeAttempt] = useState(0);
+	const eventsRef = useRef<CloudClientEvent[]>([]);
+	eventsRef.current = events;
+	// The session this view shows now, so a read for the one it left is dropped.
+	const sessionKeyRef = useRef("");
+	sessionKeyRef.current = `${orgId}/${sessionId}`;
+	const historyRef = useRef(history);
+	historyRef.current = history;
+	const loadingEvents = useRef(false);
+	const loadingOlderRef = useRef(false);
+	// Changes when the list starts over (another session, or the newest page
+	// again), so a read made for the earlier list is dropped.
+	const generation = useRef(0);
+	const [streaming, setStreaming] = useState(false);
+	const streamingRef = useRef(false);
+	streamingRef.current = streaming;
+	const lastPoll = useRef(0);
+	const [foreground, setForeground] = useState(() => shouldPoll(AppState.currentState));
+	const resumed = useRef(false);
+	const nudged = useRef(false);
+	const checkedOut = useRef(false);
+	// Ends a checkout still waiting for its worker when this chat goes away or changes session.
+	const checkoutAbort = useRef(new AbortController());
+	useEffect(() => {
+		const controller = new AbortController();
+		checkoutAbort.current = controller;
+		return () => controller.abort();
+	}, [orgId, sessionId]);
+
+	/** Holds the list and what it lacks, and keeps them for a reopen. */
+	const hold = useCallback((key: string | undefined, nextEvents: CloudClientEvent[], nextHistory: CloudChatHistory | undefined) => {
+		eventsRef.current = nextEvents;
+		historyRef.current = nextHistory;
+		setEvents(nextEvents);
+		setHistory(nextHistory);
+		if (key) retainCloudChat(key, nextEvents, nextHistory);
+	}, []);
+
+	useEffect(() => {
+		const held = chatKey ? retainedCloudChat(chatKey) : undefined;
+		generation.current++;
+		eventsRef.current = held?.events ?? [];
+		historyRef.current = held?.history;
+		setSession(initial ?? null);
+		setEvents(held?.events ?? []);
+		setHistory(held?.history);
+		setEventsLoaded(Boolean(held));
+		setError(null);
+		setWake({ phase: "idle" });
+		resumed.current = false;
+		nudged.current = false;
+		checkedOut.current = false;
+		setLive(undefined);
+		setUnshared(undefined);
+		setSettingsShareError(undefined);
+		// Only the identity of the session resets the view.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [orgId, sessionId]);
+
+	// Counts the person's choices, so a stored choice read before one doesn't replace it.
+	const choices = useRef(0);
+	const harnessNow = session?.harness;
+	// The agent whose choice `ownSettings` holds: another one (a switch) drops it at once.
+	const settingsHarness = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!orgId || !harnessNow) return;
+		if (settingsHarness.current !== undefined && settingsHarness.current !== harnessNow) {
+			choices.current++;
+			setSettings({});
+			// The old agent's choice still waiting to be shared would put its model on the switched session.
+			setUnshared(undefined);
+			setSettingsShareError(undefined);
+		}
+		settingsHarness.current = harnessNow;
+		let cancelled = false;
+		const choicesAtRead = choices.current;
+		void readSettings(orgId, sessionId, harnessNow).then((value) => {
+			if (cancelled) return;
+			if (choices.current === choicesAtRead) setSettings(value);
+			setSettingsRead(`${orgId}/${sessionId}`);
+		});
+		return () => { cancelled = true; };
+	}, [harnessNow, orgId, sessionId]);
+
+	// Reads overlap (the polls, a worker-up read, a resume's follow-up) and may
+	// answer out of order: an answer is applied unless one from a read started
+	// after it already was, so an older row never replaces a newer one, and
+	// reads slower than the poll still land.
+	const sessionRead = useRef(0);
+	const sessionApplied = useRef(0);
+	const loadSession = useCallback(async () => {
+		if (!orgId) return;
+		const requested = `${orgId}/${sessionId}`;
+		// A read for a session this view has left (its wake settling late) takes
+		// no ticket, so it can't drop the read for the one shown now.
+		if (sessionKeyRef.current !== requested) return;
+		const ticket = ++sessionRead.current;
+		try {
+			const { session: next } = await client.getSession(orgId, sessionId);
+			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			sessionApplied.current = ticket;
+			setSession(next);
+			setError(null);
+		} catch (cause) {
+			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			setError(cloudErrorMessage(cause));
+		}
+	}, [client, orgId, sessionId]);
+
+	const loadEvents = useCallback(async () => {
+		if (!orgId || loadingEvents.current) return;
+		loadingEvents.current = true;
+		lastPoll.current = Date.now();
+		const own = generation.current;
+		try {
+			const read = await readCloudChatEvents(client, orgId, sessionId, eventsRef.current);
+			if (own !== generation.current) return;
+			if (read.startOver) {
+				// A new list: an older read in flight was for the one it replaces. The
+				// stream may have added events while this read ran; those after it stay.
+				generation.current++;
+				hold(chatKey, appendCloudEvents(read.events, eventsRef.current), read.startOver.history);
+			} else {
+				// The stream may have added events while this page loaded.
+				const merged = mergeCloudEvents(eventsRef.current, read.events);
+				if (merged !== eventsRef.current) hold(chatKey, merged, historyRef.current);
+			}
+			setEventsLoaded(true);
+		} catch (cause) {
+			setError(cloudErrorMessage(cause));
+		} finally {
+			loadingEvents.current = false;
+		}
+	}, [chatKey, client, hold, orgId, sessionId]);
+
+	const loadOlder = useCallback(async (recent = false) => {
+		const held = historyRef.current;
+		if (!orgId || !held || loadingOlderRef.current) return;
+		if (!held.hasOlder) {
+			if (held.recentPending) hold(chatKey, eventsRef.current, { ...held, recentPending: false });
+			return;
+		}
+		const own = generation.current;
+		loadingOlderRef.current = true;
+		setLoadingOlder(true);
+		if (recent) hold(chatKey, eventsRef.current, { ...held, recentPending: false });
+		try {
+			const read = await readOlderCloudChatEvents(client, orgId, sessionId, eventsRef.current, held, { recent });
+			if (own !== generation.current) return;
+			if (read.restart) {
+				// The control plane stopped reading back (a rollback): the whole history, forward.
+				const whole = await readCloudChatEvents(client, orgId, sessionId, []);
+				if (own !== generation.current) return;
+				generation.current++;
+				hold(chatKey, appendCloudEvents(whole.events, eventsRef.current), whole.startOver?.history);
+				return;
+			}
+			hold(chatKey, prependOlderCloudEvents(eventsRef.current, read.older), read.history);
+		} catch {
+			// The control stays: another press reads the page again.
+		} finally {
+			loadingOlderRef.current = false;
+			setLoadingOlder(false);
+		}
+	}, [chatKey, client, hold, orgId, sessionId]);
+
+	// The half hour before the newest page, read right after it, so the chat
+	// opens on the recent exchange without reading the whole history. A read
+	// already under way (an older page asked for as the list started over)
+	// turns it away, so it is asked again once that read lands.
+	const recentPending = Boolean(eventsLoaded && history?.recentPending);
+	useEffect(() => {
+		if (active && recentPending && !loadingOlder) void loadOlder(true);
+	}, [active, loadOlder, loadingOlder, recentPending]);
+
+	// Live polling while the screen is in front.
+	useEffect(() => {
+		if (!active || !orgId) return;
+		void loadSession();
+		void loadEvents();
+		const events = setInterval(() => {
+			if (!shouldPoll(AppState.currentState)) return;
+			if (streamingRef.current && Date.now() - lastPoll.current < EVENT_SAFETY_POLL_MS) return;
+			void loadEvents();
+		}, EVENT_POLL_MS);
+		const rows = setInterval(() => { if (shouldPoll(AppState.currentState)) void loadSession(); }, SESSION_POLL_MS);
+		const presence = setInterval(() => {
+			if (shouldPoll(AppState.currentState)) void client.touchPresence(orgId, sessionId).catch(() => {});
+		}, PRESENCE_MS);
+		void client.touchPresence(orgId, sessionId).catch(() => {});
+		return () => { clearInterval(events); clearInterval(rows); clearInterval(presence); };
+	}, [active, client, loadEvents, loadSession, orgId, sessionId]);
+
+	useEffect(() => {
+		const subscription = AppState.addEventListener("change", (state) => setForeground(shouldPoll(state)));
+		return () => subscription.remove();
+	}, []);
+
+	// The live stream, once the first poll has loaded the history it resumes
+	// after; it closes while the app is in the background or the screen is covered.
+	useEffect(() => {
+		if (!active || !orgId || !foreground || !eventsLoaded) return;
+		const stop = followCloudSessionEvents({
+			client, orgId, sessionId,
+			resumeAfter: () => eventsRef.current.at(-1)?.sequence ?? 0,
+			onEvents: (incoming) => {
+				// None below a list that lacks older history: the hole they would leave is never read.
+				const merged = mergeCloudEvents(eventsRef.current, streamedCloudChatEvents(eventsRef.current, historyRef.current, incoming));
+				if (merged === eventsRef.current) return;
+				hold(chatKey, merged, historyRef.current);
+			},
+			onOpenChange: setStreaming,
+			// Live state too, as the desktop asks for every Cloud session it shows:
+			// it lists this person as present for everyone else in a shared one.
+			...(terminatedNow ? {} : { onLive: setLive }),
+		});
+		return () => {
+			stop();
+			setStreaming(false);
+			setLive(undefined);
+		};
+	}, [active, chatKey, client, eventsLoaded, foreground, hold, orgId, sessionId, terminatedNow]);
+
+	// Opening a session asks its worker, once per visit, to prepare the
+	// workspace (which retries a recorded checkout failure), as the desktop does
+	// (cloudCheckoutOnOpen). A paused session asks once its wake is accepted.
+	const askCheckout = useCallback((opened: CloudSession) => {
+		if (!orgId || checkedOut.current || opened.id !== sessionId) return;
+		const request = checkoutOnOpen(client, orgId, opened, { signal: checkoutAbort.current.signal });
+		// Nothing to ask yet (no worker, no workspace failure): a later read may have one.
+		if (!request) return;
+		checkedOut.current = true;
+		// The notice already says what is wrong; a refused checkout changes nothing.
+		void request.then(() => loadSession(), () => undefined);
+	}, [client, loadSession, orgId, sessionId]);
+	useEffect(() => {
+		if (!active || !session || session.isTerminated || checkedOut.current || cloudLifecycleStage(session) === "paused") return;
+		askCheckout(session);
+	}, [active, askCheckout, session]);
+	// Opening a session that is not running yet asks for it, once per visit, as
+	// the desktop does (cloudWakeOnOpen). A paused one is woken with its notice;
+	// one already meant to run (still waking, starting, or waiting out a failed
+	// start's backoff) is nudged quietly, so the control plane works on it now.
+	useEffect(() => {
+		if (!active || !orgId || !session || session.isTerminated) return;
+		const opened = session;
+		const ask = cloudWakeOnOpen(opened);
+		if (!ask || resumed.current || (ask === "nudge" && nudged.current)) return;
+		if (ask === "nudge") {
+			nudged.current = true;
+			// A refusal (a start that needs its Retry, say) is the session's own
+			// notice to explain; the next read shows it.
+			void client.resumeSession(orgId, sessionId).then(() => loadSession(), () => loadSession());
+			return;
+		}
+		resumed.current = true;
+		setWake({ phase: "waking" });
+		void client.resumeSession(orgId, sessionId).then(() => {
+			setWake({ phase: "idle" });
+			askCheckout(opened);
+			return loadSession();
+		}).catch((cause) => {
+			if (cause instanceof CloudError && cause.code === "SESSION_TERMINATED") setWake({ phase: "idle" });
+			else if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt) });
+			else setWake({ phase: "failed", message: cloudErrorMessage(cause) });
+		});
+		// wakeAttempt re-runs this after an explicit retry.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [active, client, loadSession, orgId, session, sessionId, wakeAttempt]);
+
+	// While the agent is on its way (waking, being created, starting), the row
+	// is read more often, so the chat takes messages as soon as it connects.
+	const startingNow = Boolean(session && !session.isTerminated && !session.runtimeConnected && cloudWakeOnOpen(session) === "nudge");
+	useEffect(() => {
+		if (!active || !orgId || !startingNow) return;
+		const rows = setInterval(() => { if (shouldPoll(AppState.currentState)) void loadSession(); }, SESSION_STARTING_POLL_MS);
+		return () => clearInterval(rows);
+	}, [active, loadSession, orgId, startingNow]);
+
+	// The worker's connect arrives in the chat's events (streamed, or polled
+	// every second) before the row says so: read the row then, as the desktop's
+	// chat does, instead of waiting for its next poll.
+	const seenEvent = useRef<{ key: string; sequence: number } | undefined>(undefined);
+	const sessionConnected = Boolean(session?.runtimeConnected);
+	useEffect(() => {
+		const key = `${orgId}/${sessionId}`;
+		const last = events.at(-1)?.sequence;
+		// A loaded list with no events has no history: its first event is new.
+		if (last === undefined) {
+			if (eventsLoaded && seenEvent.current?.key !== key) seenEvent.current = { key, sequence: 0 };
+			return;
+		}
+		const seen = seenEvent.current?.key === key ? seenEvent.current.sequence : undefined;
+		seenEvent.current = { key, sequence: last };
+		// The first list read is history: a connect in it is an earlier worker's.
+		if (seen === undefined || sessionConnected || !active) return;
+		if (events.some((item) => item.sequence > seen && WORKER_UP_EVENTS.has(item.type))) void loadSession();
+	}, [active, events, eventsLoaded, loadSession, orgId, sessionConnected, sessionId]);
+
+	// A sandbox that came back (the limit lifted, or a wake from elsewhere) clears the notice.
+	const connectedNow = Boolean(session && cloudLifecycleStage(session) === "connected");
+	useEffect(() => {
+		if (connectedNow) setWake((current) => (current.phase === "idle" ? current : { phase: "idle" }));
+	}, [connectedNow]);
+
+	const retryWake = useCallback(() => {
+		resumed.current = false;
+		setWakeAttempt((attempt) => attempt + 1);
+	}, []);
+
+	// The model catalog is the live worker's, but the worker has to be awake and
+	// start the agent to answer, which takes seconds (more after a wake). Until
+	// it does, the picker shows the control plane's catalog for the agent, which
+	// needs no worker, and both are remembered for the next open. As the desktop
+	// does (CloudSessionChatSurface).
+	const harness = session?.harness;
+	const connected = Boolean(session?.runtimeConnected);
+	const terminated = Boolean(session?.isTerminated);
+	const catalogKey = orgId && session && listsModels(harness) ? sessionCatalogKey(orgId, sessionId, session.workerEpoch, harness) : undefined;
+	const shownSource = useRef(shown?.source);
+	shownSource.current = shown?.source;
+	useEffect(() => {
+		if (!orgId || !catalogKey || !listsModels(harness)) return;
+		const worker = cachedSessionCatalog(catalogKey);
+		if (worker) { setShown({ catalog: worker, source: "session", harness }); return; }
+		// A new worker's catalog is asked again; until then, the agent's.
+		if (shownSource.current === "session") setShown(undefined);
+		if (terminated) return;
+		let cancelled = false;
+		void agentModelCatalog(client, orgId, harness)
+			.then((catalog) => { if (!cancelled && shownSource.current !== "session") setShown({ catalog, source: "agent", harness }); })
+			.catch(() => {});
+		return () => { cancelled = true; };
+	}, [catalogKey, client, harness, orgId, terminated]);
+
+	useEffect(() => {
+		if (!active || !orgId || !catalogKey || !harness || !connected || terminated) return;
+		// Ends the reads, and any wait between them, when the chat goes away.
+		const controller = new AbortController();
+		setModelsLoading(true);
+		// A worker still connecting is asked again within a second or two, not
+		// after a fixed five; one still starting after its Retry-After
+		// (modelsRetryDelay).
+		void readSessionCatalog(async () => {
+			const account = catalogAccount();
+			return { account, catalog: await client.listChatModels(orgId, sessionId) };
+		}, controller.signal).then((answer) => {
+			if (!answer || controller.signal.aborted) return;
+			rememberSessionCatalog(catalogKey, answer.catalog, answer.account);
+			setShown({ catalog: answer.catalog, source: "session", harness });
+		}).finally(() => { if (!controller.signal.aborted) setModelsLoading(false); });
+		return () => {
+			controller.abort();
+			setModelsLoading(false);
+		};
+	}, [active, catalogKey, client, connected, harness, orgId, sessionId, terminated]);
+
+	const conversation = useMemo(() => {
+		if (!session || !eventsLoaded) return null;
+		return cloudConversationSnapshot(session, events, {
+			settings: { model: settings.model ?? cloudSessionModel(session), reasoningEffort: settings.reasoningEffort, approvalMode: settings.approvalMode },
+			partial: Boolean(history?.hasOlder),
+			viewerUserId,
+		});
+	}, [events, eventsLoaded, history?.hasOlder, session, settings, viewerUserId]);
+
+	// Newest events that show none of the conversation (a paused session's pull
+	// request updates can fill a page and its half hour; comments between people,
+	// or an edit whose message is older, show none either) read further back, a
+	// bounded number of pages per list, until some of it shows or nothing older
+	// remains; "Load earlier messages" reads on from there. A read back belongs to
+	// one list (this session's, until it starts over: `generation`), so neither
+	// another session's list nor one that started over counts as read back. Until
+	// it ends the conversation is still loading, not an empty chat.
+	const chatKeyRef = useRef(chatKey);
+	chatKeyRef.current = chatKey;
+	const sessionRef = useRef(session);
+	sessionRef.current = session;
+	const holdsConversation = useCallback((list: readonly CloudClientEvent[]) => {
+		const shown = sessionRef.current;
+		return !shown || showsConversation(cloudConversationSnapshot(shown, list, { partial: true }).items);
+	}, []);
+	const [readBack, setReadBack] = useState<{ key: string; generation: number; running: boolean }>();
+	const readBackStarted = Boolean(chatKey) && readBack !== undefined && readBack.key === chatKey && readBack.generation === generation.current;
+	const quietPage = Boolean(conversation && history?.hasOlder && !showsConversation(conversation.items));
+	const readingBack = readBackStarted ? readBack!.running : quietPage;
+	const readBackReady = active && !readBackStarted && quietPage && !history?.recentPending && !loadingOlder;
+	useEffect(() => {
+		if (!readBackReady || !chatKey) return;
+		// What this session holds now: the reset for another session runs first,
+		// so a render still drawn from the last session's list starts nothing.
+		const own = generation.current;
+		if (chatKeyRef.current !== chatKey || !historyRef.current?.hasOlder || holdsConversation(eventsRef.current)) return;
+		const started = { key: chatKey, generation: own, running: true };
+		setReadBack(started);
+		void (async () => {
+			let waited = 0;
+			for (let read = 0; read < CLOUD_CHAT_READ_BACK_PAGES;) {
+				if (generation.current !== own || !historyRef.current?.hasOlder || holdsConversation(eventsRef.current)) return;
+				// A page another read has in flight is waited for, not counted, and
+				// only so long: a read that never settles ends the read back.
+				if (loadingOlderRef.current) {
+					if (waited >= CLOUD_CHAT_READ_BACK_WAIT_MS) return;
+					await new Promise((resolve) => setTimeout(resolve, 50));
+					waited += 50;
+					continue;
+				}
+				read++;
+				await loadOlder();
+			}
+		})().finally(() => setReadBack((current) => current === started ? { ...started, running: false } : current));
+	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
+	const snapshot = readingBack ? null : conversation;
+
+	const send = useCallback(async (text: string, attachmentIds: readonly string[] = [], sendOptions: CloudSendOptions = {}) => {
+		const body = text.trim();
+		if (!orgId || !session || (!body && !attachmentIds.length)) return;
+		setSending(true);
+		try {
+			await client.sendMessage(orgId, sessionId, {
+				text: body,
+				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
+				// The model and effort the composer shows, so a woken worker does not run its own.
+				...(sendOptions.afterSwitch ? {} : cloudTurnSettings(models, session, settings)),
+				// Plan mode is a read-only turn; the session's own mode applies otherwise.
+				...(settings.plan && !sendOptions.afterSwitch ? { mode: "read-only" as const } : {}),
+				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
+				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
+			});
+			await loadEvents();
+		} catch (cause) {
+			// A message to a paused session wakes it, so it meets the same plan limit.
+			if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt) });
+			throw cause;
+		} finally {
+			setSending(false);
+		}
+	}, [client, loadEvents, models, orgId, session, sessionId, settings, snapshot]);
+
+	const steer = useCallback(async (text: string, sendOptions: CloudSendOptions = {}) => {
+		const body = text.trim();
+		const running = snapshot ? runningCloudTurnId(snapshot) : undefined;
+		if (!orgId || !body) return;
+		// The turn ended while the steer was being typed: it becomes the next message.
+		if (!running || !snapshot?.capabilities?.includes("steer")) return send(body, [], sendOptions);
+		setSending(true);
+		try {
+			await client.steerTurn(orgId, sessionId, running, body, undefined, sendOptions.composerEpoch);
+			await loadEvents();
+		} finally {
+			setSending(false);
+		}
+	}, [client, loadEvents, orgId, send, sessionId, snapshot]);
+
+	const stop = useCallback(async () => {
+		const running = snapshot ? runningCloudTurnId(snapshot) : undefined;
+		if (!orgId || !running) return;
+		setStopping(true);
+		try {
+			await client.cancelTurn(orgId, sessionId, running);
+			await loadEvents();
+		} finally {
+			setStopping(false);
+		}
+	}, [client, loadEvents, orgId, sessionId, snapshot]);
+
+	const decide = useCallback(async (requestId: string, decisionId: string) => {
+		if (!orgId) return;
+		await client.decideApproval(orgId, sessionId, requestId, decisionId);
+		await loadEvents();
+	}, [client, loadEvents, orgId, sessionId]);
+
+	const canConfigure = live?.canConfigure === true;
+	const sessionKey = `${orgId}/${sessionId}`;
+	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
+		if (!orgId || lockedSettings) return;
+		const merged = { ...ownSettings, ...next };
+		choices.current++;
+		setSettings(merged);
+		const harness = settingsHarness.current ?? harnessNow;
+		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), merged).catch(() => {});
+		// The owner's choice becomes the session's, so everyone in it runs with it;
+		// not once the session moved to another agent while it was saved.
+		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
+	}, [canConfigure, harnessNow, lockedSettings, orgId, ownSettings, sessionId]);
+
+	// Shares the owner's choice until the server takes it: a refused write
+	// leaves everyone else on the old settings, so it is offered again, and the
+	// newest choice replaces one still waiting.
+	useEffect(() => {
+		if (!orgId || !unshared || unshared.key !== sessionKey || !canConfigure) return;
+		const pending = unshared;
+		let cancelled = false;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		void client.setSessionChatSettings(orgId, sessionId, pending.settings).then(() => {
+			if (cancelled) return;
+			setSettingsShareError(undefined);
+			setUnshared((current) => (current === pending ? undefined : current));
+		}, (cause: unknown) => {
+			if (cancelled) return;
+			setSettingsShareError(cloudErrorMessage(cause));
+			retry = setTimeout(() => setUnshared((current) => (current === pending ? { ...pending } : current)), SETTINGS_SHARE_RETRY_MS);
+		});
+		return () => {
+			cancelled = true;
+			if (retry) clearTimeout(retry);
+		};
+	}, [canConfigure, client, orgId, sessionId, sessionKey, unshared]);
+
+	// The owner opening a shared session whose settings were never set makes
+	// their current choice the session's, once, as the desktop does: once the
+	// phone has read the choice it keeps for this session, not before.
+	const seeded = useRef("");
+	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
+	useEffect(() => {
+		if (!orgId || !canConfigure || !liveSettingsEmpty || settingsRead !== sessionKey || seeded.current === sessionKey) return;
+		seeded.current = sessionKey;
+		const shared = toSessionChatSettings(ownSettings);
+		if (Object.keys(shared).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: shared }));
+	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead]);
+
+	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
+
+	const refresh = useCallback(async () => {
+		await Promise.all([loadSession(), loadEvents()]);
+	}, [loadEvents, loadSession]);
+
+	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
+	const retryStartup = useCallback(async () => {
+		// Retry never does nothing: with nothing to send it to, it says so.
+		if (!orgId || !session) throw new Error("This session hasn't loaded yet. Try again in a moment.");
+		await recoverCloudStartup(client, orgId, session, { signal: checkoutAbort.current.signal });
+		await loadSession();
+	}, [client, loadSession, orgId, session]);
+
+	return {
+		session,
+		snapshot,
+		loading: !snapshot && !error,
+		error,
+		wake,
+		retryWake,
+		models,
+		modelsLoading,
+		settings,
+		settingsLocked: Boolean(lockedSettings),
+		...(canConfigure && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
+		live,
+		planAvailable: harness === "claude-code" && modes.includes("plan"),
+		sending,
+		stopping,
+		send,
+		steer,
+		stop,
+		decide,
+		chooseSettings,
+		refresh,
+		retryStartup,
+		loadingOlder,
+		loadOlder: loadOlderPage,
+	};
+}

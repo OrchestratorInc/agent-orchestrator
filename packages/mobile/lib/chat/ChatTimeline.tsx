@@ -1,81 +1,195 @@
 import { Feather } from "../icons";
+import { useStableFunctionProps } from "../useStableFunctionProps";
 import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
-	ActivityIndicator,
+	findNodeHandle,
 	FlatList,
 	Image,
-	Modal,
+	Keyboard,
 	Platform,
 	Pressable,
-	ScrollView,
 	StyleSheet,
-	Switch,
 	Text,
-	TextInput,
-	View,
 	useWindowDimensions,
+	View,
+	type LayoutChangeEvent,
+	type NativeScrollEvent,
+	type NativeSyntheticEvent,
+	type ScrollViewProps,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
+import { usePreventRemove } from "expo-router/build/react-navigation/core";
+import { AppSymbol } from "../AppSymbol";
 import { authHeaders, httpBase } from "../config";
+import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
+import { usePressFeedback } from "../pressFeedback";
 import { useApp } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { MascotLamp, Spinning } from "../ui";
-import { FoldBody, FoldChevron, FoldLayout, StatusLabel, StatusSpinner } from "./TurnFoldMotion";
+import { Spinner } from "../Spinner";
+import { MascotLamp } from "../ui";
+import { FoldBody, FoldChevron } from "./TurnFoldMotion";
+import { LatticeLoader } from "./LatticeLoader";
+import { TurnPlan } from "./TurnPlan";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { FirstLineMarker } from "./FirstLineMarker";
+import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
+import { RenderFrame } from "./RenderFrame";
+import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
+import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { HighlightedCodeText } from "./HighlightedCodeText";
 import { caretNotation, commandOutputText } from "./ansi";
-import { jumpToLatestColors, userMessageSurfaceStyle } from "./chatChrome";
-import { actionControlWidth, requestPresentation } from "./chatPresentation";
+import { userMessageSurfaceStyle } from "./chatChrome";
+import { MenuRowWidthScope, useMenuRowWidth } from "../useMenuRowWidth";
+import { requestPresentation } from "./chatPresentation";
 import { workingElapsedLabel } from "./conversationChrome";
-import { errorActivityDuplicatesTurn, providerErrorCopy } from "./providerError";
-import { ElicitationAction, ElicitationChoiceList, ElicitationTextField } from "./elicitation-native-controls";
+import { errorActivityDuplicatesTurn, providerErrorCopy, turnErrorCopy } from "./providerError";
+import { ElicitationAction, ElicitationActionRow } from "./elicitation-native-controls";
+import { primaryDecisionId } from "./approvalDecisions";
+import { ElicitationInputField } from "./ElicitationInputField";
 import {
 	elicitationPromptCopy,
 	elicitationStepPresentation,
 	groupedQuestionInputs,
 	humanizeInputName,
 	initialInputValue,
-	inputOptions,
 	missingRequiredInputs,
 	safeHttpURL,
-	toggleInputValue,
 	validateInput,
 } from "./elicitationModel";
 import { previewFilePath } from "../api";
-import { attachmentName, attachmentTileSize, isImageAttachment, isSameAttachmentLoad, stagedAttachmentParts, type AttachmentImageSource } from "./messageAttachments";
+import { ImageViewer } from "../ImageViewer";
+import { attachmentName, attachmentTileSize, editableMessageText, isImageAttachment, isSameAttachmentLoad, stagedAttachmentParts, type AttachmentImageSource } from "./messageAttachments";
+import { isDrawnImageFile, MessageFileGoneError, MessageFileSourceContext } from "./messageFiles";
+import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEditor";
+import { useFlagValue, type Flag } from "./flag";
+import { JumpToLatest } from "./JumpToLatest";
+import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
+import { atTail, followsAfterRest, matchesSend, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { createNativeFollow, watchedRef } from "./nativeFollow";
+import { ChatScroll } from "../../modules/chat-scroll";
+import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
+import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
+import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
+import { FollowScrollView, glideStyles, useFollowGlide } from "./followGlide";
+import { useReducedMotion } from "../useReducedMotion";
+
+/** The jump back to the newest message fades in and out rather than popping. */
+const JUMP_FADE_MS = 160;
+/** Rows drawn first: the newest ones, enough to fill the screen at the end (see `openingRow`). */
+const OPENING_ROWS = 4;
+// How long the list's size has to hold still before an opening conversation is
+// shown, and the longest it stays hidden whatever it does.
+const OPENING_SETTLE_MS = 90;
+const OPENING_REVEAL_CAP_MS = 600;
+/** The longest a focused request field waits for the keyboard to open (none comes with a hardware keyboard). */
+const FIELD_REVEAL_WAIT_MS = 600;
+/**
+ * How long after a send its message is still brought to the top though the
+ * person had scrolled away: they just sent it. A send that waited in the queue
+ * and shows up later only moves a list that is following.
+ */
+const SEND_INTENT_MS = 5000;
+// Longest a send's scroll to its message runs before a follow it held back goes (see `sendScroll`).
+const SEND_SCROLL_MS = 600;
+// Longest a send's move waits for its room to be laid out.
+const ROOM_PLACE_CAP_MS = 300;
+// Longest a send that closes the keyboard waits for it to finish before its move.
+const KEYBOARD_CLOSE_CAP_MS = 600;
+import { useMessageEdit } from "./useMessageEdit";
+import { MessageContextMenu } from "./MessageContextMenu";
 import type {
 	ConversationActivity,
 	ConversationItem,
+	ConversationMessage,
+	ConversationPlan,
 	ConversationSnapshot,
 	ConversationTurn,
+	DiffFile,
 	FileChange,
-	InputProperty,
+	MessageFile,
 } from "./types";
 import {
 	activityHierarchy,
 	activityNodesRunning,
+	compactionLine,
 	activityStartsExpanded,
 	canRollbackTurn,
 	conversationTimelineRenderPlan,
+	editableHumanTurns,
+	newestLiveGroupIndex,
+	sameEditableTurns,
 	countActivityNodes,
 	partitionTurnItems,
+	settledTurnItems,
 	readableConversationItems,
+	sameActivities,
+	startupPlacement,
+	summarizeActivities,
 	type ActivityNode,
 	type ConversationGroup,
 } from "./timelineModel";
-import { type, space } from "../tokens";
+import { fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
+import { useFilesNavigation } from "../files/navigation";
 import { userFacingError } from "../connectionError";
 import { SentResponseQuotes } from "./SentResponseQuotes";
+import { forkableTurn, latestForkableTurnId } from "./forkTurns";
+import { TurnForkButton } from "./TurnForkButton";
+import { TURN_ACTION_SIZE, TURN_ACTION_SLOP, TurnRollbackButton, turnActionControl } from "./TurnRollbackButton";
+import { formatReplyTime } from "./replyTime";
+import { CONVERSATION_END_GAP, KEYBOARD_END_GAP_TUCK } from "../session/keyboardInset";
+import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
+import { accountHandoffNote } from "./usageLimit";
+import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
+import { turnResults } from "./turnArtifactsModel";
+import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { samePullRequest } from "../../../shared/chat/pull-request-automation";
+import { isAutomationSteer, SteerNote } from "./SteerMessage";
+import { SessionStartupStatus } from "./SessionStartup";
+import type { SessionStartupView } from "../session/sessionStartup";
+
+/** A starting session's checklist and where it sits; see ChatSessionScreen. */
+export type TimelineStartup = { view: SessionStartupView; visible: boolean; onRetry?(): void; retrying?: boolean };
 
 type TimelineRow =
 	| { kind: "single"; key: string; items: [ConversationItem] }
-	| { kind: "activities"; key: string; items: ConversationActivity[] };
+	| { kind: "activities"; key: string; items: ConversationActivity[] }
+	// One PR's review comments and failing CI that came in back to back: one line.
+	| { kind: "pullRequestFeedback"; key: string; pullRequest: PullRequestRef; items: ConversationItem[] };
 
-export const ChatTimeline = memo(function ChatTimeline({
+/**
+ * The groups, with each one that has not changed since the last render kept as
+ * the same object: same key, same turn (and the daemon's turn it presents) and plan, and the same item objects
+ * (which the conversation keeps by identity while unchanged; see
+ * reuseUnchangedRows). A memoized turn then skips its render.
+ */
+function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
+	const previous = useRef(new Map<string, ConversationGroup>());
+	const next = new Map<string, ConversationGroup>();
+	const stable = groups.map((group) => {
+		const old = previous.current.get(group.key);
+		const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor &&
+			old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
+			? old
+			: group;
+		next.set(group.key, kept);
+		return kept;
+	});
+	previous.current = next;
+	return stable;
+}
+
+/** The conversation's rows; its user rows share one width (see `MenuRowWidthScope`). */
+export const ChatTimeline = memo(function ChatTimeline(props: ComponentProps<typeof Timeline>) {
+	return <KeyboardMotionScope><MenuRowWidthScope><Timeline {...props} /></MenuRowWidthScope></KeyboardMotionScope>;
+});
+
+function Timeline({
 	snapshot,
 	loadingOlder,
 	onLoadOlder,
@@ -84,9 +198,27 @@ export const ChatTimeline = memo(function ChatTimeline({
 	onDecide,
 	onResolveInput,
 	onRollback,
+	onFork,
+	forkAnyTurn = false,
+	onEditMessage,
+	onEditingChange,
 	jumpToSequence,
 	onJumpHandled,
 	answeredBelow,
+	startup,
+	nextTurnId,
+	underHeader = 0,
+	topInset = 0,
+	bottomInset = 0,
+	insetsPending = false,
+	keyboardOffset,
+	dragDismissesKeyboard = false,
+	composerGrowth,
+	composerDeficit,
+	jumpHidden,
+	sendAnchor,
+	liveReplies,
+	emptyHeading,
 }: {
 	snapshot: ConversationSnapshot;
 	loadingOlder: boolean;
@@ -96,6 +228,14 @@ export const ChatTimeline = memo(function ChatTimeline({
 	onDecide(requestId: string, decisionId: string): Promise<void>;
 	onResolveInput(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>): Promise<void>;
 	onRollback?(turnId: string): Promise<number>;
+	/** Forks the session as a turn left it. Absent when session forks are off. */
+	onFork?(turnId: string): Promise<void>;
+	/** Every finished turn can be forked, not just the latest. */
+	forkAnyTurn?: boolean;
+	/** Branches before an earlier human prompt and resends it edited. */
+	onEditMessage?(turnId: string, text: string, clientMessageId: string): Promise<void>;
+	/** Whether a prompt is open in its inline editor, so the screen can make room. */
+	onEditingChange?(editing: boolean): void;
 	jumpToSequence?: number;
 	onJumpHandled?(): void;
 	/**
@@ -104,12 +244,215 @@ export const ChatTimeline = memo(function ChatTimeline({
 	 * controls that could disagree.
 	 */
 	answeredBelow?: number;
+	/** Setup progress for a session that is still starting. */
+	startup?: TimelineStartup;
+	/**
+	 * A queued message that reads as sent: the one the agent takes next, which no
+	 * one has taken yet (an AO Cloud worker's next message). It shows here, not
+	 * in the queue beside the composer, and is not working until its turn starts.
+	 */
+	nextTurnId?: string;
+	/**
+	 * How far a clear header covers the timeline's top (iOS 26's glass bar). The
+	 * list insets itself for it, so the system blurs what scrolls beneath the
+	 * bar; the empty states pad for it.
+	 */
+	underHeader?: number;
+	/** What floats over the list's top below the header (the screen's banners). */
+	topInset?: number;
+	/** What floats over the list's end (the composer), so the newest message clears it. */
+	bottomInset?: number;
+	/**
+	 * `bottomInset` is not measured yet. An opening conversation stays hidden
+	 * until it is: shown before, it was padded for no composer and then slid up
+	 * by the composer's height as that came in.
+	 */
+	insetsPending?: boolean;
+	/**
+	 * Set when the composer floats over the list: the list makes room for the
+	 * keyboard itself, less this much (see `listKeyboardOffset`).
+	 */
+	keyboardOffset?: number;
+	/**
+	 * On iOS a drag that reaches the keyboard pulls it down with the finger
+	 * (interactive dismissal). Only for a screen that does the same on Android
+	 * (ChatSessionScreen's KeyboardGestureArea), so the two platforms match.
+	 */
+	dragDismissesKeyboard?: boolean;
+	/** How much the floating composer has grown past one line; the conversation rises by it. */
+	composerGrowth?: SharedValue<number>;
+	/**
+	 * How much shorter the composer is drawn than `bottomInset` allows for
+	 * (the pill closed, without its controls row). The jump to the newest
+	 * message drops by it, to sit just above the pill as drawn.
+	 */
+	composerDeficit?: SharedValue<number>;
+	/** Hides the jump to the newest message (while the composer is open); a flag, so only the jump re-renders. */
+	jumpHidden?: Flag;
+	/**
+	 * A send the person just made. Its message is brought to the top of the
+	 * list once, with room left below it for the reply (see `sentTurnRoom`).
+	 */
+	sendAnchor?: SendAnchor;
+	/** Streaming replies' newer text than `snapshot` has (see useConversation's `liveReplies`). */
+	liveReplies?: LiveReplies;
+	/** What an empty conversation asks for, when not the default "Start with a task" (an orchestrator's). */
+	emptyHeading?: string;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const olderFeedback = usePressFeedback("button");
 	const listRef = useRef<FlatList<ConversationGroup>>(null);
-	const followsTail = useRef(true);
+	// Follows new output only while the person is at the newest message: a drag
+	// stops it, and only coming to rest at the end starts it again. Rows drawn
+	// above as they scroll up change the content's size, and that must not read
+	// as a reason to pull them back down.
+	//
+	// While it follows and no drag owns the list, Android moves the list in
+	// native code (see createNativeFollow and ChatFollow): it holds what is on
+	// screen still in the frame a row resizes, and glides after output. A row of
+	// the last turn that shrank and grew back above the screen drew the
+	// conversation low until a follow from JS caught up, and the JS glide and a
+	// native hold undid each other's moves. It takes over once the list has
+	// opened (the opening, still measuring, scrolls itself as on iOS), and
+	// glides when the JS follow would, otherwise going straight to the end
+	// (`opened` and `glides`, set below).
+	const [follow] = useState(() => {
+		const native = createNativeFollow(ChatScroll, () => findNodeHandle(listRef.current?.getNativeScrollRef() as Parameters<typeof findNodeHandle>[0] ?? null), () => state.onTaken());
+		const sync = () => native.sync(state.opened && state.followsTail.current && !state.dragging.current, state.glides && state.settled);
+		const state = { native, sync, onTaken: () => {}, opened: false, settled: false, glides: true, followsTail: watchedRef(true, () => sync()), dragging: watchedRef(false, () => sync()) };
+		return state;
+	});
+	useEffect(() => () => follow.native.release(), [follow]);
+	const followsTail = follow.followsTail;
+	// The same, for what the list draws from it (`visibleContentAnchor`). Set
+	// with the ref, through `setFollowsTail`.
+	const [following, setFollowing] = useState(true);
+	const setFollowsTail = useCallback((next: boolean) => {
+		followsTail.current = next;
+		setFollowing(next);
+	}, [followsTail]);
+	// The list's own height and its content's, for `scrollToLatest`.
+	const viewportHeight = useRef(0);
+	const contentHeight = useRef(0);
+	// The room the list has made below its content for the keyboard (see `keyboardOffset`).
+	const keyboardInset = useRef(0);
+	// A follow to the end from JS while the keyboard scrolls the list jumped it;
+	// it waits for the keyboard to stop.
+	const { moving: keyboardMoving, opening: keyboardOpening, onEnd: onKeyboardEnd } = useKeyboardMotion();
+	const followAfterKeyboard = useRef(false);
+	// Following new output glides on the UI thread (see useFollowGlide).
+	const glide = useFollowGlide(keyboardMoving, () => { followAfterKeyboard.current = true; });
+	// Native code took the list: a JS glide started while it was being handed
+	// over (a follow, the jump to the newest message) stops, and native makes
+	// the rest of the move. Two movers each read the other's steps as someone
+	// else's scroll, and the JS one, aimed at an end that has since moved,
+	// could leave the list short of the newest output.
+	follow.onTaken = () => {
+		glide.stop();
+		follow.native.catchUp();
+	};
+	const followRef = glide.scrollRef;
+	const reduceMotion = useReducedMotion();
+	// keyboard-controller's chat scroll view moves the content with the keyboard
+	// on the UI thread; a list that shrank and chased its end from JS jittered.
+	// "always": "whenAtEnd" read a cached content size that could be stale.
+	const renderScrollComponent = useMemo(() => keyboardOffset === undefined ? undefined : (props: ScrollViewProps) => (
+		<FollowScrollView
+			{...props}
+			followRef={followRef}
+			keyboardLiftBehavior="always"
+			offset={keyboardOffset}
+			onContentInsetChange={(insets) => { keyboardInset.current = insets.bottom; }}
+		/>
+	), [followRef, keyboardOffset]);
+	// The conversation rises with lines typed (see `composerGrowth`). On Android
+	// it is also held to the composer through the keyboard's stretch behind the
+	// navigation bar, where the composer has already come to rest (ChatComposer's
+	// `dockRise`).
+	const keyboard = useReanimatedKeyboardAnimation();
+	const keyboardRest = keyboardOffset === undefined ? 0 : keyboardOffset - KEYBOARD_END_GAP_TUCK;
+	// A conversation shorter than the list is lifted only as far as it can
+	// scroll, not on the straight line, so it is not held either.
+	const fillsList = useSharedValue(false);
+	const growthLift = useAnimatedStyle(() => {
+		const growth = composerGrowth ? composerGrowth.value : 0;
+		let hold = 0;
+		if (Platform.OS === "android" && keyboardOffset !== undefined && fillsList.value) {
+			const height = -keyboard.height.value;
+			const progress = keyboard.progress.value;
+			const full = progress > 0.01 ? height / progress : 0;
+			if (full > keyboardOffset && full > keyboardRest) {
+				const lifted = height * (full - keyboardOffset) / full;
+				const owed = Math.max(0, height - keyboardRest) * (full - keyboardOffset) / (full - keyboardRest);
+				hold = lifted - owed;
+			}
+		}
+		return { transform: [{ translateY: hold - growth }] };
+	}, [composerGrowth, keyboardOffset, keyboardRest]);
+	const measureFill = () => { fillsList.value = viewportHeight.current > 0 && contentHeight.current >= viewportHeight.current; };
+	const latestFollow = useRef<() => void>(() => {});
+	useEffect(() => onKeyboardEnd(() => latestFollow.current()), [onKeyboardEnd]);
+	const dragging = follow.dragging;
+	// Where the person's last drag let go (see `followsAfterRest`).
+	const releasedAt = useRef<Release | undefined>(undefined);
+	// Fixed when the list first draws (see `openingRow`); cleared while there is no list.
+	const openedAt = useRef<number | undefined>(undefined);
 	const [showJump, setShowJump] = useState(false);
+	// The list opens a few rows above the end and scrolls the rest of the way as
+	// those rows measure. Drawn while it did, the conversation showed and then
+	// slid down to the newest message, so it stays hidden until its size holds
+	// still and is shown already at the end.
+	const [opened, setOpened] = useState(false);
+	// Shown, the list can still be measuring: rows drawn in its next batch
+	// moved the end in the frames after it appeared, and following there with a
+	// glide read as the conversation scrolling as it opened. Until its size has
+	// held still once more, the follow goes straight to the end (`glides`).
+	// Not state: a render as it settled ran the list's next batch, and the end
+	// those rows moved was glided to.
+	const settleFollow = () => {
+		follow.settled = true;
+		follow.sync();
+	};
+	const openingSettle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	// A busy JS thread can run the wait out before the list has scrolled to its
+	// end: shown then, the conversation jumped there in the frames after it
+	// appeared. One still short of its end waits again. Our own scroll there
+	// counts as arrived: Android often reports no event for it, and waiting on
+	// one held the opening hidden to its cap. No scroll of ours yet is not arrived.
+	const reveal = () => {
+		const end = endOffset();
+		if (followsTail.current && Math.abs(end - scrollOffset.current) > 1 && (scrolledToEnd.current === undefined || Math.abs(end - scrolledToEnd.current) > 1)) {
+			openingSettle.current = setTimeout(reveal, OPENING_SETTLE_MS);
+			return;
+		}
+		setOpened(true);
+	};
+	const settleOpening = () => {
+		if (follow.settled) return;
+		clearTimeout(openingSettle.current);
+		if (opened) {
+			openingSettle.current = setTimeout(settleFollow, OPENING_SETTLE_MS);
+			return;
+		}
+		// Measured, the inset pads the list, and the size change that makes
+		// starts the wait again: a wait started when the inset came in could end
+		// before a busy frame had laid the padding out.
+		if (insetsPending) return;
+		openingSettle.current = setTimeout(reveal, OPENING_SETTLE_MS);
+	};
+	useEffect(() => {
+		const cap = setTimeout(() => setOpened(true), OPENING_REVEAL_CAP_MS);
+		return () => { clearTimeout(cap); clearTimeout(openingSettle.current); };
+	}, []);
+	// Settling starts at the reveal, and lasts no longer than the opening could.
+	useEffect(() => {
+		if (!opened) return;
+		clearTimeout(openingSettle.current);
+		openingSettle.current = setTimeout(settleFollow, OPENING_SETTLE_MS);
+		const cap = setTimeout(settleFollow, OPENING_REVEAL_CAP_MS);
+		return () => clearTimeout(cap);
+	}, [opened]);
 	// Held above the virtualized list so a "Worked for" fold keeps its state when its row scrolls away and back.
 	const [openWorked, setOpenWorked] = useState<ReadonlySet<string>>(() => new Set());
 	const toggleWorked = useCallback((key: string) => {
@@ -121,15 +464,299 @@ export const ChatTimeline = memo(function ChatTimeline({
 	}, []);
 	// Usage is snapshot state, not conversation. Reasoning stays available in the
 	// durable record but hidden on mobile: prose and work are the primary surface.
-	const items = useMemo(() => readableConversationItems(snapshot), [snapshot]);
-	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items, Platform.OS === "android" ? "android" : "ios"), [items, snapshot.turns]);
-	const groups = plan.groups;
-	const inverted = plan.inverted;
-	const jumpViewPosition = inverted ? 0.82 : 0.18;
-	const scrollToLatest = (animated: boolean) => {
-		if (inverted) listRef.current?.scrollToOffset({ offset: 0, animated });
-		else listRef.current?.scrollToEnd({ animated });
+	const openingTurnId = startup?.view.openingTurnId;
+	// A starting session's brief, else the message the agent takes next, reads as sent.
+	const sentTurnId = openingTurnId ?? nextTurnId;
+	// The send under way in this conversation (see `sendAnchor`).
+	const anchor = sendAnchor?.conversationId === snapshot.conversationId ? sendAnchor : undefined;
+	// A message just sent shows at once, drawn from the send until the conversation has it.
+	// Matched against every item: a send the daemon queued sits in the queue, not the list.
+	const items = useMemo(() => {
+		const readable = readableConversationItems(snapshot, sentTurnId);
+		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
+		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
+		return optimistic ? [...readable, optimistic] : readable;
+	}, [anchor, sentTurnId, snapshot]);
+	// Each worker's newest report, read once per item list and kept as the same set
+	// until some worker reports again, so settled rows stay idle while a reply streams.
+	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
+	const latestSignature = useMemo(() => [...latestKeys].sort().join("\n"), [latestKeys]);
+	// Keyed on the signature, not the set: a new set with the same keys keeps the old one.
+	const latestUpdates = useMemo(() => latestKeys, [latestSignature]);
+	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items), [items, snapshot.turns]);
+	// An empty conversation draws no list: native code lets go of the one it
+	// had, and a list drawn again is handed over on its first layout.
+	const listShown = plan.kind !== "empty";
+	useEffect(() => {
+		if (!listShown) follow.native.release();
+	}, [follow, listShown]);
+	const groups = useStableGroups(plan.groups);
+	// iOS insets the list for the clear header itself (`contentInsetAdjustmentBehavior`);
+	// Android has no such inset, so its first message sat behind the header's frost.
+	const headerPad = Platform.OS === "ios" ? 0 : underHeader;
+	// Over a floating composer, its height and then a comfortable gap: the
+	// reply's action row ended flush against the pill. Never less: ending the
+	// list inside the composer's height hid a last activity row under the dock.
+	// The keyboard takes back a little of the gap (see `keyboardOffset`).
+	const endPad = bottomInset ? bottomInset + CONVERSATION_END_GAP : space.xxxl;
+	const contentStyle = useMemo(() => headerPad || topInset || bottomInset
+		? [styles.content, { paddingTop: space.md + headerPad + topInset, paddingBottom: endPad }]
+		: styles.content, [bottomInset, endPad, headerPad, styles.content, topInset]);
+	// The list's height as state, for the room a sent message's turn holds open.
+	const [listHeight, setListHeight] = useState(0);
+	// The send's message (or steer), drawn at once and then the conversation's
+	// own. Its turn holds open the screen below it (`sentTurnRoom`), so at the
+	// end of the list the message rests near the top and Thinking, Working, tool
+	// rows and the reply fill in beneath it without moving anything; only a
+	// reply that outgrows the room scrolls the list. A steer sits inside the
+	// running turn, so the room starts at the message, not the turn's top.
+	const sent = useMemo(() => {
+		if (!anchor) return undefined;
+		let fallback: { index: number; item: ConversationItem } | undefined;
+		for (let index = groups.length - 1; index >= 0; index--) {
+			for (const item of groups[index].items) {
+				if (!matchesSend(item, anchor)) continue;
+				// The send's own key first; another match only stands in for it.
+				if (anchor.clientMessageId && sentItemId(item) === anchor.clientMessageId) return { index, item };
+				fallback ??= { index, item };
+			}
+		}
+		return fallback;
+	}, [anchor, groups]);
+	const anchorFound = sent ? anchor : undefined;
+	// The keyboard the message is laid out above, taken once per send in an
+	// effect (a shared value is not read while rendering): none for a send that
+	// closes it (the send button) or while it is closing. Read from the keyboard
+	// alone, a button send often came before the keyboard reported moving, so
+	// the open keyboard was taken out of the room and the message rested
+	// halfway down rather than near the top.
+	// Sends are told apart by `at`: the screen updates an anchor when its send returns.
+	const sentAt = anchorFound?.at;
+	const sentClosesKeyboard = Boolean(anchorFound?.closesKeyboard);
+	// For the send's move (`broughtUp`), which runs once per send.
+	const closesKeyboardRef = useRef(sentClosesKeyboard);
+	closesKeyboardRef.current = sentClosesKeyboard;
+	// Before paint: a frame with the last turn's room gone and this one's not yet
+	// laid out shrank the content, and iOS pulled the list up to its new end.
+	const [roomKeyboard, setRoomKeyboard] = useState<{ at: number; keyboard: number } | undefined>(undefined);
+	useLayoutEffect(() => {
+		if (sentAt === undefined || roomKeyboard?.at === sentAt) return;
+		const closing = sentClosesKeyboard || (keyboardMoving.value && !keyboardOpening.value);
+		setRoomKeyboard({ at: sentAt, keyboard: closing ? 0 : keyboardInset.current });
+	}, [sentAt, sentClosesKeyboard, keyboardMoving, keyboardOpening, roomKeyboard]);
+	// Only while the turn is the newest row: room above a later row would be a gap.
+	// The message's row is measured from its first frame (so it is not redrawn
+	// once the room comes); the room follows once the keyboard is known.
+	// PR feedback queued behind the running turn draws below it, and below its room.
+	const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;
+	const roomItem = roomKey ? sent?.item.id : undefined;
+	const room = roomKey && listHeight && roomKeyboard?.at === sentAt
+		? sentTurnRoom({ listHeight, keyboard: roomKeyboard?.keyboard ?? 0, topClear: underHeader + topInset + space.md, endPad, share: SENT_ROOM_SHARE })
+		: 0;
+	// Recomputed per snapshot but kept by identity while its contents are the
+	// same, so `extraData` changes (and every row re-renders) only when they do.
+	const nextEdits = useMemo(() => onEditMessage ? editableHumanTurns(snapshot) : undefined, [onEditMessage, snapshot]);
+	const editsRef = useRef(nextEdits);
+	if (!sameEditableTurns(editsRef.current, nextEdits)) editsRef.current = nextEdits;
+	const edits = editsRef.current;
+	const latestForkTurnId = useMemo(() => latestForkableTurnId(snapshot.turns), [snapshot.turns]);
+	const stopFollowingTail = useCallback(() => setFollowsTail(false), [setFollowsTail]);
+	const { editDraft, editing, detached, startEdit, cancelEdit, submitEdit } = useMessageEdit({ items: snapshot.items, onEditMessage, onEditingChange, onStart: stopFollowingTail });
+	// Back closes the edit first, as Escape does on the desktop, rather than
+	// leaving the conversation with the draft. A JS back listener never hears
+	// predictive back on Android, so this guards the screen's removal instead.
+	usePreventRemove(editing, cancelEdit);
+	const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);
+	const jumpViewPosition = 0.18;
+	// Where the native scrollToEnd lands: its content inset is the keyboard's room.
+	const endOffset = () => {
+		const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);
+		return Platform.OS === "ios" && underHeader > 0 ? Math.max(overflow, -underHeader) : Math.max(overflow, 0);
 	};
+	// A glide needs the chat's own scroll view, a list that has opened and settled, and motion.
+	const glides = () => keyboardOffset !== undefined && follow.settled && !reduceMotion && viewportHeight.current > 0;
+	// The native follow starts once the list has opened, and glides when this one would: once settled, not under Reduce Motion or without the chat's scroll view.
+	useEffect(() => {
+		follow.opened = opened;
+		follow.glides = keyboardOffset !== undefined && !reduceMotion;
+		follow.sync();
+	}, [follow, keyboardOffset, opened, reduceMotion]);
+	// The ScrollView's own end, not FlatList's: FlatList measures to the last row
+	// and footer and leaves out the content's bottom padding, so it stopped short
+	// of the newest message by the composer's height.
+	//
+	// Under the iOS glass header the list rests at minus the header's height
+	// (`contentInsetAdjustmentBehavior`), but the native scrollToEnd never goes
+	// above 0. A conversation shorter than the screen was pushed up under the
+	// header by exactly that much, jumping there as it opened. Short content
+	// scrolls to its true end here instead, which is never above the header,
+	// and nothing scrolls until the list has measured itself (the content can
+	// report its size first; `onLayout` then makes the scroll).
+	// Where our last scroll to the end was sent, which may report no event (`reveal`).
+	const scrolledToEnd = useRef<number | undefined>(undefined);
+	const scrollToLatest = (requestedAnimated: boolean, native = false) => {
+		const animated = requestedAnimated && !reduceMotion;
+		if (animated && !native && glides()) {
+			glide.glideTo(endOffset(), viewportHeight.current);
+			return;
+		}
+		glide.stop();
+		const scroll = listRef.current?.getNativeScrollRef() as { scrollToEnd?(options: { animated: boolean }): void } | null | undefined;
+		const clampsUnderHeader = Platform.OS === "ios" && underHeader > 0;
+		if (clampsUnderHeader && !viewportHeight.current) return;
+		const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);
+		// `scrollToOffset` passes a negative offset through; FlatList's own
+		// scrollToEnd, the fallback below, clamps it to 0. The native scrollTo
+		// then clamps to the list's own content inset, which leaves out the one
+		// the header adds, unless `scrollToOverflowEnabled` is set (it is, below).
+		if (clampsUnderHeader && overflow < 0) listRef.current?.scrollToOffset({ offset: Math.max(overflow, -underHeader), animated });
+		else if (scroll?.scrollToEnd) scroll.scrollToEnd({ animated });
+		else listRef.current?.scrollToEnd({ animated });
+		// A scroll of ours may report no event (iOS throttles them): the next glide starts here.
+		// A native animated one reports where it ended (`settle`).
+		if (viewportHeight.current && !native) glide.place(endOffset());
+		scrolledToEnd.current = endOffset();
+	};
+	// A send's move to its message is one native animated scroll. The send
+	// closes the keyboard, which moves the list on its own, and iOS drops some of
+	// the scroll events for that, so a glide could start from where the list was
+	// and jump; the native scroll starts from where it is. Follows asked for
+	// while it runs wait for it to end (`settle`, or the cap on Android).
+	// `awaiting` and `pending` hold the send's `at`: waiting for its room, then
+	// for the keyboard; `scroll` numbers each move so a late cap ends only its own.
+	// `closesKeyboard` is the send's (see `SendAnchor`); `keyboardWaited` is set
+	// once its move has waited for the keyboard to close.
+	const sendScroll = useRef<{ awaiting?: number; pending?: number; until: number; owed: boolean; scroll: number; closesKeyboard?: boolean; keyboardWaited?: boolean }>({ until: 0, owed: false, scroll: 0 });
+	const latestFollowTail = useRef<() => void>(() => {});
+	const endSendScroll = () => {
+		const send = sendScroll.current;
+		if (!send.until) return false;
+		const owed = send.owed;
+		send.until = 0;
+		send.owed = false;
+		return owed;
+	};
+	// Output that outgrows the list while it follows is glided along, one motion
+	// however often the end moves; the opening list, still measuring, snaps.
+	const followToLatest = () => {
+		const send = sendScroll.current;
+		// The message is in but its room is not laid out yet; the move waits for it (`roomPlaced`).
+		if (send.awaiting !== undefined) return;
+		if (send.pending !== undefined) {
+			// A send that closes the keyboard moves once it has closed. Started
+			// before the keyboard reported moving, the native scroll aimed at an end
+			// that the closing keyboard then moved, and stopped short of it.
+			if (send.closesKeyboard && !send.keyboardWaited && keyboardOffset !== undefined && keyboardInset.current > 0) {
+				send.keyboardWaited = true;
+				followAfterKeyboard.current = true;
+				const at = send.pending;
+				// No keyboard event comes when nothing was open to close.
+				setTimeout(() => { if (send.pending === at) latestFollow.current(); }, KEYBOARD_CLOSE_CAP_MS);
+				return;
+			}
+			send.pending = undefined;
+			if (glides()) {
+				const scroll = ++send.scroll;
+				// A drag let go before the send no longer decides how this scroll ends (see `onMomentumScrollBegin`).
+				releasedAt.current = undefined;
+				send.until = Date.now() + SEND_SCROLL_MS;
+				send.owed = false;
+				scrollToLatest(true, true);
+				setTimeout(() => { if (send.scroll === scroll && endSendScroll()) latestFollowTail.current(); }, SEND_SCROLL_MS);
+				return;
+			}
+		}
+		if (Date.now() < send.until) {
+			send.owed = true;
+			return;
+		}
+		// On Android with the native follow it makes this move (see `follow`):
+		// asked rather than left to notice, as a list a send's scroll or a
+		// resumed follow left short of the end is one it took as moved away.
+		if (follow.native.following()) {
+			glide.stop();
+			follow.native.catchUp();
+			return;
+		}
+		if (glides()) glide.glideTo(endOffset(), viewportHeight.current);
+		else scrollToLatest(false);
+	};
+	// The follow to the newest message that output and measuring rows ask for.
+	// It runs a frame after it was asked for, so it checks again: a drag that
+	// began in between has stopped the follow, and scrolling to the end then
+	// carried the person back mid-fling.
+	const followTail = () => {
+		if (!followsTail.current || dragging.current) return;
+		if (keyboardOffset !== undefined && keyboardMoving.value) {
+			followAfterKeyboard.current = true;
+			return;
+		}
+		followToLatest();
+	};
+	latestFollowTail.current = followTail;
+	latestFollow.current = () => {
+		if (!followAfterKeyboard.current) return;
+		followAfterKeyboard.current = false;
+		if (!followsTail.current) return;
+		// A send whose room is not laid out yet moves once it is (`roomPlaced`), not with a snap now.
+		if (sendScroll.current.awaiting !== undefined) return;
+		// A send that waited for the keyboard to close makes its move now.
+		if (sendScroll.current.pending !== undefined) followToLatest();
+		else scrollToLatest(false);
+	};
+	// On Android the native follow is handed the list here and makes the rest of the move once it has it (`onTaken`).
+	const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
+
+	// The send's message is in the list: bring it up once, unless the person has
+	// their finger on the list. The move waits for the room below the message
+	// (its turn reports it laid out, `roomPlaced`), so the list's end already
+	// holds the message near the top; the move itself is `sendScroll`'s.
+	const broughtUp = useRef<number | undefined>(undefined);
+	useEffect(() => {
+		if (sentAt === undefined || broughtUp.current === sentAt) return;
+		broughtUp.current = sentAt;
+		if (dragging.current || (!followsTail.current && Date.now() - sentAt > SEND_INTENT_MS)) return;
+		setFollowsTail(true);
+		setShowJump(false);
+		sendScroll.current.awaiting = sentAt;
+		sendScroll.current.closesKeyboard = closesKeyboardRef.current;
+		sendScroll.current.keyboardWaited = false;
+		// A message whose row cannot report (drawn inside a folded run) moves without waiting long.
+		const cap = setTimeout(() => latestRoomPlaced.current(), ROOM_PLACE_CAP_MS);
+		return () => {
+			clearTimeout(cap);
+			// The send failed or the session changed before the move: no move is
+			// made for it, and a follow it held back goes now.
+			const send = sendScroll.current;
+			const held = send.awaiting === sentAt;
+			if (held) send.awaiting = undefined;
+			if (send.pending === sentAt) send.pending = undefined;
+			if (held) requestAnimationFrame(() => latestFollowTail.current());
+		};
+	}, [sentAt]);
+	const roomPlaced = useCallback(() => latestRoomPlaced.current(), []);
+	const latestRoomPlaced = useRef(() => {});
+	latestRoomPlaced.current = () => {
+		const send = sendScroll.current;
+		if (send.awaiting === undefined) return;
+		send.pending = send.awaiting;
+		send.awaiting = undefined;
+		requestAnimationFrame(() => latestFollowTail.current());
+	};
+
+	// Live replies' pacing, kept per conversation: a switch to another session
+	// starts clean, and its replies already streaming are not replayed.
+	const [pacing] = useState<ReplyPacing>(() => ({ progress: new Map(), live: { current: false } }));
+	const conversationId = snapshot.conversationId;
+	const stopGlide = useRef(glide.stop);
+	stopGlide.current = glide.stop;
+	useEffect(() => {
+		pacing.progress.clear();
+		pacing.live.current = false;
+		stopGlide.current();
+		const live = setTimeout(() => { pacing.live.current = true; }, OPENING_REVEAL_CAP_MS);
+		return () => clearTimeout(live);
+	}, [conversationId, pacing]);
 
 	useEffect(() => {
 		if (jumpToSequence === undefined) return;
@@ -138,119 +765,462 @@ export const ChatTimeline = memo(function ChatTimeline({
 		// turn never matched and the jump silently did nothing.
 		const index = groups.findIndex((group) => group.anchor === jumpToSequence || group.items.some((item) => item.sequence === jumpToSequence));
 		if (index >= 0) {
-			followsTail.current = index === (inverted ? 0 : groups.length - 1);
+			setFollowsTail(index === groups.length - 1);
 			setShowJump(!followsTail.current);
 			requestAnimationFrame(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: jumpViewPosition }));
 		}
 		onJumpHandled?.();
-	}, [groups, inverted, jumpToSequence, jumpViewPosition, onJumpHandled]);
+	}, [groups, jumpToSequence, jumpViewPosition, onJumpHandled, setFollowsTail]);
 
-	if (plan.kind === "empty") {
+	// The keyboard shrinks the list, so bring the prompt being edited back into view.
+	const editingTurnId = editDraft?.turnId;
+	const revealEdit = useCallback(() => {
+		if (!editingTurnId) return;
+		const index = groups.findIndex((group) => group.turnId === editingTurnId);
+		if (index < 0) return;
+		// A row is the whole turn, so pin its top (the prompt) to the top of the
+		// viewport.
+		requestAnimationFrame(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0, viewOffset: space.md + underHeader + topInset }));
+	}, [editingTurnId, groups, topInset, underHeader]);
+	useEffect(() => {
+		if (!editingTurnId) return;
+		revealEdit();
+		const subscription = Keyboard.addListener("keyboardDidShow", revealEdit);
+		return () => subscription.remove();
+		// Only when an edit opens or the keyboard settles: following every refresh
+		// would pull the list back while the person scrolls to read.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [editingTurnId]);
+
+	// Stable for the life of the list, so a memoized turn is not re-rendered by a new handler.
+	const rowHandlers = useStableFunctionProps({ onDecide, onResolveInput, onRollback, onFork, startEdit, cancelEdit, submitEdit, revealEdit, toggleWorked });
+
+	// Where the list was last scrolled to, for `revealField` when it cannot read
+	// the field's place in the content.
+	const scrollOffset = useRef(0);
+	// A request-form field that takes focus comes into view above the keyboard
+	// and the composer: the list does not scroll a focused child into view (see
+	// `scrollsChildToFocus`). It is measured once the keyboard is up, and only a
+	// field that is hidden moves the list, by as little as shows it, so focusing
+	// one in view never nudges the conversation.
+	//
+	// A field focused with the keyboard down waits for it to finish opening (and
+	// for the list's lift with it); with it up, nothing moves first. Only the
+	// newest focus is revealed: an earlier field's wait or measurement is
+	// cancelled, so it never scrolls back to that field once another took focus.
+	const [fieldReveals] = useState(() => createFieldReveals(Keyboard, FIELD_REVEAL_WAIT_MS));
+	useEffect(() => fieldReveals.cancel, [fieldReveals]);
+	const revealField = useCallback((field: View | null, input?: View | null) => {
+		const scroll = listRef.current?.getNativeScrollRef() as (View & { getInnerViewRef?(): View | null }) | null | undefined;
+		if (!field || !scroll?.measureInWindow) {
+			fieldReveals.cancel();
+			return;
+		}
+		// The input on its own, so a long hint never keeps it under the keyboard.
+		const measureInput = (done: (top?: number, height?: number) => void) => {
+			if (input?.measureInWindow) input.measureInWindow((_x, top, _width, height) => done(top, height));
+			else done();
+		};
+		fieldReveals.request((isCurrent) => requestAnimationFrame(() => {
+			if (!isCurrent()) return;
+			field.measureInWindow((_x, fieldTop, _width, fieldHeight) => measureInput((inputTop, inputHeight) => scroll.measureInWindow((_listX, listTop, _listWidth, listHeight) => {
+				const listBottom = listTop + listHeight;
+				const keyboardTop = Keyboard.isVisible() ? Keyboard.metrics()?.screenY : undefined;
+				const spans = {
+					fieldTop,
+					fieldBottom: fieldTop + fieldHeight,
+					inputTop,
+					inputBottom: inputTop === undefined || inputHeight === undefined ? undefined : inputTop + inputHeight,
+					visibleTop: listTop + underHeader + topInset + space.md,
+					visibleBottom: Math.min(listBottom, keyboardTop ?? listBottom) - bottomInset - space.md,
+				};
+				const scrollTo = (offset: number) => {
+					const target = fieldRevealOffset({ ...spans, offset });
+					// A later focus took over while this one measured.
+					if (target === undefined || !isCurrent()) return;
+					// A move of ours, not the person's: the list stops following new
+					// output until it comes back to the end.
+					setFollowsTail(false);
+					listRef.current?.scrollToOffset({ offset: Math.max(target, Platform.OS === "ios" ? -underHeader : 0), animated: true });
+				};
+				if (fieldRevealOffset({ ...spans, offset: 0 }) === undefined) return;
+				// The list's offset right now, from where the field sits in the content
+				// and on screen: the last scroll event can trail the keyboard's lift.
+				const content = scroll.getInnerViewRef?.();
+				if (content) field.measureLayout(content, (_contentX, contentTop) => scrollTo(listTop + contentTop - fieldTop), () => scrollTo(scrollOffset.current));
+				else scrollTo(scrollOffset.current);
+			})));
+		}));
+	}, [bottomInset, fieldReveals, setFollowsTail, topInset, underHeader]);
+
+	if (plan.kind === "empty") openedAt.current = undefined;
+	if (plan.kind === "empty" && startup?.visible) {
+		// No brief in the timeline (a promptless start): the checklist stands alone.
 		return (
 			<View style={styles.timelineWrap}>
-				<View style={styles.emptySurface}>
-					<EmptyConversation controller={snapshot.controller.state} />
+				<View style={[styles.list, styles.content, { paddingTop: space.md + underHeader + topInset }]}>
+					<SessionStartupStatus startup={startup.view} onRetry={startup.onRetry} retrying={startup.retrying} />
 				</View>
 			</View>
 		);
 	}
+	if (plan.kind === "empty") {
+		return (
+			<View style={styles.timelineWrap}>
+				<View style={[styles.emptySurface, { paddingTop: underHeader + topInset }]}>
+					<EmptyConversation controller={snapshot.controller.state} heading={emptyHeading} />
+				</View>
+			</View>
+		);
+	}
+	openedAt.current ??= openingRow(groups.length, OPENING_ROWS);
+	const initialScrollIndex = Math.min(openedAt.current, groups.length - 1);
+	const settle = (event: NativeSyntheticEvent<NativeScrollEvent>, released = false) => {
+		scrollOffset.current = event.nativeEvent.contentOffset.y;
+		// iOS reports the end of the list's own scrolls (the opening one, each
+		// follow) as momentum ending too. Only a drag decides whether to follow;
+		// one of ours that landed short of an end still moving goes again.
+		if (!dragging.current) {
+			// Each step of a glide is a scroll of ours that iOS reports as ended
+			// too; the glide is still following, so there is nothing to settle.
+			if (glide.active()) return;
+			// Our send scroll ended here. Output it held back goes now, even if
+			// the list is within a thumb of the end.
+			const owed = endSendScroll();
+			if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);
+			return;
+		}
+		const offset = event.nativeEvent.contentOffset.y;
+		glide.place(offset);
+		const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
+		setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));
+		// Only once whether to follow is final: the native follow is handed the
+		// list on this write, and an earlier one passed it a stale answer.
+		dragging.current = false;
+		releasedAt.current = released ? { offset, atEnd: resting } : undefined;
+		setShowJump(!followsTail.current);
+		// A follow that resumes catches up on output that arrived meanwhile.
+		if (followsTail.current) requestAnimationFrame(followTail);
+	};
+	const placement = startupPlacement(groups, openingTurnId, Boolean(startup?.visible));
+	// A checklist no loaded turn can host sits at the live edge instead.
+	const standaloneStartup = placement === "standalone" && startup ? (
+		<SessionStartupStatus startup={startup.view} onRetry={startup.onRetry} retrying={startup.retrying} />
+	) : null;
 	const olderControl = snapshot.hasMoreBefore ? (
 		<Pressable
 			accessibilityRole="button"
+			accessibilityState={{ disabled: loadingOlder, busy: loadingOlder }}
 			disabled={loadingOlder}
-			onPress={() => { haptics.tap(); void onLoadOlder(); }}
-			style={styles.older}
+			onPress={() => void onLoadOlder()}
+			android_ripple={olderFeedback.android_ripple}
+			style={({ pressed }) => [styles.older, pressed && olderFeedback.pressed]}
 		>
-			{loadingOlder ? <ActivityIndicator size="small" /> : <Feather name="clock" size={12} />}
+			{loadingOlder ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : <AppSymbol name="history" size={iconSize.sm} color={t.textTertiary} />}
 			<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : "Load earlier messages"}</Text>
 		</Pressable>
 	) : null;
 
 	return (
-		<View style={styles.timelineWrap}>
-			<FlatList<ConversationGroup>
-				ref={listRef}
-				data={groups}
-				extraData={openWorked}
-				inverted={plan.inverted}
-				keyExtractor={(group) => group.key}
-				style={styles.list}
-				contentContainerStyle={styles.content}
-				keyboardShouldPersistTaps="handled"
-				initialNumToRender={4}
-				maxToRenderPerBatch={4}
-				updateCellsBatchingPeriod={32}
-				windowSize={5}
-				maintainVisibleContentPosition={inverted ? { minIndexForVisible: 0 } : undefined}
-				onScroll={(event) => {
-					const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-					followsTail.current = inverted
-						? Math.abs(contentOffset.y) < 120
-						: contentSize.height - layoutMeasurement.height - contentOffset.y < 120;
-					setShowJump(!followsTail.current);
-				}}
-				scrollEventThrottle={100}
-				onContentSizeChange={() => {
-					if (followsTail.current) requestAnimationFrame(() => scrollToLatest(false));
-				}}
-				onScrollToIndexFailed={({ index, averageItemLength }) => {
-					listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true });
-					setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: jumpViewPosition }), 120);
-				}}
-				ListHeaderComponent={inverted ? null : olderControl}
-				ListFooterComponent={inverted ? olderControl : null}
-				renderItem={({ item: group }) => <ConversationTurnGroup
-					group={group}
-					snapshot={snapshot}
-					approvalPending={approvalPending}
-					inputPending={inputPending}
-					onDecide={onDecide}
-					onResolveInput={onResolveInput}
-					onRollback={onRollback}
-					answeredBelow={answeredBelow}
-					workedOpen={openWorked.has(group.key)}
-					onToggleWorked={toggleWorked}
-				/>}
-			/>
-			{showJump ? <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest message" onPress={() => { haptics.tap(); followsTail.current = true; setShowJump(false); scrollToLatest(true); }} style={styles.jump}><Feather name="arrow-down" size={15} color={jumpToLatestColors(t).foregroundColor} /><Text style={styles.jumpText}>Latest</Text></Pressable> : null}
-		</View>
+		<WorkerSessionsProvider>
+			<ConversationHarness.Provider value={snapshot.harness}>
+				<LatestWorkerUpdates.Provider value={latestUpdates}>
+				<ReplyPacingContext.Provider value={pacing}>
+				<LiveRepliesContext.Provider value={liveReplies ?? null}>
+					<Animated.View style={[styles.timelineWrap, growthLift]}>
+						<RevealFocusedField.Provider value={revealField}>
+						<FlatList<ConversationGroup>
+							ref={listRef}
+							renderScrollComponent={renderScrollComponent}
+							data={groups}
+							extraData={rowState}
+							keyExtractor={(group) => group.key}
+							style={[styles.list, !opened && styles.opening]}
+							contentContainerStyle={contentStyle}
+							contentInsetAdjustmentBehavior={underHeader ? "automatic" : undefined}
+							// Lets `scrollToLatest` rest a short conversation just below the header.
+							scrollToOverflowEnabled={Platform.OS === "ios" && underHeader > 0}
+							scrollIndicatorInsets={{ bottom: bottomInset }}
+							keyboardShouldPersistTaps="handled"
+							// A drag that reaches the keyboard pulls it down with the finger;
+							// a scroll above it leaves it open (`dragDismissesKeyboard`).
+							keyboardDismissMode={dragDismissesKeyboard && Platform.OS === "ios" ? "interactive" : "none"}
+							// A tap gives Android's selectable text focus, and scrolling it into
+							// view nudged the conversation as the keyboard closed. The list's
+							// fields reveal themselves: the message editor (`revealEdit`) and a
+							// request form's fields (`revealField`).
+							scrollsChildToFocus={false}
+							initialNumToRender={OPENING_ROWS}
+							initialScrollIndex={initialScrollIndex > 0 ? initialScrollIndex : undefined}
+							maxToRenderPerBatch={4}
+							updateCellsBatchingPeriod={32}
+							windowSize={5}
+							// Content off screen can resize (a page measured ahead, earlier history
+							// loading in); what is on screen stays put on both platforms. Not on
+							// iOS while following the newest message (see `visibleContentAnchor`).
+							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}
+							onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
+							onScrollEndDrag={(event) => settle(event, true)}
+							// Momentum after the person's own drag is still theirs. Android also
+							// reports momentum for the list's own animated scrolls (a send's
+							// `scrollToEnd`); counted as the person's, one that ended short of the
+							// end stopped the follow and offered the jump though nobody touched it.
+							onMomentumScrollBegin={() => { if (releasedAt.current) dragging.current = true; }}
+							onMomentumScrollEnd={settle}
+							onScroll={(event) => {
+								// Only the person's own scrolling stops the follow (see `followsTail`);
+								// passing the end without a drag, as a jump does, resumes it.
+								scrollOffset.current = event.nativeEvent.contentOffset.y;
+								// Whenever the list is not following, the jump to the newest message
+								// is offered, on this path and in `settle`.
+								const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
+								if (!dragging.current && resting) setFollowsTail(true);
+								setShowJump(!followsTail.current && !resting);
+								notifyRenderViewport();
+							}}
+							scrollEventThrottle={100}
+							onLayout={(event) => {
+								const previous = viewportHeight.current;
+								const measured = !previous;
+								viewportHeight.current = event.nativeEvent.layout.height;
+								setListHeight(Math.round(viewportHeight.current));
+								measureFill();
+								// The native list exists now (or is a new one): hand it the follow if following.
+								follow.sync();
+								// The keyboard shrinks the list from below while the composer rides
+								// up over it, so a list at its end would leave the newest message
+								// behind the composer. Following the end, it stays at the end.
+								const shrank = !measured && viewportHeight.current < previous;
+								if ((measured || shrank) && followsTail.current) requestAnimationFrame(() => scrollToLatest(shrank));
+								settleOpening();
+							}}
+							onContentSizeChange={(_width, height) => {
+								contentHeight.current = height;
+								measureFill();
+								notifyRenderViewport();
+								// Not while the person scrolls: a drag or its fling owns the list.
+								if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);
+								settleOpening();
+							}}
+							onScrollToIndexFailed={({ index, averageItemLength }) => {
+								// The opening scroll can ask before its rows have measured; the end is where it was going.
+								if (index === initialScrollIndex && followsTail.current) {
+									requestAnimationFrame(() => scrollToLatest(false));
+									return;
+								}
+								listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true });
+								setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: jumpViewPosition }), 120);
+							}}
+							ListHeaderComponent={olderControl}
+							ListFooterComponent={standaloneStartup}
+							renderItem={({ item: group }) => <ConversationTurnGroup
+								group={group}
+								sessionId={snapshot.sessionId}
+								conversationId={snapshot.conversationId}
+								canRollBack={Boolean(group.turn && group.endsTurn !== false && onRollback && canRollbackTurn(snapshot, group.turn))}
+								approvalPending={approvalPending}
+								inputPending={inputPending}
+								onDecide={rowHandlers.onDecide}
+								onResolveInput={rowHandlers.onResolveInput}
+								onRollback={onRollback ? rowHandlers.onRollback : undefined}
+								onFork={onFork && group.endsTurn !== false && (forkAnyTurn || group.turn?.id === latestForkTurnId) ? rowHandlers.onFork : undefined}
+								editableTurns={edits?.editable}
+								onEditMessage={onEditMessage ? rowHandlers.startEdit : undefined}
+								editDraft={editDraft}
+								onCancelEdit={rowHandlers.cancelEdit}
+								onSubmitEdit={rowHandlers.submitEdit}
+								onEditFocus={rowHandlers.revealEdit}
+								answeredBelow={answeredBelow}
+								workedOpen={openWorked.has(group.key)}
+								onToggleWorked={rowHandlers.toggleWorked}
+								startup={placement === "turn" && group.turnId === openingTurnId && !group.continuesTurn ? startup : undefined}
+								room={group.key === roomKey ? room : undefined}
+								roomItem={group.key === roomKey ? roomItem : undefined}
+								roomSend={group.key === roomKey ? sentAt : undefined}
+								onRoomPlaced={roomPlaced}
+							/>}
+						/>
+						</RevealFocusedField.Provider>
+						{/* An unresolved edit whose prompt left the conversation keeps its Retry and
+						    Abandon controls here, apart from the list, as the desktop does. */}
+						{detached && editDraft ? <View style={styles.detachedEditor}>
+							<InlineMessageEditor key={editDraft.turnId} draft={editDraft} blocked onCancel={cancelEdit} onEdit={submitEdit} />
+						</View> : null}
+						{/* Floating above whatever sits over the list's end, so it never moves
+						    the composer or the conversation; it fades rather than pops. */}
+						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} onPress={jumpToLatest} /> : null}
+						{renderScrollComponent ? <Animated.View pointerEvents="none" style={[glideStyles.commit, glide.commitStyle]} /> : null}
+					</Animated.View>
+				</LiveRepliesContext.Provider>
+				</ReplyPacingContext.Provider>
+				</LatestWorkerUpdates.Provider>
+			</ConversationHarness.Provider>
+		</WorkerSessionsProvider>
 	);
-});
+}
 
-function ConversationTurnGroup({ group, snapshot, approvalPending, inputPending, onDecide, onResolveInput, onRollback, answeredBelow, workedOpen, onToggleWorked }: {
+/**
+ * One turn's rows. Memoized, with its groups kept by identity (see
+ * useStableGroups) and its handlers stable, so a streamed word re-renders the
+ * turn it lands in and leaves every other turn on screen alone.
+ */
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, startup, room, roomItem, roomSend, onRoomPlaced }: {
 	group: ConversationGroup;
-	snapshot: ConversationSnapshot;
+	sessionId: string;
+	conversationId: string;
+	/** Whether this turn's rollback is offered (canRollbackTurn). */
+	canRollBack: boolean;
 	approvalPending: boolean;
 	inputPending: boolean;
 	onDecide(requestId: string, decisionId: string): Promise<void>;
 	onResolveInput(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>): Promise<void>;
 	onRollback?(turnId: string): Promise<number>;
+	onFork?(turnId: string): Promise<void>;
+	editableTurns?: ReadonlySet<string>;
+	onEditMessage?(message: ConversationMessage): void;
+	editDraft?: MessageEditDraft;
+	onCancelEdit(): void;
+	onSubmitEdit(payload: string, body: string): Promise<void>;
+	onEditFocus(): void;
 	answeredBelow?: number;
 	workedOpen: boolean;
 	onToggleWorked(key: string): void;
+	startup?: TimelineStartup;
+	/** The room a just-sent message's turn holds open below it (see `sentTurnRoom`). */
+	room?: number;
+	/** The sent message the room starts at: the turn's prompt, or a steer partway down. */
+	roomItem?: string;
+	/**
+	 * The send the room is for (its `at`). The message's place is kept per send,
+	 * not per row: a steer's early copy and the real steer share this turn, and
+	 * the swap keeps the place measured until the real row reports its own.
+	 */
+	roomSend?: number;
+	/** Told once the room below `roomItem` is laid out, so the list can move to it. */
+	onRoomPlaced?(): void;
 }) {
+	// Where the sent message sits in the turn, measured, so the room starts at it.
+	const [placed, setPlaced] = useState<{ send: number; y: number } | undefined>(undefined);
+	// Laid out with the turn, so what fills it in moves nothing below or above.
+	// The room starts at the message only while its row is drawn in the turn
+	// itself: a settled turn folds a steer away (or draws it inside the fold),
+	// and its old offset would leave a gap below the turn.
+	const roomStyleFor = (drawn: boolean) => {
+		// A send not measured yet keeps the last place measured in this turn: a
+		// later steer always sits below an earlier one, so the room never shrinks
+		// under the list before the new row reports. The move still waits for it.
+		const roomOffset = drawn && placed ? placed.y : 0;
+		return room ? { minHeight: roomOffset + room } : undefined;
+	};
+	const drawsRoomItem = (lists: ConversationItem[][]) => Boolean(roomItem) && lists.some((list) => list.some((item) => item.id === roomItem));
+	const placeRoom = (event: LayoutChangeEvent) => {
+		if (roomSend === undefined) return;
+		const y = Math.round(event.nativeEvent.layout.y);
+		setPlaced((current) => current?.send === roomSend && current.y === y ? current : { send: roomSend, y });
+	};
+	// After the commit that laid the room out at the measured message.
+	const placedSend = placed?.send;
+	const placedY = placed?.y;
+	useEffect(() => {
+		if (room && roomSend !== undefined && placedSend === roomSend) onRoomPlaced?.();
+	}, [onRoomPlaced, placedSend, placedY, room, roomSend]);
 	// A provider failure arrives twice: as an error activity, and again as the
 	// turn's errorMessage below it. The turn keeps it — that line carries the
 	// outcome and the rollback — so the activity restating it is dropped.
-	const turnError = group.turn?.state === "failed" ? group.turn.errorMessage : undefined;
-	const items = turnError
+	// Rows follow the daemon's turn: a part a later steer cut off reads as
+	// settled, but a command in it may still run.
+	const lifecycle = group.sourceTurn ?? group.turn;
+	const turnError = lifecycle?.state === "failed" ? lifecycle.errorMessage : undefined;
+	const items = settledTurnItems(turnError
 		? group.items.filter((item) => !(item.kind === "activity" && errorActivityDuplicatesTurn(item, turnError)))
-		: group.items;
-	const renderRows = (list: ConversationItem[]) => activityRuns(list).map((row) => row.kind === "activities"
+		: group.items, lifecycle);
+	// Only the prompt being edited gets an element, so every other row keeps its memo.
+	const editorFor = (item: ConversationItem) => editDraft && item.kind === "message" && item.role === "user" && item.origin === "human" && item.turnId === editDraft.turnId
+		? <InlineMessageEditor key={editDraft.turnId} draft={editDraft} blocked={!editableTurns?.has(editDraft.turnId)} onCancel={onCancelEdit} onEdit={onSubmitEdit} onFocus={onEditFocus} />
+		: undefined;
+	// `measured`: drawn in the turn itself, not inside the fold (see `roomStyleFor`).
+	const renderRows = (list: ConversationItem[], measured = true) => activityRuns(list).map((row) => row.kind === "activities"
 		? <ActivityRun key={row.key} activities={row.items} />
-		: <TimelineItem key={row.key} item={row.items[0]} sessionId={snapshot.sessionId} conversationId={snapshot.conversationId} completed={group.turn?.state === "completed" && !group.turn.rolledBack} approvalPending={approvalPending} inputPending={inputPending} onDecide={onDecide} onResolveInput={onResolveInput} answeredBelow={answeredBelow} />);
+		: row.kind === "pullRequestFeedback"
+			? <PullRequestFeedbackLine key={row.key} messages={row.items} queued={group.turn?.state === "queued"} />
+			: measured && row.items[0].id === roomItem
+				? <View key={row.key} onLayout={placeRoom}>{renderItem(row.items[0])}</View>
+				: renderItem(row.items[0], row.key));
+	const renderItem = (item: ConversationItem, key?: string) => <TimelineItem key={key} item={item} sessionId={sessionId} conversationId={conversationId} completed={group.turn?.state === "completed" && !group.turn.rolledBack} approvalPending={approvalPending} inputPending={inputPending} onDecide={onDecide} onResolveInput={onResolveInput} onEdit={item.turnId && editableTurns?.has(item.turnId) ? onEditMessage : undefined} editor={editorFor(item)} answeredBelow={answeredBelow} />;
+	if (startup) {
+		// The checklist sits exactly where the Working row will, under the brief,
+		// so the handoff moves nothing.
+		const firstWork = items.findIndex((item) => !(item.kind === "message" && item.role === "user"));
+		const leading = firstWork < 0 ? items.length : firstWork;
+		// The checklist explains the wait, so the brief drops its "Queued" note.
+		const brief = items.slice(0, leading).map((item) => item.kind === "message" && item.delivery === "queued" ? { ...item, delivery: undefined } : item);
+		const roomStyle = roomStyleFor(true);
+		return <View style={roomStyle}>
+			{renderRows(brief)}
+			<SessionStartupStatus startup={startup.view} onRetry={startup.onRetry} retrying={startup.retrying} />
+			{renderRows(items.slice(leading))}
+		</View>;
+	}
 	const partition = partitionTurnItems(items, group.turn);
-	const summary = group.turn ? <TurnSummary turn={group.turn} onRollback={canRollbackTurn(snapshot, group.turn) ? onRollback : undefined} /> : null;
-	if (!partition || !group.turn) return <View>{renderRows(items)}{summary}</View>;
+	// A stretch a later steer cut off is not where the turn ends: its actions,
+	// diff and plan draw once, under the last stretch.
+	const endsTurn = group.endsTurn !== false;
+	const replyText = turnError ? [...items].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant")?.text : undefined;
+	const summary = group.turn && endsTurn ? <TurnSummary turn={group.turn} plan={group.plan} replyText={replyText} /> : null;
+	if (!partition || !group.turn) {
+		const roomStyle = roomStyleFor(true);
+		return <View style={roomStyle}>{renderRows(items)}{summary}</View>;
+	}
+	const reply = partition.final.find((item): item is ConversationMessage => item.kind === "message");
+	const actions = endsTurn ? <TurnActions turn={group.turn} reply={reply} onRollback={canRollBack ? onRollback : undefined} onFork={onFork} /> : null;
 	// Running: the prompt, a live Working row, then the work as it streams in.
 	// Settled: the same row becomes "Worked for", folding the work away and
 	// leaving the notices and the final reply in view.
-	return <View>
+	const roomStyle = roomStyleFor(drawsRoomItem([partition.prompt, partition.settled ? [] : partition.work, partition.notices, partition.final]));
+	return <View style={roomStyle}>
 		{renderRows(partition.prompt)}
 		<TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />
-		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work)}</FoldBody> : null) : renderRows(partition.work)}
-		<FoldLayout>{renderRows(partition.notices)}{renderRows(partition.final)}{summary}</FoldLayout>
+		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(partition.work)}
+		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}
 	</View>;
+});
+
+/**
+ * The jump back to the newest message, stepping aside while `hidden` is set.
+ * It shows only while the composer is closed, so it drops by `drop` from the
+ * open composer's height that `bottom` holds, following the pill as it closes.
+ * The drop moves the overlay's own edge, not a transform: Android passes a tap
+ * only to a view inside its parent's bounds, and a button shifted past them
+ * stopped answering.
+ *
+ * It fades as one picture (`needsOffscreenAlphaCompositing`). Android's views
+ * otherwise apply the fade to each thing they draw, and the Compose button's
+ * shadow and icon layer faded apart from it: an empty box lingered over the
+ * conversation as it scrolled to the end.
+ */
+function JumpOverlay({ hidden, bottom, drop, onPress }: { hidden?: Flag; bottom: number; drop?: SharedValue<number>; onPress(): void }) {
+	const composerOpen = useFlagValue(hidden);
+	const edge = useAnimatedStyle(() => ({ bottom: Math.max(0, bottom - (drop ? drop.value : 0)) }), [bottom, drop]);
+	return composerOpen ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing pointerEvents="box-none" style={[StyleSheet.absoluteFill, edge]}>
+		<JumpToLatest onPress={onPress} />
+	</Animated.View>;
+}
+
+/**
+ * An agent's reply. While it streams, its text is paced (usePacedReply), so
+ * the bursts the phone reads arrive as a steady stream; it stays a streaming
+ * render, and unselectable, until the paced text has caught up.
+ */
+function AssistantReply({ message, conversationId, completed }: { message: ConversationMessage; conversationId: string; completed: boolean }) {
+	// What the agent has written so far, newer than `message` while only its text grows.
+	const written = useLiveReplyText(message);
+	const text = usePacedReply(message.id, written, message.streaming);
+	const revealing = text.length < written.length;
+	const quotable = completed && !message.streaming && !revealing;
+	// Kept as one object while the reply holds still, so the selection handler
+	// built from it stays the same and the memoized text and code blocks hold.
+	const selectionSource = useMemo(() => quotable ? { conversationId, messageId: message.id, revision: message.revision } : undefined, [quotable, conversationId, message.id, message.revision]);
+	return <ChatMarkdown text={text} streaming={message.streaming || revealing} continuousSelection selectionSource={selectionSource} />;
 }
 
 const TimelineItem = memo(function TimelineItem({
@@ -262,6 +1232,8 @@ const TimelineItem = memo(function TimelineItem({
 	inputPending,
 	onDecide,
 	onResolveInput,
+	onEdit,
+	editor,
 	answeredBelow,
 }: {
 	item: ConversationItem;
@@ -272,35 +1244,61 @@ const TimelineItem = memo(function TimelineItem({
 	inputPending: boolean;
 	onDecide(requestId: string, decisionId: string): Promise<void>;
 	onResolveInput(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>): Promise<void>;
+	/** Present only on a human prompt the daemon can branch before and resend edited. */
+	onEdit?(message: ConversationMessage): void;
+	/** Shown in place of the bubble while this prompt is being edited. */
+	editor?: ReactNode;
 	answeredBelow?: number;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	// The long-press menu hosts the bubble in a SwiftUI view sized to its
+	// content, which gives the bubble no width to wrap against: a percentage
+	// there resolves against nothing and the message runs out as one line past
+	// the screen. So the bubble's widest is in points, 88% of the row it sits
+	// in, estimated from the window until the row has measured itself.
+	const { width: windowWidth } = useWindowDimensions();
+	const rowEstimate = windowWidth - 2 * space.xl;
+	const userRow = useMenuRowWidth(rowEstimate);
+	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
 	if (item.kind === "message") {
 		if (item.role === "user" && item.origin === "human") {
+			if (editor) return <View style={styles.userRow}>{editor}</View>;
 			const delivery = deliveryCopy(item.delivery);
-			const { body, attachments } = stagedAttachmentParts(item.text);
+			// Reports the daemon folded in while the orchestrator was busy are drawn as
+			// the worker rows they are, above what the user typed.
+			const reports = piggybackedUpdates(item);
+			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
+			// Long-press opens Edit and Copy, so the text is not selectable: a
+			// selection would take the same gesture.
 			return (
-				<View style={styles.userRow}>
-					<View style={[styles.userBubble, item.content?.some((content) => content.type === "excerpt" && content.text) && styles.quotedBubble]}>
-						<SentResponseQuotes content={item.content} />
-						{body ? <Text selectable style={styles.userText}>{body}</Text> : null}
-						{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
-						{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
-					</View>
+				<>
+				{reports.length > 0 ? <WorkerUpdateRows updates={reports} /> : null}
+				<View ref={userRow.ref} style={styles.userRow} onLayout={userRow.onLayout}>
+					{/* Someone else's prompt in a shared Cloud session names them, as the desktop's does. */}
+					{item.authorName ? <Text numberOfLines={1} style={styles.author} testID="chat-message-author">{item.authorName}</Text> : null}
+					<MessageContextMenu canEdit={Boolean(onEdit)} onAction={(action) => {
+						if (action === "edit") onEdit?.(item);
+						else { void Clipboard.setStringAsync(editableMessageText(humanVisibleText(item.text)).body.trim()); haptics.success(); }
+					}}>
+						<View style={[styles.userBubble, { maxWidth: bubbleWidth }, item.content?.some((content) => content.type === "excerpt" && content.text) && { width: bubbleWidth }]}>
+							<SentResponseQuotes content={item.content} />
+							{body ? <Text style={styles.userText}>{body}</Text> : null}
+							{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
+							{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
+							{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
+						</View>
+					</MessageContextMenu>
 				</View>
+				</>
 			);
 		}
 		if (item.role === "user") {
-			return <OriginMessage message={item} />;
+			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
 		return (
 			<View style={styles.assistantRow}>
 				{item.senderLabel ? <Text style={styles.sender}>{item.senderLabel}</Text> : null}
-				<ChatMarkdown text={item.streaming ? `${item.text || ""} ▍` : item.text} streaming={item.streaming} continuousSelection selectionSource={completed && !item.streaming ? { conversationId, messageId: item.id, revision: item.revision } : undefined} />
-				{!item.streaming && item.text ? <View style={styles.responseActions}>
-					<Pressable accessibilityRole="button" accessibilityLabel="Copy response" hitSlop={10} onPress={() => { void Clipboard.setStringAsync(item.text); haptics.success(); }} style={styles.copy}><Feather name="copy" size={12} color={t.textFaint} /></Pressable>
-				</View> : null}
+				<AssistantReply message={item} conversationId={conversationId} completed={completed} />
 			</View>
 		);
 	}
@@ -313,20 +1311,102 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.activityKind === "system" && item.detail?.event === "compaction") {
 		return <CompactionMarker activity={item} />;
 	}
-	if (item.activityKind === "system" && item.detail?.event === "steer") {
-		const { body, attachments } = stagedAttachmentParts(item.detail.text || item.summary);
-		return <View style={styles.userRow}><View style={[styles.userBubble, styles.steerBubble]}><Text style={styles.steerLabel}>STEERED</Text>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}</View></View>;
+	if (item.detail?.event === "provider_switch") {
+		return <ProviderSwitchMarker activity={item} />;
 	}
-	if (item.detail?.event === "model.rerouted") return <SystemSignal icon="shuffle" title={`Answered by ${item.detail.toModel || "another model"}`} detail={item.detail.fromModel ? `Instead of ${item.detail.fromModel}${item.detail.reason ? ` · ${item.detail.reason}` : ""}` : item.detail.reason} />;
+	if (item.activityKind === "system" && item.detail?.event === "steer") {
+		const detail = item.detail;
+		const text = detail.text || item.summary;
+		// Another agent's message that arrived mid-turn names its sender, as one
+		// between turns does, and is marked steered as the person's own steer is.
+		if (isAutomationSteer(detail)) {
+			const sender = detail.senderSessionId?.trim();
+			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
+			if (detail.pullRequestEvent && !sender) {
+				return <View style={styles.steerRow} testID="steered-pull-request-event"><PullRequestEvent automation={detail.pullRequestEvent} createdAt={item.createdAt} /><SteerNote detail={detail} /></View>;
+			}
+			const card = <OriginMessage label={detail.senderDisplayName?.trim() || sender || "Automation"} text={sender ? stripSenderPrefix(text, sender).trim() : text} />;
+			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}<SteerNote detail={detail} /></View>;
+		}
+		const { body, attachments } = stagedAttachmentParts(text);
+		// This row never measures, so it sizes from the current estimate rather
+		// than a width inherited on mount, and follows the window when it turns.
+		return <View style={styles.userRow}>
+			<View style={[styles.userBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}</View>
+			<SteerNote detail={detail} />
+		</View>;
+	}
+	// A page the agent published with html_render / ao render.
+	const render = item.activityKind === "system" ? readRenderRef(item.detail) : undefined;
+	if (render) return <RenderFrame render={render} />;
+	// An HTML page the agent reported with ao report --artifact: named, not framed.
+	const artifact = item.activityKind === "system" ? readArtifactRef(item.detail) : undefined;
+	if (artifact) return <ReportedArtifactRow sessionId={sessionId} artifact={artifact} reportedAt={item.createdAt} />;
 	if (item.detail?.event === "auth.reauth_required") return <SystemSignal icon="key" danger title="The provider asked you to sign in again" detail={item.detail.reason} />;
+	const handoff = accountHandoffNote(item.detail);
+	if (handoff) return <AccountHandoffRow note={handoff} />;
 	if (item.activityKind === "error") return <ErrorActivity activity={item} />;
 	return <ActivityRow activity={item} />;
 });
 
+/**
+ * The row a turn closes on, under its reply: copy, fork, roll back, and when the reply
+ * was written (the desktop's TurnActions; the time shows outright, a phone
+ * having no hover). One per turn, not one under every fragment of prose.
+ *
+ * Its height is held from the moment the turn starts, so settling fills the row
+ * rather than adding one, and the controls are small with their touch taken out
+ * by slop: the row never moves the conversation or the composer over it.
+ */
+function TurnActions({ turn, reply, onRollback, onFork }: { turn: ConversationTurn; reply?: ConversationMessage; onRollback?(turnId: string): Promise<number>; onFork?(turnId: string): Promise<void> }) {
+	const styles = useThemedStyles(makeStyles);
+	const settled = turn.state !== "running" && turn.state !== "queued";
+	const copyText = settled && reply && !reply.streaming && reply.text.trim() ? reply.text : undefined;
+	const canRollBack = settled && Boolean(onRollback) && Boolean(turn.providerTurnId) && !turn.rolledBack;
+	const canFork = Boolean(onFork) && forkableTurn(turn);
+	const time = settled ? formatReplyTime(reply?.createdAt ?? turn.completedAt) : "";
+	return (
+		<View style={styles.turnActions}>
+			{copyText ? <CopyResponseButton text={copyText} /> : null}
+			{canFork && onFork ? <TurnForkButton turnId={turn.id} onFork={onFork} compact /> : null}
+			{canRollBack && onRollback ? <TurnRollbackButton turnId={turn.id} onRollback={onRollback} compact /> : null}
+			{/* The row's height is fixed, so the time stops growing where its line
+			    still fits it; uncapped, the largest text sizes cut it off. */}
+			{time ? <Text style={styles.turnTime} maxFontSizeMultiplier={fontScaleCap.chrome} accessibilityLabel={`Written ${time}`}>{time}</Text> : null}
+		</View>
+	);
+}
+
+/** How long the copy control shows its checkmark before it turns back. */
+const COPIED_MS = 1_400;
+
+/** Copies the whole reply, as the agent wrote it, in one tap. */
+function CopyResponseButton({ text }: { text: string }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("icon");
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = setTimeout(() => setCopied(false), COPIED_MS);
+		return () => clearTimeout(timer);
+	}, [copied]);
+	return <Pressable
+		accessibilityRole="button"
+		accessibilityLabel="Copy response"
+		onPress={() => { void Clipboard.setStringAsync(text); haptics.success(); setCopied(true); }}
+		hitSlop={TURN_ACTION_SLOP}
+		android_ripple={feedback.android_ripple}
+		style={({ pressed }) => [styles.turnAction, pressed && feedback.pressed]}
+	>
+		<AppSymbol name={copied ? "checkmark" : "copy"} size={iconSize.sm} color={copied ? t.green : t.textTertiary} />
+	</Pressable>;
+}
+
 function SystemSignal({ icon, title, detail, danger }: { icon: keyof typeof Feather.glyphMap; title: string; detail?: unknown; danger?: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	return <View style={[styles.systemSignal, danger && { borderColor: t.red }]}><Feather name={icon} size={15} color={danger ? t.red : t.textTertiary} /><View style={{ flex: 1 }}><Text style={[styles.systemTitle, danger && { color: t.red }]}>{title}</Text>{detail ? <Text style={styles.systemDetail}>{String(detail)}</Text> : null}</View></View>;
+	return <View style={[styles.systemSignal, danger && { borderColor: t.red }]}><Feather name={icon} size={iconSize.sm} color={danger ? t.red : t.textTertiary} /><View style={{ flex: 1 }}><Text style={[styles.systemTitle, danger && { color: t.red }]}>{title}</Text>{detail ? <Text style={styles.systemDetail}>{String(detail)}</Text> : null}</View></View>;
 }
 
 /**
@@ -352,47 +1432,85 @@ function StagedAttachments({ sessionId, paths, spaced }: { sessionId: string; pa
 	</View>;
 }
 
+/**
+ * Files a message carries as uploads (a cloud session's attachments). Images
+ * load from a local copy the screen's source provides and open full-screen like
+ * staged ones; anything else is a name chip.
+ */
+function MessageFiles({ files, spaced }: { files: MessageFile[]; spaced: boolean }) {
+	const styles = useThemedStyles(makeStyles);
+	const tileSize = attachmentTileSize(files.filter(isDrawnImageFile).length);
+	return <View style={[styles.attachments, spaced && styles.attachmentsSpaced]}>
+		{files.map((file) => <MessageFileView key={file.id} file={file} tileSize={tileSize} />)}
+	</View>;
+}
+
+function MessageFileView({ file, tileSize }: { file: MessageFile; tileSize: number }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const chipFeedback = usePressFeedback("button");
+	const source = useContext(MessageFileSourceContext);
+	const image = Boolean(source) && isDrawnImageFile(file);
+	const [uri, setUri] = useState<string>();
+	// "gone": the file was deleted (an archived cloud session's are), so there
+	// is nothing to retry; "retry": anything else, which may load next time.
+	const [failed, setFailed] = useState<"retry" | "gone">();
+	const [attempt, setAttempt] = useState(0);
+	useEffect(() => {
+		if (!image || !source) return;
+		let live = true;
+		setFailed(undefined);
+		source(file).then((value) => { if (live) setUri(value); }, (error: unknown) => { if (live) setFailed(error instanceof MessageFileGoneError ? "gone" : "retry"); });
+		return () => { live = false; };
+		// The file's id names its bytes; a retry asks again.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [file.id, image, source, attempt]);
+	if (!image) return <StagedAttachment name={file.name} tileSize={tileSize} />;
+	if (failed === "gone") {
+		return <View accessibilityLabel={`${file.name}, no longer available`} style={styles.attachmentChip}>
+			<Feather name="file-text" size={iconSize.xs} color={t.textTertiary} />
+			<Text numberOfLines={1} style={styles.attachmentName}>{file.name}</Text>
+			<Text style={styles.attachmentGone}>No longer available</Text>
+		</View>;
+	}
+	if (failed) {
+		return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${file.name}`} hitSlop={space.md} onPress={() => setAttempt((value) => value + 1)} android_ripple={chipFeedback.android_ripple} style={({ pressed }) => [styles.attachmentChip, pressed && chipFeedback.pressed]}>
+			<AppSymbol name="refresh" size={iconSize.xs} color={t.textTertiary} />
+			<Text numberOfLines={1} style={styles.attachmentName}>{file.name}</Text>
+			<Text style={styles.attachmentRetry}>Tap to retry</Text>
+		</Pressable>;
+	}
+	if (!uri) return <View accessibilityLabel={`Loading ${file.name}`} style={[styles.attachmentTile, styles.attachmentLoading, { width: tileSize, height: tileSize }]}><Spinner size={iconSize.sm} color={t.textTertiary} /></View>;
+	return <StagedAttachment name={file.name} source={{ uri, headers: {} }} tileSize={tileSize} />;
+}
+
 function StagedAttachment({ name, source, tileSize }: { name: string; source?: AttachmentImageSource; tileSize: number }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	// The image covers the tile, so the ripple has to draw over it.
+	const tileFeedback = usePressFeedback("button", { foreground: true });
+	const chipFeedback = usePressFeedback("button");
 	// The failure belongs to the load that failed, so a reconnect to another address
 	// or a rotated password retries on its own; tapping the chip retries in place.
 	const [failedLoad, setFailedLoad] = useState<AttachmentImageSource>();
 	const [viewerOpen, setViewerOpen] = useState(false);
 	if (!source) {
-		return <View style={styles.attachmentChip}><Feather name="file-text" size={12} color={t.textTertiary} /><Text numberOfLines={1} style={styles.attachmentName}>{name}</Text></View>;
+		return <View style={styles.attachmentChip}><Feather name="file-text" size={iconSize.xs} color={t.textTertiary} /><Text numberOfLines={1} style={styles.attachmentName}>{name}</Text></View>;
 	}
 	if (!isSameAttachmentLoad(failedLoad, source)) {
 		// Cover-cropping a square reads as a deliberate thumbnail; the viewer shows the whole image.
 		return <>
-			<Pressable accessibilityRole="imagebutton" accessibilityLabel={`Open ${name}`} onPress={() => { haptics.tap(); setViewerOpen(true); }} style={[styles.attachmentTile, { width: tileSize, height: tileSize }]}>
+			<Pressable accessibilityRole="imagebutton" accessibilityLabel={`Open ${name}`} onPress={() => setViewerOpen(true)} android_ripple={tileFeedback.android_ripple} style={({ pressed }) => [styles.attachmentTile, { width: tileSize, height: tileSize }, pressed && tileFeedback.pressed]}>
 				<Image accessibilityIgnoresInvertColors source={Platform.OS === "android" ? [source] : source} resizeMode="cover" onError={() => setFailedLoad(source)} style={styles.attachmentTileImage} />
 			</Pressable>
-			<AttachmentViewer visible={viewerOpen} name={name} source={source} onClose={() => setViewerOpen(false)} />
+			<ImageViewer visible={viewerOpen} name={name} source={source} onClose={() => setViewerOpen(false)} />
 		</>;
 	}
-	return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${name}`} hitSlop={6} onPress={() => { haptics.tap(); setFailedLoad(undefined); }} style={styles.attachmentChip}>
-		<Feather name="refresh-cw" size={12} color={t.textTertiary} />
+	return <Pressable accessibilityRole="button" accessibilityLabel={`Retry loading ${name}`} hitSlop={space.md} onPress={() => setFailedLoad(undefined)} android_ripple={chipFeedback.android_ripple} style={({ pressed }) => [styles.attachmentChip, pressed && chipFeedback.pressed]}>
+		<AppSymbol name="refresh" size={iconSize.xs} color={t.textTertiary} />
 		<Text numberOfLines={1} style={styles.attachmentName}>{name}</Text>
 		<Text style={styles.attachmentRetry}>Tap to retry</Text>
 	</Pressable>;
-}
-
-/** Full-screen image at its own aspect ratio; pinch-zoom where the platform scroll view supports it. */
-function AttachmentViewer({ visible, name, source, onClose }: { visible: boolean; name: string; source: AttachmentImageSource; onClose(): void }) {
-	const styles = useThemedStyles(makeStyles);
-	const insets = useSafeAreaInsets();
-	const { width, height } = useWindowDimensions();
-	return <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-		<View style={styles.viewer}>
-			<ScrollView maximumZoomScale={4} minimumZoomScale={1} centerContent bouncesZoom showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
-				<Image accessibilityLabel={name} accessibilityIgnoresInvertColors source={Platform.OS === "android" ? [source] : source} resizeMode="contain" style={{ width, height }} />
-			</ScrollView>
-			<Pressable accessibilityRole="button" accessibilityLabel="Close image" hitSlop={10} onPress={() => { haptics.tap(); onClose(); }} style={[styles.viewerClose, { top: insets.top + 12 }]}>
-				<Feather name="x" size={20} color="#fff" />
-			</Pressable>
-		</View>
-	</Modal>;
 }
 
 function deliveryCopy(state?: string): string | undefined {
@@ -405,15 +1523,16 @@ function deliveryCopy(state?: string): string | undefined {
 	}
 }
 
-function OriginMessage({ message }: { message: Extract<ConversationItem, { kind: "message" }> }) {
+function OriginMessage({ label, text }: { label: string; text: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const long = message.text.length > 600;
+	const feedback = usePressFeedback("button");
+	const long = text.length > 600;
 	const [expanded, setExpanded] = useState(false);
 	return <View style={styles.originMessage}>
-		<View style={styles.originHeader}><Feather name="radio" size={12} color={t.textTertiary} /><Text style={styles.originLabel}>{message.senderLabel || (message.origin === "automation" ? "Automation" : "Orchestrator")}</Text></View>
-		{long && expanded ? <ChatMarkdown text={message.text} /> : <Text selectable numberOfLines={long ? 5 : undefined} style={styles.originText}>{message.text}</Text>}
-		{long ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => { haptics.tap(); setExpanded((value) => !value); }} style={styles.originMore}><Feather name={expanded ? "chevron-up" : "chevron-right"} size={12} color={t.accent} /><Text style={styles.originMoreText}>{expanded ? "Hide report" : "Show full report"}</Text></Pressable> : null}
+		<View style={styles.originHeader}><Feather name="radio" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.originLabel}>{label}</Text></View>
+		{long && expanded ? <ChatMarkdown text={text} /> : <Text selectable numberOfLines={long ? 5 : undefined} style={styles.originText}>{text}</Text>}
+		{long ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.originMore, pressed && feedback.pressed]}><FoldChevron open={expanded} color={t.accent} /><Text style={styles.originMoreText}>{expanded ? "Hide report" : "Show full report"}</Text></Pressable> : null}
 	</View>;
 }
 
@@ -429,6 +1548,13 @@ function activityRuns(items: ConversationItem[]): TimelineRow[] {
 			item.activityKind !== "reasoning" &&
 			item.detail?.event === undefined;
 		const previous = rows[rows.length - 1];
+		const pullRequest = pullRequestFeedbackOf(item);
+		if (pullRequest) {
+			// Keyed by its first message, so the line stays mounted as more arrive.
+			if (previous?.kind === "pullRequestFeedback" && samePullRequest(previous.pullRequest, pullRequest)) previous.items.push(item);
+			else rows.push({ kind: "pullRequestFeedback", key: `pr-feedback:${item.id}`, pullRequest, items: [item] });
+			continue;
+		}
 		if (runnable && previous?.kind === "activities" && previous.items[0]?.turnId === item.turnId) {
 			previous.items.push(item);
 		} else if (runnable) {
@@ -451,6 +1577,7 @@ function ActivityRow({ activity }: { activity: ConversationActivity }) {
 function GenericActivityRow({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const detail = activity.detail ?? {};
 	const output = commandOutputText(detail.output ?? detail.result ?? detail.error ?? detail.patchOutput);
 	const [openOverride, setOpenOverride] = useState<boolean | null>(null);
@@ -463,16 +1590,19 @@ function GenericActivityRow({ activity }: { activity: ConversationActivity }) {
 				accessibilityRole={expandable ? "button" : undefined}
 				accessibilityState={expandable ? { expanded: open } : undefined}
 				disabled={!expandable}
-				onPress={() => { haptics.tap(); setOpenOverride(!open); }}
-				style={styles.activityRow}
+				onPress={() => setOpenOverride(!open)}
+				android_ripple={feedback.android_ripple}
+				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
-				<Feather name={meta.icon} size={12} color={meta.color(t)} />
+				<Feather name={meta.icon} size={iconSize.xs} color={meta.color(t)} />
 				<Text numberOfLines={open ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
 					{meta.prefix ? `${meta.prefix} ` : ""}{detail.command || detail.toolName || activity.summary}
 				</Text>
-				{activity.status === "running" ? <ActivityIndicator size="small" color={t.orange} /> : null}
+				{activity.status === "running" ? <Spinner size={iconSize.sm} color={t.orange} /> : null}
 				{activity.status === "cancelled" ? <Text style={styles.activityStopped}>stopped</Text> : null}
-				{expandable ? <Feather name={open ? "chevron-up" : "chevron-right"} size={12} color={t.textFaint} /> : null}
+				{/* Red alone would be the only sign the command failed. */}
+				{activity.status === "failed" ? <Text style={styles.runFailed}>failed</Text> : null}
+				{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
 			</Pressable>
 			{open ? (
 				<View style={styles.activityDetail}>
@@ -492,43 +1622,46 @@ function GenericActivityRow({ activity }: { activity: ConversationActivity }) {
 function TerminalInput({ text, truncated }: { text: string; truncated?: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	return <View style={styles.terminalInput}><View style={styles.terminalInputTitle}><Feather name="corner-down-right" size={12} color={t.textTertiary} /><Text style={styles.detailLabel}>AGENT TYPED</Text></View><CodeOutput value={caretNotation(text)} />{truncated ? <Text style={styles.partial}>Orchestrator stopped recording keystrokes at its cap; more were sent.</Text> : null}</View>;
+	return <View style={styles.terminalInput}><View style={styles.terminalInputTitle}><Feather name="corner-down-right" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.detailHeading}>Agent typed</Text></View><CodeOutput value={caretNotation(text)} />{truncated ? <Text style={styles.partial}>Orchestrator stopped recording keystrokes at its cap; more were sent.</Text> : null}</View>;
 }
 
 function McpToolRow({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const [open, setOpen] = useState(activity.status === "failed");
 	const detail = activity.detail ?? {};
 	const failed = activity.status === "failed" || detail.success === false || Boolean(detail.error);
 	const body = detail.arguments !== undefined || detail.result !== undefined || Boolean(detail.error || detail.progress);
 	return <View style={styles.activityWrap}>
-		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => { haptics.tap(); setOpen((value) => !value); }} style={styles.activityRow}>
-			<Feather name="tool" size={12} color={failed ? t.red : t.textSecondary} />
+		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
+			<Feather name="tool" size={iconSize.xs} color={failed ? t.red : t.textSecondary} />
 			<Text style={[styles.server, failed && { color: t.red }]}>{detail.server ?? detail.namespace ? `${detail.server ?? detail.namespace}/` : ""}</Text>
 			<Text numberOfLines={1} style={[styles.activitySummary, failed && { color: t.red }]}>{detail.toolName || activity.summary}</Text>
 			{detail.progress ? <Text numberOfLines={1} style={styles.activityProgress}>{lastLine(detail.progress)}</Text> : null}
-			{activity.status === "running" ? <ActivityIndicator size="small" color={t.orange} /> : activity.status === "cancelled" ? <Text style={styles.activityStopped}>stopped</Text> : body ? <Feather name={open ? "chevron-up" : "chevron-right"} size={12} color={t.textFaint} /> : null}
+			{failed && activity.status !== "running" ? <Text style={styles.runFailed}>failed</Text> : null}
+			{activity.status === "running" ? <Spinner size={iconSize.sm} color={t.orange} /> : activity.status === "cancelled" ? <Text style={styles.activityStopped}>stopped</Text> : body ? <FoldChevron open={open} color={t.textTertiary} /> : null}
 		</Pressable>
-		{open && body ? <View style={styles.activityDetail}>{detail.error ? <Text style={[styles.detailCopy, { color: t.red }]}>{detail.error}</Text> : null}{detail.arguments !== undefined ? <JsonPayload label="Arguments" value={detail.arguments} /> : null}{detail.result !== undefined ? <JsonPayload label="Result" value={detail.result} /> : null}{detail.progress ? <View><Text style={styles.detailLabel}>PROGRESS</Text><CodeOutput value={detail.progress} />{detail.progressTruncated ? <Text style={styles.partial}>Progress was longer than Orchestrator stores.</Text> : null}</View> : null}</View> : null}
+		{open && body ? <View style={styles.activityDetail}>{detail.error ? <Text style={[styles.detailCopy, { color: t.red }]}>{detail.error}</Text> : null}{detail.arguments !== undefined ? <JsonPayload label="Arguments" value={detail.arguments} /> : null}{detail.result !== undefined ? <JsonPayload label="Result" value={detail.result} /> : null}{detail.progress ? <View><Text style={styles.detailHeading}>Progress</Text><CodeOutput value={detail.progress} />{detail.progressTruncated ? <Text style={styles.partial}>Progress was longer than Orchestrator stores.</Text> : null}</View> : null}</View> : null}
 	</View>;
 }
 
 function JsonPayload({ label, value }: { label: string; value: unknown }) {
 	const styles = useThemedStyles(makeStyles);
 	const note = truncationNote(value);
-	return <View><Text style={styles.detailLabel}>{label.toUpperCase()}</Text>{note ? <Text style={styles.detailCopy}>{note}</Text> : <CodeOutput value={printable(value)} />}</View>;
+	return <View><Text style={styles.detailHeading}>{label}</Text>{note ? <Text style={styles.detailCopy}>{note}</Text> : <CodeOutput value={printable(value)} />}</View>;
 }
 
 function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const [open, setOpen] = useState(false);
 	const detail = activity.detail ?? {};
 	const denied = String(detail.status ?? "").toLowerCase().includes("den");
 	const paths = reviewPaths(detail.files);
 	const body = Boolean(detail.rationale || detail.command || detail.cwd || detail.host || detail.decisionSource || paths.length);
-	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => { haptics.tap(); setOpen((value) => !value); }} style={styles.activityRow}><Feather name={denied ? "shield-off" : "shield"} size={12} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{detail.riskLevel}</Text> : null}{body ? <Feather name={open ? "chevron-up" : "chevron-right"} size={12} color={t.textFaint} /> : null}</Pressable>{open && body ? <View style={styles.activityDetail}><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</View> : null}</View>;
+	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name={denied ? "shield-off" : "shield"} size={iconSize.xs} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{sentenceCase(detail.riskLevel)}</Text> : null}{body ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open && body ? <View style={styles.activityDetail}><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</View> : null}</View>;
 }
 
 function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
@@ -539,19 +1672,21 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 function ExpandableFileList({ title, files, fallbackPatch, fallbackPatchTruncated, live }: { title: string; files: ReturnType<typeof fileChanges>; fallbackPatch?: string; fallbackPatchTruncated?: boolean; live?: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const [openOverride, setOpenOverride] = useState<boolean | null>(null);
 	const open = openOverride ?? Boolean(live && (fallbackPatch || files.some((file) => file.patch)));
 	const expandable = files.length > 0 || Boolean(fallbackPatch);
-	return <View><Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => { haptics.tap(); setOpenOverride(!open); }} style={styles.activityRow}><Feather name="edit-3" size={12} color={t.accent} /><Text numberOfLines={2} style={styles.activitySummary}>{title}</Text>{expandable ? <Feather name={open ? "chevron-up" : "chevron-right"} size={12} color={t.textFaint} /> : null}</Pressable>{open ? <View style={styles.activityDetail}>{files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} live={live} />)}{fallbackPatch ? <PatchBlock patch={fallbackPatch} truncated={fallbackPatchTruncated} /> : null}</View> : null}</View>;
+	return <View><Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpenOverride(!open)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name="edit-3" size={iconSize.xs} color={t.accent} /><Text numberOfLines={2} style={styles.activitySummary}>{title}</Text>{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open ? <View style={styles.activityDetail}>{files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} live={live} />)}{fallbackPatch ? <PatchBlock patch={fallbackPatch} truncated={fallbackPatchTruncated} /> : null}</View> : null}</View>;
 }
 
 function FileChangeRow({ file, live }: { file: ReturnType<typeof fileChanges>[number]; live?: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const [open, setOpen] = useState(Boolean(live && file.patch));
 	const hasPatch = Boolean(file.patch);
 	const mark = file.status === "added" ? "A" : file.status === "deleted" ? "D" : file.status === "renamed" ? "R" : "M";
-	return <View><Pressable disabled={!hasPatch} accessibilityRole={hasPatch ? "button" : undefined} accessibilityState={hasPatch ? { expanded: open } : undefined} onPress={() => { haptics.tap(); setOpen((value) => !value); }} style={styles.fileRow}><Text style={[styles.fileMark, { color: file.status === "deleted" ? t.red : file.status === "added" ? t.green : t.accent }]}>{mark}</Text><Text selectable numberOfLines={2} style={styles.filePath}>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</Text><Text style={styles.fileStat}>+{file.additions} −{file.deletions}</Text>{hasPatch ? <Feather name={open ? "chevron-up" : "chevron-right"} size={12} color={t.textFaint} /> : null}</Pressable>{open && file.patch ? <PatchBlock patch={file.patch} truncated={file.patchTruncated} /> : null}</View>;
+	return <View><Pressable disabled={!hasPatch} accessibilityRole={hasPatch ? "button" : undefined} accessibilityState={hasPatch ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.fileRow, hasPatch && styles.fileRowTap, pressed && feedback.pressed]}><Text style={[styles.fileMark, { color: file.status === "deleted" ? t.red : file.status === "added" ? t.green : t.accent }]}>{mark}</Text><Text selectable numberOfLines={2} style={styles.filePath}>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</Text><Text style={styles.fileStat}>+{file.additions} −{file.deletions}</Text>{hasPatch ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open && file.patch ? <PatchBlock patch={file.patch} truncated={file.patchTruncated} /> : null}</View>;
 }
 
 function PatchBlock({ patch, truncated }: { patch: string; truncated?: boolean }) {
@@ -563,19 +1698,32 @@ function PatchBlock({ patch, truncated }: { patch: string; truncated?: boolean }
 function PlanActivity({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const [open, setOpen] = useState(activity.status === "running");
 	const steps = activity.detail?.steps ?? [];
+	// A plan activity is hidden when its turn carries a turn-level plan, so this row
+	// shows a plan whose turn has none: one AO could not match to a turn, such as a
+	// plan from before the controller started. With steps it is the same checklist,
+	// so it gets the same panel, drawn as the desktop draws it. Not the summary as a title: for Codex it is "Plan 3/7:
+	// <step>", which repeats the header's count and current step. Not `live`
+	// either: the row is "running" while any step is unfinished, not while the
+	// turn runs, so an interrupted turn's plan would stay busy for good.
+	if (steps.length) return <TurnPlan plan={{ explanation: activity.detail?.explanation, steps }} />;
 	return <View style={styles.planCard}><Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			style={styles.planHeader}
-			onPress={() => { haptics.tap(); setOpen((value) => !value); }}
-			><Feather name="list" size={12} color={t.textTertiary} /><Text style={styles.planTitle}>{activity.summary || "Plan updated"}</Text><Text style={styles.planCount}>{steps.filter((step) => step.status === "completed").length}/{steps.length}</Text><Feather name={open ? "chevron-up" : "chevron-down"} size={12} color={t.textTertiary} /></Pressable>{open ? <View style={styles.planBody}>{activity.detail?.explanation ? <Text style={styles.detailCopy}>{activity.detail.explanation}</Text> : null}{steps.map((step, index) => <View key={index} style={styles.planStep}><Feather name={step.status === "completed" ? "check-circle" : "circle"} size={15} color={step.status === "completed" ? t.green : step.status === "in_progress" ? t.orange : t.textFaint} /><Text style={[styles.planStepText, step.status === "completed" && styles.planDone]}>{step.text}</Text></View>)}{!steps.length ? <Text style={styles.detailCopy}>{activity.detail?.text || activity.summary}</Text> : null}</View> : null}</View>;
+			onPress={() => setOpen((value) => !value)}
+			android_ripple={feedback.android_ripple}
+			style={({ pressed }) => [styles.planHeader, pressed && feedback.pressed]}
+			><Feather name="list" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.planTitle}>{activity.summary || "Plan updated"}</Text><FoldChevron open={open} color={t.textTertiary} /></Pressable>{open ? <View style={styles.planBody}><Text style={styles.detailCopy}>{activity.detail?.text || activity.summary}</Text></View> : null}</View>;
 }
 
-function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
+// Memoised by its members: a live read re-renders the running turn, and every
+// run in it used to render again with it, though only the newest had changed.
+const ActivityRun = memo(function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const [override, setOverride] = useState<boolean | null>(null);
 	const hierarchy = activityHierarchy(activities);
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) return <ActivityRow activity={activities[0]} />;
@@ -588,27 +1736,28 @@ function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
 		<Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			onPress={() => { haptics.tap(); setOverride(!open); }}
-			style={styles.runSummary}
+			onPress={() => setOverride(!open)}
+			android_ripple={feedback.android_ripple}
+			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
 			<Text style={styles.runText}>{summarizeActivities(activities)}</Text>
 			{failed ? <Text style={styles.runFailed}>{failed} failed</Text> : null}
 			{cancelled ? <Text style={styles.runStopped}>{cancelled} stopped</Text> : null}
-			{running ? <ActivityIndicator size="small" color={t.textTertiary} /> : null}
-			<Feather name={open ? "chevron-down" : "chevron-right"} size={12} color={t.textFaint} />
+			{running ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : null}
+			<FoldChevron open={open} color={t.textTertiary} />
 		</Pressable>
 		{open ? <View style={styles.runDetail}>{hierarchy.map((node) => <ActivityTree key={node.activity.id} node={node} />)}</View> : null}
 	</View>;
-}
+}, (prev, next) => sameActivities(prev.activities, next.activities));
 
 function ActivityTree({ node }: { node: ActivityNode }) {
-	const styles = useThemedStyles(makeStyles);
 	return <View><ActivityRow activity={node.activity} />{node.children.length ? <NestedAgentRun nodes={node.children} /> : null}</View>;
 }
 
 function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const [open, setOpen] = useState(false);
 	const count = countActivityNodes(nodes);
 	const running = activityNodesRunning(nodes);
@@ -617,68 +1766,29 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 			accessibilityRole="button"
 			accessibilityLabel={`${open ? "Hide" : "Show"} subagent work, ${count} ${count === 1 ? "step" : "steps"}`}
 			accessibilityState={{ expanded: open }}
-			onPress={() => { haptics.tap(); setOpen((value) => !value); }}
-			style={styles.subagentHeader}
+			onPress={() => setOpen((value) => !value)}
+			android_ripple={feedback.android_ripple}
+			style={({ pressed }) => [styles.subagentHeader, pressed && feedback.pressed]}
 		>
-			<Feather name="git-branch" size={12} color={t.textTertiary} />
-			<Text style={styles.subagentLabel}>SUBAGENT · {count} {count === 1 ? "STEP" : "STEPS"}</Text>
-			{running ? <ActivityIndicator size="small" color={t.textTertiary} /> : null}
-			<Feather name={open ? "chevron-down" : "chevron-right"} size={12} color={t.textFaint} />
+			<Feather name="git-branch" size={iconSize.xs} color={t.textTertiary} />
+			<Text style={styles.subagentLabel}>Subagent · {count} {count === 1 ? "step" : "steps"}</Text>
+			{running ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : null}
+			<FoldChevron open={open} color={t.textTertiary} />
 		</Pressable>
 		{open ? nodes.map((child) => <ActivityTree key={child.activity.id} node={child} />) : null}
 	</View>;
 }
 
-function summarizeActivities(activities: ConversationActivity[]): string {
-	let reads = 0;
-	let searches = 0;
-	let vcs = 0;
-	let commands = 0;
-	let tools = 0;
-	let reviews = 0;
-	let plans = 0;
-	for (const activity of activities) {
-		if (activity.activityKind === "mcp_tool") { tools++; continue; }
-		if (activity.activityKind === "auto_review") { reviews++; continue; }
-		if (activity.activityKind === "plan") { plans++; continue; }
-		switch (commandCategory(activity.detail?.command ?? activity.summary)) {
-			case "read": reads++; break;
-			case "search": searches++; break;
-			case "vcs": vcs++; break;
-			default: commands++;
-		}
-	}
-	const parts: string[] = [];
-	if (reads) parts.push(`${reads} ${reads === 1 ? "file" : "files"}`);
-	if (searches) parts.push(`${searches} ${searches === 1 ? "search" : "searches"}`);
-	if (vcs) parts.push(`${vcs} git ${vcs === 1 ? "check" : "checks"}`);
-	if (commands) parts.push(`${commands} ${commands === 1 ? "command" : "commands"}`);
-	if (tools) parts.push(`${tools} tool ${tools === 1 ? "call" : "calls"}`);
-	if (reviews) parts.push(`${reviews} auto-${reviews === 1 ? "decision" : "decisions"}`);
-	if (plans) parts.push("updated plan");
-	return `${reads || searches ? "Explored" : "Ran"} ${parts.length ? parts.join(", ") : `${activities.length} steps`}`;
-}
-
-function commandCategory(text: string): "read" | "search" | "vcs" | "run" {
-	const head = text.trim().split(/\s+/, 1)[0] ?? "";
-	const binary = head.slice(head.lastIndexOf("/") + 1);
-	if (READ_COMMANDS.has(binary)) return "read";
-	if (SEARCH_COMMANDS.has(binary)) return "search";
-	if (binary === "git" || binary === "gh") return "vcs";
-	return "run";
-}
-
-const READ_COMMANDS = new Set(["cat", "sed", "nl", "head", "tail", "bat", "less", "more", "wc", "jq"]);
-const SEARCH_COMMANDS = new Set(["rg", "grep", "find", "fd", "ls", "tree", "glob", "ag"]);
-
 /**
- * The turn's status row, which sits between the prompt and the work: a ticking
- * "Working · 12s" while the turn runs, then "Worked for 20s" once it settles. When
- * there is folded work the settled row is the toggle that reveals it.
+ * The turn's status row, which sits between the prompt and the work: the lattice
+ * and a ticking "12s" while the turn runs (no "Working", like the desktop: the
+ * lattice is the liveness), then "Worked for 20s" once it settles. When there is
+ * folded work the settled row is the toggle that reveals it.
  */
 function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationTurn; foldable: boolean; open: boolean; onToggle(): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
 	const running = turn.state === "running";
 	const [nowMs, setNowMs] = useState(() => Date.now());
 	useEffect(() => {
@@ -697,119 +1807,147 @@ function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationT
 				? duration ? `Failed after ${duration}` : "Turn failed"
 				: turn.state === "interrupted"
 					? duration ? `Stopped after ${duration}` : "Turn stopped"
-					: workingDuration ? `Working · ${workingDuration}` : "Working";
-	const text = <Text style={[styles.turnState, turn.state === "failed" && { color: t.red }]}>{label}</Text>;
-	// One element throughout, so the spinner can leave and the label slide into
-	// its place when the turn settles instead of the whole row remounting.
+					: turn.state === "cancelled"
+						? "Turn cancelled"
+						// Replayed history carries no real duration, so it names only the
+						// work it folds, and with none there is nothing to say.
+						: turn.state === "recovered"
+							? foldable ? "Work recovered" : ""
+							: workingDuration ?? "";
+	// A settled turn with nothing to name draws no row: an unlabelled one was a
+	// blank band the height of a touch target, with only its divider showing.
+	if (!running && !label) return null;
+	const text = <Text
+		accessibilityLabel={running ? (workingDuration ? `Working for ${workingDuration}` : "Working") : undefined}
+		style={[styles.turnState, running && styles.turnTimer, turn.state === "failed" && { color: t.red }]}
+	>{label}</Text>;
+	// One element throughout, so a settling turn changes the row rather than
+	// remounting it. The row is a touch target tall, as is the startup checklist
+	// header it replaces.
 	return <Pressable
 		accessibilityRole={foldable ? "button" : undefined}
 		accessibilityState={foldable ? { expanded: open } : undefined}
 		disabled={!foldable}
-		onPress={() => { haptics.tap(); onToggle(); }}
-		style={styles.statusRow}
+		onPress={onToggle}
+		android_ripple={feedback.android_ripple}
+		style={({ pressed }) => [styles.statusRow, pressed && feedback.pressed]}
 	>
-		{/* Spinning holds the glyph still under Reduce Motion; loader still reads as in progress. */}
-		{running ? <StatusSpinner><Spinning enabled><Feather name="loader" size={12} color={t.textTertiary} /></Spinning></StatusSpinner> : null}
-		<StatusLabel>{text}</StatusLabel>
-		{foldable ? <FoldChevron open={open} color={t.textFaint} /> : null}
+		{/* The desktop's lattice; it holds still under Reduce Motion, where the ticking label still reads as in progress. */}
+		{running ? <LatticeLoader color={t.textTertiary} /> : null}
+		{text}
+		{foldable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
 	</Pressable>;
 }
 
-function TurnSummary({ turn, onRollback }: { turn: ConversationTurn; onRollback?(turnId: string): Promise<number> }) {
-	const t = useTheme();
+function TurnSummary({ turn, plan, replyText }: { turn: ConversationTurn; plan?: ConversationPlan; replyText?: string }) {
 	const styles = useThemedStyles(makeStyles);
-	const [confirming, setConfirming] = useState(false);
-	const [rollingBack, setRollingBack] = useState(false);
-	const [rollbackError, setRollbackError] = useState<string>();
-	const settled = turn.state !== "running" && turn.state !== "queued";
-	const canRollBack = Boolean(onRollback && settled && turn.providerTurnId && !turn.rolledBack);
+	// The deliverables a completed turn made show as tiles; every other changed
+	// file stays in the changed-files card, so nothing shows twice or goes
+	// missing (the desktop's TurnResults).
+	const source = useTurnArtifactSource();
+	const results = useMemo(() => turnResults(turn, source), [source, turn]);
+	// Nothing to show draws nothing: an empty one still padded every turn's end,
+	// most of the gap between a reply and the next prompt.
+	// A usage limit gets its own notice, which carries the provider's message.
+	const usageLimited = turn.state === "failed" && turn.usageLimit ? { ...turn, usageLimit: turn.usageLimit } : undefined;
+	if (!plan && !results.artifacts.length && !results.files.length && !turn.errorMessage && !usageLimited) return null;
 	return (
 		<View style={styles.turnWrap}>
-			{turn.plan?.steps.length ? <TurnPlan turn={turn} /> : null}
-			{turn.diff?.files.length ? <ChangedFiles turn={turn} /> : null}
-			{canRollBack ? <View style={styles.turnLine}>
-				<Pressable accessibilityLabel="Roll back to before this turn" hitSlop={8} onPress={() => { haptics.warning(); setConfirming(true); }}>
-					<Feather name="rotate-ccw" size={12} color={t.textTertiary} />
-				</Pressable>
-			</View> : null}
-			{turn.errorMessage ? <Text style={styles.turnError}>{turn.errorMessage}</Text> : null}
-			{confirming ? (
-				<View style={styles.rollbackConfirm}>
-					<Text style={styles.rollbackTitle}>Make the agent forget this turn and everything after it?</Text>
-					<Text style={styles.rollbackCopy}>Files stay changed. Only conversation memory is rolled back, and this cannot be undone.</Text>
-					<View style={styles.actions}>
-						<Action label="Cancel" disabled={rollingBack} onPress={() => { setRollbackError(undefined); setConfirming(false); }} />
-						<Action label={rollingBack ? "Rolling back…" : "Roll back"} disabled={rollingBack} tone="danger" onPress={() => {
-							if (!onRollback || rollingBack) return;
-							setRollingBack(true);
-							setRollbackError(undefined);
-							void onRollback(turn.id).then(() => setConfirming(false)).catch((cause) => {
-								setRollbackError(userFacingError(cause));
-							}).finally(() => setRollingBack(false));
-						}} />
-					</View>
-					{rollbackError ? <Text style={styles.validation}>{rollbackError}</Text> : null}
-				</View>
-			) : null}
+			{plan ? <TurnPlan plan={plan} live={turn.state === "running"} /> : null}
+			{results.artifacts.length && source ? <TurnArtifacts artifacts={results.artifacts} source={source} /> : null}
+			{results.files.length ? <ChangedFiles turn={turn} changed={results.files} /> : null}
+			{usageLimited ? <UsageLimitNotice turn={usageLimited} /> : null}
+			{turn.errorMessage && !usageLimited ? <TurnErrorBlock error={turn.errorMessage} replyText={replyText} /> : null}
 		</View>
 	);
 }
 
-function TurnPlan({ turn }: { turn: ConversationTurn }) {
+/**
+ * A failed turn's error, as desktop draws it: the provider's failure is
+ * code-like, so it sits in a quiet mono block spanning the turn. When the
+ * provider's own sentence can be read out of a transport dump, that sentence
+ * leads and the dump folds under Details.
+ */
+function TurnErrorBlock({ error, replyText }: { error: string; replyText?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const [open, setOpen] = useState(turn.state === "running");
-	const done = turn.plan?.steps.filter((step) => step.status === "completed").length ?? 0;
-	return (
-		<View style={styles.planCard}>
+	const feedback = usePressFeedback("row");
+	const [open, setOpen] = useState(false);
+	const copy = useMemo(() => turnErrorCopy(error, replyText), [error, replyText]);
+	return <View style={styles.turnErrorWrap}>
+		{copy.headline ? <Text selectable style={styles.turnErrorHeadline}>{copy.headline}</Text> : null}
+		{copy.folded ? <Pressable
+			accessibilityRole="button"
+			accessibilityState={{ expanded: open }}
+			onPress={() => setOpen((value) => !value)}
+			android_ripple={feedback.android_ripple}
+			style={({ pressed }) => [styles.turnErrorToggle, pressed && feedback.pressed]}
+		>
+			<Text style={styles.turnErrorToggleLabel}>Details</Text>
+			<FoldChevron open={open} color={t.textTertiary} />
+		</Pressable> : null}
+		{!copy.folded || open ? <CodeOutput value={copy.raw} /> : null}
+	</View>;
+}
+
+function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: DiffFile[] }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
+	const reviewFeedback = usePressFeedback("button");
+	const files = useFilesNavigation();
+	const [open, setOpen] = useState(false);
+	const additions = changed.reduce((sum, file) => sum + file.additions, 0);
+	const deletions = changed.reduce((sum, file) => sum + file.deletions, 0);
+	return <View style={styles.planCard}>
+		<View style={styles.changedHeader}>
 			<Pressable
 				accessibilityRole="button"
 				accessibilityState={{ expanded: open }}
-				style={styles.planHeader}
-				onPress={() => { haptics.tap(); setOpen((value) => !value); }}
+				accessibilityLabel={`${changed.length} changed ${changed.length === 1 ? "file" : "files"}, ${additions} lines added, ${deletions} removed`}
+				onPress={() => setOpen((value) => !value)}
+				android_ripple={feedback.android_ripple}
+				style={({ pressed }) => [styles.planHeader, styles.changedToggle, pressed && feedback.pressed]}
 				>
-				<Feather name="list" size={12} color={t.textTertiary} />
-				<Text style={styles.planTitle}>Plan</Text>
-				{turn.state === "running" ? <Text style={styles.planLive}>STILL CHANGING</Text> : null}
-				<Text style={styles.planCount}>{done}/{turn.plan?.steps.length ?? 0}</Text>
-				<Feather name={open ? "chevron-up" : "chevron-down"} size={12} color={t.textTertiary} />
+				<Feather name="file-text" size={iconSize.xs} color={t.textTertiary} />
+				<Text numberOfLines={1} style={[styles.planTitle, styles.changedTitle]}>{files ? `${changed.length} ${changed.length === 1 ? "file" : "files"}` : `${changed.length} changed ${changed.length === 1 ? "file" : "files"}`}</Text>
+				{turn.state === "running" ? <><Text numberOfLines={1} style={styles.planLive}>Growing</Text><Spinner size={iconSize.sm} color={t.textTertiary} /></> : null}
+				<Text style={[styles.changedStat, { color: t.green }]}>+{additions}</Text>
+				<Text style={[styles.changedStat, { color: t.red }]}>−{deletions}</Text>
+				<FoldChevron open={open} color={t.textTertiary} />
 			</Pressable>
-			{open ? <View style={styles.planBody}>
-				{turn.plan?.explanation ? <Text style={styles.detailCopy}>{turn.plan.explanation}</Text> : null}
-				{turn.plan?.steps.map((step, index) => <View key={index} accessibilityLabel={`${step.status.replace("_", " ")}: ${step.text}`} style={styles.planStep}>
-					<Feather name={step.status === "completed" ? "check-circle" : step.status === "in_progress" ? "circle" : "circle"} size={15} color={step.status === "completed" ? t.green : step.status === "in_progress" ? t.orange : t.textFaint} />
-					<Text style={[styles.planStepText, step.status === "completed" && styles.planDone]}>{step.text}</Text>
-					<Text style={styles.planStepState}>{step.status.replace("_", " ")}</Text>
-				</View>)}
-			</View> : null}
-		</View>
-	);
-}
-
-function ChangedFiles({ turn }: { turn: ConversationTurn }) {
-	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
-	const [open, setOpen] = useState(false);
-	const files = turn.diff?.files ?? [];
-	return <View style={styles.planCard}>
-		<Pressable
-			accessibilityRole="button"
-			accessibilityState={{ expanded: open }}
-			style={styles.planHeader}
-			onPress={() => { haptics.tap(); setOpen((value) => !value); }}
+			{files ? <Pressable
+				accessibilityRole="button"
+				accessibilityLabel="Review changes"
+				accessibilityHint="Opens every changed file in this session"
+				hitSlop={(touchTarget - REVIEW_PILL_HEIGHT) / 2}
+				onPress={() => files.openChanges()}
+				android_ripple={reviewFeedback.android_ripple}
+				style={({ pressed }) => [styles.changedReview, pressed && reviewFeedback.pressed]}
 			>
-			<Feather name="file-text" size={12} color={t.textTertiary} />
-			<Text style={styles.planTitle}>{files.length} changed {files.length === 1 ? "file" : "files"}</Text>
-			{turn.state === "running" ? <><Text style={styles.planLive}>GROWING</Text><ActivityIndicator size="small" color={t.textTertiary} /></> : null}
-			<Text style={{ fontFamily: "Geist_400Regular", color: t.green, fontSize: type.caption2.fontSize }}>+{files.reduce((sum, file) => sum + file.additions, 0)}</Text>
-			<Text style={{ fontFamily: "Geist_400Regular", color: t.red, fontSize: type.caption2.fontSize }}>−{files.reduce((sum, file) => sum + file.deletions, 0)}</Text>
-			<Feather name={open ? "chevron-up" : "chevron-down"} size={12} color={t.textTertiary} />
-		</Pressable>
-		{open ? <View style={styles.fileBody}>{files.map((file) => <View key={`${file.oldPath}:${file.path}`} style={styles.fileRow}>
-			<Text style={[styles.fileMark, { color: file.status === "deleted" ? t.red : file.status === "added" ? t.green : t.accent }]}>{file.status[0].toUpperCase()}</Text>
-			<Text selectable style={styles.filePath}>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</Text>
-			<Text style={styles.fileStat}>+{file.additions} −{file.deletions}</Text>
-		</View>)}{turn.diff?.truncated ? <Text style={[styles.partial, { color: t.amber }]}>This turn changed more files than Orchestrator lists here. Open the worktree shell for the complete diff.</Text> : null}</View> : null}
+				<AppSymbol name="diff" size={iconSize.sm} color={t.textPrimary} />
+				<Text style={styles.changedReviewText}>Review</Text>
+			</Pressable> : null}
+		</View>
+		{open ? <View style={styles.fileBody}>{changed.map((file) => {
+			const row = <>
+				<Text style={[styles.fileMark, { color: file.status === "deleted" ? t.red : file.status === "added" ? t.green : t.accent }]}>{file.status[0].toUpperCase()}</Text>
+				<Text selectable={!files} style={styles.filePath}>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</Text>
+				<Text style={styles.fileStat}>+{file.additions} −{file.deletions}</Text>
+				{files ? <AppSymbol name="chevronForward" size={iconSize.sm} color={t.textTertiary} /> : null}
+			</>;
+			return files
+				? <Pressable
+					key={`${file.oldPath}:${file.path}`}
+					accessibilityRole="button"
+					accessibilityLabel={`${file.path}, ${file.status}, ${file.additions} added, ${file.deletions} removed`}
+					accessibilityHint="Opens the diff"
+					onPress={() => files.openFile(file.path, file.oldPath)}
+					android_ripple={feedback.android_ripple}
+					style={({ pressed }) => [styles.fileRow, styles.fileRowTap, pressed && feedback.pressed]}
+				>{row}</Pressable>
+				: <View key={`${file.oldPath}:${file.path}`} style={styles.fileRow}>{row}</View>;
+		})}{turn.diff?.truncated ? <Text style={[styles.partial, { color: t.amber }]}>{files ? "Preview shortened. Open Review changes for the full diff." : "Preview shortened. Open the worktree shell for the full diff."}</Text> : null}</View> : null}
 	</View>;
 }
 
@@ -835,9 +1973,10 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 	const pending = activity.status === "pending";
 	const presentation = requestPresentation("approval", pending);
 	const command = activity.detail?.command ?? activity.summary;
+	const primaryId = primaryDecisionId(activity.decisions);
 	if (pending && handledBelow) return <RequestEcho title={presentation.title} detail={command} />;
 	if (!pending) return <View style={styles.approvalResolved}>
-		<Feather name={presentation.icon} size={12} color={t.textFaint} />
+		<Feather name={presentation.icon} size={iconSize.xs} color={t.textFaint} />
 		<Text style={styles.approvalResolvedLabel}>{presentation.title}</Text>
 		<Text selectable numberOfLines={1} style={styles.approvalResolvedCommand}>{command}</Text>
 	</View>;
@@ -845,18 +1984,28 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 		<View style={styles.approvalStatus}><View style={styles.approvalDot} /><Text style={styles.approvalStatusText}>{presentation.title}</Text></View>
 		{activity.detail?.reason ? <Text selectable style={styles.requestCopy}>{activity.detail.reason}</Text> : null}
 		<View style={styles.approvalCommandSurface}>
-			<Feather name="terminal" size={12} color={t.textTertiary} />
+			<Feather name="terminal" size={iconSize.xs} color={t.textTertiary} />
 			<Text selectable style={styles.requestCommand}>{command}</Text>
 		</View>
 		{activity.detail?.cwd ? <LabelValue label="cwd" value={activity.detail.cwd} /> : null}
-		{activity.decisions?.length ? <View style={styles.approvalActions}>{activity.decisions.map((decision, index) => {
-			const label = submitting === decision.id ? "Sending…" : decision.label;
-			return <ElicitationAction key={decision.id} label={label} width={actionControlWidth(label, index === 0)} primary={index === 0} disabled={busy || Boolean(submitting) || !activity.requestId} onPress={() => {
+		{activity.decisions?.length ? <View style={styles.approvalActions}><ElicitationActionRow reportsOutcome actions={activity.decisions.map((decision) => ({
+			key: decision.id,
+			label: submitting === decision.id ? "Sending…" : decision.label,
+			primary: decision.id === primaryId,
+			disabled: busy || Boolean(submitting) || !activity.requestId,
+			// One haptic per decision, when it lands: the press itself only starts the work.
+			onPress: () => {
 				setSubmitting(decision.id);
 				setSubmitError(undefined);
-				void onDecide(activity.requestId ?? "", decision.id).catch((cause) => setSubmitError(userFacingError(cause))).finally(() => setSubmitting(undefined));
-			}} />;
-		})}</View> : <Text style={[styles.partial, { color: t.amber }]}>The agent offered no decisions Orchestrator can present. Open diagnostics from the host.</Text>}
+				void onDecide(activity.requestId ?? "", decision.id)
+					.then(() => haptics.success())
+					.catch((cause) => {
+						setSubmitError(userFacingError(cause));
+						haptics.error();
+					})
+					.finally(() => setSubmitting(undefined));
+			},
+		}))} /></View> : <Text style={[styles.partial, { color: t.amber }]}>The agent offered no decisions Orchestrator can present. Open diagnostics from the host.</Text>}
 		{submitError ? <Text accessibilityRole="alert" selectable style={styles.validation}>{submitError}</Text> : null}
 	</View>;
 }
@@ -884,17 +2033,22 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 		if (submitting || !activity.requestId) return;
 		setSubmitting(true);
 		setSubmitError(undefined);
-		try { await onResolve(activity.requestId, action, content); }
-		catch (cause) { setSubmitError(userFacingError(cause)); }
-		finally { setSubmitting(false); }
+		// One haptic per answer, when it lands: the press itself only starts the work.
+		try {
+			await onResolve(activity.requestId, action, content);
+			haptics.success();
+		} catch (cause) {
+			setSubmitError(userFacingError(cause));
+			haptics.error();
+		} finally { setSubmitting(false); }
 	};
 	const submit = () => {
 		const visibleRequired = visibleProperties.flatMap(([name]) => schema?.required?.includes(name) ? [name] : []);
 		const missing = missingRequiredInputs(visibleRequired, values);
-		if (missing.length) { setValidationError(`Complete ${missing.join(", ")} before continuing.`); return; }
+		if (missing.length) { setValidationError(`Complete ${missing.join(", ")} before continuing.`); haptics.error(); return; }
 		for (const [name, property] of visibleProperties) {
 			const problem = validateInput(property, values[name]);
-			if (problem) { setValidationError(`${property.title || humanizeInputName(name)} ${problem}.`); return; }
+			if (problem) { setValidationError(`${property.title || humanizeInputName(name)} ${problem}.`); haptics.error(); return; }
 		}
 		setValidationError(undefined);
 		if (hasNextQuestion) {
@@ -908,53 +2062,33 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 		{promptCopy ? <Text style={styles.requestCopy}>{promptCopy}</Text> : null}
 		{pending && activity.detail?.inputMode === "url" ? <View style={styles.urlBox}><Text selectable style={styles.urlText}>{url?.href ?? "The provider supplied an unsafe or invalid URL."}</Text></View> : null}
 		{pending && activity.detail?.inputMode !== "url" && schema?.properties ? <View style={styles.form}>
-			{visibleProperties.map(([name, property]) => <InputField key={name} name={name} property={property} required={schema.required?.includes(name) ?? false} value={values[name]} onChange={(value) => { setValidationError(undefined); setValues((old) => ({ ...old, [name]: value })); }} />)}
+			{visibleProperties.map(([name, property]) => <ElicitationInputField key={name} name={name} property={property} required={schema.required?.includes(name) ?? false} value={values[name]} onChange={(value) => { setValidationError(undefined); setValues((old) => ({ ...old, [name]: value })); }} />)}
 		</View> : null}
 		{validationError ? <Text accessibilityRole="alert" style={styles.validation}>{validationError}</Text> : null}
 		{submitError ? <Text accessibilityRole="alert" style={styles.validation}>{submitError}</Text> : null}
 		{pending && activity.requestId ? <View style={styles.inputActions}>
-			<ElicitationAction label="Cancel" disabled={busy || submitting} onPress={() => void resolve("cancel")} />
-			<ElicitationAction label={activity.detail?.inputMode === "url" ? "Decline" : "Skip"} disabled={busy || submitting} onPress={() => void resolve("decline")} />
+			<ElicitationAction label="Cancel" reportsOutcome disabled={busy || submitting} onPress={() => void resolve("cancel")} />
+			<ElicitationAction label={activity.detail?.inputMode === "url" ? "Decline" : "Skip"} reportsOutcome disabled={busy || submitting} onPress={() => void resolve("decline")} />
 			<View style={{ flex: 1 }} />
-			{activity.detail?.inputMode !== "url" && hasPreviousQuestion ? <ElicitationAction label="Back" disabled={busy || submitting} onPress={() => { setValidationError(undefined); setActiveQuestion((current) => Math.max(0, current - 1)); }} /> : null}
-			{activity.detail?.inputMode === "url" ? <ElicitationAction label={submitting ? "Opening…" : "Open link"} primary disabled={busy || submitting || !url} onPress={() => {
+			{/* Stepping between questions is navigation, silent both ways. */}
+			{activity.detail?.inputMode !== "url" && hasPreviousQuestion ? <ElicitationAction label="Back" reportsOutcome disabled={busy || submitting} onPress={() => { setValidationError(undefined); setActiveQuestion((current) => Math.max(0, current - 1)); }} /> : null}
+			{activity.detail?.inputMode === "url" ? <ElicitationAction label={submitting ? "Opening…" : "Open link"} primary reportsOutcome disabled={busy || submitting || !url} onPress={() => {
 				if (!url) return;
 				void Linking.openURL(url.href)
 					.then(() => resolve("accept"))
-					.catch(() => setValidationError("This link could not be opened on this device."));
-			}} /> : <ElicitationAction label={submitting ? "Sending…" : step.primaryLabel} primary disabled={busy || submitting} onPress={submit} />}
+					.catch(() => {
+						setValidationError("This link could not be opened on this device.");
+						haptics.error();
+					});
+			}} /> : <ElicitationAction label={submitting ? "Sending…" : step.primaryLabel} primary reportsOutcome disabled={busy || submitting} onPress={submit} />}
 		</View> : pending ? <Text style={[styles.partial, { color: t.amber }]}>This request has no provider identity, so Orchestrator cannot answer it safely. Open diagnostics on the host.</Text> : <Text style={styles.partial}>Already answered. This card is kept for the record.</Text>}
 	</View>;
 }
 
-function InputField({ name, property, required, value, onChange }: { name: string; property: InputProperty; required: boolean; value: unknown; onChange(value: unknown): void }) {
-	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
-	const label = `${property.title || humanizeInputName(name)}${required ? " *" : ""}`;
-	if (property.type === "boolean") return <View style={styles.switchRow}><Text style={styles.inputLabel}>{label}</Text><Switch accessibilityLabel={label} value={Boolean(value)} onValueChange={onChange} trackColor={{ true: t.accent }} /></View>;
-	const options = inputOptions(property);
-	if (options.length) {
-		const multi = property.type === "array";
-		return <View style={styles.field}>
-			<Text style={styles.inputEyebrow}>{label}</Text>
-			{property.description ? <Text style={styles.inputQuestion}>{property.description}</Text> : null}
-			<ElicitationChoiceList choices={options} multi={multi} selected={(choice) => multi ? Array.isArray(value) && value.includes(choice) : value === choice} onChange={(choice) => onChange(multi ? toggleInputValue(Array.isArray(value) ? value : [], choice) : choice)} />
-		</View>;
-	}
-	return <View style={styles.field}>
-		<Text style={styles.inputLabel}>{label}</Text>
-		{property.description ? <Text style={styles.inputHint}>{property.description}</Text> : null}
-		<ElicitationTextField label={label} value={value} numeric={property.type === "number" || property.type === "integer"} maxLength={property.maxLength} onChange={onChange} />
-	</View>;
-}
-
-
 function CompactionMarker({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const after = activity.detail?.tokensAfter;
-	const window = activity.detail?.contextWindow;
-	return <View style={styles.compaction}><Feather name="archive" size={12} color={t.textFaint} /><Text style={styles.compactionText}>HISTORY COMPACTED{activity.detail?.tokensReclaimed ? `  −${formatTokens(activity.detail.tokensReclaimed)}` : ""}{after && window ? `  ${Math.round((after / window) * 100)}% FULL` : ""}</Text></View>;
+	return <View style={styles.compaction}><Feather name="archive" size={iconSize.xs} color={t.textFaint} /><Text style={styles.compactionText}>{compactionLine(activity)}</Text></View>;
 }
 
 function ErrorActivity({ activity }: { activity: ConversationActivity }) {
@@ -964,25 +2098,17 @@ function ErrorActivity({ activity }: { activity: ConversationActivity }) {
 	// usage-limit text as both summary and detail.error — so rendering each in
 	// turn printed one failure twice inside this card. Same rule as the renderer.
 	const { headline, detail } = providerErrorCopy(activity);
-	return <View style={[styles.errorCard, { borderColor: t.tintRed }]}><Feather name="alert-triangle" size={15} color={t.red} /><View style={{ flex: 1 }}><Text style={styles.errorTitle}>{headline}</Text>{detail ? <Text selectable style={styles.errorCopy}>{detail}</Text> : null}</View></View>;
+	return <View style={[styles.errorCard, { borderColor: t.tintRed }]}><Feather name="alert-triangle" size={iconSize.sm} color={t.red} /><View style={{ flex: 1 }}><Text style={styles.errorTitle}>{headline}</Text>{detail ? <Text selectable style={styles.errorCopy}>{detail}</Text> : null}</View></View>;
 }
 
-function EmptyConversation({ controller }: { controller: string }) {
+function EmptyConversation({ controller, heading }: { controller: string; heading?: string }) {
 	const styles = useThemedStyles(makeStyles);
-	return <View style={styles.empty}><View style={styles.emptyMascot}><MascotLamp size={48} /></View><Text style={styles.emptyTitle}>{controller === "connecting" ? "Connecting to the agent…" : "Start with a task"}</Text></View>;
-}
-
-function Action({ label, hint, onPress, primary, tone, disabled }: { label: string; hint?: string; onPress(): void; primary?: boolean; tone?: "danger"; disabled?: boolean }) {
-	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
-	const fill = tone === "danger" ? t.tintRed : primary ? t.accent : t.bgElevated;
-	const ink = tone === "danger" ? t.red : primary ? t.onAccent : t.textPrimary;
-	return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={() => { if (tone === "danger") haptics.warning(); else haptics.tap(); onPress(); }} style={({ pressed }) => [styles.action, { backgroundColor: fill }, pressed && { opacity: 0.75 }, disabled && { opacity: 0.45 }]}><Text style={[styles.actionLabel, { color: ink }]}>{label}</Text>{hint ? <Text style={styles.actionHint}>{hint}</Text> : null}</Pressable>;
+	return <View style={styles.empty}><View style={styles.emptyMascot}><MascotLamp size={48} /></View><Text accessibilityRole="header" style={styles.emptyTitle}>{controller === "connecting" ? "Connecting to the agent…" : heading ?? "Start with a task"}</Text></View>;
 }
 
 function LabelValue({ label, value }: { label: string; value: string }) { const styles = useThemedStyles(makeStyles); return <View style={styles.labelValue}><Text style={styles.detailLabel}>{label}</Text><Text selectable style={styles.detailValue}>{value}</Text></View>; }
 function CodeOutput({ value }: { value: string }) { const styles = useThemedStyles(makeStyles); return <Pressable onLongPress={() => { void Clipboard.setStringAsync(value); haptics.success(); }}><Text selectable style={styles.output}>{value}</Text></Pressable>; }
-function FileList({ files }: { files: unknown[] }) { const styles = useThemedStyles(makeStyles); return <View style={styles.fileBody}>{files.map((file, index) => <Text key={index} selectable style={styles.filePath}>• {typeof file === "string" ? file : printable(file)}</Text>)}</View>; }
+function FileList({ files }: { files: unknown[] }) { const styles = useThemedStyles(makeStyles); return <View style={styles.fileBody}>{files.map((file, index) => <View key={index} style={styles.fileListRow}><FirstLineMarker lineStyle={styles.fileLine} style={styles.fileBulletColumn}><View style={styles.fileBullet} /></FirstLineMarker><Text selectable style={styles.filePath}>{typeof file === "string" ? file : printable(file)}</Text></View>)}</View>; }
 
 function printable(value: unknown): string {
 	if (value === null || value === undefined) return "";
@@ -1020,6 +2146,9 @@ function formatBytes(bytes: number): string {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** "high" or "HIGH" as "High": a provider's word, shown in sentence case. */
+function sentenceCase(value: string): string { return value ? value[0].toUpperCase() + value.slice(1).toLowerCase() : value; }
+
 function lastLine(value: string): string { return value.trimEnd().split("\n").at(-1) ?? ""; }
 
 function activityMeta(activity: ConversationActivity): { icon: keyof typeof Feather.glyphMap; prefix?: string; color(t: Theme): string } {
@@ -1033,140 +2162,157 @@ function activityMeta(activity: ConversationActivity): { icon: keyof typeof Feat
 }
 
 function elapsed(start?: string, end?: string): string | undefined { if (!start || !end) return undefined; const ms = Date.parse(end) - Date.parse(start); if (!Number.isFinite(ms) || ms < 0) return undefined; const seconds = Math.round(ms / 1000); return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`; }
-function formatTokens(value: number): string { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(value); }
-const makeStyles = (t: Theme) => StyleSheet.create({
-	timelineWrap: { flex: 1, position: "relative", backgroundColor: t.bgBase },
-	emptySurface: { flex: 1, justifyContent: "center" },
-	list: { flex: 1, backgroundColor: t.bgBase },
-	content: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xxxl },
-	older: { alignSelf: "center", flexDirection: "row", gap: space.xs, alignItems: "center", paddingHorizontal: space.md, paddingVertical: space.sm, marginBottom: space.md },
-	olderText: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption1.fontSize },
-	userRow: { alignItems: "flex-end", paddingTop: space.lg, paddingBottom: space.sm },
-	userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: 20, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
-	quotedBubble: { width: "88%" },
-	userText: { fontFamily: "Geist_400Regular", color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-	delivery: { fontFamily: "Geist_400Regular", marginTop: space.xxs, color: t.amber, fontSize: type.caption2.fontSize },
-	attachments: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
-	attachmentsSpaced: { marginTop: space.sm },
-	attachmentTile: { overflow: "hidden", borderRadius: 8, backgroundColor: t.bgColumn },
-	attachmentTileImage: { width: "100%", height: "100%" },
-	viewer: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.94)" },
-	viewerClose: { position: "absolute", right: 16, width: 36, height: 36, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255, 255, 255, 0.16)" },
-	// alignSelf keeps a chip its own height next to a tile: the row container's
-	// default stretch would otherwise blow it up to the tile's 104/160px.
-	attachmentChip: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs, borderRadius: 8, borderWidth: 1, borderColor: t.borderSubtle, paddingHorizontal: space.sm, paddingVertical: space.xs },
-	attachmentName: { fontFamily: "Geist_400Regular", flexShrink: 1, color: t.textSecondary, fontSize: type.caption1.fontSize },
-	attachmentRetry: { fontFamily: "Geist_600SemiBold", color: t.accent, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	originMessage: { marginVertical: space.sm, borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.sm, gap: space.xxs },
-	originHeader: { flexDirection: "row", alignItems: "center", gap: space.xxs },
-	originLabel: { fontFamily: "Geist_600SemiBold", color: t.textTertiary, fontSize: type.caption2.fontSize, fontWeight: "600", textTransform: "uppercase", letterSpacing: 0.7 },
-	originText: { fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
-	originMore: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space.xxs, paddingVertical: space.xxs },
-	originMoreText: { fontFamily: "Geist_600SemiBold", color: t.accent, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	steerBubble: { backgroundColor: t.bgSubtle },
-	steerLabel: { fontFamily: "Geist_600SemiBold", color: t.textTertiary, fontSize: type.caption2.fontSize, letterSpacing: 1, fontWeight: "600", marginBottom: space.hair },
-	assistantRow: { paddingVertical: space.lg },
-	sender: { fontFamily: "Geist_600SemiBold", color: t.textTertiary, fontSize: type.caption2.fontSize, fontWeight: "600", marginBottom: space.xxs },
-	responseActions: { flexDirection: "row", alignItems: "center", gap: space.md },
-	copy: { alignSelf: "flex-start", alignItems: "center", justifyContent: "center", width: 28, height: 28, marginTop: space.hair, marginLeft: -7 },
-	jump: { position: "absolute", right: 14, bottom: 12, minHeight: 36, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.md, borderRadius: 16, backgroundColor: jumpToLatestColors(t).backgroundColor, borderWidth: 1, borderColor: t.borderStrong },
-	jumpText: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	systemSignal: { marginVertical: space.xs, flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderWidth: 1, borderColor: t.borderDefault, borderRadius: 8, backgroundColor: t.bgSurface, padding: space.sm },
-	systemTitle: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	systemDetail: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight, marginTop: space.hair },
-	activityWrap: { paddingVertical: space.hair },
-	activityRow: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs },
-	activitySummary: { flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontFamily: t.fontMono },
-	server: { color: t.textTertiary, fontSize: type.caption2.fontSize, fontFamily: t.fontMono },
-	activityProgress: { fontFamily: "Geist_400Regular", maxWidth: "28%", color: t.textFaint, fontSize: type.caption2.fontSize },
-	activityStopped: { fontFamily: "Geist_600SemiBold", color: t.textFaint, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	activityDetail: { marginLeft: space.xl, marginBottom: space.xs, borderLeftWidth: 1, borderLeftColor: t.borderSubtle, paddingLeft: space.md, gap: space.xs },
-	terminalInput: { gap: space.xxs },
-	terminalInputTitle: { flexDirection: "row", alignItems: "center", gap: space.xxs },
-	reviewDecision: { fontFamily: "Geist_600SemiBold", color: t.green, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	risk: { fontFamily: "Geist_600SemiBold", color: t.amber, fontSize: type.caption2.fontSize, fontWeight: "600", textTransform: "uppercase" },
-	reviewRationale: { fontFamily: "Geist_400Regular", color: t.textPrimary, backgroundColor: t.bgColumn, borderRadius: 8, padding: space.sm, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	runWrap: { paddingVertical: space.hair },
-	runSummary: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs },
-	runText: { fontFamily: "Geist_400Regular", flex: 1, color: t.textTertiary, fontSize: type.caption1.fontSize },
-	runFailed: { fontFamily: "Geist_600SemiBold", color: t.red, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	runStopped: { fontFamily: "Geist_600SemiBold", color: t.textFaint, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	runDetail: { marginBottom: space.xs, borderRadius: 8, borderWidth: 1, borderColor: t.borderSubtle, backgroundColor: t.bgSubtle, paddingHorizontal: space.sm, paddingVertical: space.hair },
-	subagent: { marginLeft: space.xl, marginBottom: space.xxs, borderLeftWidth: 1, borderLeftColor: t.borderStrong, paddingLeft: space.sm },
-	subagentHeader: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
-	subagentLabel: { fontFamily: "Geist_400Regular", flex: 1, color: t.textFaint, fontSize: type.caption2.fontSize, letterSpacing: 0.8 },
-	detailCopy: { fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	labelValue: { flexDirection: "row", gap: space.sm },
-	detailLabel: { width: 30, color: t.textFaint, fontSize: type.caption2.fontSize, fontFamily: t.fontMono },
-	detailValue: { flex: 1, color: t.textSecondary, fontSize: type.caption2.fontSize, fontFamily: t.fontMono },
-	output: { color: t.textSecondary, backgroundColor: t.bgColumn, borderRadius: 8, padding: space.sm, fontFamily: t.fontMono, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	partial: { fontFamily: "Geist_400Regular", color: t.textFaint, fontSize: type.caption2.fontSize },
-	turnWrap: { paddingTop: space.sm, paddingBottom: space.lg, gap: space.sm },
-	turnLine: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm },
-	statusRow: { alignSelf: "flex-start", minHeight: 34, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
-	turnState: { fontFamily: "Geist_500Medium", color: t.textTertiary, fontSize: type.caption1.fontSize, fontWeight: "500" },
-	turnError: { fontFamily: "Geist_400Regular", color: t.red, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight, textAlign: "right" },
-	rollbackConfirm: { marginTop: space.xxs, backgroundColor: t.bgElevated, borderWidth: 1, borderColor: t.borderDefault, borderRadius: 12, padding: space.md, gap: space.xs },
-	rollbackTitle: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontWeight: "600", fontSize: type.footnote.fontSize },
-	rollbackCopy: { fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
-	planCard: { backgroundColor: t.bgSurface, borderRadius: 12, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, overflow: "hidden" },
-	planHeader: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md },
-	planTitle: { fontFamily: "Geist_600SemiBold", flex: 1, color: t.textSecondary, fontSize: type.caption1.fontSize, fontWeight: "600" },
-	planLive: { fontFamily: "Geist_600SemiBold", color: t.orange, fontSize: type.caption2.fontSize, letterSpacing: 0.7, fontWeight: "600" },
-	planCount: { color: t.textFaint, fontFamily: t.fontMono, fontSize: type.caption2.fontSize },
-	planBody: { paddingHorizontal: space.sm, paddingBottom: space.sm, gap: space.xs },
-	planStep: { flexDirection: "row", alignItems: "flex-start", gap: space.sm },
-	planStepText: { fontFamily: "Geist_400Regular", flex: 1, color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
-	planStepState: { fontFamily: "Geist_400Regular", color: t.textFaint, fontSize: type.caption2.fontSize, textTransform: "uppercase" },
-	planDone: { color: t.textTertiary, textDecorationLine: "line-through" },
-	fileBody: { paddingHorizontal: space.sm, paddingBottom: space.sm, gap: space.xxs },
-	fileRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
-	fileMark: { width: 13, fontFamily: t.fontMono, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	filePath: { flex: 1, color: t.textSecondary, fontFamily: t.fontMono, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	fileStat: { color: t.textFaint, fontFamily: t.fontMono, fontSize: type.caption2.fontSize },
-	approvalRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.lg, gap: space.md },
-	approvalStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },
-	approvalDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: t.amber },
-	approvalStatusText: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
-	approvalCommandSurface: { flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderRadius: 12, borderCurve: "continuous", backgroundColor: t.bgSubtle, paddingHorizontal: space.md, paddingVertical: space.md },
-	approvalActions: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: space.xxs, paddingTop: space.none },
-	approvalResolved: { minHeight: 38, marginVertical: space.sm, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.hair },
-	approvalResolvedLabel: { fontFamily: "Geist_600SemiBold", color: t.textTertiary, fontSize: type.caption2.fontSize, fontWeight: "600" },
-	approvalResolvedCommand: { flex: 1, color: t.textFaint, fontSize: type.caption2.fontSize, fontFamily: t.fontMono },
-	requestCard: { marginVertical: space.sm, backgroundColor: t.bgSurface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, borderRadius: 16, borderCurve: "continuous", padding: space.md, gap: space.md },
-	requestCardResolved: { backgroundColor: t.bgSubtle },
-	requestTitle: { flexDirection: "row", alignItems: "center", gap: space.sm },
-	requestIcon: { width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-	requestHeading: { fontFamily: "Geist_600SemiBold", flex: 1, color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
-	requestBadge: { borderRadius: 8, paddingHorizontal: space.sm, paddingVertical: space.xxs },
-	requestBadgeText: { fontFamily: "Geist_600SemiBold", fontSize: type.caption2.fontSize, fontWeight: "600" },
-	requestCopy: { fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	inputRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md },
-	inputRequestStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },
-	inputRequestDot: { width: 7, height: 7, borderRadius: 4 },
-	inputRequestStatusText: { fontFamily: "Geist_600SemiBold", color: t.textTertiary, fontSize: type.caption1.fontSize, fontWeight: "600" },
-	inputActions: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: space.hair, paddingTop: space.hair },
-	requestCommand: { flex: 1, color: t.textPrimary, fontFamily: t.fontMono, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	actions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm, flexWrap: "wrap", paddingTop: space.hair },
-	action: { minHeight: 44, justifyContent: "center", borderRadius: 12, borderCurve: "continuous", paddingHorizontal: space.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
-	actionLabel: { fontFamily: "Geist_600SemiBold", fontSize: type.caption1.fontSize, fontWeight: "600" },
-	actionHint: { fontFamily: "Geist_400Regular", maxWidth: 180, color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight, marginTop: space.hair },
-	form: { gap: space.sm },
-	field: { gap: space.xs },
-	inputEyebrow: { fontFamily: "Geist_600SemiBold", color: t.textTertiary, fontSize: type.caption2.fontSize, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase" },
-	inputQuestion: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "500" },
-	inputLabel: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontSize: type.caption1.fontSize, fontWeight: "600" },
-	inputHint: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-	urlBox: { backgroundColor: t.bgColumn, borderRadius: 8, padding: space.sm },
-	urlText: { color: t.textSecondary, fontFamily: t.fontMono, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	validation: { fontFamily: "Geist_400Regular", color: t.red, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	compaction: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space.xs, marginVertical: space.sm, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: 12, backgroundColor: t.bgSubtle },
-	compactionText: { fontFamily: "Geist_400Regular", color: t.textFaint, fontSize: type.caption2.fontSize, letterSpacing: 1 },
-	errorCard: { marginVertical: space.sm, flexDirection: "row", gap: space.sm, backgroundColor: t.tintRed, borderRadius: 12, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, padding: space.md },
-	errorTitle: { fontFamily: "Geist_600SemiBold", color: t.red, fontSize: type.caption1.fontSize, fontWeight: "600" },
-	errorCopy: { fontFamily: "Geist_400Regular", marginTop: space.xxs, color: t.textSecondary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	empty: { paddingVertical: 90, alignItems: "center", paddingHorizontal: space.xxl },
-	emptyMascot: { marginBottom: space.lg },
-	emptyTitle: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontSize: type.body.fontSize, fontWeight: "600" },
-});
+/** The Review pill's drawn height; its hit slop makes up the rest of a touch target. */
+const REVIEW_PILL_HEIGHT = 32;
+
+const makeStyles = (t: Theme) => {
+	// Every card in the timeline has one shape: the card radius, and the
+	// divider's width for its edge.
+	const card = { borderRadius: radius.md, borderCurve: "continuous", borderWidth: rowDividerWidth } as const;
+	// One line of a file list's path; its bullet is held level with it.
+	const fileLine = { fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight };
+	return StyleSheet.create({
+		timelineWrap: { flex: 1, position: "relative", backgroundColor: t.bgBase },
+		detachedEditor: { paddingHorizontal: space.md, paddingTop: space.xs, paddingBottom: space.xs, backgroundColor: t.bgBase },
+		emptySurface: { flex: 1, justifyContent: "center" },
+		list: { flex: 1, backgroundColor: t.bgBase },
+		opening: { opacity: 0 },
+		content: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xxxl },
+		older: { alignSelf: "center", minHeight: touchTarget, flexDirection: "row", gap: space.xs, alignItems: "center", paddingHorizontal: space.md, marginBottom: space.xs },
+		olderText: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
+		// A turn's gaps: a reply's foot to the next prompt is the one break between
+		// turns, and a prompt sits close over its own reply. Each was a full 16pt,
+		// which with the copy button's row left a screen-height of air per exchange.
+		userRow: { alignItems: "flex-end", paddingTop: space.md, paddingBottom: space.xs },
+		author: { maxWidth: "88%", paddingHorizontal: space.xxs, paddingBottom: space.xxs, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.textTertiary },
+		userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
+		userText: { fontFamily: "DMSans_400Regular", color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		delivery: { fontFamily: "DMSans_400Regular", marginTop: space.xxs, color: t.amber, fontSize: type.footnote.fontSize },
+		attachments: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+		attachmentsSpaced: { marginTop: space.sm },
+		attachmentTile: { overflow: "hidden", borderRadius: radius.sm, backgroundColor: t.bgColumn },
+		attachmentLoading: { alignItems: "center", justifyContent: "center" },
+		attachmentTileImage: { width: "100%", height: "100%" },
+		// alignSelf keeps a chip its own height next to a tile: the row container's
+		// default stretch would otherwise blow it up to the tile's 104/160px.
+		attachmentChip: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs, borderRadius: radius.sm, overflow: "hidden", borderWidth: rowDividerWidth, borderColor: t.borderSubtle, paddingHorizontal: space.sm, paddingVertical: space.xs },
+		attachmentName: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize },
+		attachmentRetry: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		attachmentGone: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
+		originMessage: { marginVertical: space.sm, borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.sm, gap: space.xxs },
+		originHeader: { flexDirection: "row", alignItems: "center", gap: space.xxs },
+		originLabel: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		originText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		originMore: { alignSelf: "flex-start", minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },
+		originMoreText: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		steerRow: { paddingBottom: space.xs },
+		assistantRow: { paddingTop: space.sm, paddingBottom: space.xs },
+		sender: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600", marginBottom: space.xxs },
+		// The glyph lines up with the reply's left edge, and the row ends at its
+		// foot. The target reaches into the row's bottom padding rather than up
+		// over the text, where a long press selects.
+		systemSignal: { ...card, marginVertical: space.xs, flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderColor: t.borderDefault, backgroundColor: t.bgSurface, padding: space.sm },
+		systemTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		systemDetail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.hair },
+		activityWrap: { paddingVertical: space.hair },
+		activityRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs },
+		// A row with nothing to open is no touch target, so it is only as tall as
+		// its line: held to one, it left a band of nothing under "Restored a session".
+		activityRowStatic: { minHeight: 0, paddingVertical: space.sm },
+		activitySummary: { flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontFamily: t.fontMono },
+		server: { color: t.textTertiary, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
+		activityProgress: { fontFamily: "DMSans_400Regular", maxWidth: "28%", color: t.textFaint, fontSize: type.footnote.fontSize },
+		activityStopped: { fontFamily: "DMSans_600SemiBold", color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		activityDetail: { marginLeft: space.xl, marginBottom: space.xs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderSubtle, paddingLeft: space.md, gap: space.xs },
+		terminalInput: { gap: space.xxs },
+		terminalInputTitle: { flexDirection: "row", alignItems: "center", gap: space.xxs },
+		reviewDecision: { fontFamily: "DMSans_600SemiBold", color: t.green, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		risk: { fontFamily: "DMSans_600SemiBold", color: t.amber, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		reviewRationale: { fontFamily: "DMSans_400Regular", color: t.textPrimary, backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		runWrap: { paddingVertical: space.hair },
+		runSummary: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs },
+		runText: { fontFamily: "DMSans_400Regular", flex: 1, color: t.textTertiary, fontSize: type.footnote.fontSize },
+		runFailed: { fontFamily: "DMSans_600SemiBold", color: t.red, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		runStopped: { fontFamily: "DMSans_600SemiBold", color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		runDetail: { ...card, marginBottom: space.xs, borderColor: t.borderSubtle, backgroundColor: t.bgSubtle, paddingHorizontal: space.sm, paddingVertical: space.hair },
+		subagent: { marginLeft: space.xl, marginBottom: space.xxs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderStrong, paddingLeft: space.sm },
+		subagentHeader: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
+		subagentLabel: { fontFamily: "DMSans_400Regular", flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize },
+		detailCopy: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		labelValue: { flexDirection: "row", gap: space.sm },
+		detailLabel: { minWidth: space.huge, color: t.textFaint, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
+		// Names a block of detail: what the agent typed, a tool's arguments or result.
+		detailHeading: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		detailValue: { flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
+		output: { color: t.textSecondary, backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		partial: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize },
+		turnWrap: { paddingTop: space.sm, paddingBottom: space.lg, gap: space.sm },
+		// The leading glyph lines up with the reply's text above it.
+		// A full touch target, so the controls' slop is inside it; the margins
+		// keep its footprint at the controls' size.
+		turnActions: { height: TURN_ACTION_SIZE + 2 * TURN_ACTION_SLOP, marginVertical: -TURN_ACTION_SLOP, flexDirection: "row", alignItems: "center", gap: space.xxs, marginLeft: -(TURN_ACTION_SIZE - iconSize.sm) / 2 },
+		turnAction: turnActionControl,
+		turnTime: { fontFamily: "DMSans_400Regular", paddingHorizontal: space.xs, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
+		// Full width with a rule under it, matching the desktop's Working / Worked
+		// rows and the setup checklist header, so the line holds through the handoff.
+		statusRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderDefault },
+		// Even-width digits, so the ticking timer doesn't shift as it counts.
+		turnTimer: { fontVariant: ["tabular-nums"] },
+		turnState: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+		turnErrorWrap: { gap: space.xs },
+		turnErrorHeadline: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		turnErrorToggle: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: space.xxs, minHeight: touchTarget },
+		turnErrorToggleLabel: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
+		planCard: { ...card, backgroundColor: t.bgSurface, borderColor: t.borderDefault, overflow: "hidden" },
+		planHeader: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md },
+		changedHeader: { flexDirection: "row", alignItems: "center", paddingRight: space.sm },
+		changedToggle: { flex: 1, minWidth: 0 },
+		changedTitle: { flexShrink: 1 },
+		changedReview: { minHeight: REVIEW_PILL_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.sm, borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgElevatedHover, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
+		changedStat: { fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
+		changedReviewText: { fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, color: t.textPrimary },
+		planTitle: { fontFamily: "DMSans_600SemiBold", flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		planLive: { fontFamily: "DMSans_600SemiBold", color: t.orange, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		planBody: { paddingHorizontal: space.sm, paddingBottom: space.sm, gap: space.xs },
+		fileBody: { paddingHorizontal: space.sm, paddingBottom: space.sm, gap: space.xxs },
+		fileRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+		fileRowTap: { minHeight: touchTarget },
+		fileListRow: { flexDirection: "row", alignItems: "flex-start", gap: space.xs },
+		fileBulletColumn: { width: 4 },
+		fileBullet: { width: 4, height: 4, borderRadius: radius.pill, backgroundColor: t.textTertiary },
+		fileMark: { width: 13, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		fileLine,
+		filePath: { flex: 1, color: t.textSecondary, ...fileLine },
+		fileStat: { color: t.textFaint, fontFamily: t.fontMono, fontSize: type.footnote.fontSize },
+		approvalRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.lg, gap: space.md },
+		approvalStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },
+		approvalDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: t.amber },
+		approvalStatusText: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		approvalCommandSurface: { flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: t.bgSubtle, paddingHorizontal: space.md, paddingVertical: space.md },
+		approvalActions: { minHeight: 36, paddingTop: space.none },
+		approvalResolved: { minHeight: 38, marginVertical: space.sm, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.hair },
+		approvalResolvedLabel: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		approvalResolvedCommand: { flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
+		requestCard: { ...card, marginVertical: space.sm, backgroundColor: t.bgSurface, borderColor: t.borderDefault, padding: space.md, gap: space.md },
+		requestCardResolved: { backgroundColor: t.bgSubtle },
+		requestCopy: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		inputRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md },
+		inputRequestStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },
+		inputRequestDot: { width: 7, height: 7, borderRadius: radius.pill },
+		inputRequestStatusText: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		inputActions: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: space.hair, paddingTop: space.hair },
+		requestCommand: { flex: 1, color: t.textPrimary, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		form: { gap: space.sm },
+		urlBox: { backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm },
+		urlText: { color: t.textSecondary, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		validation: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		compaction: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space.xs, marginVertical: space.sm, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.pill, backgroundColor: t.bgSubtle },
+		compactionText: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize },
+		errorCard: { ...card, marginVertical: space.sm, flexDirection: "row", gap: space.sm, backgroundColor: t.tintRed, padding: space.md },
+		errorTitle: { fontFamily: "DMSans_600SemiBold", color: t.red, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		errorCopy: { fontFamily: "DMSans_400Regular", marginTop: space.xxs, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		empty: { paddingVertical: 90, alignItems: "center", paddingHorizontal: space.xxl },
+		emptyMascot: { marginBottom: space.lg },
+		emptyTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.body.fontSize, fontWeight: "600" },
+	});
+};

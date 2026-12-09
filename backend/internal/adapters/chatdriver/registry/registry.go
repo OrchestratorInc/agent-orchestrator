@@ -20,8 +20,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/copilot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/goose"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kilocode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimchi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
@@ -43,8 +46,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/copilotacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/cursoracp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/deepseekharnessacp"
+	dockeragentacp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/droidacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/gooseacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/grokacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/hermesacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kilocodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimchiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
@@ -63,6 +69,9 @@ import (
 // Registry maps a harness to its Chat driver.
 type Registry struct {
 	drivers map[domain.AgentHarness]ports.ChatDriver
+	// plugins are the drivers' own agent plugins, each caching the executable
+	// it resolved.
+	plugins map[domain.AgentHarness]ports.AgentBinaryResolutionInvalidator
 }
 
 var _ ports.ChatDriverRegistry = (*Registry)(nil)
@@ -85,41 +94,85 @@ func New(drivers ...ports.ChatDriver) *Registry {
 // Codex uses its native app-server protocol. Claude Code uses AO's reusable ACP
 // transport plus claude-agent-acp, pointed at the user's own Claude executable.
 // Auggie, Autohand, Cline, Cursor, Goose, Kilo Code, Kiro, OpenCode, Droid,
-// Kimi, Kimchi, Pi, Qwen, Vibe, OMP, Command Code, DeepSeek Harness, and GitHub
-// Copilot expose ACP themselves, so AO launches the exact executable resolved
-// by each existing agent plugin. No path scrapes terminal output or packages a
-// second provider CLI.
+// Grok, Kimi, Kimchi, Pi, Qwen, Vibe, OMP, Command Code, DeepSeek Harness,
+// Hermes, and GitHub Copilot expose ACP themselves, so AO launches the exact
+// executable resolved by each existing agent plugin. No path scrapes terminal output or
+// packages a second provider CLI.
 // Unreal Agent is compiled into AO and runs behind the same detached host seam.
 //
 // Every other harness stays TUI-only until the same is true of it. The driver
 // reuses the harness's existing agent plugin for binary resolution and auth, so
 // registration adds no second answer to "is this agent installed and logged in".
 func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
-	return New(
-		codexappserver.New(codex.New(), log),
-		claudeacp.New(claudecode.New(), log, onClaudeAuthRejected),
-		auggieacp.New(auggie.New(), log),
-		autohandacp.New(autohand.New(), log),
-		clineacp.New(cline.New(), log),
-		gooseacp.New(goose.New(), log),
-		kilocodeacp.New(kilocode.New(), log),
-		kiroacp.New(kiro.New(), log),
-		vibeacp.New(vibe.New(), log),
-		opencodeacp.New(opencode.New(), log),
-		opencodev2acp.New(opencodev2.New(), log),
-		droidacp.New(droid.New(), log),
-		kimiacp.New(kimi.New(), log),
-		kimchiacp.New(kimchi.New(), log),
-		piacp.New(pi.New(), log),
-		cursoracp.New(cursor.New(), log),
-		ompacp.New(omp.New(), log),
-		qwenacp.New(qwen.New(), log),
-		unrealchat.New(unrealagent.New(), log),
-		deepseekharnessacp.New(deepseekharness.New(), log),
-		commandcodeacp.New(commandcodeagent.New(), log),
-		copilotacp.New(copilot.New(), log),
-		agyacp.New(agy.New(), log),
-	)
+	r := New()
+	r.plugins = make(map[domain.AgentHarness]ports.AgentBinaryResolutionInvalidator)
+	add := func(driver ports.ChatDriver, plugin any) {
+		r.drivers[driver.Harness()] = driver
+		if invalidator, ok := plugin.(ports.AgentBinaryResolutionInvalidator); ok {
+			r.plugins[driver.Harness()] = invalidator
+		}
+	}
+	codexPlugin := codex.New()
+	add(codexappserver.New(codexPlugin, log), codexPlugin)
+	claudePlugin := claudecode.New()
+	add(claudeacp.New(claudePlugin, log, onClaudeAuthRejected), claudePlugin)
+	auggiePlugin := auggie.New()
+	add(auggieacp.New(auggiePlugin, log), auggiePlugin)
+	autohandPlugin := autohand.New()
+	add(autohandacp.New(autohandPlugin, log), autohandPlugin)
+	clinePlugin := cline.New()
+	add(clineacp.New(clinePlugin, log), clinePlugin)
+	goosePlugin := goose.New()
+	add(gooseacp.New(goosePlugin, log), goosePlugin)
+	kilocodePlugin := kilocode.New()
+	add(kilocodeacp.New(kilocodePlugin, log), kilocodePlugin)
+	kiroPlugin := kiro.New()
+	add(kiroacp.New(kiroPlugin, log), kiroPlugin)
+	vibePlugin := vibe.New()
+	add(vibeacp.New(vibePlugin, log), vibePlugin)
+	opencodePlugin := opencode.New()
+	add(opencodeacp.New(opencodePlugin, log), opencodePlugin)
+	opencodeV2Plugin := opencodev2.New()
+	add(opencodev2acp.New(opencodeV2Plugin, log), opencodeV2Plugin)
+	droidPlugin := droid.New()
+	add(droidacp.New(droidPlugin, log), droidPlugin)
+	grokPlugin := grok.New()
+	add(grokacp.New(grokPlugin, log), grokPlugin)
+	kimiPlugin := kimi.New()
+	add(kimiacp.New(kimiPlugin, log), kimiPlugin)
+	kimchiPlugin := kimchi.New()
+	add(kimchiacp.New(kimchiPlugin, log), kimchiPlugin)
+	piPlugin := pi.New()
+	add(piacp.New(piPlugin, log), piPlugin)
+	cursorPlugin := cursor.New()
+	add(cursoracp.New(cursorPlugin, log), cursorPlugin)
+	ompPlugin := omp.New()
+	add(ompacp.New(ompPlugin, log), ompPlugin)
+	qwenPlugin := qwen.New()
+	add(qwenacp.New(qwenPlugin, log), qwenPlugin)
+	unrealPlugin := unrealagent.New()
+	add(unrealchat.New(unrealPlugin, log), unrealPlugin)
+	deepseekPlugin := deepseekharness.New()
+	add(deepseekharnessacp.New(deepseekPlugin, log), deepseekPlugin)
+	commandCodePlugin := commandcodeagent.New()
+	add(commandcodeacp.New(commandCodePlugin, log), commandCodePlugin)
+	copilotPlugin := copilot.New()
+	add(copilotacp.New(copilotPlugin, log), copilotPlugin)
+	agyPlugin := agy.New()
+	add(agyacp.New(agyPlugin, log), agyPlugin)
+	dockerAgentPlugin := dockeragent.New()
+	add(dockeragentacp.New(dockerAgentPlugin, log), dockerAgentPlugin)
+	hermesPlugin := hermes.New()
+	add(hermesacp.New(hermesPlugin, log), hermesPlugin)
+	return r
+}
+
+// InvalidateBinaryResolution makes harness's driver resolve its executable
+// again, after an install changed which one sessions should run.
+func (r *Registry) InvalidateBinaryResolution(harness domain.AgentHarness) {
+	if plugin, ok := r.plugins[harness]; ok {
+		plugin.InvalidateBinaryResolution()
+	}
 }
 
 // Driver returns the driver for a harness.

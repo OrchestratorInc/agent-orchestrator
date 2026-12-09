@@ -10,8 +10,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
 )
 
 // Subscriber is the notification fan-out source the dispatcher listens on,
@@ -32,6 +34,13 @@ type DeviceStore interface {
 type Sender interface {
 	Send(ctx context.Context, messages []Message) ([]Ticket, error)
 	GetReceipts(ctx context.Context, ids []string) (map[string]Receipt, error)
+}
+
+// Attention reports whether the person is at a desktop app connected to this
+// daemon that shows a notification of the given kind
+// (domain.NotificationType.Kind). Satisfied by *attention.Tracker.
+type Attention interface {
+	Showing(kind string) bool
 }
 
 // androidChannelID is the single high-importance channel the client registers so
@@ -74,6 +83,13 @@ type Dispatcher struct {
 	hostID  string
 	log     *slog.Logger
 	clock   func() time.Time
+	// attention, when set, holds back a push while the person is at a desktop
+	// that already shows them the notification.
+	attention Attention
+
+	// telemetry emits ao.notifications.sent (channel mobile_push) and holds
+	// out pushes for a held-out install. Nil sends and holds out nothing.
+	telemetry *notifytelemetry.Recorder
 
 	mu      sync.Mutex
 	pending []sentTicket // accepted tickets awaiting a delivery receipt
@@ -86,6 +102,16 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 	}
 	return &Dispatcher{sub: sub, devices: devices, sender: sender, hostID: hostID, log: log, clock: time.Now}
 }
+
+// WithAttention makes the dispatcher skip a push while a desktop the person is
+// using shows it. It returns d so it can be chained onto NewDispatcher.
+func (d *Dispatcher) WithAttention(a Attention) *Dispatcher {
+	d.attention = a
+	return d
+}
+
+// SetTelemetry sets the ao.notifications.sent recorder. Call before Run.
+func (d *Dispatcher) SetTelemetry(t *notifytelemetry.Recorder) { d.telemetry = t }
 
 // Run subscribes and dispatches until ctx is cancelled. It blocks, so callers run
 // it in a goroutine. A periodic receipt sweep runs on the same goroutine (no
@@ -122,29 +148,35 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 	if d.hostID == "" {
 		return
 	}
+	// The person is at a desktop that shows this notification already; a phone
+	// buzzing beside them would only repeat it. One the desktop does not show
+	// (its notifications are off, or this kind or machine is muted there) still
+	// reaches the phone, which keeps its own settings.
+	if d.attention != nil && d.attention.Showing(rec.Type.Kind()) {
+		d.log.Debug("push held back: a desktop is in use", "notification", rec.ID, "type", rec.Type)
+		return
+	}
 	devices := d.devices.List()
 	if len(devices) == 0 {
 		return
 	}
 	messages := make([]Message, 0, len(devices))
 	for _, dev := range devices {
-		// Muted devices stay registered and listed on the desktop but receive
-		// nothing. Filtering here (rather than after Send) keeps tickets 1:1 with
-		// messages by index, which the pruning loop below depends on.
-		if dev.Muted {
-			continue
-		}
 		// A row is a paired phone, not a push registration: it may have no token
 		// (permission not granted yet, or a build that can't mint one). Skip it
-		// here, before Send, for the same reason muted devices are skipped above —
-		// keeping this filter ahead of Send preserves the 1:1 ticket-to-message
-		// index correspondence the pruning loop below depends on.
+		// here, before Send, rather than after: keeping this filter ahead of Send
+		// preserves the 1:1 ticket-to-message index correspondence the pruning
+		// loop below depends on.
 		if dev.Token == "" {
 			continue
 		}
 		messages = append(messages, messageFor(rec, dev.Token, d.hostID, dev.HostName))
 	}
 	if len(messages) == 0 {
+		return
+	}
+	if d.telemetry.HeldOut(rec.Type) {
+		d.telemetry.Sent(ctx, rec, notifytelemetry.ChannelMobilePush, true)
 		return
 	}
 	tickets, err := d.sender.Send(ctx, messages)
@@ -169,6 +201,10 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 		}
 	}
 	d.trackAccepted(accepted)
+	// Sent only when Expo accepted the push for at least one phone.
+	if len(accepted) > 0 {
+		d.telemetry.Sent(ctx, rec, notifytelemetry.ChannelMobilePush, false)
+	}
 }
 
 // prune removes a dead token from the registry, logging the outcome.
@@ -302,7 +338,7 @@ func messageFor(rec domain.NotificationRecord, token, hostID, hostName string) M
 	if runes := []rune(label); len(runes) > 40 {
 		label = string(runes[:40]) + "…"
 	}
-	return Message{
+	msg := Message{
 		To:        token,
 		Title:     fmt.Sprintf("%s · %s", label, rec.Title),
 		Body:      rec.Body,
@@ -318,4 +354,15 @@ func messageFor(rec domain.NotificationRecord, token, hostID, hostName string) M
 			"notificationId": rec.ID,
 		},
 	}
+	if rec.Type == domain.NotificationBrowserApproval {
+		if id := approvalnotify.ApprovalID(rec.SourceKey); id != "" {
+			msg.Data["approvalId"] = id
+			msg.CategoryID = browserApprovalCategory
+		}
+	}
+	return msg
 }
+
+// browserApprovalCategory is the phone's notification category for an
+// approval: Deny acts from the notification, Allow opens the app.
+const browserApprovalCategory = "browser_approval"

@@ -2,10 +2,11 @@ package acp
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // SessionPromptDir is the session-private directory a binding writes launch
@@ -28,16 +29,16 @@ func WriteSessionPrompt(
 		return "", err
 	}
 	if strings.TrimSpace(cfg.DataDir) == "" {
-		return "", fmt.Errorf("%s standing instructions require AO data directory", binding)
+		return "", errors.Errorf("%s standing instructions require AO data directory", binding)
 	}
 	dir := SessionPromptDir(cfg, binding)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create %s prompt directory: %w", binding, err)
+		return "", errors.Errorf("create %s prompt directory: %w", binding, err)
 	}
 	path := filepath.Join(dir, name)
 	body := strings.TrimRight(content, "\n") + "\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		return "", fmt.Errorf("write %s prompt file: %w", binding, err)
+		return "", errors.Errorf("write %s prompt file: %w", binding, err)
 	}
 	return path, nil
 }

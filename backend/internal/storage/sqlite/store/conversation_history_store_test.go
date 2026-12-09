@@ -2,9 +2,11 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -12,8 +14,10 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -29,7 +33,24 @@ var histClock = time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
 // conversationFixture seeds a project, a chat session and a conversation.
 func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string) {
 	t.Helper()
-	s := newTestStore(t)
+	s, session, conversation, _ := guardedConversationFixture(t)
+	return s, session, conversation
+}
+
+// guardedConversationFixture is conversationFixture plus its database path. The database
+// refuses any conversation row change that keeps the row's revision (installRowRevisionGuard).
+func guardedConversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	dbPath := filepath.Join(dir, "ao.db")
+	installRowRevisionGuard(t, dbPath)
+	s, session, conversation := conversationFixtureIn(t, s)
+	return s, session, conversation, dbPath
+}
+
+func conversationFixtureIn(t *testing.T, s *sqlite.Store) (*sqlite.Store, domain.SessionID, string) {
+	t.Helper()
 	ctx := context.Background()
 	seedProject(t, s, "hist")
 
@@ -47,6 +68,39 @@ func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string)
 		t.Fatalf("claim controller generation: %v", err)
 	}
 	return s, session.ID, conversation.ID
+}
+
+func TestQueuedBatchReservationIsRecoverableAfterReconnect(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	for i, text := range []string{"first pending", "second pending"} {
+		id := fmt.Sprintf("batch-%d", i)
+		if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+			domain.ConversationMessage{ID: "message-" + id, Text: text,
+				ClientMessageID: id, Origin: domain.MessageOriginAutomation}, id, histClock.Add(time.Duration(i)*time.Second)); err != nil || !created {
+			t.Fatalf("append %s: created=%v err=%v", id, created, err)
+		}
+	}
+	batch, err := s.ClaimQueuedBatch(ctx, conversation, false, 0, histClock.Add(time.Minute))
+	if err != nil || len(batch) != 2 || batch[0].Text != "first pending" || batch[1].Text != "second pending" {
+		t.Fatalf("claimed batch = %+v, %v", batch, err)
+	}
+	if _, err := s.NextQueuedTurn(ctx, conversation); !errors.Is(err, domain.ErrNoQueuedTurn) {
+		t.Fatalf("reserved messages remained dispatchable: %v", err)
+	}
+	if err := s.FailReservedQueuedBatch(ctx, conversation, histClock.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, queued := range batch {
+		turn, err := s.TurnByID(ctx, queued.TurnID)
+		if err != nil || turn.State != domain.TurnStateFailed || !strings.Contains(turn.ErrorMessage, "uncertain") {
+			t.Fatalf("recovered turn = %+v, %v", turn, err)
+		}
+	}
+	messages, err := s.ConversationMessages(ctx, conversation)
+	if err != nil || !reflect.DeepEqual(texts(messages), []string{"first pending", "second pending"}) {
+		t.Fatalf("retained source messages = %+v, %v", messages, err)
+	}
 }
 
 func texts(messages []domain.ConversationMessage) []string {
@@ -71,6 +125,60 @@ func turnIDs(turns []domain.ConversationTurn) []string {
 		out = append(out, turn.ID)
 	}
 	return out
+}
+
+func TestConversationFailureCodeSurvivesSnapshotReload(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+		domain.ConversationMessage{ID: "key-prompt", Text: "hello", Origin: domain.MessageOriginHuman},
+		"key-turn", histClock)
+	if err != nil || !created {
+		t.Fatalf("append prompt: created=%v err=%v", created, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "key-turn", "provider-key-turn", histClock); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleTurnWithFailureCode(ctx, conversation, "provider-key-turn", domain.TurnStateFailed,
+		"ACP internal detail", domain.ConversationFailureProviderKeyMissing, time.Time{}, histClock); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].FailureCode != domain.ConversationFailureProviderKeyMissing || snapshot.Turns[0].ErrorMessage != "ACP internal detail" {
+		t.Fatalf("turns = %+v", snapshot.Turns)
+	}
+}
+
+func TestLateProviderBindDoesNotReopenASettledTurn(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	if _, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+		domain.ConversationMessage{ID: "late-prompt", Text: "hello", Origin: domain.MessageOriginHuman},
+		"late-turn", histClock); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkTurnDispatching(ctx, "late-turn"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleTurnByID(ctx, "late-turn", domain.TurnStateInterrupted, "", histClock); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindTurnToProvider(ctx, "late-turn", "provider-late-turn", histClock); !errors.Is(err, store.ErrTurnSettled) {
+		t.Fatalf("late bind = %v, want ErrTurnSettled", err)
+	}
+	if err := s.MarkTurnDispatching(ctx, "late-turn"); !errors.Is(err, store.ErrTurnSettled) {
+		t.Fatalf("late dispatch mark = %v, want ErrTurnSettled", err)
+	}
+	snapshot, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].State != domain.TurnStateInterrupted || snapshot.Turns[0].ProviderTurnID != "" {
+		t.Fatalf("turns = %+v, want the interrupted turn unchanged", snapshot.Turns)
+	}
 }
 
 func TestAppendUserMessageRejectsChangedPayloadForSameClientID(t *testing.T) {
@@ -726,6 +834,262 @@ func TestConversationSnapshotPagesCombinedTimelineBySequence(t *testing.T) {
 	}
 }
 
+// seedToolTurn records a dispatched turn: its prompt, a run of tool calls, then
+// the agent's reply.
+func seedToolTurn(t *testing.T, s *sqlite.Store, conversationID string, session domain.SessionID, turnID string, tools int, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	providerTurn := "provider-" + turnID
+	created, err := s.AppendUserMessage(ctx, conversationID, session, "gen-1", domain.ConversationMessage{
+		ID: turnID + "-prompt", Text: turnID + " prompt", Origin: domain.MessageOriginAutomation,
+	}, turnID, at)
+	if err != nil || !created {
+		t.Fatalf("append prompt for %s: created=%v err=%v", turnID, created, err)
+	}
+	if err := s.BindTurnToProvider(ctx, turnID, providerTurn, at); err != nil {
+		t.Fatalf("bind %s: %v", turnID, err)
+	}
+	for i := 0; i < tools; i++ {
+		if err := s.UpsertActivity(ctx, conversationID, providerTurn, domain.ConversationActivity{
+			ID: fmt.Sprintf("%s-tool-%d", turnID, i), Kind: domain.ActivityKindCommand,
+			Status: domain.ActivityStatusCompleted, Summary: "go test", ProviderItemID: fmt.Sprintf("%s-exec-%d", turnID, i),
+		}, at); err != nil {
+			t.Fatalf("tool %d for %s: %v", i, turnID, err)
+		}
+	}
+	if err := s.AppendAssistantDelta(ctx, conversationID, turnID+"-reply", providerTurn, turnID+" reply", turnID+"-reply", at); err != nil {
+		t.Fatalf("reply for %s: %v", turnID, err)
+	}
+	if err := s.SettleTurn(ctx, conversationID, providerTurn, domain.TurnStateCompleted, "", at); err != nil {
+		t.Fatalf("settle %s: %v", turnID, err)
+	}
+}
+
+// A worker started by one orchestrator prompt and running hundreds of tools is a
+// single turn. Its prompt belongs on the first page, not behind "Load earlier".
+func TestConversationSnapshotPageDoesNotCountToolActivity(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	seedToolTurn(t, s, conversation, session, "turn-worker", store.DefaultConversationPageSize+50, histClock)
+
+	page, err := s.LoadConversationSnapshotPage(context.Background(), conversation, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(page.Messages); !reflect.DeepEqual(got, []string{"turn-worker prompt", "turn-worker reply"}) {
+		t.Fatalf("messages = %v, want the prompt and the reply", got)
+	}
+	if len(page.Activities) != store.DefaultConversationPageSize+50 || page.HasMoreBefore {
+		t.Fatalf("activities=%d hasMore=%v, want every tool call and no older page", len(page.Activities), page.HasMoreBefore)
+	}
+}
+
+// A page ends between two turns: a turn that does not fit moves whole to the
+// older page instead of losing its prompt to it.
+func TestConversationSnapshotPageCutsBetweenTurns(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	for i, turnID := range []string{"turn-1", "turn-2", "turn-3"} {
+		seedToolTurn(t, s, conversation, session, turnID, 2, histClock.Add(time.Duration(i)*time.Second))
+	}
+
+	// Three messages reach into turn-2, so the page stops at turn-3's prompt.
+	newest, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(newest.Messages); !reflect.DeepEqual(got, []string{"turn-3 prompt", "turn-3 reply"}) {
+		t.Fatalf("newest messages = %v", got)
+	}
+	if len(newest.Activities) != 2 || !newest.HasMoreBefore || !reflect.DeepEqual(turnIDs(newest.Turns), []string{"turn-3"}) {
+		t.Fatalf("newest activities=%d hasMore=%v turns=%v", len(newest.Activities), newest.HasMoreBefore, turnIDs(newest.Turns))
+	}
+
+	older, err := s.LoadConversationSnapshotPage(ctx, conversation, newest.OldestSequence, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(older.Messages); !reflect.DeepEqual(got, []string{"turn-2 prompt", "turn-2 reply"}) || !older.HasMoreBefore {
+		t.Fatalf("older messages = %v hasMore=%v", got, older.HasMoreBefore)
+	}
+}
+
+func TestConversationSnapshotKeepsHumanPromptFactOutsidePage(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	// Three queued prompts, the human one first. Its tools run after the other
+	// two prompts, so a one-message page holds the human turn's tools but cannot
+	// reach back past two more prompts to its prompt.
+	turns := []struct {
+		id     string
+		origin domain.MessageOrigin
+	}{{"turn-human", domain.MessageOriginHuman}, {"turn-automation", domain.MessageOriginAutomation}, {"turn-automation-2", domain.MessageOriginAutomation}}
+	for _, turn := range turns {
+		created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+			ID: "message-" + turn.id, Text: "finish the task", Origin: turn.origin,
+		}, turn.id, histClock)
+		if err != nil || !created {
+			t.Fatalf("append %s: created=%v err=%v", turn.id, created, err)
+		}
+		if err := s.BindTurnToProvider(ctx, turn.id, "provider-"+turn.id, histClock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < store.DefaultConversationPageSize; i++ {
+		providerID := "provider-turn-human"
+		if i == store.DefaultConversationPageSize-1 {
+			providerID = "provider-turn-automation-2"
+		}
+		if err := s.UpsertActivity(ctx, conversation, providerID, domain.ConversationActivity{
+			ID: fmt.Sprintf("activity-%d", i), Kind: domain.ActivityKindCommand,
+			Status: domain.ActivityStatusCompleted, Summary: "go test",
+		}, histClock.Add(time.Duration(i+1)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, turn := range turns {
+		if err := s.SettleTurnByID(ctx, turn.id, domain.TurnStateFailed, "Usage limit reached; resets in 1 hour", histClock); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := page.Messages; len(got) != 1 || got[0].TurnID != "turn-automation-2" || len(page.Activities) != store.DefaultConversationPageSize || !page.HasMoreBefore {
+		t.Fatalf("bounded page: messages=%v activities=%d hasMore=%v", texts(got), len(page.Activities), page.HasMoreBefore)
+	}
+	whole, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(whole.Messages) != 3 {
+		t.Fatalf("durable prompts: unbounded=%d", len(whole.Messages))
+	}
+	for name, snapshot := range map[string]store.ConversationSnapshot{"bounded page": page, "unbounded": whole} {
+		want := map[string]bool{"turn-human": true, "turn-automation-2": false}
+		if name == "unbounded" {
+			want["turn-automation"] = false
+		}
+		if len(snapshot.Turns) != len(want) {
+			t.Fatalf("%s turns=%v, want %d", name, turnIDs(snapshot.Turns), len(want))
+		}
+		for _, turn := range snapshot.Turns {
+			wantHuman, ok := want[turn.ID]
+			if !ok || turn.State != domain.TurnStateFailed || turn.HasHumanPrompt != wantHuman {
+				t.Errorf("%s turn=%s state=%s hasHumanPrompt=%v, want failed/%v", name, turn.ID, turn.State, turn.HasHumanPrompt, wantHuman)
+			}
+			if turn.HasEventPrompt == wantHuman {
+				t.Errorf("%s turn=%s hasEventPrompt=%v, want %v", name, turn.ID, turn.HasEventPrompt, !wantHuman)
+			}
+		}
+	}
+}
+
+// Prompts queued while the agent works land before the replies they lead to. A
+// page that ends among those replies reaches back to their prompts, as long as
+// that costs no more than another page of messages.
+func TestConversationSnapshotPageKeepsQueuedPromptsWithTheirTurns(t *testing.T) {
+	for _, tc := range []struct{ turns, limit int }{{2, 2}, {101, 200}} {
+		t.Run(fmt.Sprintf("%d-turns-limit-%d", tc.turns, tc.limit), func(t *testing.T) {
+			s, session, conversation := conversationFixture(t)
+			ctx := context.Background()
+			for i := 0; i < tc.turns; i++ {
+				id := fmt.Sprintf("turn-%d", i)
+				if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+					ID: id + "-prompt", Text: id + " prompt", Origin: domain.MessageOriginHuman,
+				}, id, histClock); err != nil || !created {
+					t.Fatalf("queue %s: created=%v err=%v", id, created, err)
+				}
+			}
+			for i := 0; i < tc.turns; i++ {
+				id := fmt.Sprintf("turn-%d", i)
+				if err := s.BindTurnToProvider(ctx, id, "provider-"+id, histClock); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.SettleAssistantMessage(ctx, conversation, id+"-reply", "provider-"+id, id+" reply", id+"-reply", histClock); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.SettleTurn(ctx, conversation, "provider-"+id, domain.TurnStateCompleted, "", histClock); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			page, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, int64(tc.limit))
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompts := map[string]bool{}
+			for _, message := range page.Messages {
+				if message.Role == domain.MessageRoleUser {
+					prompts[message.TurnID] = true
+				}
+			}
+			for _, turn := range page.Turns {
+				if !prompts[turn.ID] {
+					t.Errorf("turn %s is on the page without its prompt", turn.ID)
+				}
+			}
+			if len(page.Turns) != tc.turns || page.HasMoreBefore {
+				t.Fatalf("turns=%d hasMore=%v, want all %d turns and nothing older", len(page.Turns), page.HasMoreBefore, tc.turns)
+			}
+		})
+	}
+}
+
+// A long tool run with a prompt queued part way through fills a page at the
+// activity bound inside the long turn. Reaching back to that turn's prompt may
+// cost one more page, so the page still opens on the prompt.
+func TestConversationSnapshotPageReachesPastTheActivityBoundForAPrompt(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	prompt := func(id string) {
+		t.Helper()
+		if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+			ID: id + "-prompt", Text: id + " prompt", Origin: domain.MessageOriginHuman,
+		}, id, histClock); err != nil || !created {
+			t.Fatalf("prompt %s: created=%v err=%v", id, created, err)
+		}
+		if err := s.BindTurnToProvider(ctx, id, "provider-"+id, histClock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tools := func(id string, from, n int) {
+		t.Helper()
+		for i := from; i < from+n; i++ {
+			if err := s.UpsertActivity(ctx, conversation, "provider-"+id, domain.ConversationActivity{
+				ID: fmt.Sprintf("%s-tool-%d", id, i), Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted,
+				Summary: "go test", ProviderItemID: fmt.Sprintf("%s-exec-%d", id, i),
+			}, histClock); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	finish := func(id string) {
+		t.Helper()
+		if err := s.SettleAssistantMessage(ctx, conversation, id+"-reply", "provider-"+id, id+" reply", id+"-reply", histClock); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SettleTurn(ctx, conversation, "provider-"+id, domain.TurnStateCompleted, "", histClock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompt("turn-long")
+	tools("turn-long", 0, 700)
+	prompt("turn-queued")
+	tools("turn-long", 700, 500)
+	finish("turn-long")
+	finish("turn-queued")
+
+	page, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(page.Messages); len(got) == 0 || got[0] != "turn-long prompt" || len(page.Activities) != 1200 || page.HasMoreBefore {
+		t.Fatalf("messages=%v activities=%d hasMore=%v, want the long turn from its prompt", got, len(page.Activities), page.HasMoreBefore)
+	}
+}
+
 func TestProjectConversationPageStartsAtCurrentContextReset(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -873,6 +1237,81 @@ func TestProjectConversationFreshContextRebindWritesResetBoundaryAtomically(t *t
 	}
 }
 
+func TestReplacementOrchestratorDoesNotInheritTheQueueHold(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "project-held")
+
+	firstRecord := sampleRecord("project-held")
+	firstRecord.Kind = domain.KindOrchestrator
+	firstRecord.Mode = domain.SessionModeChat
+	first, err := s.CreateSession(ctx, firstRecord)
+	if err != nil {
+		t.Fatalf("create first orchestrator: %v", err)
+	}
+	conversation, err := s.CreateConversation(ctx, "project-held-conversation", domain.ConversationScopeProject,
+		"project-held", first.ID, histClock)
+	if err != nil {
+		t.Fatalf("create project conversation: %v", err)
+	}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, first.ID, "gen-1", domain.ConversationMessage{
+		ID: "limited-message", Text: "finish this task", Origin: domain.MessageOriginHuman,
+	}, "limited-turn", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("append limited prompt: %v", err)
+	}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, first.ID, "gen-1", domain.ConversationMessage{
+		ID: "late-message", Text: "one more thing", Origin: domain.MessageOriginHuman,
+	}, "late-turn", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("append late prompt: %v", err)
+	}
+	if err := s.BindTurnToProvider(ctx, "late-turn", "provider-late", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("start late prompt: %v", err)
+	}
+	const refusal = "You've hit your session limit · resets 12pm (Asia/Calcutta)"
+	if err := s.SettleTurnByID(ctx, "limited-turn", domain.TurnStateFailed, refusal, histClock.Add(2*time.Second)); err != nil {
+		t.Fatalf("settle limited prompt: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || !held {
+		t.Fatalf("queue held = %v, %v after the usage limit", held, err)
+	}
+	if _, err := s.CreateProjectConversationWithContextReset(ctx, "unused-same-owner", "project-held", first.ID,
+		domain.ConversationActivity{
+			ID: "same-owner-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
+			Summary:        "Agent context reset.",
+			ProviderItemID: domain.ConversationContextResetProviderItemID(first.ID),
+		}, histClock.Add(2*time.Second)); err != nil {
+		t.Fatalf("rebind to the same orchestrator: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || !held {
+		t.Fatalf("queue held = %v, %v after the same orchestrator rebound", held, err)
+	}
+
+	secondRecord := sampleRecord("project-held")
+	secondRecord.Kind = domain.KindOrchestrator
+	secondRecord.Mode = domain.SessionModeChat
+	second, err := s.CreateSession(ctx, secondRecord)
+	if err != nil {
+		t.Fatalf("create replacement orchestrator: %v", err)
+	}
+	if _, err := s.CreateProjectConversationAdoptingQueue(ctx, "unused-held-conversation", "project-held", second.ID,
+		domain.ConversationActivity{
+			ID: "context-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
+			Summary:        "Agent context reset.",
+			ProviderItemID: domain.ConversationContextResetProviderItemID(second.ID),
+		}, histClock.Add(3*time.Second)); err != nil {
+		t.Fatalf("rebind to replacement: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || held {
+		t.Fatalf("queue held = %v, %v after a replacement orchestrator took over", held, err)
+	}
+	if err := s.SettleTurnByID(ctx, "late-turn", domain.TurnStateFailed, refusal, histClock.Add(4*time.Second)); err != nil {
+		t.Fatalf("settle late prompt: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || held {
+		t.Fatalf("queue held = %v, %v after the replaced orchestrator's late usage limit", held, err)
+	}
+}
+
 func TestQueuedTurnPromotionReservationPreservesTheOtherQueueOrder(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()
@@ -956,6 +1395,61 @@ func TestReorderQueuedTurns(t *testing.T) {
 	}
 }
 
+// A provider switch released done, b and c from a held queue, and done has already left
+// it. Moving c ahead of b, with an ordinary message first, must renumber b and c so the
+// timeline shows them in the order the new agent now answers them, after done.
+func TestReorderQueuedTurnsRenumbersTurnsASwitchReleased(t *testing.T) {
+	dataDir := t.TempDir()
+	s, session, conversation := conversationFixtureIn(t, sqlitetest.MustOpenAt(t, dataDir))
+	ctx := context.Background()
+	for i, turnID := range []string{"done", "b", "c", "ordinary"} {
+		created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+			domain.ConversationMessage{ID: turnID + "-message", Text: turnID, Origin: domain.MessageOriginHuman},
+			turnID, histClock.Add(time.Duration(i)*time.Second))
+		if err != nil || !created {
+			t.Fatalf("append %s: created=%v err=%v", turnID, created, err)
+		}
+	}
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	for turnID, rank := range map[string]int{"done": 1, "b": 2, "c": 3} {
+		if _, err := raw.ExecContext(ctx, `UPDATE conversation_turns SET released_after_sequence = 6, released_rank = ? WHERE id = ?`, rank, turnID); err != nil {
+			t.Fatalf("stamp %s: %v", turnID, err)
+		}
+	}
+	if _, err := raw.ExecContext(ctx, `UPDATE conversation_turns SET state = 'completed' WHERE id = 'done'`); err != nil {
+		t.Fatalf("dispatch done: %v", err)
+	}
+
+	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"ordinary", "c", "b"}); err != nil {
+		t.Fatalf("reorder queued turns: %v", err)
+	}
+	ranks := map[string]sql.NullInt64{}
+	rows, err := raw.QueryContext(ctx, `SELECT id, released_rank FROM conversation_turns WHERE conversation_id = ?`, conversation)
+	if err != nil {
+		t.Fatalf("read ranks: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var rank sql.NullInt64
+		if err := rows.Scan(&id, &rank); err != nil {
+			t.Fatalf("scan rank: %v", err)
+		}
+		ranks[id] = rank
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read ranks: %v", err)
+	}
+	want := map[string]sql.NullInt64{"done": {Int64: 1, Valid: true}, "c": {Int64: 2, Valid: true}, "b": {Int64: 3, Valid: true}, "ordinary": {}}
+	if !reflect.DeepEqual(ranks, want) {
+		t.Fatalf("ranks after reorder = %v, want %v", ranks, want)
+	}
+}
+
 func TestReorderQueuedTurnsRejectsInvalidOrder(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()
@@ -970,9 +1464,12 @@ func TestReorderQueuedTurnsRejectsInvalidOrder(t *testing.T) {
 		}
 	}
 
-	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"queued-1", "missing"}); !errors.Is(err, store.ErrInvalidQueuedTurnOrder) {
+	err := s.ReorderQueuedTurns(ctx, conversation, []string{"queued-1", "missing"})
+	if !errors.Is(err, store.ErrInvalidQueuedTurnOrder) {
 		t.Fatalf("invalid reorder error = %v, want ErrInvalidQueuedTurnOrder", err)
 	}
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+	errorstest.RequireStackless(t, store.ErrInvalidQueuedTurnOrder)
 }
 
 func TestUpdateQueuedTurnMessage(t *testing.T) {
@@ -1372,6 +1869,35 @@ func TestApplyProviderTitleReplacesTheTitleAOAppliedBefore(t *testing.T) {
 	}
 }
 
+func TestApplyProviderTitleNoOpPreservesSessionUpdatedAt(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+
+	if _, err := s.ApplyProviderTitle(ctx, conversation, session, "Saved Title", histClock); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	before, ok, err := s.GetSession(ctx, session)
+	if err != nil || !ok {
+		t.Fatalf("get session before: ok=%v err=%v", ok, err)
+	}
+
+	applied, err := s.ApplyProviderTitle(ctx, conversation, session, "Saved Title", histClock.Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	if !applied {
+		t.Fatal("expected repeated identical title to report applied")
+	}
+
+	after, ok, err := s.GetSession(ctx, session)
+	if err != nil || !ok {
+		t.Fatalf("get session after: ok=%v err=%v", ok, err)
+	}
+	if !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("repeating unchanged provider title bumped UpdatedAt from %v to %v", before.UpdatedAt, after.UpdatedAt)
+	}
+}
+
 // A rename landing after AO applied a title still wins, because the witness no longer
 // matches. This is the race the compare-and-set exists for.
 func TestApplyProviderTitleLosesToARenameThatFollowedIt(t *testing.T) {
@@ -1556,6 +2082,103 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	assertCleanupState(domain.TurnStateFailed, domain.ActivityStatusFailed)
 }
 
+func TestCleanupOwnedControllerWorkForQuitIsGenerationFenced(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-running-msg", Text: "running on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-running-client",
+	}, "quit-running-turn", histClock)
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(running): created=%v err=%v", created, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "quit-running-turn", "quit-provider-turn", histClock); err != nil {
+		t.Fatalf("BindTurnToProvider: %v", err)
+	}
+	created, err = s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-queued-msg", Text: "queued on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-queued-client",
+	}, "quit-queued-turn", histClock.Add(time.Second))
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(queued): created=%v err=%v", created, err)
+	}
+	created, err = s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-reserved-msg", Text: "reserved steer on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-reserved-client",
+	}, "quit-reserved-turn", histClock.Add(2*time.Second))
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(reserved): created=%v err=%v", created, err)
+	}
+	if _, err := s.ReserveQueuedTurnForPromotion(ctx, conversation, "quit-reserved-turn", histClock.Add(3*time.Second)); err != nil {
+		t.Fatalf("ReserveQueuedTurnForPromotion: %v", err)
+	}
+
+	owned, err := s.CleanupOwnedControllerWorkForQuit(
+		ctx, session, conversation, "stale-generation", histClock.Add(time.Minute))
+	if err != nil || owned {
+		t.Fatalf("stale CleanupOwnedControllerWorkForQuit: owned=%v err=%v", owned, err)
+	}
+
+	owned, err = s.CleanupOwnedControllerWorkForQuit(
+		ctx, session, conversation, "gen-1", histClock.Add(2*time.Minute))
+	if err != nil || !owned {
+		t.Fatalf("owned CleanupOwnedControllerWorkForQuit: owned=%v err=%v", owned, err)
+	}
+
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	turns := make(map[string]domain.ConversationTurn, len(snapshot.Turns))
+	for _, turn := range snapshot.Turns {
+		turns[turn.ID] = turn
+	}
+	if got := turns["quit-running-turn"]; got.State != domain.TurnStateInterrupted || got.ErrorMessage != "" {
+		t.Errorf("running turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateInterrupted)
+	}
+	if got := turns["quit-queued-turn"]; got.State != domain.TurnStateCancelled || got.ErrorMessage != "" {
+		t.Errorf("queued turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateCancelled)
+	}
+	if got := turns["quit-reserved-turn"]; got.State != domain.TurnStateInterrupted || got.ErrorMessage != "" {
+		t.Errorf("reserved turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateInterrupted)
+	}
+}
+
+func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	for _, activity := range []domain.ConversationActivity{
+		{ID: "cycle-compaction", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusRunning,
+			Summary: "Compacting conversation", Detail: []byte(`{"event":"compaction"}`), ProviderItemID: "cycle-compaction-item"},
+		{ID: "cycle-tool", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusRunning,
+			Summary: "Run", ProviderItemID: "cycle-tool-item"},
+	} {
+		if err := s.UpsertActivity(ctx, conversation, "", activity, histClock); err != nil {
+			t.Fatalf("UpsertActivity(%s): %v", activity.ID, err)
+		}
+	}
+
+	if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("SettleOrphanedTurns: %v", err)
+	}
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	states := map[string]domain.ActivityStatus{}
+	for _, activity := range snapshot.Activities {
+		states[activity.ID] = activity.Status
+	}
+	// Nothing settles a compaction row with no turn once its controller is gone.
+	if states["cycle-compaction"] != domain.ActivityStatusFailed {
+		t.Errorf("turn-less compaction = %q, want failed", states["cycle-compaction"])
+	}
+	// Other turn-less rows settle by their own updates, as before.
+	if states["cycle-tool"] != domain.ActivityStatusRunning {
+		t.Errorf("turn-less tool = %q, want running", states["cycle-tool"])
+	}
+}
+
 func TestCleanupOwnedControllerWorkOnlySettlesReboundSessionWork(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -1684,5 +2307,105 @@ func TestAppendUserMessagePersistsContinuation(t *testing.T) {
 	}
 	if continuation["asked"] || !continuation["continued"] {
 		t.Fatalf("continuation by message = %v, want only the continue marked", continuation)
+	}
+}
+
+// The chat host replays a pending question after a reconnect, and a question
+// reaches the store with only its request id. The replay must land on the row
+// AO already stored rather than tripping the (conversation_id, request_id)
+// index and stopping the whole projection with the turn still running (#7944).
+func TestUpsertActivityReplayRefreshesTheStoredQuestionInsteadOfColliding(t *testing.T) {
+	s, _, conversation := conversationFixture(t)
+	ctx := context.Background()
+	activity := domain.ConversationActivity{
+		ID: "question", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending,
+		Summary: "Questions", RequestID: "replayed-request",
+		Detail: []byte(`{"inputMode":"form","message":"Questions"}`),
+	}
+	if err := s.UpsertActivity(ctx, conversation, "", activity, histClock); err != nil {
+		t.Fatalf("UpsertActivity: %v", err)
+	}
+
+	replay := activity
+	replay.ID = "question-replay"
+	if err := s.UpsertActivity(ctx, conversation, "", replay, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("replayed UpsertActivity: %v", err)
+	}
+
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	rows, status := questionRowsByRequest(snapshot, "replayed-request")
+	if rows != 1 || status != domain.ActivityStatusPending {
+		t.Fatalf("after replay: rows=%d status=%q, want one pending row", rows, status)
+	}
+
+	// A question the user answered is not reopened by a late replay.
+	if err := s.ResolveApproval(ctx, conversation, "replayed-request",
+		`{"resolvedBy":"user"}`, histClock.Add(2*time.Minute)); err != nil {
+		t.Fatalf("ResolveApproval: %v", err)
+	}
+	late := activity
+	late.ID = "question-late-replay"
+	if err := s.UpsertActivity(ctx, conversation, "", late, histClock.Add(3*time.Minute)); err != nil {
+		t.Fatalf("late replayed UpsertActivity: %v", err)
+	}
+	snapshot, err = s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot after late replay: %v", err)
+	}
+	rows, status = questionRowsByRequest(snapshot, "replayed-request")
+	if rows != 1 || status != domain.ActivityStatusResolved {
+		t.Fatalf("after late replay: rows=%d status=%q, want the one resolved row kept", rows, status)
+	}
+}
+
+func questionRowsByRequest(
+	snapshot store.ConversationSnapshot, requestID string,
+) (int, domain.ActivityStatus) {
+	rows := 0
+	status := domain.ActivityStatus("")
+	for _, activity := range snapshot.Activities {
+		if activity.RequestID == requestID {
+			rows++
+			status = activity.Status
+		}
+	}
+	return rows, status
+}
+
+// settleOrphanedWork fails a pending question and its turn in the same pass,
+// so a replay that reopened it would leave a pending question on a failed
+// turn — one the dock never shows, because latestPendingInteraction only
+// docks a question linked to the running turn. A failed row stays failed.
+func TestUpsertActivityReplayDoesNotReopenAFailedQuestion(t *testing.T) {
+	s, _, conversation := conversationFixture(t)
+	ctx := context.Background()
+	activity := domain.ConversationActivity{
+		ID: "question", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending,
+		Summary: "Questions", RequestID: "replayed-request",
+		Detail: []byte(`{"inputMode":"form","message":"Questions"}`),
+	}
+	if err := s.UpsertActivity(ctx, conversation, "", activity, histClock); err != nil {
+		t.Fatalf("UpsertActivity: %v", err)
+	}
+	if err := s.FailPendingInputs(ctx, conversation, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("FailPendingInputs: %v", err)
+	}
+
+	replay := activity
+	replay.ID = "question-replay"
+	if err := s.UpsertActivity(ctx, conversation, "", replay, histClock.Add(2*time.Minute)); err != nil {
+		t.Fatalf("replayed UpsertActivity: %v", err)
+	}
+
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	rows, status := questionRowsByRequest(snapshot, "replayed-request")
+	if rows != 1 || status != domain.ActivityStatusFailed {
+		t.Fatalf("after replay: rows=%d status=%q, want the one failed row kept", rows, status)
 	}
 }

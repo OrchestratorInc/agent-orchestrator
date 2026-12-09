@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,10 @@ var (
 	ErrNotFound    = ports.ErrSCMNotFound
 	ErrAuthFailed  = errors.New("github scm: authentication failed")
 	ErrRateLimited = errors.New("github scm: rate limited")
+	// errGraphQL marks a GraphQL error payload that is not an auth, rate-limit,
+	// or not-found failure. For a mutation it is the provider refusing the
+	// request.
+	errGraphQL = errors.New("github scm: graphql error")
 )
 
 // RateLimitError carries the structured backoff hints from a rate-limit
@@ -55,6 +60,22 @@ func (e *RateLimitError) Error() string {
 
 // Is lets errors.Is match a *RateLimitError against ErrRateLimited.
 func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
+
+// GetRetryAfter returns the Retry-After hint for observer cooldowns.
+func (e *RateLimitError) GetRetryAfter() time.Duration {
+	if e == nil {
+		return 0
+	}
+	return e.RetryAfter
+}
+
+// GetResetAt returns the rate-limit reset time for observer cooldowns.
+func (e *RateLimitError) GetResetAt() time.Time {
+	if e == nil {
+		return time.Time{}
+	}
+	return e.ResetAt
+}
 
 // ClientOptions configures a Client. Production code sets Token alone;
 // tests inject HTTPClient and the URL fields to point at an httptest fake.
@@ -261,6 +282,35 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 	return RESTResponse{StatusCode: resp.StatusCode, Body: b}, err
 }
 
+type graphQLError struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Path    []any  `json:"path"`
+}
+
+// notFoundError is a GraphQL response whose every error is NOT_FOUND at a
+// path, so the data outside those paths is still valid.
+type notFoundError struct {
+	paths [][]any
+	err   error
+}
+
+func (e *notFoundError) Error() string { return e.err.Error() }
+func (e *notFoundError) Unwrap() error { return e.err }
+
+// notFoundPaths returns the path of each error, or false when any error is
+// not NOT_FOUND or has no path.
+func notFoundPaths(errs []graphQLError) ([][]any, bool) {
+	paths := make([][]any, 0, len(errs))
+	for _, e := range errs {
+		if e.Type != "NOT_FOUND" || len(e.Path) == 0 {
+			return nil, false
+		}
+		paths = append(paths, e.Path)
+	}
+	return paths, true
+}
+
 // doGraphQL posts one GraphQL request and returns the decoded data map
 // (the "data" field). Top-level GraphQL errors are surfaced as Go errors
 // classified by the same sentinels as REST.
@@ -302,14 +352,18 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 	}
 	var decoded struct {
 		Data   map[string]any `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-			Type    string `json:"type"`
-		} `json:"errors"`
+		Errors []graphQLError `json:"errors"`
 	}
 	if err := json.Unmarshal(respBody, &decoded); err != nil {
 		return nil, fmt.Errorf("github scm: decode graphql response: %w", err)
 	}
+	// A token without Actions read access gets an error on every
+	// checkSuite.workflowRun it touches, with that field nulled and the rest of
+	// the data intact. The field only lets latestCheckRuns match reruns, which
+	// keeps runs without it, so it must not fail the whole fetch.
+	decoded.Errors = slices.DeleteFunc(decoded.Errors, func(e graphQLError) bool {
+		return slices.Contains(e.Path, any("workflowRun"))
+	})
 	if len(decoded.Errors) > 0 {
 		msg := decoded.Errors[0].Message
 		low := strings.ToLower(msg)
@@ -320,9 +374,13 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 			c.invalidateToken()
 			return decoded.Data, fmt.Errorf("%w: %s", ErrAuthFailed, msg)
 		case strings.Contains(low, "could not resolve") || strings.Contains(low, "not found"):
-			return decoded.Data, fmt.Errorf("%w: %s", ErrNotFound, msg)
+			err := fmt.Errorf("%w: %s", ErrNotFound, msg)
+			if paths, ok := notFoundPaths(decoded.Errors); ok {
+				return decoded.Data, &notFoundError{paths: paths, err: err}
+			}
+			return decoded.Data, err
 		default:
-			return decoded.Data, fmt.Errorf("github scm: graphql error: %s", msg)
+			return decoded.Data, fmt.Errorf("%w: %s", errGraphQL, msg)
 		}
 	}
 	return decoded.Data, nil

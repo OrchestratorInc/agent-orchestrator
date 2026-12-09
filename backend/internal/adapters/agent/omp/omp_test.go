@@ -89,17 +89,17 @@ func TestGetLaunchCommandExplicitlyLoadsManagedExtension(t *testing.T) {
 	}
 }
 
-func TestGetLaunchCommandAppendsSystemPromptAndModel(t *testing.T) {
+func TestGetLaunchCommandAppendsSystemPromptModelAndThinking(t *testing.T) {
 	p := &Plugin{resolvedBinary: "omp"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
 		SystemPrompt: "follow repo rules",
-		Config:       ports.AgentConfig{Model: "  anthropic/claude-sonnet-4  "},
+		Config:       ports.AgentConfig{Model: "  anthropic/claude-sonnet-4  ", Effort: "high"},
 		Prompt:       "implement it",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"omp", "--append-system-prompt", "follow repo rules", "--model", "anthropic/claude-sonnet-4", "implement it"}
+	want := []string{"omp", "--append-system-prompt", "follow repo rules", "--model", "anthropic/claude-sonnet-4", "--thinking", "high", "implement it"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("cmd = %#v, want %#v", cmd, want)
 	}
@@ -129,7 +129,7 @@ func TestGetRestoreCommandUsesNativeSessionID(t *testing.T) {
 	p := &Plugin{resolvedBinary: "omp"}
 	cmd, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		SystemPrompt: "restore rules",
-		Config:       ports.AgentConfig{Model: "openai/gpt-5-codex"},
+		Config:       ports.AgentConfig{Model: "openai/gpt-5-codex", Effort: "medium"},
 		Session: ports.SessionRef{
 			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "019e950e-52e0-7411-961b-d380ca7e610f"},
 		},
@@ -140,7 +140,7 @@ func TestGetRestoreCommandUsesNativeSessionID(t *testing.T) {
 	if !ok {
 		t.Fatal("ok=false, want true")
 	}
-	want := []string{"omp", "--append-system-prompt", "restore rules", "--model", "openai/gpt-5-codex", "--resume", "019e950e-52e0-7411-961b-d380ca7e610f"}
+	want := []string{"omp", "--append-system-prompt", "restore rules", "--model", "openai/gpt-5-codex", "--thinking", "medium", "--resume", "019e950e-52e0-7411-961b-d380ca7e610f"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("cmd = %#v, want %#v", cmd, want)
 	}
@@ -175,6 +175,71 @@ func TestGetRestoreCommandWithoutNativeSessionIDReturnsNotOK(t *testing.T) {
 	}
 	if ok || cmd != nil {
 		t.Fatalf("cmd=%#v ok=%v, want nil false", cmd, ok)
+	}
+}
+
+func TestGetLaunchCommandMapsPermissionModeToApprovalMode(t *testing.T) {
+	tests := []struct {
+		name   string
+		mode   ports.PermissionMode
+		effort string
+		want   []string
+	}{
+		{name: "unset defers to OMP settings", mode: "", want: []string{"omp", "fix it"}},
+		{name: "default defers to OMP settings", mode: ports.PermissionModeDefault, want: []string{"omp", "fix it"}},
+		{name: "accept edits uses write", mode: ports.PermissionModeAcceptEdits, want: []string{"omp", "--approval-mode", "write", "fix it"}},
+		{name: "auto uses write", mode: ports.PermissionModeAuto, want: []string{"omp", "--approval-mode", "write", "fix it"}},
+		{name: "bypass uses yolo", mode: ports.PermissionModeBypassPermissions, want: []string{"omp", "--approval-mode", "yolo", "fix it"}},
+		{name: "approval preserves thinking", mode: ports.PermissionModeAuto, effort: "high", want: []string{"omp", "--thinking", "high", "--approval-mode", "write", "fix it"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &Plugin{resolvedBinary: "omp"}
+			cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{Permissions: tt.mode, Config: domain.AgentConfig{Effort: tt.effort}, Prompt: "fix it"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(cmd, tt.want) {
+				t.Fatalf("cmd = %#v, want %#v", cmd, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetRestoreCommandMapsPermissionModeToApprovalMode(t *testing.T) {
+	tests := []struct {
+		name   string
+		mode   ports.PermissionMode
+		effort string
+		want   []string
+	}{
+		{name: "unset defers to OMP settings", mode: "", want: []string{"omp", "--resume", "native-omp-1"}},
+		{name: "default defers to OMP settings", mode: ports.PermissionModeDefault, want: []string{"omp", "--resume", "native-omp-1"}},
+		{name: "accept edits uses write", mode: ports.PermissionModeAcceptEdits, want: []string{"omp", "--approval-mode", "write", "--resume", "native-omp-1"}},
+		{name: "auto uses write", mode: ports.PermissionModeAuto, want: []string{"omp", "--approval-mode", "write", "--resume", "native-omp-1"}},
+		{name: "bypass uses yolo", mode: ports.PermissionModeBypassPermissions, want: []string{"omp", "--approval-mode", "yolo", "--resume", "native-omp-1"}},
+		{name: "approval preserves thinking", mode: ports.PermissionModeAuto, effort: "high", want: []string{"omp", "--thinking", "high", "--approval-mode", "write", "--resume", "native-omp-1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &Plugin{resolvedBinary: "omp"}
+			cmd, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+				Permissions: tt.mode,
+				Config:      domain.AgentConfig{Effort: tt.effort},
+				Session: ports.SessionRef{
+					Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "native-omp-1"},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok {
+				t.Fatal("ok=false, want true")
+			}
+			if !reflect.DeepEqual(cmd, tt.want) {
+				t.Fatalf("cmd = %#v, want %#v", cmd, tt.want)
+			}
+		})
 	}
 }
 
@@ -372,4 +437,44 @@ func fakeOMPVersionBinary(t *testing.T, version string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestNativeConversationIDUsesSharedOMPSessionID(t *testing.T) {
+	const id = "01a12fa3-6b72-7061-be3f-02314ae3994c"
+	p := &Plugin{}
+	cases := []struct {
+		name         string
+		mode         domain.SessionMode
+		metadata     map[string]string
+		providerConv string
+		wantID       string
+		wantOK       bool
+	}{
+		{name: "tui uncaptured", mode: domain.SessionModeTUI, metadata: map[string]string{}},
+		{name: "tui whitespace", mode: domain.SessionModeTUI, metadata: map[string]string{ports.MetadataKeyAgentSessionID: "  "}},
+		{name: "tui captured", mode: domain.SessionModeTUI, metadata: map[string]string{ports.MetadataKeyAgentSessionID: " " + id + " "}, wantID: id, wantOK: true},
+		{name: "tui ignores provider id", mode: domain.SessionModeTUI, providerConv: id},
+		{name: "chat empty", mode: domain.SessionModeChat},
+		{name: "chat whitespace", mode: domain.SessionModeChat, providerConv: "  "},
+		{name: "chat captured", mode: domain.SessionModeChat, providerConv: " " + id + " ", wantID: id, wantOK: true},
+		{name: "chat ignores agent session id", mode: domain.SessionModeChat, metadata: map[string]string{ports.MetadataKeyAgentSessionID: id}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok, err := p.NativeConversationID(context.Background(), ports.SessionRef{
+				ID: "ao-session-1", Metadata: tc.metadata,
+			}, tc.mode, tc.providerConv)
+			if err != nil || ok != tc.wantOK || got != tc.wantID {
+				t.Fatalf("NativeConversationID = (%q, %v, %v), want (%q, %v, nil)", got, ok, err, tc.wantID, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestNativeConversationIDHonorsContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := (&Plugin{}).NativeConversationID(ctx, ports.SessionRef{}, domain.SessionModeChat, "id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
 }

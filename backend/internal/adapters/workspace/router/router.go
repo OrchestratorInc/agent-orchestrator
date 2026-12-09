@@ -38,6 +38,7 @@ type Workspace struct {
 
 var _ ports.Workspace = (*Workspace)(nil)
 var _ ports.WorkspaceDefaultBranchRefresher = (*Workspace)(nil)
+var _ ports.WorkspaceDefaultBranchBudgetedResolver = (*Workspace)(nil)
 var _ ports.WorkspaceProject = (*Workspace)(nil)
 var _ ports.WorkspaceObserver = (*Workspace)(nil)
 var _ ports.WorkspaceReclaimer = (*Workspace)(nil)
@@ -57,43 +58,36 @@ func (w *Workspace) ResolveDefaultBranch(ctx context.Context, repoPath, configur
 	return w.git.ResolveDefaultBranch(ctx, repoPath, configuredBranch)
 }
 
+// ResolveDefaultBranchWithin delegates budgeted default-branch resolution to
+// the git workspace adapter. An adapter without it resolves under its own budget.
+func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, repoPath, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
+	if budgeted, ok := w.git.(ports.WorkspaceDefaultBranchBudgetedResolver); ok {
+		return budgeted.ResolveDefaultBranchWithin(ctx, remoteCtx, repoPath, configuredBranch)
+	}
+	return w.git.ResolveDefaultBranch(ctx, repoPath, configuredBranch)
+}
+
 // FetchDefaultBranch delegates default-branch fetching to the git workspace adapter.
 func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, target ports.WorkspaceDefaultBranch) error {
 	return w.git.FetchDefaultBranch(ctx, repoPath, target)
 }
 
-// NameTaskWorkspace delegates task naming to the Git adapter.
-func (w *Workspace) NameTaskWorkspace(ctx context.Context, info ports.WorkspaceProjectInfo, branch, name string) (ports.WorkspaceProjectInfo, error) {
+// RenameTaskBranch delegates task branch naming to the Git adapter.
+func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspaceProjectInfo, branch string) (ports.WorkspaceProjectInfo, error) {
 	namer, ok := w.git.(ports.WorkspaceTaskNamer)
 	if !ok {
 		return info, errors.New("workspace router: Git adapter does not support task naming")
 	}
-	return namer.NameTaskWorkspace(ctx, info, branch, name)
+	return namer.RenameTaskBranch(ctx, info, branch)
 }
 
-// RepairTaskWorkspace repairs registrations after interrupted task naming.
-func (w *Workspace) RepairTaskWorkspace(ctx context.Context, info ports.WorkspaceProjectInfo) (ports.WorkspaceProjectInfo, error) {
+// RevertTaskBranch delegates an exact task branch undo to the Git adapter.
+func (w *Workspace) RevertTaskBranch(ctx context.Context, renamed, original ports.WorkspaceProjectInfo) (ports.WorkspaceProjectInfo, error) {
 	namer, ok := w.git.(ports.WorkspaceTaskNamer)
 	if !ok {
-		return info, errors.New("workspace router: Git adapter does not support task naming")
+		return renamed, errors.New("workspace router: Git adapter does not support task naming")
 	}
-	return namer.RepairTaskWorkspace(ctx, info)
-}
-
-// RecoverTaskWorkspace resumes a Git naming journal when the adapter supports it.
-func (w *Workspace) RecoverTaskWorkspace(ctx context.Context, projectID domain.ProjectID, id domain.SessionID) (ports.WorkspaceProjectInfo, bool, error) {
-	if recovery, ok := w.git.(ports.WorkspaceTaskNamingRecovery); ok {
-		return recovery.RecoverTaskWorkspace(ctx, projectID, id)
-	}
-	return ports.WorkspaceProjectInfo{}, false, nil
-}
-
-// CompleteTaskWorkspaceNaming acknowledges a saved or destroyed Git workspace.
-func (w *Workspace) CompleteTaskWorkspaceNaming(ctx context.Context, info ports.WorkspaceProjectInfo) error {
-	if recovery, ok := w.git.(ports.WorkspaceTaskNamingRecovery); ok {
-		return recovery.CompleteTaskWorkspaceNaming(ctx, info)
-	}
-	return nil
+	return namer.RevertTaskBranch(ctx, renamed, original)
 }
 
 // Create delegates session workspace creation to the project-appropriate

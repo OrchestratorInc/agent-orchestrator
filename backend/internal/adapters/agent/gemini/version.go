@@ -2,11 +2,12 @@ package gemini
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"strconv"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -27,12 +28,16 @@ func supportedVersion(output string) bool {
 func checkVersion(ctx context.Context, binary string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	output, err := aoprocess.CommandContext(ctx, binary, "--version").Output()
+	cmd := aoprocess.CommandContext(ctx, binary, "--version")
+	// The npm launcher is `#!/usr/bin/env node`; a daemon PATH without the
+	// user's Node manager would fail the probe though Gemini works in a shell.
+	cmd.Env = agentlaunch.ProcessEnvForLaunchBinary(ctx, binary)
+	output, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("gemini: check CLI version: %w", err)
+		return errors.Errorf("gemini: check CLI version: %w", err)
 	}
 	if !supportedVersion(string(output)) {
-		return fmt.Errorf("gemini: CLI 0.60.0 or newer is required")
+		return errors.Errorf("gemini: CLI 0.60.0 or newer is required")
 	}
 	return nil
 }

@@ -1,0 +1,866 @@
+package chat_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+)
+
+const (
+	handoffSource = "acct-a"
+	handoffTarget = "acct-b"
+)
+
+type fakeHandoffAccounts struct {
+	st       *sqlite.Store
+	provider domain.AgentAccountProvider
+	mu       sync.Mutex
+	target   string
+	calls    int
+	onTarget func()
+}
+
+func (a *fakeHandoffAccounts) SessionAccountID(ctx context.Context, id domain.SessionID, _ domain.AgentHarness) (string, error) {
+	account, _, err := a.st.GetSessionAgentAccount(ctx, id, a.provider)
+	return account, err
+}
+
+func (a *fakeHandoffAccounts) HandoffTarget(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, _ string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls++
+	if a.onTarget != nil {
+		a.onTarget()
+	}
+	return a.target, nil
+}
+
+type fakeHandoffMover struct {
+	st       *sqlite.Store
+	now      func() time.Time
+	provider domain.AgentAccountProvider
+	mu       sync.Mutex
+	started  []domain.SessionInterfaceTransition
+	err      error
+}
+
+func (m *fakeHandoffMover) StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, policy domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return domain.SessionInterfaceTransition{}, m.err
+	}
+	source, _, err := m.st.GetSessionAgentAccount(ctx, id, m.provider)
+	if err != nil {
+		return domain.SessionInterfaceTransition{}, err
+	}
+	now := m.now()
+	rec, created, err := m.st.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+		ID: uuid.NewString(), SessionID: id, SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeChat,
+		Policy: policy, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict, Phase: domain.SessionInterfaceTransitionRequested,
+		SourceAccountID: source, TargetAccountID: accountID, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		return domain.SessionInterfaceTransition{}, err
+	}
+	if !created {
+		return rec, errors.New("transition in progress")
+	}
+	m.started = append(m.started, rec)
+	return rec, nil
+}
+
+func (m *fakeHandoffMover) moves() []domain.SessionInterfaceTransition {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]domain.SessionInterfaceTransition(nil), m.started...)
+}
+
+func (m *fakeHandoffMover) finish(t *testing.T, phase domain.SessionInterfaceTransitionPhase) {
+	t.Helper()
+	ctx := context.Background()
+	moves := m.moves()
+	if len(moves) == 0 {
+		t.Fatal("no account move was started")
+	}
+	last := moves[len(moves)-1]
+	if phase == domain.SessionInterfaceTransitionCompleted {
+		if err := m.st.BindSessionAgentAccount(ctx, last.SessionID, m.provider, last.TargetAccountID, m.now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ok, err := m.st.AdvanceSessionInterfaceTransition(ctx, last.ID, domain.SessionInterfaceTransitionRequested, phase, "", "", "rolled back in test", m.now())
+	if err != nil || !ok {
+		t.Fatalf("finish move: %v %v", ok, err)
+	}
+}
+
+type handoffHarness struct {
+	*harness
+	provider domain.AgentAccountProvider
+	accounts *fakeHandoffAccounts
+	mover    *fakeHandoffMover
+	enabled  atomic.Bool
+}
+
+func newHandoffHarness(t *testing.T, agentHarness domain.AgentHarness) *handoffHarness {
+	t.Helper()
+	return handoffHarnessFor(t, newHarnessForHarness(t, agentHarness), agentHarness)
+}
+
+func handoffHarnessFor(t *testing.T, h *harness, agentHarness domain.AgentHarness) *handoffHarness {
+	t.Helper()
+	provider, _ := domain.AgentAccountProviderFor(agentHarness)
+	if err := h.st.BindSessionAgentAccount(context.Background(), testSession, provider, handoffSource, h.now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	hh := &handoffHarness{
+		harness: h, provider: provider,
+		accounts: &fakeHandoffAccounts{st: h.st, provider: provider, target: handoffTarget},
+		mover:    &fakeHandoffMover{st: h.st, now: h.now, provider: provider},
+	}
+	hh.enabled.Store(true)
+	hh.wire(h.svc)
+	return hh
+}
+
+func (hh *handoffHarness) wire(svc *chatsvc.Service) {
+	svc.SetAccountHandoff(func(context.Context) bool { return hh.enabled.Load() }, hh.accounts, hh.mover)
+}
+
+func (hh *handoffHarness) limitOwnAccount(usedPercent float64) {
+	hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		return handoffSource, domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{UsedPercent: usedPercent}}}, nil
+	}))
+}
+
+func (hh *handoffHarness) tick(t *testing.T) {
+	t.Helper()
+	if err := hh.svc.HandoffUsageLimitedTurns(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (hh *handoffHarness) boundAccount(t *testing.T) string {
+	t.Helper()
+	account, _, err := hh.st.GetSessionAgentAccount(context.Background(), testSession, hh.provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return account
+}
+
+func usageLimitMessage(agentHarness domain.AgentHarness, knownReset bool, now time.Time) string {
+	if !knownReset {
+		return "You've hit your usage limit. Please try again later."
+	}
+	if agentHarness == domain.HarnessCodex {
+		return fmt.Sprintf("Usage limit exceeded\n\nYou've hit your usage limit.\n\nResets at %s", now.Add(time.Minute).Format(time.RFC3339))
+	}
+	return timedUsageLimit
+}
+
+func handoffNotes(t *testing.T, h *harness, turnID string) (notes int, retry string) {
+	t.Helper()
+	conversation, err := h.st.ConversationForSession(context.Background(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := h.st.LoadConversationSnapshot(context.Background(), conversation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, activity := range rows.Activities {
+		if activity.ProviderItemID != "account-handoff:"+turnID {
+			continue
+		}
+		var detail struct{ Event, AccountID, Retry string }
+		if err := json.Unmarshal(activity.Detail, &detail); err != nil || detail.Event != chatsvc.AccountHandoffEvent || detail.AccountID != handoffTarget {
+			t.Fatalf("handoff note detail = %s (%v)", activity.Detail, err)
+		}
+		notes, retry = notes+1, detail.Retry
+	}
+	return notes, retry
+}
+
+var bothAccountHarnesses = []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex}
+
+func TestAccountHandoffMovesAndRetriesExactlyOnce(t *testing.T) {
+	for _, agentHarness := range bothAccountHarnesses {
+		t.Run(string(agentHarness), func(t *testing.T) {
+			hh := newHandoffHarness(t, agentHarness)
+			ctx := context.Background()
+			source := failUsageLimitedTurn(t, hh.harness, usageLimitMessage(agentHarness, true, hh.now()))
+
+			hh.tick(t)
+			if moves := hh.mover.moves(); len(moves) != 1 || moves[0].TargetAccountID != handoffTarget || moves[0].Policy != domain.SessionInterfaceTransitionDrain {
+				t.Fatalf("moves = %+v", moves)
+			}
+			hh.tick(t)
+			if got := len(hh.conv.sentMessages()); got != 1 {
+				t.Fatalf("dispatches before commit = %d", got)
+			}
+
+			hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+			var ticks sync.WaitGroup
+			for range 8 {
+				ticks.Go(func() { _ = hh.svc.HandoffUsageLimitedTurns(ctx) })
+			}
+			ticks.Wait()
+			hh.tick(t)
+			hh.tick(t)
+
+			if got := len(hh.conv.sentMessages()); got != 2 {
+				t.Fatalf("dispatches = %d, want the original and one retry", got)
+			}
+			retryID, found, err := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID)
+			if err != nil || !found {
+				t.Fatalf("retry link: %v %v", found, err)
+			}
+			if notes, retry := handoffNotes(t, hh.harness, source.ID); notes != 1 || retry != "sent" {
+				t.Fatalf("handoff notes = %d, retry = %q", notes, retry)
+			}
+			if len(hh.mover.moves()) != 1 || hh.boundAccount(t) != handoffTarget {
+				t.Fatalf("moves=%d account=%s", len(hh.mover.moves()), hh.boundAccount(t))
+			}
+			retry, err := hh.st.TurnByID(ctx, retryID)
+			if err != nil || retry.RetryOfTurnID != source.ID {
+				t.Fatalf("retry lineage = %+v, %v", retry, err)
+			}
+		})
+	}
+}
+
+func TestAccountHandoffNoCandidateKeepsAccount(t *testing.T) {
+	for _, agentHarness := range bothAccountHarnesses {
+		for _, knownReset := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/known-reset=%v", agentHarness, knownReset), func(t *testing.T) {
+				hh := newHandoffHarness(t, agentHarness)
+				hh.accounts.target = ""
+				source := failUsageLimitedTurn(t, hh.harness, usageLimitMessage(agentHarness, knownReset, hh.now()))
+				hh.tick(t)
+				if len(hh.mover.moves()) != 0 || hh.boundAccount(t) != handoffSource {
+					t.Fatal("moved without a candidate")
+				}
+				stored, err := hh.st.TurnByID(context.Background(), source.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stored.UsageLimit.AutoResume != knownReset {
+					t.Fatalf("auto-resume = %v, want %v (known reset)", stored.UsageLimit.AutoResume, knownReset)
+				}
+				if got := len(hh.conv.sentMessages()); got != 1 {
+					t.Fatalf("dispatches = %d", got)
+				}
+			})
+		}
+	}
+}
+
+func TestAccountHandoffRollbackKeepsAccount(t *testing.T) {
+	for _, agentHarness := range bothAccountHarnesses {
+		for _, phase := range []domain.SessionInterfaceTransitionPhase{domain.SessionInterfaceTransitionFailed, domain.SessionInterfaceTransitionCancelled} {
+			t.Run(fmt.Sprintf("%s/%s", agentHarness, phase), func(t *testing.T) {
+				hh := newHandoffHarness(t, agentHarness)
+				source := failUsageLimitedTurn(t, hh.harness, usageLimitMessage(agentHarness, true, hh.now()))
+				hh.tick(t)
+				hh.mover.finish(t, phase)
+				hh.tick(t)
+				hh.tick(t)
+				if hh.boundAccount(t) != handoffSource {
+					t.Fatalf("account = %s", hh.boundAccount(t))
+				}
+				if got := len(hh.conv.sentMessages()); got != 1 {
+					t.Fatalf("dispatches after rollback = %d", got)
+				}
+				stored, _ := hh.st.TurnByID(context.Background(), source.ID)
+				if want := phase == domain.SessionInterfaceTransitionFailed; stored.UsageLimit.AutoResume != want {
+					t.Fatalf("auto-resume = %v, want %v", stored.UsageLimit.AutoResume, want)
+				}
+				if notes, _ := handoffNotes(t, hh.harness, source.ID); notes != 0 {
+					t.Fatal("a rolled-back move wrote a note")
+				}
+			})
+		}
+	}
+}
+
+func TestAccountHandoffOffClaimsNothing(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	hh.enabled.Store(false)
+	failUsageLimitedTurn(t, hh.harness, usageLimitMessage(domain.HarnessCodex, true, hh.now()))
+	hh.tick(t)
+	if hh.accounts.calls != 0 {
+		t.Fatal("claimed with the setting off")
+	}
+	hh.enabled.Store(true)
+	hh.advance(11 * time.Minute)
+	hh.tick(t)
+	if hh.accounts.calls != 0 || len(hh.mover.moves()) != 0 {
+		t.Fatal("an old failure was handed off")
+	}
+}
+
+func TestAccountHandoffTurnedOffDuringSelectionDoesNotMove(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	hh.accounts.onTarget = func() { hh.enabled.Store(false) }
+	failUsageLimitedTurn(t, hh.harness, usageLimitMessage(domain.HarnessCodex, true, hh.now()))
+	hh.tick(t)
+	if hh.accounts.calls != 1 || len(hh.mover.moves()) != 0 {
+		t.Fatal("moved after the setting was turned off")
+	}
+}
+
+func TestAccountHandoffDoesNotPingPong(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, hh.harness, usageLimitMessage(domain.HarnessCodex, true, hh.now()))
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	hh.tick(t)
+	retryID, found, err := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID)
+	if err != nil || !found {
+		t.Fatalf("retry: %v %v", found, err)
+	}
+	retry, err := hh.st.TurnByID(ctx, retryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(domain.HarnessCodex, true, hh.now()))})
+	failedTurnSnapshot(t, hh.harness, retryID)
+	hh.accounts.target = handoffSource
+	hh.tick(t)
+	if moves := hh.mover.moves(); len(moves) != 1 {
+		t.Fatalf("moves = %d, want the first only", len(moves))
+	}
+	if got := len(hh.conv.sentMessages()); got != 2 {
+		t.Fatalf("dispatches = %d", got)
+	}
+}
+
+func TestAccountHandoffWithdrawsRetryForNewerPrompt(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, hh.harness, timedUsageLimit)
+	hh.tick(t)
+	if _, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "never mind", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	hh.tick(t)
+	if _, found, _ := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); found {
+		t.Fatal("retried a superseded prompt")
+	}
+	if got := len(hh.conv.sentMessages()); got != 2 {
+		t.Fatalf("dispatches = %d", got)
+	}
+	if _, got := handoffNotes(t, hh.harness, source.ID); got != "skipped" {
+		t.Fatalf("handoff note retry = %q", got)
+	}
+}
+
+func TestAccountHandoffRestartLeavesThePromptToThePerson(t *testing.T) {
+	for _, agentHarness := range bothAccountHarnesses {
+		t.Run(string(agentHarness), func(t *testing.T) {
+			hh := newHandoffHarness(t, agentHarness)
+			ctx := context.Background()
+			source := failUsageLimitedTurn(t, hh.harness, usageLimitMessage(agentHarness, true, hh.now()))
+			hh.tick(t)
+			if err := hh.svc.Stop(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+			hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+
+			hh.advance(time.Second)
+			provider := newFakeConversation()
+			provider.turnSeq = 100
+			svc := chatsvc.New(chatsvc.Options{
+				Store: hh.st, Reader: fullSnapshotReader(hh.st), PageReader: boundedSnapshotReader(hh.st), Sessions: hh.st,
+				Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}, NewID: uuid.NewString, Now: hh.now,
+			})
+			if _, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject,
+				Harness: agentHarness, WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1"}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = svc.Stop(ctx, testSession) })
+			hh.wire(svc)
+			for range 3 {
+				if err := svc.HandoffUsageLimitedTurns(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := len(provider.sentMessages()); got != 0 {
+				t.Fatalf("retries after restart = %d", got)
+			}
+			if len(hh.mover.moves()) != 1 || hh.boundAccount(t) != handoffTarget {
+				t.Fatalf("moves=%d account=%s", len(hh.mover.moves()), hh.boundAccount(t))
+			}
+			if _, found, _ := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); found {
+				t.Fatal("retried a turn from before the restart")
+			}
+		})
+	}
+}
+
+func TestAccountHandoffSkipsRetryWhenTheSessionLeftTheTarget(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, hh.harness, usageLimitMessage(domain.HarnessCodex, true, hh.now()))
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, "acct-c", hh.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	hh.tick(t)
+	if _, found, _ := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); found {
+		t.Fatal("retried after the session left the target account")
+	}
+}
+
+func TestAccountHandoffDeferredRetrySkipsAfterTheSessionLeftTheTarget(t *testing.T) {
+	h, _ := hibernationHarnessWith(t, "", func(opts *chatsvc.Options) { opts.HibernationEnabled = func() bool { return true } })
+	hh := handoffHarnessFor(t, h, domain.HarnessCodex)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, h, usageLimitMessage(domain.HarnessCodex, true, h.now()))
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept {
+		t.Fatalf("hibernate = %v, %v", slept, err)
+	}
+	var wakes atomic.Int32
+	h.svc.SetWakeCallback(func(context.Context, domain.SessionID) error {
+		wakes.Add(1)
+		return errors.New("native resume refused")
+	})
+	if err := h.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("a failed wake reported success")
+	}
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, "acct-c", h.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Minute)
+	hh.tick(t)
+	if wakes.Load() != 1 {
+		t.Fatalf("wakes = %d, want no retry attempt after the session left the target", wakes.Load())
+	}
+	if _, retry := handoffNotes(t, h, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+}
+
+func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
+	resumed := newFakeConversation()
+	resumed.turnSeq = 100
+	h, old := hibernationHarnessWith(t, "", func(opts *chatsvc.Options) {
+		opts.HibernationEnabled = func() bool { return true }
+		driver := opts.Drivers.(fakeRegistry).driver.(fakeDriver)
+		driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) { return resumed, nil }
+		opts.Drivers = fakeRegistry{driver: driver}
+	})
+	hh := handoffHarnessFor(t, h, domain.HarnessCodex)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, h, usageLimitMessage(domain.HarnessCodex, true, h.now()))
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept {
+		t.Fatalf("hibernate = %v, %v", slept, err)
+	}
+	var wakes atomic.Int32
+	h.svc.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
+		if wakes.Add(1) == 1 {
+			return errors.New("native resume refused")
+		}
+		record, _, err := hh.st.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if applied, err := hh.st.SetSessionHibernated(ctx, id, record.Revision, nil); err != nil || !applied {
+			return errors.New("could not clear hibernation marker")
+		}
+		_, err = h.svc.Start(ctx, chatsvc.StartConfig{SessionID: id, ProjectID: testProject,
+			Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), ProviderConversationID: old.ProviderConversationID()})
+		return err
+	})
+
+	if err := h.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("a failed wake reported success")
+	}
+	if notes, _ := handoffNotes(t, h, source.ID); notes != 1 {
+		t.Fatalf("handoff notes = %d", notes)
+	}
+	hh.tick(t)
+	if wakes.Load() != 1 {
+		t.Fatalf("wakes inside backoff = %d", wakes.Load())
+	}
+	h.advance(time.Minute)
+	hh.tick(t)
+	hh.tick(t)
+	if wakes.Load() != 2 || len(resumed.sentMessages()) != 1 {
+		t.Fatalf("wakes=%d sends=%d, want one retry after the second wake", wakes.Load(), len(resumed.sentMessages()))
+	}
+	if _, found, err := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); err != nil || !found {
+		t.Fatalf("retry link: %v %v", found, err)
+	}
+	if notes, _ := handoffNotes(t, h, source.ID); notes != 1 {
+		t.Fatalf("handoff notes after retry = %d", notes)
+	}
+}
+
+func failUsageLimitedTurnBehindQueue(t *testing.T, h *harness, queued string, content ...ports.ChatContent) domain.ConversationTurn {
+	t.Helper()
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "finish this task", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman, Content: content,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: queued, ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginAutomation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failed, _ := turnByID(failedTurnSnapshot(t, h, turn.ID), turn.ID)
+	return failed
+}
+
+func TestAccountHandoffMoveKeepsTheHeldQueueOffTheLimitedAccount(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); err != nil {
+		t.Fatalf("prepare handoff: %v", err)
+	}
+	if err := hh.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if got := hh.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want only the limited prompt", got)
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+}
+
+func TestAccountHandoffMoveDrainsAQueueNothingHolds(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for i, text := range []string{"finish this task", "note 1", "note 2"} {
+		if _, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: fmt.Sprintf("c%d", i), Origin: domain.MessageOriginHuman}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := hh.mover.StartAccountTransition(ctx, testSession, handoffTarget, domain.SessionInterfaceTransitionDrain); err != nil {
+		t.Fatal(err)
+	}
+	prepared := make(chan error, 1)
+	go func() {
+		prepared <- hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain)
+	}()
+	for _, text := range []string{"finish this task", "note 1", "note 2"} {
+		var running string
+		hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			running = ""
+			for _, turn := range s.Turns {
+				if turn.State == domain.TurnStateRunning {
+					running = turn.ProviderTurnID
+				}
+			}
+			return running != "" && turnStateByText(t, s)[text] == domain.TurnStateRunning
+		})
+		hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running,
+			TurnState: domain.TurnStateFailed, Err: errors.New("API Error: 529 overloaded")})
+	}
+	if err := <-prepared; err != nil {
+		t.Fatalf("prepare handoff: %v", err)
+	}
+}
+
+func TestAccountHandoffRetriesThePromptBeforeTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	hh.tick(t)
+
+	if got := hh.conv.sentTexts(); len(got) != 2 || got[1] != "finish this task" {
+		t.Fatalf("provider received %v, want the limited prompt again before the queue", got)
+	}
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "sent" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+	if held, err := hh.st.ConversationQueueHeld(ctx, source.ConversationID, hh.now()); err != nil || !held {
+		t.Fatalf("queue held = %v, %v while the retry runs", held, err)
+	}
+
+	retryID, found, err := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID)
+	if err != nil || !found {
+		t.Fatalf("retry link: %v %v", found, err)
+	}
+	retry, err := hh.st.TurnByID(ctx, retryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	hh.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(hh.conv.sentTexts()) == 3 })
+	if got := hh.conv.sentTexts(); got[2] != "queued note" {
+		t.Fatalf("provider received %v, want the queue after the retry", got)
+	}
+}
+
+type failingHoldReleaseStore struct {
+	*store.Store
+	failures atomic.Int32
+}
+
+func (s *failingHoldReleaseStore) ReleaseConversationQueueHeldBy(ctx context.Context, conversationID, turnID string) error {
+	if s.failures.Add(-1) >= 0 {
+		return errors.New("database is locked")
+	}
+	return s.Store.ReleaseConversationQueueHeldBy(ctx, conversationID, turnID)
+}
+
+func TestAccountHandoffSkippedRetryReleasesTheHeldQueue(t *testing.T) {
+	failing := &failingHoldReleaseStore{}
+	failing.failures.Store(1)
+	hh := handoffHarnessFor(t, newHarnessWithConversationAndStoreForHarness(t, nil, func(st *store.Store) chatsvc.Store {
+		failing.Store = st
+		return failing
+	}, domain.HarnessClaudeCode), domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, "acct-c", hh.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := hh.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("handoff finished although its queue release failed")
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, handoffTarget, hh.now().Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	hh.advance(16 * time.Second)
+	hh.tick(t)
+
+	if _, found, _ := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); found {
+		t.Fatal("retried a prompt the handoff had already skipped")
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffGivingUpTheRetryReleasesTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.st.EnqueueSessionInterfaceTransitionMessage(ctx, hh.mover.moves()[0].ID, "client-during-move", "sent during the move",
+		hh.now(), ports.MessageDeliveryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("retried while a message sent during the move was still pending")
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+
+	hh.advance(11 * time.Minute)
+	hh.tick(t)
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffRetryAfterTheSessionLeftTheTargetReleasesTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.st.EnqueueSessionInterfaceTransitionMessage(ctx, hh.mover.moves()[0].ID, "client-during-move", "sent during the move",
+		hh.now(), ports.MessageDeliveryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("retried while a message sent during the move was still pending")
+	}
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, "acct-c", hh.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	hh.advance(time.Minute)
+	hh.tick(t)
+
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffWithdrawnRetryReleasesTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	caps := productionCaps()
+	caps[ports.ChatCapabilityImages] = true
+	hh.conv.setCapabilities(caps)
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note",
+		ports.ChatContent{Type: "image", Data: "aW1hZ2U=", MIMEType: "image/png"})
+	hh.tick(t)
+	hh.conv.setCapabilities(productionCaps())
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	hh.tick(t)
+
+	if _, found, _ := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); found {
+		t.Fatal("retried an image prompt the new account cannot take")
+	}
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffCancelledMoveKeepsTheQueueHeld(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCancelled)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("prepare handoff after the move was cancelled = %v", err)
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+	if got := hh.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want nothing more on the limited account", got)
+	}
+}
+
+func TestAccountHandoffLeavesEventTurnsOnTheirAccount(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	source := failUsageLimitedEvent(t, hh.harness, "CI is failing on PR 12", usageLimitMessage(domain.HarnessClaudeCode, true, hh.now()))
+	hh.tick(t)
+	hh.tick(t)
+	if moves := hh.mover.moves(); len(moves) != 0 {
+		t.Fatalf("moves = %+v, want none", moves)
+	}
+	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || after.UsageLimit.AutoResume {
+		t.Fatalf("source limit = %+v, %v, want no consent the user did not give", after.UsageLimit, err)
+	}
+	resumed, err := hh.svc.RetryTurn(context.Background(), testSession, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: resumed.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(domain.HarnessClaudeCode, true, hh.now()))})
+	failedTurnSnapshot(t, hh.harness, resumed.ID)
+	hh.tick(t)
+	hh.tick(t)
+	if moves := hh.mover.moves(); len(moves) != 0 {
+		t.Fatalf("moves after a refused continue = %+v, want none", moves)
+	}
+}
+
+func TestUsageLimitedResumeMovesToAnotherAccount(t *testing.T) {
+	ctx := context.Background()
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+
+	hh.limitOwnAccount(100)
+	hh.enabled.Store(false)
+	if hh.svc.MoveUsageLimitedSession(ctx, testSession) || hh.accounts.calls != 0 {
+		t.Fatal("moved with the setting off")
+	}
+	hh.enabled.Store(true)
+	hh.accounts.target = ""
+	if hh.svc.MoveUsageLimitedSession(ctx, testSession) || len(hh.mover.moves()) != 0 {
+		t.Fatal("moved without a candidate")
+	}
+	hh.accounts.target = handoffTarget
+	hh.limitOwnAccount(20)
+	if hh.svc.MoveUsageLimitedSession(ctx, testSession) || len(hh.mover.moves()) != 0 {
+		t.Fatal("moved an account that has room")
+	}
+	hh.limitOwnAccount(100)
+	hh.mover.err = errors.New("account is signed out")
+	if hh.svc.MoveUsageLimitedSession(ctx, testSession) {
+		t.Fatal("reported a move that did not start")
+	}
+	hh.mover.err = nil
+	if !hh.svc.MoveUsageLimitedSession(ctx, testSession) {
+		t.Fatal("did not move to the candidate")
+	}
+	hh.mover.finish(t, domain.SessionInterfaceTransitionFailed)
+	hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		return handoffSource, domain.AgentAccountLimits{}, errors.New("could not fetch usage limits")
+	}))
+	if !hh.svc.MoveUsageLimitedSession(ctx, testSession) {
+		t.Fatal("an unreadable meter kept the chat on its account")
+	}
+	if moves := hh.mover.moves(); len(moves) != 2 || moves[0].TargetAccountID != handoffTarget || moves[0].Policy != domain.SessionInterfaceTransitionDrain {
+		t.Fatalf("moves = %+v", moves)
+	}
+}
+
+func TestWakeKnowsWhetherTheChatIsOpen(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("hibernate = %v, %v", hibernated, err)
+	}
+	open := make(chan bool, 2)
+	h.svc.SetWakeCallback(func(_ context.Context, id domain.SessionID) error {
+		open <- h.svc.HasChatView(id)
+		return ports.ErrChatUsageLimited
+	})
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "CI is failing on PR 12"); err != nil {
+		t.Fatal(err)
+	}
+	if <-open {
+		t.Fatal("an event's wake found the chat open")
+	}
+	if err := h.svc.WaitForWake(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SetChatView(ctx, testSession, "view", true); !errors.Is(err, ports.ErrChatUsageLimited) {
+		t.Fatalf("open = %v", err)
+	}
+	if !<-open {
+		t.Fatal("opening the chat did not count as open")
+	}
+}

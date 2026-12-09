@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,6 +54,18 @@ func (s *failReadyProvisionStore) SetSessionProvisionState(ctx context.Context, 
 	return s.fakeStore.SetSessionProvisionState(ctx, id, state, message, now)
 }
 
+// seedRecordingStore keeps the provision state each session row was first
+// inserted with.
+type seedRecordingStore struct {
+	*fakeStore
+	seeded []domain.SessionProvisionState
+}
+
+func (s *seedRecordingStore) CreateSession(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, error) {
+	s.seeded = append(s.seeded, rec.ProvisionState)
+	return s.fakeStore.CreateSession(ctx, rec)
+}
+
 type countingHarnessUseGate struct{ active int }
 
 func (g *countingHarnessUseGate) TryBeginHarnessUse(domain.AgentHarness) (func(), bool) {
@@ -80,7 +93,7 @@ func TestSpawnAsyncChat_AnswersBeforeWorkspaceAndController(t *testing.T) {
 
 func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.SessionKind) {
 	launcher := &recordingLauncher{}
-	m, st, rt := newChatManager(launcher)
+	m, st, rt := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
@@ -137,6 +150,22 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	}
 }
 
+// A view can open the session the moment its row exists. That first row must
+// already read as starting: a ready row with no controller looks stopped.
+func TestSpawnAsyncChat_FirstRowIsProvisioning(t *testing.T) {
+	m, st, _ := newChatManager(t, &recordingLauncher{})
+	store := &seedRecordingStore{fakeStore: st}
+	m.store = store
+	m.browserCapabilities = browsersvc.NewAuthority()
+	deferredBackground(m)
+	if _, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing")); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if len(store.seeded) != 1 || store.seeded[0] != domain.SessionProvisionProvisioning {
+		t.Fatalf("seeded provision states = %v, want [provisioning]", store.seeded)
+	}
+}
+
 func TestSpawnAsyncChatPreservesForegroundEffortDuringBackgroundTitle(t *testing.T) {
 	for _, prepared := range []bool{false, true} {
 		name := "fresh"
@@ -145,7 +174,7 @@ func TestSpawnAsyncChatPreservesForegroundEffortDuringBackgroundTitle(t *testing
 		}
 		t.Run(name, func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			m.dataDir = t.TempDir()
 			m.browserCapabilities = browsersvc.NewAuthority()
 			deferred := deferredBackground(m)
@@ -184,7 +213,7 @@ func TestSpawnAsyncChatPreservesForegroundEffortDuringBackgroundTitle(t *testing
 
 func TestAsyncChatSpawnHoldsHarnessGateThroughControllerStart(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, _, _ := newChatManager(launcher)
+	m, _, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	gate := &countingHarnessUseGate{}
@@ -206,7 +235,7 @@ func TestAsyncChatSpawnHoldsHarnessGateThroughControllerStart(t *testing.T) {
 // messages queued into it — in place, with a reason the user can read.
 func TestSpawnAsyncChat_FailedStartKeepsSessionAndReason(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
@@ -233,9 +262,42 @@ func TestSpawnAsyncChat_FailedStartKeepsSessionAndReason(t *testing.T) {
 	}
 }
 
+// #8905: a chat start whose project folder lost its .git must tell the user
+// how to recover in the "Session setup failed" card, not show git's raw exit
+// 128 from the background workspace step.
+func TestSpawnAsyncChat_ProjectNotARepoShowsRecoveryGuidance(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	m.browserCapabilities = browsersvc.NewAuthority()
+	deferred := deferredBackground(m)
+	ws := m.workspace.(*fakeWorkspace)
+	ws.createErr = fmt.Errorf("gitworktree: worktree list: %w", &ports.WorkspaceNotARepoError{
+		Path: "/work/ws",
+		Err:  errors.New("git -C /work/ws worktree list --porcelain: exit status 128: fatal: not a git repository (or any of the parent directories): .git"),
+	})
+
+	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	(*deferred)[0]()
+
+	stored := st.sessions[rec.ID]
+	if stored.ProvisionState != domain.SessionProvisionFailed {
+		t.Fatalf("provision state = %q, want failed", stored.ProvisionState)
+	}
+	if strings.Contains(stored.ProvisionError, "exit status 128") {
+		t.Fatalf("provision error leaked the raw git failure: %q", stored.ProvisionError)
+	}
+	want, _, _, _ := ProjectNotARepoGuidance(ws.createErr)
+	if stored.ProvisionError != want || !strings.Contains(want, "/work/ws") || !strings.Contains(want, "git init") {
+		t.Fatalf("provision error = %q, want recovery guidance %q", stored.ProvisionError, want)
+	}
+}
+
 func TestSpawnAsyncChat_DrainFailureLeavesRetryableSession(t *testing.T) {
 	launcher := &recordingLauncher{drainErr: errors.New("controller stopped before dispatch")}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
@@ -259,9 +321,196 @@ func TestResumeFailedAsyncChatSpawnRetriesSameSessionAndQueue(t *testing.T) {
 	testResumeFailedAsyncChatSpawn(t, domain.KindWorker)
 }
 
+func TestResumeFailedAsyncChatSpawnPreservesResolvedEffort(t *testing.T) {
+	for _, selection := range []struct {
+		name          string
+		effort        string
+		projectEffort string
+		wantEffort    string
+	}{
+		{name: "high", effort: "high", wantEffort: "high"},
+		{name: "extra_high", effort: "xhigh", wantEffort: "xhigh"},
+		{name: "omitted_without_project_default"},
+		{name: "omitted_with_project_default", projectEffort: "medium", wantEffort: "medium"},
+	} {
+		for _, projectDefault := range []struct {
+			name   string
+			change bool
+		}{
+			{name: "unchanged_defaults"},
+			{name: "changed_defaults", change: true},
+		} {
+			t.Run(selection.name+"/"+projectDefault.name, func(t *testing.T) {
+				launcher := &recordingLauncher{}
+				m, st, _ := newChatManager(t, launcher)
+				m.dataDir = t.TempDir()
+				m.browserCapabilities = browsersvc.NewAuthority()
+				m.modelCatalog = tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+					{ID: "gpt-test", Efforts: []string{"low", "medium", "high", "xhigh"}},
+				}}}
+				deferred := deferredBackground(m)
+				ws := m.workspace.(*fakeWorkspace)
+				ws.createErr = errors.New("temporary git failure")
+				project := st.projects[string(chatTestProject)]
+				project.Config.AgentConfig.Effort = selection.projectEffort
+				st.projects[string(chatTestProject)] = project
+				cfg := asyncChatSpawnConfig("do the thing")
+				cfg.AgentConfig = ports.AgentConfig{Model: "gpt-test", Effort: selection.effort}
+				cfg.EffortOverride = selection.effort != ""
+				rec, _, _, err := m.Spawn(context.Background(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				(*deferred)[0]()
+				failed := st.sessions[rec.ID]
+				if failed.ProvisionState != domain.SessionProvisionFailed {
+					t.Fatalf("initial provision state = %q, want failed", failed.ProvisionState)
+				}
+				if failed.Metadata.Effort != selection.wantEffort {
+					t.Fatalf("saved effort = %q, want %q", failed.Metadata.Effort, selection.wantEffort)
+				}
+
+				if projectDefault.change {
+					project.Config.AgentConfig.Effort = "low"
+					st.projects[string(chatTestProject)] = project
+				}
+				ws.createErr = nil
+				retried, err := m.ResumeAgentWithMode(context.Background(), rec.ID)
+				if err != nil {
+					t.Fatalf("retry failed start: %v", err)
+				}
+				if retried.Session.ID != rec.ID || len(*deferred) != 2 {
+					t.Fatal("retry did not reuse the failed session with one background start")
+				}
+				(*deferred)[1]()
+				if len(launcher.started) != 1 {
+					t.Fatalf("controllers started = %d, want 1", len(launcher.started))
+				}
+				if got := launcher.started[0]; got.Model != "gpt-test" || got.Effort != selection.wantEffort {
+					t.Fatalf("retried model/effort = %q/%q, want gpt-test/%q", got.Model, got.Effort, selection.wantEffort)
+				}
+				ready := st.sessions[rec.ID]
+				if ready.ProvisionState != domain.SessionProvisionReady || ready.Metadata.Effort != selection.wantEffort {
+					t.Fatalf("retry state/effort = %q/%q, want ready/%q", ready.ProvisionState, ready.Metadata.Effort, selection.wantEffort)
+				}
+				if len(launcher.queued) != 1 || len(launcher.drained) != 1 {
+					t.Fatalf("prompts queued = %d, queues drained = %d, want 1 each", len(launcher.queued), len(launcher.drained))
+				}
+			})
+		}
+	}
+}
+
+func TestResumeFailedAsyncChatSpawnRevalidatesSavedTuning(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		model        string
+		chatModel    string
+		catalogDrift bool
+		catalogError bool
+		wantModel    string
+		wantEffort   string
+	}{
+		{name: "empty_saved_model_ignores_changed_project_model", model: "", wantEffort: "xhigh"},
+		{name: "provider_default_capabilities_changed", model: "", catalogDrift: true},
+		{name: "empty_saved_model_then_chat_model_lacks_effort", model: "", chatModel: "small", wantModel: "small"},
+		{name: "empty_saved_model_then_chat_model_supports_effort", model: "", chatModel: "large", wantModel: "large", wantEffort: "xhigh"},
+		{name: "chat_model_lacks_saved_effort", model: "original", chatModel: "small", wantModel: "small"},
+		{name: "chat_model_supports_saved_effort", model: "original", chatModel: "large", wantModel: "large", wantEffort: "xhigh"},
+		{name: "saved_model_capabilities_changed", model: "original", catalogDrift: true, wantModel: "original"},
+		{name: "catalog_unavailable", model: "original", catalogError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, st, _ := newChatManager(t, launcher)
+			m.dataDir = t.TempDir()
+			m.browserCapabilities = browsersvc.NewAuthority()
+			catalog := ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+				{ID: "original", IsDefault: true, Efforts: []string{"high", "xhigh"}},
+				{ID: "small", Efforts: []string{"low", "medium"}},
+				{ID: "large", Efforts: []string{"high", "xhigh"}},
+			}}
+			m.modelCatalog = tuningCatalog{catalog: catalog}
+			deferred := deferredBackground(m)
+			ws := m.workspace.(*fakeWorkspace)
+			ws.createErr = errors.New("temporary git failure")
+			cfg := asyncChatSpawnConfig("do the thing")
+			cfg.AgentConfig = ports.AgentConfig{Model: tc.model, Effort: "xhigh"}
+			cfg.EffortOverride = true
+			rec, _, _, err := m.Spawn(context.Background(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			(*deferred)[0]()
+			failed := st.sessions[rec.ID]
+			if failed.ProvisionState != domain.SessionProvisionFailed || failed.Metadata.ProviderConversationID != "" {
+				t.Fatalf("initial failure = %+v, want failed before provider start", failed)
+			}
+			if failed.Metadata.Model != tc.model || failed.Metadata.Effort != "xhigh" {
+				t.Fatalf("saved model/effort = %q/%q, want %q/xhigh", failed.Metadata.Model, failed.Metadata.Effort, tc.model)
+			}
+			project := st.projects[string(chatTestProject)]
+			project.Config.AgentConfig = domain.AgentConfig{Model: "small", Effort: "low"}
+			st.projects[string(chatTestProject)] = project
+			if tc.chatModel != "" {
+				if err := m.PersistChatModel(context.Background(), rec.ID, tc.chatModel); err != nil {
+					t.Fatal(err)
+				}
+				updated := st.sessions[rec.ID]
+				if updated.Metadata.Model != tc.chatModel || updated.Metadata.Effort != "xhigh" {
+					t.Fatalf("saved pair before Retry = %q/%q, want %q/xhigh", updated.Metadata.Model, updated.Metadata.Effort, tc.chatModel)
+				}
+			}
+			if tc.catalogDrift {
+				catalog.Models[0].Efforts = []string{"low", "medium"}
+			}
+			var refreshes []bool
+			refreshed := make(chan struct{}, 4)
+			m.modelCatalog = refreshRecordingCatalog{saved: catalog, fresh: catalog, refreshes: &refreshes, refreshed: refreshed}
+			if tc.catalogError {
+				m.modelCatalog = tuningCatalog{err: errors.New("catalog offline")}
+			}
+			ws.createErr = nil
+			_, err = m.ResumeAgentWithMode(context.Background(), rec.ID)
+			if tc.catalogError {
+				// An unreadable catalog no longer blocks the retry: the CLI decides.
+				if err != nil || len(*deferred) != 2 {
+					t.Fatalf("catalog error = %v, deferred starts = %d, want the retry to go ahead", err, len(*deferred))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			(*deferred)[1]()
+			if len(launcher.started) != 1 {
+				t.Fatalf("controllers started = %d, want 1", len(launcher.started))
+			}
+			if got := launcher.started[0]; got.Model != tc.wantModel || got.Effort != tc.wantEffort {
+				t.Fatalf("launch model/effort = %q/%q, want %q/%q", got.Model, got.Effort, tc.wantModel, tc.wantEffort)
+			}
+			ready := st.sessions[rec.ID]
+			if ready.ProvisionState != domain.SessionProvisionReady || ready.Metadata.Model != tc.wantModel || ready.Metadata.Effort != tc.wantEffort {
+				t.Fatalf("persisted retry = %+v, want ready with launched tuning", ready)
+			}
+			if len(refreshes) == 0 {
+				t.Fatalf("catalog reads = %v, want validation against the saved catalog", refreshes)
+			}
+			if tc.catalogDrift {
+				// Drift is answered from the saved catalog; the rediscovery runs
+				// in the background rather than inside the retry.
+				waitForBackgroundRefresh(t, refreshed)
+			}
+			if len(launcher.queued) != 1 || len(launcher.drained) != 1 {
+				t.Fatalf("opening prompts = %d, drains = %d, want 1 each", len(launcher.queued), len(launcher.drained))
+			}
+		})
+	}
+}
+
 func testResumeFailedAsyncChatSpawn(t *testing.T, kind domain.SessionKind) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	gate := &countingHarnessUseGate{}
@@ -315,7 +564,7 @@ func testResumeFailedAsyncChatSpawn(t *testing.T, kind domain.SessionKind) {
 }
 
 func TestResumeCannotStartSecondControllerDuringInitialAsyncSpawn(t *testing.T) {
-	m, _, _ := newChatManager(&recordingLauncher{})
+	m, _, _ := newChatManager(t, &recordingLauncher{})
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
@@ -410,7 +659,7 @@ func TestResumeFailedAsyncChatSpawnRetriesAttachmentProjection(t *testing.T) {
 
 func TestResumeFailedAsyncChatSpawnReusesPublishedWorkspace(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	workspacePath := t.TempDir()
@@ -446,7 +695,7 @@ func TestResumeFailedAsyncChatSpawnReusesPublishedWorkspace(t *testing.T) {
 
 func TestResumeFailedAsyncChatSpawnAdoptsLiveController(t *testing.T) {
 	launcher := &recordingLauncher{live: true}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
 		Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
@@ -465,6 +714,36 @@ func TestResumeFailedAsyncChatSpawnAdoptsLiveController(t *testing.T) {
 	}
 }
 
+func TestResumeFailedAsyncChatSpawnExistingConversationBypassesLaunchTuning(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	m.dataDir = t.TempDir()
+	var catalogCalls int
+	m.modelCatalog = tuningCatalog{err: errors.New("catalog offline"), calls: &catalogCalls}
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		ProvisionState: domain.SessionProvisionFailed,
+		Metadata: domain.SessionMetadata{
+			WorkspacePath: t.TempDir(), Branch: "ao/mer-1",
+			ProviderConversationID: "thread-existing", Model: "small", Effort: "xhigh",
+		},
+	}
+	result, err := m.ResumeAgentWithMode(context.Background(), "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Session.ProvisionState != domain.SessionProvisionReady || catalogCalls != 0 {
+		t.Fatalf("existing conversation retry state = %q, catalog calls = %d, want ready without new-launch validation", result.Session.ProvisionState, catalogCalls)
+	}
+	if result.Session.Metadata.Effort != "xhigh" || len(launcher.started) != 1 || launcher.started[0].ProviderConversationID != "thread-existing" {
+		t.Fatalf("retry did not resume the existing provider conversation: %+v", launcher.started)
+	}
+	if len(launcher.queued) != 0 || len(launcher.drained) != 1 {
+		t.Fatalf("prompts queued = %d, queues drained = %d, want 0 and 1", len(launcher.queued), len(launcher.drained))
+	}
+}
+
 func TestResumeFailedAsyncChatSpawnResetsChecklist(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		for _, failure := range []string{"", "drain", "ready"} {
@@ -477,7 +756,7 @@ func TestResumeFailedAsyncChatSpawnResetsChecklist(t *testing.T) {
 				if failure == "drain" {
 					launcher.drainErr = errors.New("drain failed")
 				}
-				m, st, _ := newChatManager(launcher)
+				m, st, _ := newChatManager(t, launcher)
 				if failure == "ready" {
 					m.store = &failReadyProvisionStore{fakeStore: st}
 				}
@@ -506,7 +785,7 @@ func TestResumeFailedAsyncChatSpawnResetsChecklist(t *testing.T) {
 }
 
 func TestCancelAsyncChatSpawnClearsStaleStartingState(t *testing.T) {
-	m, st, _ := newChatManager(&recordingLauncher{})
+	m, st, _ := newChatManager(t, &recordingLauncher{})
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID: "mer-1", ProvisionState: domain.SessionProvisionProvisioning,
 	}
@@ -523,7 +802,7 @@ func TestCancelAsyncChatSpawnClearsStaleStartingState(t *testing.T) {
 // client, deleting it would turn an open session into a 404.
 func TestSpawnAsyncChat_PublishedSessionIsNeverDeleted(t *testing.T) {
 	launcher := &recordingLauncher{startErr: errors.New("provider refused the session")}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 
@@ -551,7 +830,7 @@ func TestSpawnAsyncChat_PublishedSessionIsNeverDeleted(t *testing.T) {
 // for the desktop's bounded readiness poll to give up on a healthy session.
 func TestSpawnAsyncChat_PublishesTheWorktreeBeforeTheController(t *testing.T) {
 	launcher := &recordingLauncher{startErr: errors.New("provider is slow today")}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 
@@ -581,7 +860,7 @@ func TestSpawnAsyncChat_PublishesTheWorktreeBeforeTheController(t *testing.T) {
 
 func TestSpawnAsyncChat_DaemonShutdownCancelsAndWaitsForWorker(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	daemonCtx, cancelDaemon := context.WithCancel(context.Background())
 	m.backgroundContext = daemonCtx
@@ -612,7 +891,7 @@ func TestSpawnAsyncChat_DaemonShutdownCancelsAndWaitsForWorker(t *testing.T) {
 
 func TestSpawnAsyncChat_ReadyWriteFailureMarksSessionFailed(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.store = &failReadyProvisionStore{fakeStore: st}
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
@@ -631,7 +910,7 @@ func TestSpawnAsyncChat_ReadyWriteFailureMarksSessionFailed(t *testing.T) {
 }
 
 func TestSpawnAsyncChat_FailedCleanupRetainsWorkspacePath(t *testing.T) {
-	m, st, _ := newChatManager(&recordingLauncher{})
+	m, st, _ := newChatManager(t, &recordingLauncher{})
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
@@ -653,7 +932,7 @@ func TestSpawnAsyncChat_FailedCleanupRetainsWorkspacePath(t *testing.T) {
 }
 
 func TestSpawnAsyncChat_WorktreeRecordFailurePreservesDirtyWorkspace(t *testing.T) {
-	m, st, _ := newChatManager(&recordingLauncher{})
+	m, st, _ := newChatManager(t, &recordingLauncher{})
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 	project := st.projects[string(chatTestProject)]
@@ -679,7 +958,7 @@ func TestSpawnAsyncChat_WorktreeRecordFailurePreservesDirtyWorkspace(t *testing.
 }
 
 func TestDestroySpawnWorkspace_FailedProjectCleanupRetainsWorktreeRows(t *testing.T) {
-	m, st, _ := newChatManager(&recordingLauncher{})
+	m, st, _ := newChatManager(t, &recordingLauncher{})
 	ws := m.workspace.(*fakeWorkspace)
 	ws.destroyErr = errors.New("dirty worktree")
 	info := ports.WorkspaceInfo{SessionID: "mer-1", Path: t.TempDir()}
@@ -702,7 +981,7 @@ func TestDestroySpawnWorkspace_FailedProjectCleanupRetainsWorktreeRows(t *testin
 
 func TestSpawnAsyncChat_KillFencesWorkspacePublicationAndControllerStart(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	blockingStore := &blockingWorkspacePublishStore{
 		fakeStore: st,
@@ -761,7 +1040,7 @@ func TestSpawnAsyncChat_KillFencesWorkspacePublicationAndControllerStart(t *test
 
 func TestSpawnAsyncChat_PreparedProvisionFailureClearsRemovedWorkspace(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	ws := m.workspace.(*fakeWorkspace)
 	ws.path = t.TempDir()
@@ -797,7 +1076,7 @@ func TestSpawnAsyncChat_PreparedProvisionFailureClearsRemovedWorkspace(t *testin
 // A restart leaves nothing behind that could finish a background start, so a
 // row left mid-start must not read as "still starting" forever.
 func TestFailInterruptedProvisioning(t *testing.T) {
-	m, st, _ := newChatManager(&recordingLauncher{})
+	m, st, _ := newChatManager(t, &recordingLauncher{})
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
 		Mode: domain.SessionModeChat, ProvisionState: domain.SessionProvisionProvisioning,
@@ -827,11 +1106,11 @@ func TestFailInterruptedProvisioning(t *testing.T) {
 // queued messages are still in it. An empty brief makes this sharpest, because
 // that row also still matches the seed-state predicate that rollback deletes on.
 func TestReconcileLive_KeepsAnInterruptedAsyncSpawn(t *testing.T) {
-	m, st, _ := newChatManager(&recordingLauncher{})
+	m, st, _ := newChatManager(t, &recordingLauncher{})
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
 		Mode: domain.SessionModeChat, ProvisionState: domain.SessionProvisionFailed,
-		ProvisionError: "AO restarted before this session finished starting",
+		ProvisionError: "Orchestrator restarted before this session finished starting",
 	}
 
 	if err := m.reconcileLive(context.Background(), st.sessions["mer-1"]); err != nil {
@@ -972,7 +1251,7 @@ func runningProvisionStep(steps []domain.SessionProvisionStep) domain.SessionPro
 // hand over to the next in the same write, and end done with both times set.
 func TestSpawnAsyncChat_PublishesStartChecklist(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	recorder := &recordingProvisionStepsStore{fakeStore: st}
 	m.store = recorder
 	m.browserCapabilities = browsersvc.NewAuthority()
@@ -1017,7 +1296,7 @@ func TestSpawnAsyncChat_PublishesStartChecklist(t *testing.T) {
 // state is what marks that stage as the one that failed.
 func TestSpawnAsyncChat_FailedStartLeavesItsStageRunning(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	m.workspace.(*fakeWorkspace).createErr = errors.New("branch already checked out")
 	deferred := deferredBackground(m)
@@ -1044,7 +1323,7 @@ func TestSpawnAsyncChat_FailedStartLeavesItsStageRunning(t *testing.T) {
 // a project without post-create commands has no setup stage.
 func TestSpawnAsyncChat_PreparedWorktreeChecklistSkipsFetch(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	m.workspace.(*fakeWorkspace).path = t.TempDir()
 	m.runBackground = func(work func()) { work() }
@@ -1074,7 +1353,7 @@ func TestSpawnOrchestratorPrefersAsyncChat(t *testing.T) {
 
 func TestSpawnOrchestratorFallsBackToTerminalWhenChatUnsupported(t *testing.T) {
 	launcher := &recordingLauncher{preflightErr: ports.ErrChatUnsupported}
-	m, _, rt := newChatManager(launcher)
+	m, _, rt := newChatManager(t, launcher)
 	cfg := asyncChatSpawnConfig("")
 	cfg.Kind = domain.KindOrchestrator
 	cfg.RequestedMode = ""
@@ -1092,4 +1371,131 @@ func TestSpawnOrchestratorFallsBackToTerminalWhenChatUnsupported(t *testing.T) {
 
 func TestSpawnOrchestratorAsyncFailurePreservesSessionForRetry(t *testing.T) {
 	testResumeFailedAsyncChatSpawn(t, domain.KindOrchestrator)
+}
+
+// The provision observer is how ao.sessions.spawned learns when an
+// asynchronous start became usable or failed: it must see provisioning while
+// the request is live, then exactly the settled state, with the failure cause.
+func TestAsyncChatSpawnReportsProvisionStatesToTheObserver(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		createErr error
+		want      []domain.SessionProvisionState
+	}{
+		{"ready", nil, []domain.SessionProvisionState{domain.SessionProvisionProvisioning, domain.SessionProvisionReady}},
+		{"failed", errors.New("branch already checked out"), []domain.SessionProvisionState{domain.SessionProvisionProvisioning, domain.SessionProvisionFailed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, _ := newChatManager(t, &recordingLauncher{})
+			m.browserCapabilities = browsersvc.NewAuthority()
+			deferred := deferredBackground(m)
+			m.workspace.(*fakeWorkspace).createErr = tc.createErr
+			type requestKey struct{}
+			var states []domain.SessionProvisionState
+			var causes []error
+			var requestBound []bool
+			m.SetProvisionObserver(func(ctx context.Context, _ domain.SessionRecord, state domain.SessionProvisionState, cause error) {
+				states, causes = append(states, state), append(causes, cause)
+				requestBound = append(requestBound, ctx.Value(requestKey{}) != nil)
+			})
+			if _, _, _, err := m.Spawn(context.WithValue(context.Background(), requestKey{}, true), asyncChatSpawnConfig("do the thing")); err != nil {
+				t.Fatalf("spawn: %v", err)
+			}
+			(*deferred)[0]()
+			if !slices.Equal(states, tc.want) {
+				t.Fatalf("states = %v, want %v", states, tc.want)
+			}
+			if !requestBound[0] {
+				t.Fatal("provisioning must be observed on the request context")
+			}
+			if tc.createErr != nil && !errors.Is(causes[1], ErrWorkspaceCreate) {
+				t.Fatalf("failure cause = %v, want the workspace stage error", causes[1])
+			}
+		})
+	}
+}
+
+// Killing a session mid-start cancels its background start. The provision
+// observer must see that as a cancellation, not a launch failure.
+func TestKillDuringAsyncChatStartReportsCancellationToTheObserver(t *testing.T) {
+	m, _, _ := newChatManager(t, &recordingLauncher{})
+	m.browserCapabilities = browsersvc.NewAuthority()
+	deferred := deferredBackground(m)
+	var failedCauses []error
+	m.SetProvisionObserver(func(_ context.Context, _ domain.SessionRecord, state domain.SessionProvisionState, cause error) {
+		if state == domain.SessionProvisionFailed {
+			failedCauses = append(failedCauses, cause)
+		}
+	})
+	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	// Kill cancels the background start (cancelAsyncChatSpawn) and waits for
+	// it; cancel it the same way, let the start observe that, then kill.
+	m.asyncChatSpawnsMu.Lock()
+	run := m.asyncChatSpawns[rec.ID]
+	m.asyncChatSpawnsMu.Unlock()
+	if run == nil {
+		t.Fatal("no background start registered")
+	}
+	run.cancel()
+	(*deferred)[0]()
+	if _, err := m.Kill(context.Background(), rec.ID); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	if len(failedCauses) == 0 {
+		t.Fatal("no failed provision state was observed")
+	}
+	for _, cause := range failedCauses {
+		if !errors.Is(cause, context.Canceled) {
+			t.Fatalf("failed cause = %v, want a cancellation", cause)
+		}
+	}
+}
+
+// A start left provisioning with no background run (cancelled before it began)
+// is marked failed as a cancellation too.
+func TestCancelWithoutBackgroundRunReportsCancellation(t *testing.T) {
+	m, st, _ := newChatManager(t, &recordingLauncher{})
+	var cause error
+	m.SetProvisionObserver(func(_ context.Context, _ domain.SessionRecord, state domain.SessionProvisionState, c error) {
+		if state == domain.SessionProvisionFailed {
+			cause = c
+		}
+	})
+	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProvisionState: domain.SessionProvisionProvisioning}
+	if err := m.cancelAsyncChatSpawn(context.Background(), "s-1"); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if !errors.Is(cause, context.Canceled) {
+		t.Fatalf("cause = %v, want context.Canceled", cause)
+	}
+}
+
+type failAsyncSeedStore struct{ *fakeStore }
+
+func (s *failAsyncSeedStore) CreateSession(context.Context, domain.SessionRecord) (domain.SessionRecord, error) {
+	return domain.SessionRecord{}, errors.New("seed failed")
+}
+
+func TestSpawnAsyncTelemetryRequiresAcceptedBackgroundStart(t *testing.T) {
+	for _, failSeed := range []bool{true, false} {
+		t.Run(fmt.Sprint(failSeed), func(t *testing.T) {
+			m, st, _ := newChatManager(t, &recordingLauncher{})
+			deferredBackground(m)
+			if failSeed {
+				m.store = &failAsyncSeedStore{st}
+			}
+			ctx, trace := WithSpawnTrace(t.Context())
+			_, _, _, err := m.Spawn(ctx, asyncChatSpawnConfig(""))
+			if (err != nil) != failSeed {
+				t.Fatalf("spawn error = %v", err)
+			}
+			facts := trace.Facts()
+			if facts.Mode != domain.SessionModeChat || facts.Async == failSeed {
+				t.Fatalf("launch facts = %+v, seed failure %v", facts, failSeed)
+			}
+		})
+	}
 }

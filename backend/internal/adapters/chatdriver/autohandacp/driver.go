@@ -11,8 +11,9 @@ package autohandacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
@@ -41,7 +42,7 @@ type acpAdapter struct{ autohandPlugin }
 func (a acpAdapter) ResolveBinary(ctx context.Context) (string, error) {
 	binary, err := resolveAdapterBinary(ctx, a.autohandPlugin)
 	if err != nil {
-		return "", fmt.Errorf("autohand-acp is not installed: %w", err)
+		return "", errors.Errorf("autohand-acp is not installed: %w", err)
 	}
 	return binary, nil
 }

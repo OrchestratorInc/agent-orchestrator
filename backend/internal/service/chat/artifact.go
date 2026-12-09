@@ -4,12 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/url"
 	"path"
-	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -37,7 +36,7 @@ func (s *Service) recordReportedArtifact(ctx context.Context, id domain.SessionI
 		return err
 	}
 	dir := cmp.Or(record.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))
-	rel, ok := artifactRelPath(dir, reference)
+	rel, ok := sessionartifacts.RelPath(dir, reference)
 	if !ok {
 		return errors.New("not in the session's artifact directory")
 	}
@@ -50,7 +49,7 @@ func (s *Service) recordReportedArtifact(ctx context.Context, id domain.SessionI
 		return errors.New("not a regular file the artifact file route serves")
 	}
 	if entry.Size > attachmentstore.MaxFileBytes {
-		return fmt.Errorf("%d bytes; the artifact file route serves up to %d", entry.Size, attachmentstore.MaxFileBytes)
+		return errors.Errorf("%d bytes; the artifact file route serves up to %d", entry.Size, attachmentstore.MaxFileBytes)
 	}
 	controller, err := s.Controller(id)
 	if err != nil {
@@ -59,25 +58,6 @@ func (s *Service) recordReportedArtifact(ctx context.Context, id domain.SessionI
 	// entry.Path is the cleaned path the route serves, so the row and the
 	// served file always name the same page.
 	return controller.recordArtifact(ctx, entry.Path)
-}
-
-// artifactRelPath is reference as a slash-separated path inside dir: an
-// absolute path under dir, or a path relative to it, once cleaned.
-func artifactRelPath(dir, reference string) (string, bool) {
-	if dir == "" {
-		return "", false
-	}
-	rel := filepath.Clean(reference)
-	if filepath.IsAbs(rel) {
-		var err error
-		if rel, err = filepath.Rel(filepath.Clean(dir), rel); err != nil {
-			return "", false
-		}
-	}
-	if !filepath.IsLocal(rel) {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
 }
 
 // recordArtifact shows a reported HTML artifact in the turn in flight, as a
@@ -100,7 +80,7 @@ func (c *Controller) recordArtifact(ctx context.Context, rel string) error {
 		"artifact": map[string]string{"path": rel, "name": name, "url": fileURL},
 	})
 	if err != nil {
-		return fmt.Errorf("encode artifact detail: %w", err)
+		return errors.Errorf("encode artifact detail: %w", err)
 	}
 	if err := c.store.UpsertActivity(ctx, c.conversation.ID, providerTurnID, domain.ConversationActivity{
 		ID:             c.newID(),
@@ -110,7 +90,7 @@ func (c *Controller) recordArtifact(ctx context.Context, rel string) error {
 		Detail:         detail,
 		ProviderItemID: "artifact:" + providerTurnID + ":" + rel,
 	}, c.now()); err != nil {
-		return fmt.Errorf("record artifact on turn %s: %w", providerTurnID, err)
+		return errors.Errorf("record artifact on turn %s: %w", providerTurnID, err)
 	}
 	c.markArtifactShown(providerTurnID, rel)
 	return nil

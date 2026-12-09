@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,12 +9,17 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 const (
@@ -36,6 +42,14 @@ type reviewRun struct {
 	GithubReviewID string     `json:"githubReviewId"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+	// Worker notice fields mirror domain.ReviewRun: the "review done" message
+	// state and its last failed delivery.
+	WorkerNotice            string     `json:"workerNotice,omitempty"`
+	WorkerNoticeAttempts    int        `json:"workerNoticeAttempts,omitempty"`
+	WorkerNoticeError       string     `json:"workerNoticeError,omitempty"`
+	WorkerNoticeAttemptedAt *time.Time `json:"workerNoticeAttemptedAt,omitempty"`
+	FailureReason           string     `json:"failureReason,omitempty"`
+	CancelledBy             string     `json:"cancelledBy,omitempty"`
 }
 
 type reviewState struct {
@@ -68,6 +82,7 @@ type triggerReviewRequest struct {
 	Harness            string             `json:"harness,omitempty"`
 	AgentConfig        *reviewAgentConfig `json:"agentConfig,omitempty"`
 	PRURL              string             `json:"prUrl,omitempty"`
+	RequesterSessionID string             `json:"requesterSessionId,omitempty"`
 	Source             string             `json:"source,omitempty"`
 	RejectReviewedHead bool               `json:"rejectReviewedHead,omitempty"`
 	Rerun              bool               `json:"rerun,omitempty"`
@@ -126,6 +141,7 @@ type reviewTriggerOptions struct {
 	effort   string
 	rerun    bool
 	noInject bool
+	json     bool
 }
 
 // envReviewSessionID is set only inside reviewer panes (see
@@ -151,13 +167,103 @@ type reviewListOptions struct {
 func newReviewCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "review",
-		Short: "Manage AO code reviews of a worker's PR",
+		Short: "Manage Orchestrator code reviews of a worker's PR",
 	}
 	cmd.AddCommand(newReviewListCommand(ctx))
 	cmd.AddCommand(newReviewSubmitCommand(ctx))
+	cmd.AddCommand(newReviewPostGitHubCommand(ctx))
 	cmd.AddCommand(newReviewCancelCommand(ctx))
 	cmd.AddCommand(newReviewTriggerCommand(ctx))
 	return cmd
+}
+
+// OpenCode's shell policy can match a fixed command but cannot validate an
+// endpoint inside a wildcard. Read both values as data and invoke gh by argv.
+var reviewEndpoint = regexp.MustCompile(`^` + ports.ReviewEndpointPattern + `$`)
+
+func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
+	var session string
+	cmd := &cobra.Command{
+		Use:    "post-github",
+		Short:  "Post a GitHub pull request review from JSON on stdin",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			var request struct {
+				Endpoint string          `json:"endpoint"`
+				RunID    string          `json:"runId"`
+				Review   json.RawMessage `json:"review"`
+			}
+			if err := json.NewDecoder(cmd.InOrStdin()).Decode(&request); err != nil {
+				return fmt.Errorf("read GitHub review: %w", err)
+			}
+			if !reviewEndpoint.MatchString(request.Endpoint) || strings.Contains(request.Endpoint, "/../") || strings.Contains(request.Endpoint, "/./") {
+				return errors.New("expected a GitHub pull request reviews endpoint")
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(request.Review, &fields); err != nil || string(fields["event"]) != `"COMMENT"` {
+				return errors.New("expected a GitHub COMMENT review")
+			}
+			// OpenCode V2 task prompts still use the endpoint-only form.
+			// Even an empty explicit flag opts in to the run guard, so Codex
+			// cannot fall back when a shell strips all reviewer environment.
+			explicit := cmd.Flags().Changed("session")
+			if explicit || request.RunID != "" || os.Getenv("AO_REVIEW_HARNESS") == string(domain.ReviewerCodex) {
+				worker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID"))
+				if explicit {
+					requested := strings.TrimSpace(session)
+					if worker != "" && requested != "" && requested != worker {
+						return errors.New("check review run before posting: --session does not match the reviewer worker")
+					}
+					worker = requested
+				}
+				var commitID string
+				_ = json.Unmarshal(fields["commit_id"], &commitID)
+				if err := ctx.checkReviewPostRun(cmd.Context(), worker, request.RunID, request.Endpoint, commitID); err != nil {
+					return fmt.Errorf("check review run before posting: %w", err)
+				}
+			}
+			post := aoprocess.CommandContext(cmd.Context(), "gh", "api", "--method", "POST", request.Endpoint, "--input", "-", "--jq", ".id")
+			post.Stdin = bytes.NewReader(request.Review)
+			post.Stdout, post.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
+			return post.Run()
+		},
+	}
+	cmd.Flags().StringVar(&session, "session", "", "Worker session ID for the review run")
+	return cmd
+}
+
+// checkReviewPostRun rejects work left in a persistent reviewer's chat after
+// its run became terminal. Submit already checks this, but it runs after gh.
+func (c *commandContext) checkReviewPostRun(ctx context.Context, worker, runID, endpoint, commitID string) error {
+	if worker == "" || runID == "" || commitID == "" {
+		return errors.New("review worker, runId and commit_id are required")
+	}
+	var res struct {
+		Runs []reviewRun `json:"runs"`
+	}
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(worker)+"/reviews", &res); err != nil {
+		return err
+	}
+	for _, run := range res.Runs {
+		if run.ID != runID || run.SessionID != worker {
+			continue
+		}
+		switch domain.ReviewRunStatus(run.Status) {
+		case domain.ReviewRunLaunching, domain.ReviewRunRunning:
+			// The endpoint was already validated; match it and the commit to
+			// this run so a stale task cannot borrow a current run's ID.
+			parts := strings.Split(endpoint, "/")
+			pr, err := url.Parse(run.PRURL)
+			if err != nil || !strings.EqualFold(strings.TrimSuffix(pr.Path, "/"), "/"+parts[1]+"/"+parts[2]+"/pull/"+parts[4]) ||
+				!strings.EqualFold(run.TargetSHA, commitID) {
+				return fmt.Errorf("GitHub review does not match the PR and commit for run %q", runID)
+			}
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf("review run %q is not active; skip this task", runID)
 }
 
 func newReviewListCommand(ctx *commandContext) *cobra.Command {
@@ -170,7 +276,7 @@ func newReviewListCommand(ctx *commandContext) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			session := reviewTargetSession(args, "")
 			if session == "" {
-				return usageError{errors.New("usage: worker session id is required outside an AO session")}
+				return usageError{errors.New("usage: worker session id is required outside an Orchestrator-managed session")}
 			}
 			var res listReviewsResponse
 			path := "sessions/" + url.PathEscape(session) + "/reviews"
@@ -353,25 +459,28 @@ func newReviewTriggerCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "trigger [worker-session-id]",
 		Aliases: []string{"execute", "restart"},
-		Short:   "Start an AO review of a worker's PR (default: this session's PR)",
-		Long: `Start an independent AO reviewer on the worker session's open PR heads.
+		Short:   "Start an Orchestrator review of a worker's PR (default: this session's PR)",
+		Long: `Start an independent Orchestrator reviewer on the worker session's open PR heads.
 
-With no session argument the calling AO session is reviewed, so a worker can
-request a review of its own PR. AO fetches the session's PRs fresh from the
-provider first, so the pass reviews the commit really on the PR. Right after
-opening a PR, pass --pr <url>: AO attaches it to the session if it does not
-track it yet (never taking it from another active session) and reviews only it. The reviewer defaults to the session's reviewer
+With no session argument the calling Orchestrator-managed session is reviewed, so a
+worker can request a review of its own PR. Orchestrator fetches the session's
+PRs fresh from the provider first, so the pass reviews the commit really on the
+PR. Right after opening a PR, pass --pr <url>: Orchestrator attaches it to the
+session if it does not track it yet (never taking it from another active
+session) and reviews only it. The reviewer defaults to the session's reviewer
 choice, then the project's reviewer config, then the project's default worker
 agent and model; --agent, --model, and --effort override it for this pass only.
+A pass-only --agent override reviewer retires from the session's pane once its
+pass ends.
 
 A head that is already being reviewed, or already has a review, is not reviewed
 again: the command fails and says why. Pass --rerun to review the same commit
 again, or to add a different --agent alongside one that is still running.
 
 The worker session's review auto-inject is turned on so the reviewer's inline
-review comments are delivered to the worker; pass --no-inject to leave
-that setting unchanged. AO's review is internal: an approval is not a GitHub
-approval and does not authorize merging.`,
+review comments are delivered to the worker; pass --no-inject to leave that
+setting unchanged. Orchestrator's review is internal: an approval is not a
+GitHub approval and does not authorize merging.`,
 		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.triggerReview(cmd, args, opts)
@@ -384,13 +493,14 @@ approval and does not authorize merging.`,
 		}
 		return pflag.NormalizedName(name)
 	})
-	f.StringVar(&opts.session, "session", "", "Worker session id (or pass it positionally; default: this AO session)")
-	f.StringVar(&opts.prURL, "pr", "", "Review only this pull request URL, attaching it to the session if AO does not track it yet (default: every eligible PR on the session)")
+	f.StringVar(&opts.session, "session", "", "Worker session id (or pass it positionally; default: this Orchestrator-managed session)")
+	f.StringVar(&opts.prURL, "pr", "", "Review only this pull request URL, attaching it to the session if Orchestrator does not track it yet (default: every eligible PR on the session)")
 	f.StringVar(&opts.harness, "harness", "", "Reviewer agent / --agent for this pass only (e.g. claude-code, codex)")
 	f.StringVar(&opts.model, "model", "", "Reviewer model for this pass only")
 	f.StringVar(&opts.effort, "effort", "", "Reviewer reasoning effort for this pass only")
 	f.BoolVar(&opts.rerun, "rerun", false, "Review heads that already have a review again, or add another reviewer alongside a running one")
 	f.BoolVar(&opts.noInject, "no-inject", false, "Leave the session's review auto-inject setting unchanged")
+	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -400,7 +510,7 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	}
 	session := reviewTargetSession(args, opts.session)
 	if session == "" {
-		return usageError{errors.New("usage: worker session id is required (positional or --session) outside an AO session")}
+		return usageError{errors.New("usage: worker session id is required (positional or --session) outside an Orchestrator-managed session")}
 	}
 	req := triggerReviewRequest{
 		Harness:            strings.TrimSpace(opts.harness),
@@ -414,7 +524,8 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	}
 	// A request from inside an AO session (a worker reviewing its own PR, or an
 	// orchestrator) is labelled as such, so it is never mistaken for a person.
-	if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
+	if requester := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); requester != "" {
+		req.RequesterSessionID = requester
 		req.Source = "agent"
 	}
 	path := "sessions/" + url.PathEscape(session) + "/reviews/trigger"
@@ -423,6 +534,9 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 		return err
 	}
 	out := cmd.OutOrStdout()
+	if opts.json {
+		return writeJSON(out, res)
+	}
 	if !res.Created {
 		// Only reachable from an older daemon that ignores the same-commit
 		// policy; a current daemon answers 409 instead.
@@ -448,11 +562,22 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	return nil
 }
 
-// startedRuns returns the running passes on the PR heads the trigger covered.
+// reviewRunActive mirrors domain.ReviewRunStatus.IsActive for the CLI's
+// hand-mirrored DTOs.
+func reviewRunActive(status string) bool {
+	switch status {
+	case "queued", "launching", "running", "cancelling":
+		return true
+	default:
+		return false
+	}
+}
+
+// startedRuns returns the active passes on the PR heads the trigger covered.
 func startedRuns(res triggerReviewResponse) []reviewRun {
 	var out []reviewRun
 	for _, review := range res.Reviews {
-		if review.LatestRun != nil && review.LatestRun.Status == "running" {
+		if review.LatestRun != nil && reviewRunActive(review.LatestRun.Status) {
 			out = append(out, *review.LatestRun)
 		}
 	}
@@ -469,7 +594,7 @@ func shortReviewSHA(sha string) string {
 func (c *commandContext) stopReview(cmd *cobra.Command, args []string, opts reviewSessionOptions) error {
 	session := reviewTargetSession(args, opts.session)
 	if session == "" {
-		return usageError{errors.New("usage: worker session id is required (positional or --session) outside an AO session")}
+		return usageError{errors.New("usage: worker session id is required (positional or --session) outside an Orchestrator-managed session")}
 	}
 	path := "sessions/" + url.PathEscape(session) + "/reviews/cancel"
 	if err := c.postJSON(cmd.Context(), path, struct{}{}, nil); err != nil {
@@ -487,7 +612,7 @@ func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse
 	}
 
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "PR\tSTATUS\tVERDICT\tTITLE"); err != nil {
+	if _, err := fmt.Fprintln(tw, "PR\tSTATUS\tRUN\tVERDICT\tTITLE"); err != nil {
 		return err
 	}
 	for _, review := range res.Reviews {
@@ -495,11 +620,64 @@ func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse
 		if review.LatestRun != nil && review.LatestRun.Verdict != "" {
 			verdict = review.LatestRun.Verdict
 		}
-		if _, err := fmt.Fprintf(tw, "#%d\t%s\t%s\t%s\n", review.PRNumber, review.Status, verdict, review.Title); err != nil {
+		if _, err := fmt.Fprintf(tw, "#%d\t%s\t%s\t%s\t%s\n", review.PRNumber, review.Status, reviewRunLabel(review.LatestRun), verdict, review.Title); err != nil {
 			return err
 		}
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	// Surface underlying failure details for failed review passes that ended without submitting.
+	for _, review := range res.Reviews {
+		run := review.LatestRun
+		if run == nil || run.Status != "failed" || run.Body == "" {
+			continue
+		}
+		detail := domain.SanitizeControlChars(strings.TrimSpace(run.Body))
+		if detail != "" {
+			if _, err := fmt.Fprintf(out, "#%d: review run %s failed: %s\n", review.PRNumber, run.ID, detail); err != nil {
+				return err
+			}
+		}
+	}
+	// A "review done" message the worker has not received yet is easy to
+	// miss; name the run and why its last delivery failed.
+	for _, review := range res.Reviews {
+		run := review.LatestRun
+		if run == nil || run.WorkerNoticeError == "" {
+			continue
+		}
+		var state string
+		switch run.WorkerNotice {
+		case "pending":
+			state = "not delivered yet"
+		case "failed":
+			state = "not delivered, gave up"
+		default:
+			continue
+		}
+		// The error comes from the worker's runtime; strip control characters
+		// before writing it to the terminal.
+		reason := domain.SanitizeControlChars(run.WorkerNoticeError)
+		if _, err := fmt.Fprintf(out, "#%d: review done message for run %s %s after %d failed attempt(s): %s\n", review.PRNumber, run.ID, state, run.WorkerNoticeAttempts, reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reviewRunLabel names the latest pass's state, with the daemon's reason code
+// for a failed pass so a person can tell a launch problem from a reviewer that
+// stopped without submitting.
+func reviewRunLabel(run *reviewRun) string {
+	switch {
+	case run == nil || run.Status == "":
+		return "-"
+	case run.Status == "failed" && run.FailureReason != "":
+		return "failed (" + run.FailureReason + ")"
+	default:
+		return run.Status
+	}
 }
 
 func readReviewItems(cmd *cobra.Command, path string) ([]submitReviewItem, error) {

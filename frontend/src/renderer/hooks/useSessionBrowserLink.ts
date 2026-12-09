@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { getApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
@@ -17,10 +17,14 @@ import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
  * `onUnownedFile` receives an absolute file reference the daemon places outside
  * the session workspace, so the caller can say so instead of showing nothing.
  */
+// A default `[]` would be a new array each render, and with it a new callback:
+// the shell provides this callback to every chat link, so each one re-rendered.
+const NO_WORKSPACE_PATHS: string[] = [];
+
 export function useSessionBrowserLink(
 	session?: WorkspaceSession,
 	openInBrowser?: (uri: string) => Promise<void>,
-	workspacePaths: string[] = [],
+	workspacePaths: string[] = NO_WORKSPACE_PATHS,
 	onUnownedFile?: (reference: string) => void,
 ): (uri: string) => void {
 	const queryClient = useQueryClient();
@@ -28,12 +32,23 @@ export function useSessionBrowserLink(
 	const setInspectorOpen = useUiStore((state) => state.setInspectorOpen);
 	const active = session ? sessionIsActive(session) : false;
 	const hostId = session?.hostId;
+	const cloud = Boolean(session?.cloud);
+	const activeSessionKeyRef = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		activeSessionKeyRef.current = `${hostId ?? ""}:${session?.id ?? ""}`;
+		return () => {
+			activeSessionKeyRef.current = null;
+		};
+	}, [hostId, session?.id]);
 
 	return useCallback(
 		(uri: string) => {
 			if (!session?.id || !active) return;
 			const sessionId = session.id;
 			const webLink = isWebLink(uri);
+			// A cloud session's files live in its sandbox, which the local daemon
+			// does not serve: only a web link opens, in this computer's Browser tab.
+			if (cloud && !(webLink && openInBrowser)) return;
 			// `target` is what the daemon preview resolves; `workspacePath` is set
 			// only when the target is known to be that workspace-relative file.
 			const openPreview = (target: string, workspacePath: string | undefined) => {
@@ -76,8 +91,10 @@ export function useSessionBrowserLink(
 				// An absolute path whose tail matches a workspace file is not
 				// necessarily that file, so the daemon says which root owns it
 				// before anything is previewed.
+				const originKey = `${hostId ?? ""}:${sessionId}`;
 				void (async () => {
 					const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
+					if (activeSessionKeyRef.current !== originKey) return;
 					if (resolved?.kind === "workspace") openPreview(resolved.path, resolved.path);
 					else if (resolved?.kind) onUnownedFile?.(reference);
 					// The daemon could not classify the path (an older build). Its
@@ -91,6 +108,6 @@ export function useSessionBrowserLink(
 			if (!webLink && !workspacePath && !isPotentialWorkspaceFileLink(uri)) return;
 			openPreview(uri, workspacePath);
 		},
-		[active, hostId, onUnownedFile, openInBrowser, queryClient, session?.id, session?.kind, setInspectorOpen, setInspectorView, workspacePaths],
+		[active, cloud, hostId, onUnownedFile, openInBrowser, queryClient, session?.id, session?.kind, setInspectorOpen, setInspectorView, workspacePaths],
 	);
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -359,7 +360,7 @@ func TestAuthStatusUsesKiroWhoami(t *testing.T) {
 	}
 }
 
-func TestGetConfigSpecReportsModelField(t *testing.T) {
+func TestGetConfigSpecReportsModelAndEffortFields(t *testing.T) {
 	p := New()
 
 	spec, err := p.GetConfigSpec(context.Background())
@@ -367,21 +368,69 @@ func TestGetConfigSpecReportsModelField(t *testing.T) {
 		t.Fatalf("GetConfigSpec: %v", err)
 	}
 
-	var found bool
+	found := map[string]bool{}
 	for _, f := range spec.Fields {
-		if f.Key != "model" {
-			continue
-		}
-		found = true
+		found[f.Key] = true
 		if f.Type != ports.ConfigFieldString {
-			t.Errorf("model field Type = %v, want %v", f.Type, ports.ConfigFieldString)
+			t.Errorf("%s field Type = %v, want %v", f.Key, f.Type, ports.ConfigFieldString)
 		}
 		if f.Description == "" {
-			t.Error("model field Description is empty")
+			t.Errorf("%s field Description is empty", f.Key)
 		}
 	}
-	if !found {
-		t.Fatal("GetConfigSpec did not report a \"model\" field")
+	for _, key := range []string{"model", "effort"} {
+		if !found[key] {
+			t.Fatalf("GetConfigSpec did not report a %q field", key)
+		}
+	}
+}
+
+func TestGetLaunchCommandPassesEffort(t *testing.T) {
+	plugin := &Plugin{resolvedBinary: "kiro-cli"}
+
+	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+		Permissions: ports.PermissionModeBypassPermissions,
+		Kind:        domain.KindWorker,
+		Prompt:      "do the work",
+		Config:      ports.AgentConfig{Effort: " low "},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		"kiro-cli", "chat",
+		"--agent", "ao",
+		"--effort", "low",
+		"--trust-all-tools",
+	}
+	if !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
+	}
+}
+
+func TestGetRestoreCommandPassesEffort(t *testing.T) {
+	plugin := &Plugin{resolvedBinary: "kiro-cli"}
+
+	cmd, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+		Permissions: ports.PermissionModeAuto,
+		Config:      ports.AgentConfig{Effort: "high"},
+		Session: ports.SessionRef{
+			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "uuid-123"},
+		},
+	})
+	if err != nil || !ok {
+		t.Fatalf("restore ok=%v err=%v, want ok", ok, err)
+	}
+	want := []string{
+		"kiro-cli", "chat",
+		"--agent", "ao",
+		"--resume-id", "uuid-123",
+		"--effort", "high",
+		"--trust-all-tools",
+	}
+	if !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
 	}
 }
 
@@ -1004,4 +1053,9 @@ func kiroPromptFile(t *testing.T, body string) string {
 
 func kiroPromptURI(path string) string {
 	return "file://" + filepath.ToSlash(path)
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/kiro")
 }
