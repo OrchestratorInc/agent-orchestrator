@@ -52,14 +52,15 @@ function noop() {}
  * returns a cleanup, so React detaches through it: a forwarded callback ref's
  * own React 19 cleanup runs then, or it is called with null as before.
  */
-function useMergedRef<T>(ref: Ref<T> | undefined, own: (node: T | null) => void) {
+function useMergedRef<T>(ref: Ref<T> | undefined, own: (node: T | null) => void | (() => void)) {
 	return useCallback(
 		(node: T | null) => {
-			own(node);
+			const ownCleanup = own(node);
 			const cleanup = typeof ref === "function" ? ref(node) : undefined;
 			if (ref && typeof ref !== "function") ref.current = node;
 			return () => {
-				own(null);
+				if (typeof ownCleanup === "function") ownCleanup();
+				else own(null);
 				if (typeof cleanup === "function") cleanup();
 				else if (typeof ref === "function") ref(null);
 				else if (ref) ref.current = null;
@@ -189,48 +190,37 @@ function HoverCardTrigger({
  * it is never drawn at the top-left fallback position, and when the window
  * loses focus.
  */
-function useDismissWhenTriggerHidden(card: HoverCardDismiss | null, content: HTMLElement | null) {
-	useLayoutEffect(() => {
-		if (!card || !content) return;
-		const hideIfTriggerHidden = () => {
-			if (!content.isConnected || isRendered(card.trigger.current)) return false;
-			content.style.display = "none";
-			card.close();
-			return true;
-		};
-		if (hideIfTriggerHidden()) return;
-		const trigger = card.trigger.current;
-		// Resize covers a trigger with a size losing its box; intersection covers a
-		// zero-size anchor such as the terminal's, which has no size to lose.
-		const resize = trigger && typeof ResizeObserver !== "undefined" ? new ResizeObserver(hideIfTriggerHidden) : undefined;
-		const intersection = trigger && typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(hideIfTriggerHidden) : undefined;
-		if (trigger) {
-			resize?.observe(trigger);
-			intersection?.observe(trigger);
-		}
-		// Focus moving into a frame on the page (an HTML artifact preview's page
-		// focusing itself) also blurs the window, but leaves the document focused.
-		let blurCheck: ReturnType<typeof setTimeout> | undefined;
-		const onWindowBlur = () => {
-			clearTimeout(blurCheck);
-			blurCheck = setTimeout(() => {
-				if (!document.hasFocus()) card.close();
-			}, 0);
-		};
-		window.addEventListener("blur", onWindowBlur);
-		return () => {
-			resize?.disconnect();
-			intersection?.disconnect();
-			clearTimeout(blurCheck);
-			window.removeEventListener("blur", onWindowBlur);
-			// A chat kept alive in a hidden <Activity> runs this cleanup, then sets
-			// display: none on its own DOM but not on this portal, and runs no
-			// effects until shown again. Check once that commit is done. A plain
-			// unmount has disconnected the card by then, and StrictMode's rerun finds
-			// the trigger still laid out.
-			queueMicrotask(hideIfTriggerHidden);
-		};
-	}, [card, content]);
+function attachDismissWhenTriggerHidden(card: HoverCardDismiss | null, content: HTMLElement | null) {
+	if (!card || !content) return;
+	const hideIfTriggerHidden = () => {
+		if (!content.isConnected || isRendered(card.trigger.current)) return false;
+		content.style.display = "none";
+		card.close();
+		return true;
+	};
+	if (hideIfTriggerHidden()) return;
+	const trigger = card.trigger.current;
+	const resize = trigger && typeof ResizeObserver !== "undefined" ? new ResizeObserver(hideIfTriggerHidden) : undefined;
+	const intersection = trigger && typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(hideIfTriggerHidden) : undefined;
+	if (trigger) {
+		resize?.observe(trigger);
+		intersection?.observe(trigger);
+	}
+	let blurCheck: ReturnType<typeof setTimeout> | undefined;
+	const onWindowBlur = () => {
+		clearTimeout(blurCheck);
+		blurCheck = setTimeout(() => {
+			if (!document.hasFocus()) card.close();
+		}, 0);
+	};
+	window.addEventListener("blur", onWindowBlur);
+	return () => {
+		resize?.disconnect();
+		intersection?.disconnect();
+		clearTimeout(blurCheck);
+		window.removeEventListener("blur", onWindowBlur);
+		queueMicrotask(hideIfTriggerHidden);
+	};
 }
 
 function HoverCardContent({
@@ -251,12 +241,24 @@ function HoverCardContent({
 	animation?: "full" | "enter" | "none";
 }) {
 	const card = useContext(HoverCardDismissContext);
-	// State, not a ref: Radix's Portal mounts the card a commit after this
-	// component (and its Presence unmounts and remounts it while this stays
-	// rendered), so the watcher must run whenever the element itself arrives.
-	const [content, setContent] = useState<HTMLDivElement | null>(null);
-	const mergedRef = useMergedRef(ref, setContent);
-	useDismissWhenTriggerHidden(card, content);
+	const cleanupRef = useRef<(() => void) | undefined>(undefined);
+	const watchTrigger = useCallback(
+		(node: HTMLDivElement | null) => {
+			cleanupRef.current?.();
+			cleanupRef.current = undefined;
+			if (!node) return;
+			const cleanup = attachDismissWhenTriggerHidden(card, node);
+			cleanupRef.current = cleanup;
+			return () => {
+				if (cleanupRef.current === cleanup) {
+					cleanupRef.current = undefined;
+					cleanup?.();
+				}
+			};
+		},
+		[card],
+	);
+	const mergedRef = useMergedRef(ref, watchTrigger);
 	return (
 		<HoverCardPrimitive.Portal container={portalContainer}>
 			<HoverCardPrimitive.Content
