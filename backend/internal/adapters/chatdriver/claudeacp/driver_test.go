@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -381,6 +382,22 @@ func TestClaudeSessionMetaAsksForSDKSessionState(t *testing.T) {
 		want := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("emitRawSDKMessages = %#v, want session state changes and the start message", got)
+		}
+	}
+}
+
+func TestClaudeSessionMetaForwardsClaudeCodePromptSuggestions(t *testing.T) {
+	meta := claudeSessionMeta(acpdriver.LaunchConfig{PromptSuggestions: true})
+	claudeCode := claudeNestedMap(meta, "claudeCode")
+	raw, _ := claudeCode["emitRawSDKMessages"].([]map[string]string)
+	if options := claudeNestedMap(claudeCode, "options"); options["promptSuggestions"] != true ||
+		len(raw) == 0 || raw[len(raw)-1]["type"] != "prompt_suggestion" {
+		t.Fatalf("claudeCode = %#v", claudeCode)
+	}
+	for _, cfg := range []acpdriver.LaunchConfig{{}, {PromptSuggestions: true, DisableTools: true}} {
+		claudeCode := claudeNestedMap(claudeSessionMeta(cfg), "claudeCode")
+		if options := claudeNestedMap(claudeCode, "options"); options["promptSuggestions"] != nil {
+			t.Fatalf("%+v asked for suggestions: %#v", cfg, claudeCode)
 		}
 	}
 }
@@ -772,4 +789,13 @@ func TestClaudeFamilyVersion(t *testing.T) {
 			t.Errorf("claudeFamilyVersion(%q) = %q, want %q", id, got, want)
 		}
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := checkpointUnsettled("missing boundary")
+	var mismatch *ports.ChatHistoryUnsettledError
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("error = %v, want checkpoint mismatch", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/claudeacp")
 }

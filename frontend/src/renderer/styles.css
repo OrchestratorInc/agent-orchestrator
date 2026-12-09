@@ -75,15 +75,13 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--text-label: var(--font-size-sm);
 	--text-body: var(--font-size-md);
 
-	/* Typography — token-named half-steps (text-control = dense 13px chrome) */
+	/* Typography: the chrome scale is caption 11, label/xs 12, control 13,
+	   body/sm 14. The glyph sizes are only for marks drawn inside an icon,
+	   avatar or count badge, never for a label. */
 	--text-glyph-xs: var(--font-size-glyph-xs);
 	--text-nano: var(--font-size-nano);
 	--text-glyph: var(--font-size-glyph);
-	--text-micro: var(--font-size-xs);
-	--text-2xs: var(--font-size-2xs);
 	--text-caption: var(--font-size-caption);
-	--text-sm-md: var(--font-size-sm-md);
-	--text-md-sm: var(--font-size-md-sm);
 	--text-control: var(--font-size-base);
 	--text-brand: var(--font-size-brand);
 	--text-subtitle: var(--font-size-subtitle);
@@ -200,13 +198,12 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--color-preview-terminal-border: var(--bridge-preview-terminal-border);
 
 	/* Icon chrome — size-icon-* utilities */
-	--size-icon-2xs: var(--size-icon-2xs);
 	--size-icon-xs: var(--size-icon-xs);
 	--size-icon-sm: var(--size-icon-sm);
 	--size-icon-md: var(--size-icon-md);
-	--size-icon-base: var(--size-icon-base);
 	--size-icon-lg: var(--size-icon-lg);
-	--size-icon-xl: var(--size-icon-xl);
+	--size-icon-glyph: var(--size-icon-glyph);
+	--size-icon-display: var(--size-icon-display);
 
 	/* Typography — tracking & leading */
 	--tracking-tight-xl: var(--tracking-tight-xl);
@@ -609,9 +606,7 @@ html[data-modal-handoff] .dialog-overlay,
 	transition: none;
 }
 
-/* The open sidebar covers that left inset, so its edge, footer divider and
- * resize line sit on the panel border. Fullscreen drops the inset. */
-html[data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"][data-state="expanded"] {
+html[data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"][data-state="expanded"] {
 	margin-right: calc(-1 * var(--size-center-panel-inset-mac));
 }
 
@@ -643,13 +638,7 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	-webkit-app-region: no-drag;
 }
 
-.center-panel-shell.center-panel-shell--mac.center-panel-shell--fullscreen {
-	padding: 0;
-}
-
-/* Sidebar closed on mac: the panel keeps its frame, which recedes to half
- * strength without a sidebar beside it. Native fullscreen stays flush. */
-.sidebar-hidden .center-panel-shell--mac:not(.center-panel-shell--fullscreen) > .center-panel-surface {
+.sidebar-hidden .center-panel-shell--mac > .center-panel-surface {
 	border-color: color-mix(in srgb, var(--color-border-strong) 50%, transparent);
 }
 
@@ -804,12 +793,6 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	background: none;
 }
 
-/* Native fullscreen puts the panel flush against the sidebar, so the strip
- * starts one tab gap in, the same space its last tab leaves before New terminal. */
-.center-panel-shell--tab-pills.center-panel-shell--fullscreen [data-tab-scroll-region] > div {
-	padding-inline-start: var(--space-1);
-}
-
 /* Dark: top bar controls hover in the selected tab's hue, a lighter step of
  * --secondary, so a hovered button previews the selected tab instead of a
  * neutral tint that drifts from it on coloured themes. Light keeps the
@@ -943,7 +926,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 }
 
 /* Modular inspector tabs wrap reorderable items in a Reorder.Group inside the
- * scroll strip, with the optional temporary "New tab" sibling after it. */
+ * scroll strip. */
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > :last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame],
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > [data-terminal-tab-key]:last-child [data-terminal-tab-frame] {
 	margin-inline-end: var(--floating-tab-gap);
@@ -1060,7 +1043,9 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	--ao-titlebar-content-left: var(--size-titlebar-content-offset-mac-panel);
 }
 .native-fullscreen {
-	--ao-titlebar-content-left: calc(var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap));
+	--ao-titlebar-content-left: calc(
+		var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap) - var(--size-center-panel-inset-mac) - 1px
+	);
 }
 .session-topbar-titlebar-clearance-mac {
 	/* Follow the actual sidebar animation, never snap to the collapsed inset.
@@ -1075,7 +1060,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 /* Preserve the established tab chrome while preventing flex pressure from
  * erasing the agent icon. This class controls sizing only. */
 .session-tab-icon-floor {
-	min-width: calc(var(--size-icon-base) + var(--space-6));
+	min-width: calc(var(--size-icon-md) + var(--space-6));
 }
 
 .session-tab-icon-floor--closable {
@@ -1138,9 +1123,6 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 [data-topbar-offset="trafficLights"] {
 	--sidebar-chrome-offset: var(--size-traffic-light-clearance);
 }
-.native-fullscreen [data-topbar-offset="trafficLights"] {
-	--sidebar-chrome-offset: var(--size-traffic-light-clearance-fullscreen);
-}
 [data-topbar-offset="session"] {
 	--sidebar-chrome-offset: var(--size-session-topbar);
 }
@@ -1161,10 +1143,9 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	padding-left: calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset));
 }
 
-/* Fullscreen: the shell is flush, so measure from the cluster's own left edge. */
 .center-panel-shell--titlebar-clearance-fullscreen .center-panel-titlebar {
 	padding-left: calc(
-		var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap)
+		var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap) - var(--size-center-panel-inset-mac) - 1px
 	);
 }
 
@@ -1398,7 +1379,6 @@ button.settings-row-bar {
 	width: var(--size-icon-sm);
 	height: var(--size-icon-sm);
 	flex-shrink: 0;
-	opacity: 0.7;
 }
 
 @utility settings-inline-edit-input {
@@ -1480,7 +1460,7 @@ button.settings-row-bar {
    titles and dialog titles use this instead of a heading + subtitle pair. */
 @utility eyebrow-label {
 	font-family: var(--font-mono);
-	font-size: var(--font-size-xs);
+	font-size: var(--font-size-caption);
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: var(--tracking-wide-lg);
@@ -1494,9 +1474,8 @@ button.settings-row-bar {
 	align-items: center;
 	justify-content: center;
 	font-family: var(--font-mono);
-	font-size: var(--font-size-xs);
+	font-size: var(--font-size-caption);
 	line-height: 1.1;
-	opacity: 0.75;
 }
 
 /* The composer keeps provider controls in stable tracks so changing labels
@@ -1857,7 +1836,7 @@ textarea,
 	right: 1px;
 	left: 1px;
 	min-height: 24px;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background-color: color-mix(in srgb, var(--color-text-terminal) 30%, transparent);
 	will-change: height, transform;
 }
@@ -1896,7 +1875,7 @@ textarea,
 
 .board-scrollbar::-webkit-scrollbar-thumb {
 	min-height: 8px;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background-color: color-mix(in srgb, var(--color-scrollbar) 24%, transparent);
 }
 
@@ -1968,7 +1947,7 @@ textarea,
 }
 
 .settings-thin-scrollbar::-webkit-scrollbar-thumb {
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background-color: color-mix(in srgb, var(--color-scrollbar) 16%, transparent);
 }
 
@@ -1993,7 +1972,7 @@ textarea,
 }
 
 .harness-list-scrollbar::-webkit-scrollbar-thumb {
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background-color: color-mix(in srgb, var(--color-scrollbar) 24%, transparent);
 }
 
@@ -2015,11 +1994,11 @@ textarea,
 
 .repository-picker-scrollbar::-webkit-scrollbar-track {
 	background: color-mix(in srgb, var(--color-scrollbar) 16%, transparent);
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 }
 
 .repository-picker-scrollbar::-webkit-scrollbar-thumb {
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background: var(--color-scrollbar);
 	/* Keep the thumb grabbable and clearly visible even for a long list, so it
 	   is obvious there are more rows below the fold. */
@@ -2050,7 +2029,7 @@ textarea,
 
 .project-sidebar-scrollbar::-webkit-scrollbar-thumb {
 	min-height: 24px;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background-color: color-mix(in srgb, var(--color-scrollbar) 28%, transparent);
 }
 
@@ -2075,7 +2054,7 @@ textarea,
 
 .platform-linux .project-sidebar-scrollbar::-webkit-scrollbar-thumb {
 	min-height: 24px;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background-color: color-mix(in srgb, var(--color-scrollbar) 42%, transparent);
 }
 
@@ -2387,7 +2366,7 @@ textarea,
    indent. The row's pill starts just past the arm. */
 .sidebar-tree {
 	/* Project icon centre: the row's 10px inset plus half the 14px icon. */
-	--tree-x: calc(var(--spacing) * 2.5 + var(--size-icon-md) / 2);
+	--tree-x: calc(var(--spacing) * 2.5 + var(--size-icon-sm) / 2);
 	--tree-stroke: 1.5px;
 	/* Spine centre to arm tip, then a 2px gap before the pill. */
 	--tree-arm: 8px;
@@ -2399,6 +2378,13 @@ textarea,
 	--tree-tail: calc(var(--spacing) * 5);
 	--tree-line: color-mix(in srgb, var(--color-text-muted) 15%, transparent);
 	position: relative;
+}
+
+/* Capped lists end in the Show more row, which is 30px tall, not 32px: its
+   centre sits 4px + 15px above the bottom, so the spine ends 1px lower and
+   meets the elbow instead of stopping short of it. */
+.sidebar-tree[data-tree-more] {
+	--tree-tail: calc(var(--spacing) * 4.75);
 }
 
 .sidebar-tree-item {
@@ -2581,7 +2567,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 }
 
 .chat-lattice-dot {
-	border-radius: 9999px;
+	border-radius: var(--radius-full);
 	background: currentColor;
 	opacity: 0.1;
 }
@@ -3424,6 +3410,52 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	.group\/nav-row:hover [data-nav-row-highlight-idle],
 	.group\/menu-item:not([data-dragging="true"]) [data-project-drag-row]:hover [data-nav-row-highlight-idle] {
 		opacity: 1;
+	}
+
+	/* Rows sit 1 to 4px apart. Each row's hover area reaches half that gap
+	   above and below itself, so the pointer is always on one row or the next
+	   and never on a dead strip between them. A session or project row reaches
+	   out from behind its own content (a ::before, which its positioned
+	   children paint over); a button row is its own target, so a cover is
+	   enough; the top nav buttons clip, so their list item reaches for them. */
+	[data-slot="sidebar"] :is([data-session-row], [data-project-drag-row])::before,
+	[data-slot="sidebar"] button.group\/nav-row:not(.peer\/menu-button)::after,
+	[data-slot="sidebar"] li.group\/menu-item:has(> button.group\/nav-row)::before {
+		content: "";
+		position: absolute;
+		inset: calc(-1 * var(--nav-row-reach, 1px)) 0;
+	}
+
+	[data-slot="sidebar"] .sidebar-tree-item {
+		--nav-row-reach: 0.5px;
+	}
+
+	[data-slot="sidebar"] li.group\/menu-item:has(> button.group\/nav-row) {
+		--nav-row-reach: 2px;
+	}
+
+	/* A project's list sits 4px under its row and ends 4px above the next
+	   project, so its first row reaches up to the project row and its last
+	   one reaches down to the list's bottom edge. */
+	[data-slot="sidebar"] .sidebar-tree [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child [data-session-row]::before {
+		top: -3px;
+	}
+
+	[data-slot="sidebar"] .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree-item[data-tree-more] button.group\/nav-row::after {
+		bottom: -4px;
+	}
+
+	[data-slot="sidebar"] li.group\/menu-item:hover > button.group\/nav-row > [data-nav-row-highlight-idle] {
+		opacity: 1;
+	}
+
+	/* Held, a row takes the pressed fill, like every other control. The
+	   Sessions and Projects headers are left out: they only fold their
+	   section open and shut, and go nowhere. */
+	.group\/nav-row:not(:has(> button[aria-expanded])):active [data-nav-row-highlight-idle],
+	.group\/menu-item:not([data-dragging="true"]) [data-project-drag-row]:active [data-nav-row-highlight-idle] {
+		background-color: var(--color-interactive-active);
 	}
 
 	/* 1.2 + 3.2 — contextual folder/chevron; scale animates, opacity snaps; skip while drag ghost */
@@ -4373,7 +4405,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .queue-dock-scroll::-webkit-scrollbar-thumb {
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background: var(--color-scrollbar-board);
 }
 
@@ -4566,13 +4598,13 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 :root[data-theme="light"] .cursor-chat-surface [class*="text-muted-foreground/"],
 :root[data-theme="light"] .cursor-chat-role-label,
 :root[data-theme="light"] .cursor-chat-role-icon {
-	color: color-mix(in oklch, var(--color-text-primary) 64%, transparent);
+	color: color-mix(in oklch, var(--color-text-primary) 70%, transparent);
 }
 
 :root[data-theme="light"] .cursor-chat-surface .text-passive,
 :root[data-theme="light"] .cursor-chat-composer textarea::placeholder,
 :root[data-theme="light"] .cursor-chat-mode-badge {
-	color: color-mix(in oklch, var(--color-text-primary) 48%, transparent);
+	color: color-mix(in oklch, var(--color-text-primary) 60%, transparent);
 }
 
 :root[data-theme="light"] .cursor-chat-header {
@@ -4625,7 +4657,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 :root[data-theme="light"] .cursor-chat-explore-output {
 	background: transparent;
-	color: color-mix(in oklch, var(--color-text-primary) 58%, transparent);
+	color: color-mix(in oklch, var(--color-text-primary) 70%, transparent);
 }
 
 .chat-md-emoji {
@@ -4673,7 +4705,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	width: 7px;
 	height: 2px;
 	transform: translateY(-50%);
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
 	transition:
@@ -4786,8 +4818,13 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	z-index: var(--z-index-chrome);
 }
 
+/* The panel's trailing controls (sidebar toggle, notifications) float over the
+ * bar's right end, so whatever fills the bar stops short of them. The modular
+ * sidebar's tab strip is one of those on every frame, not only the floating one:
+ * without the reserve its last tabs and `+` run under the controls. */
 .has-topbar-controls .center-panel-titlebar,
 .has-topbar-controls .session-inspector__trailing,
+.has-topbar-controls .session-inspector__topbar--modular,
 .has-topbar-controls .session-topbar-actions:not([data-fullscreen]) {
 	padding-right: calc(var(--topbar-trailing-width, 0px) + var(--gap-topbar-control) + var(--gap-topbar-control));
 }
@@ -4812,7 +4849,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	-webkit-app-region: no-drag;
 	height: var(--size-topbar-control);
 	min-width: var(--size-topbar-control);
-	font-size: var(--font-size-sm-md);
+	font-size: var(--font-size-sm);
 	transition-property: background-color, border-color, color, box-shadow, opacity;
 }
 
@@ -5042,7 +5079,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	place-items: center;
 	width: 28px;
 	height: 28px;
-	border-radius: 6px;
+	border-radius: var(--radius-sm);
 	color: var(--fg-muted);
 	-webkit-app-region: no-drag;
 	transition:
@@ -5080,8 +5117,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 .window-titlebar__menu-btn {
 	height: 24px;
 	padding: 0 8px;
-	border-radius: 6px;
-	font-size: var(--font-size-md-sm);
+	border-radius: var(--radius-sm);
+	font-size: var(--font-size-base);
 	line-height: 1;
 	color: var(--fg-muted);
 	transition:
@@ -5172,9 +5209,9 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 4px;
 	border: 1px solid var(--border);
-	border-radius: 6px;
+	border-radius: var(--radius-sm);
 	padding: 0 8px;
-	font-size: var(--font-size-xs);
+	font-size: var(--font-size-caption);
 	font-weight: 600;
 	line-height: 1;
 	letter-spacing: 0.05em;
@@ -5198,7 +5235,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 5px;
 	font-family: var(--font-mono);
-	font-size: var(--font-size-2xs);
+	font-size: var(--font-size-caption);
 	line-height: 1;
 	color: var(--fg-passive);
 }
@@ -5232,8 +5269,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	gap: 6px;
 	min-width: 0;
 	padding: 7px 6px;
-	border-radius: 7px;
-	font-size: var(--font-size-sm-md);
+	border-radius: var(--radius-control);
+	font-size: var(--font-size-sm);
 	font-weight: 600;
 	color: var(--fg-passive);
 	cursor: pointer;
@@ -5339,7 +5376,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	flex-shrink: 0;
 	align-items: center;
 	gap: 5px;
-	border-radius: 6px;
+	border-radius: var(--radius-sm);
 	border: 1px solid var(--border);
 	background: var(--bg-1);
 	padding: 0 8px;
@@ -5368,7 +5405,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	flex-shrink: 0;
 	align-items: center;
 	gap: 6px;
-	border-radius: 6px;
+	border-radius: var(--radius-sm);
 	border: 1px solid color-mix(in srgb, var(--green) 34%, transparent);
 	background: color-mix(in srgb, var(--green) 9%, transparent);
 	padding: 0 9px;
@@ -5604,7 +5641,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	justify-content: space-between;
 	margin-bottom: 11px;
-	font-size: var(--font-size-2xs);
+	font-size: var(--font-size-caption);
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.09em;
@@ -5641,7 +5678,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: var(--font-size-md-sm);
+	font-size: var(--font-size-base);
 	font-weight: 500;
 	color: var(--fg);
 }
@@ -5684,29 +5721,29 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .reviewer-kicker span:last-child {
 	font-family: var(--font-sans);
-	font-size: var(--font-size-sm-md);
+	font-size: var(--font-size-sm);
 	font-weight: 500;
 	color: var(--fg-passive);
 }
 
 .reviewer-error {
 	margin: 0;
-	border-radius: 6px;
+	border-radius: var(--radius-sm);
 	border: 1px solid color-mix(in srgb, var(--red) 28%, transparent);
 	background: color-mix(in srgb, var(--red) 8%, transparent);
 	padding: 8px 10px;
-	font-size: var(--font-size-sm-md);
+	font-size: var(--font-size-sm);
 	line-height: 1.45;
 	color: var(--red);
 }
 
 .reviewer-notice {
 	margin: 0;
-	border-radius: 6px;
+	border-radius: var(--radius-sm);
 	border: 1px solid color-mix(in srgb, var(--green) 28%, transparent);
 	background: color-mix(in srgb, var(--green) 8%, transparent);
 	padding: 8px 10px;
-	font-size: var(--font-size-sm-md);
+	font-size: var(--font-size-sm);
 	line-height: 1.45;
 	color: var(--green);
 }
@@ -5715,7 +5752,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	border-radius: 8px;
+	border-radius: var(--radius-md);
 	border: 1px solid var(--border);
 	background: var(--bg-1);
 	padding: 12px;
@@ -5743,7 +5780,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 8px;
 	font-family: var(--font-mono);
-	font-size: var(--font-size-md-sm);
+	font-size: var(--font-size-base);
 	font-weight: 600;
 	color: var(--fg);
 }
@@ -5787,9 +5824,9 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 5px;
 	overflow: hidden;
-	border-radius: 6px;
+	border-radius: var(--radius-sm);
 	padding: 0 8px;
-	font-size: var(--font-size-2xs);
+	font-size: var(--font-size-caption);
 	font-weight: 650;
 	line-height: 1;
 	white-space: nowrap;
@@ -5841,7 +5878,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	justify-content: center;
 	gap: 7px;
 	overflow: hidden;
-	border-radius: 7px;
+	border-radius: var(--radius-control);
 	border: 1px solid var(--border);
 	background: var(--bg-2);
 	padding: 0 10px;
@@ -5893,7 +5930,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	flex-direction: column;
 	gap: 0;
 	overflow: hidden;
-	border-radius: 7px;
+	border-radius: var(--radius-md);
 	border: 1px solid var(--border);
 	background: color-mix(in srgb, var(--bg-0) 35%, transparent);
 }
@@ -5934,7 +5971,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	width: 7px;
 	height: 7px;
 	flex-shrink: 0;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background: var(--fg-passive);
 }
 
@@ -6040,7 +6077,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 10px;
 	padding: 6px 2px;
-	font-size: var(--font-size-md-sm);
+	font-size: var(--font-size-base);
 }
 
 .inspector-kv__k {
@@ -6059,7 +6096,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .inspector-kv__v--mono {
 	font-family: var(--font-mono);
-	font-size: var(--font-size-sm-md);
+	font-size: var(--font-size-sm);
 }
 
 @container (max-width: 300px) {
@@ -6184,7 +6221,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-timeline__ets {
-	font-size: var(--font-size-2xs);
+	font-size: var(--font-size-caption);
 	color: var(--fg-passive);
 	font-family: var(--font-mono);
 	margin-top: 2px;
@@ -6643,7 +6680,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 .browser-panel__find-status {
 	min-width: 52px;
 	color: var(--muted-foreground);
-	font-size: var(--font-size-xs);
+	font-size: var(--font-size-caption);
 	font-variant-numeric: tabular-nums;
 	text-align: right;
 	white-space: nowrap;
@@ -7129,7 +7166,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	margin: 0;
 	padding: 8px 10px;
 	border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
-	border-radius: 7px;
+	border-radius: var(--radius-md);
 	background: color-mix(in srgb, var(--red) 8%, var(--bg));
 	color: var(--red);
 	font-size: var(--font-size-sm);
@@ -7419,7 +7456,7 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	background-color: #6b72801f;
 	outline: 2px solid #6b7280;
 	outline-offset: 4px;
-	border-radius: 10px;
+	border-radius: var(--radius-lg);
 }
 
 /* A setting a deep link opened (lib/settings-focus.ts), marked like the
@@ -7892,12 +7929,32 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	box-shadow: 0 0 0 1px var(--color-border-overlay);
 }
 
-/* Keep the session row lit while its hover preview card is open (pointer on the card). */
-.group\/nav-row[data-preview-open] [data-nav-row-highlight-idle] {
+/* Keep the session row lit while its hover preview card is open (pointer on
+   the card): its fill and its title together, the same as a pointer hover.
+   Once the pointer is on another row, that row is the lit one, so the row
+   whose card is still closing goes dark at once and two rows never read as
+   hovered together. */
+[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open] [data-nav-row-highlight-idle] {
 	opacity: 1;
 }
-.group\/nav-row[data-preview-open] {
+[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open],
+[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open] .group-hover\/session-row\:text-foreground {
 	color: var(--color-foreground);
+}
+
+/* Optimistic selection (lib/optimistic-nav-row.ts): a clicked session row is
+   the selected one from that frame, fill and title, and the row that was
+   selected gives its fill up, without waiting for the route to change. */
+[data-session-row][data-nav-pending] [data-nav-row-highlight] {
+	opacity: 1;
+	background-color: var(--color-interactive-active);
+}
+[data-session-row][data-nav-pending],
+[data-session-row][data-nav-pending] .group-hover\/session-row\:text-foreground {
+	color: var(--color-foreground);
+}
+[data-slot="sidebar"][data-nav-pending] [data-session-row]:not([data-nav-pending]) [data-nav-row-highlight]:not([data-nav-row-highlight-idle]) {
+	opacity: 0;
 }
 
 /* Keep a nav-row menu trigger (sidebar footer account and Mobile) lit while its
@@ -8115,7 +8172,7 @@ body.is-pane-dragging webview {
 	width: 15px;
 	height: 15px;
 	margin: -7px 0 0 -7px;
-	border-radius: 9999px;
+	border-radius: var(--radius-full);
 	cursor: move;
 	touch-action: none;
 }
@@ -8124,7 +8181,7 @@ body.is-pane-dragging webview {
 	content: "";
 	position: absolute;
 	inset: 4px;
-	border-radius: 9999px;
+	border-radius: var(--radius-full);
 	background: color-mix(in oklch, var(--foreground) 30%, transparent);
 	opacity: 0;
 	transition: opacity var(--duration-fast) var(--ease-out);
@@ -8194,7 +8251,7 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-s
 	border-color: var(--center-panel-edge);
 }
 
-html[data-new-desktop-ui] .sidebar-hidden .center-panel-shell--mac:not(.center-panel-shell--fullscreen) > .center-panel-surface,
+html[data-new-desktop-ui] .sidebar-hidden .center-panel-shell--mac > .center-panel-surface,
 html[data-new-desktop-ui] .sidebar-hidden .center-panel-shell--floating-topbar > .center-panel-surface::after {
 	border-color: color-mix(in srgb, var(--color-border-strong) 15%, transparent);
 }
@@ -8206,7 +8263,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .center-panel-surface {
 	--center-panel-edge: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-panel-shell--mac:not(.center-panel-shell--fullscreen) > .center-panel-surface,
+html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-panel-shell--mac > .center-panel-surface,
 html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-panel-shell--floating-topbar > .center-panel-surface::after {
 	border-color: color-mix(in srgb, var(--color-text-primary) 2%, transparent);
 }
@@ -8283,7 +8340,7 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shel
 @media (prefers-reduced-motion: reduce) {
 	html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface,
 	html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface::after,
-	html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"] {
+	html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] {
 		transition: none;
 	}
 }
@@ -8325,15 +8382,15 @@ html[data-new-desktop-ui] .sidebar-rail-clip :is([data-sidebar-topnav], [data-si
 /* The first nav row (Search) starts on the centre panel's top line: the
  * sidebar starts just under the 50px band, whose last pixel is the panel's
  * top edge, so the header drops its padding and rises that 1px. */
-html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"] [data-slot="sidebar-header"] {
+html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] [data-slot="sidebar-header"] {
 	margin-top: -1px;
 	padding-top: 0;
 }
 
 /* The sidebar's button icons are 16px. */
 html[data-new-desktop-ui] [data-slot="sidebar"] :is(:is([data-sidebar-topnav], [data-sidebar-settings-nav]) [data-sidebar="menu-button"], [data-sidebar-rail-footer], [data-sidebar-footer-expanded]) svg.icon {
-	width: var(--size-icon-base);
-	height: var(--size-icon-base);
+	width: var(--size-icon-md);
+	height: var(--size-icon-md);
 }
 
 /* A 32px square: 8px either side of the 16px icon. The row moves 2px right as
@@ -8401,21 +8458,15 @@ html[data-new-desktop-ui] [data-rail-collapsed="true"] [data-sidebar-rail-footer
 	height: var(--sidebar-rail-button);
 }
 
-/* Native fullscreen has no traffic lights and puts the panel flush against the
- * sidebar. The rail widens so its icons sit 13px from the window edge and 13px
- * from the panel, as they do windowed (12px plus the panel's own inset). The
- * sidebar toggle centres on the icon column (the open sidebar's too), and the
- * history arrows, which show only at the rail, start 8px inside the panel
- * rather than straddling its edge. The page title clears them. */
 html[data-new-desktop-ui] {
-	--sidebar-width-rail-fullscreen: calc(var(--sidebar-rail-button) + 26px);
 	--spacing-titlebar-cluster-left-fullscreen: calc(13px + var(--sidebar-rail-button) / 2 - var(--size-control-md) / 2);
-	--titlebar-history-inset-fullscreen: calc(var(--sidebar-width-rail-fullscreen) + 8px - var(--spacing-titlebar-cluster-left-fullscreen) - var(--size-control-md) - 4px);
+	--titlebar-history-inset-fullscreen: calc(var(--sidebar-width-rail) + var(--size-center-panel-inset-mac) - var(--spacing-titlebar-cluster-left-fullscreen) - var(--size-control-md) - 4px);
 }
 
 html[data-new-desktop-ui] .native-fullscreen {
-	--sidebar-width-rail: var(--sidebar-width-rail-fullscreen);
-	--ao-titlebar-content-left: calc(var(--spacing-titlebar-cluster-left-fullscreen) + var(--size-titlebar-cluster-width) + var(--titlebar-history-inset-fullscreen) + var(--size-titlebar-content-gap));
+	--ao-titlebar-content-left: calc(
+		var(--spacing-titlebar-cluster-left-fullscreen) + var(--size-titlebar-cluster-width) + var(--titlebar-history-inset-fullscreen) + var(--size-titlebar-content-gap) - var(--size-center-panel-inset-mac) - 1px
+	);
 }
 
 /* The utility inlines the theme's 8px, so the cluster's left is set here. */
@@ -8459,6 +8510,29 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 html[data-new-desktop-ui] .session-inspector__tab-button[aria-selected="true"]:hover,
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: var(--secondary);
+}
+
+/* Dark: the selected tab lifts a step above --secondary (below), so a top bar
+ * control can hover at the full --secondary and still read as a step under
+ * the tab you are on. With the flag off the selected tab is --secondary
+ * itself, and the hover keeps its lighter 60% step. */
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspector__topbar--modular, .browser-popout-overlay--tab-pills) {
+	--color-interactive-hover: var(--secondary);
+	--color-interactive-active: color-mix(in oklab, var(--secondary), var(--color-text-primary) 5%);
+	--bridge-interactive-hover: var(--color-interactive-hover);
+	--bridge-interactive-active: var(--color-interactive-active);
+}
+
+/* Dark: the theme's secondary sits too close to the frame to mark the tab you
+ * are on, so the selected fill lifts a step toward the text colour, at rest
+ * and on hover alike. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__tab-button[aria-selected="true"],
+html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__tab-button[aria-selected="true"]:hover,
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before,
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
+	/* Mixed here, not on the root: translucent windows redefine --secondary
+	 * below the root, and the fill has to follow the same one hover uses. */
+	background-color: color-mix(in oklab, var(--secondary), var(--color-text-primary) 5%);
 }
 
 html[data-new-desktop-ui][data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
@@ -8510,14 +8584,16 @@ html[data-new-desktop-ui] .button-raised:is(.settings-option-trigger, [data-slot
 	box-shadow: none;
 }
 
-/* In dark, a dropdown trigger brightens under the pointer and a step more
- * while pressed or open, like every other hover on a dark surface; darkening
- * read as the control sinking. Light keeps the deepening face. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]):hover:not(:disabled, [aria-disabled="true"]) {
+/* In dark, a flat filled button (secondary, dropdown triggers) brightens
+ * under the pointer and a step more while pressed or open, like every other
+ * hover on a dark surface. Darkening read as the control sinking, and on a
+ * translucent window, where the face is already a faint light tint, it did
+ * not show at all. Light keeps the deepening face. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:not(.button-classic):hover:not(:disabled, [aria-disabled="true"]) {
 	--button-face: color-mix(in oklab, var(--button-color), #fff 6%);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]):is(:active, [aria-pressed="true"], [data-state="open"], [data-active="true"]):not(:disabled, [aria-disabled="true"]) {
+html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:not(.button-classic):is(:active, [aria-pressed="true"], [data-state="open"], [data-active="true"]):not(:disabled, [aria-disabled="true"]) {
 	--button-face: color-mix(in oklab, var(--button-color), #fff 10%);
 }
 
@@ -8778,6 +8854,15 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
 	background-clip: padding-box;
 }
 
+/* Translucent dark: the pane is darker than the theme's canvas, so the strip
+ * on the composer's top edge (background work, restore) built on that canvas
+ * read as a lighter, bluer slab. It takes the tray's tint over the pane
+ * itself, blurred so text scrolling behind it stays unreadable. */
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .chat-composer-tasks {
+	background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
+	backdrop-filter: blur(20px);
+}
+
 /* Controls share the centre panel's corner radius: buttons, inputs, select
  * triggers, top-bar tab pills and split buttons, and the composer's pickers
  * and icon buttons (add, dictate, send; circles otherwise). */
@@ -8920,6 +9005,13 @@ html[data-new-desktop-ui] :is(.session-inspector__resize-handle, .pane-split-jun
 	transition-duration: 0s !important;
 }
 
+/* A control that brightens its label on hover keeps it bright for as long as
+ * it is held, so dragging off a pressed button does not dim the label while
+ * its pressed fill is still showing. */
+html[data-new-desktop-ui] :is(button, a, [role="tab"], [role="button"])[class*="hover:text-foreground"]:active:not(:disabled, [aria-disabled="true"]) {
+	color: var(--color-foreground);
+}
+
 /* The quiet Button's pill rests at full size, so a hover only shows it. */
 html[data-new-desktop-ui] [class*="before:bg-interactive-hover"]::before {
 	inset: 0;
@@ -9014,12 +9106,13 @@ html[data-new-desktop-ui] [role="menu"] > [role="separator"] {
 
 /* Overlays nest their corners by R = r + d: an outer corner is the inner
  * corner plus the gap between them, the only radius that keeps the gap even
- * round the curve. Rows (a highlight, a search field) keep an 8px corner
- * (`--radius-md`); a menu, select or option panel has a 1px edge and 4px of
- * padding, so the gap is 5px and the panel takes 8 + 5 = 13px. Cmd+K's rows
- * sit 7px in (a 1px edge and a 6px margin), so its panel takes 15px. */
+ * round the curve. Rows (a highlight, a search field) are controls and take
+ * the control corner (`--radius-control`, 10px here); a menu, select or
+ * option panel has a 1px edge and 4px of padding, so the gap is 5px and the
+ * panel takes 10 + 5 = 15px. Cmd+K's rows sit 7px in (a 1px edge and a 6px
+ * margin), so its panel takes 17px. */
 html[data-new-desktop-ui] {
-	--radius-overlay-row: var(--radius-md);
+	--radius-overlay-row: var(--radius-control);
 	--radius-overlay: calc(var(--radius-overlay-row) + 5px);
 	--radius-command-palette: calc(var(--radius-overlay-row) + 1px + var(--size-command-item-inset));
 }
@@ -9259,10 +9352,25 @@ html[data-new-desktop-ui] :is([data-field="field"], [data-field="compact"], [dat
  * so switching them with the rail re-styled every element in the chat (about
  * 30 ms a toggle). Only the rules below that draw the split switch. */
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface {
-	/* Half the window inset: close enough to read as one workspace. */
+	/* The two panels sit half the window inset apart: they are two halves of
+	   one surface, so a full inset between them read as two separate windows.
+	   The top bar's controls still end on the panel edges above this gap. */
 	--split-panel-gap: calc(var(--size-center-panel-inset-mac) / 2);
 	/* Each panel paints what the shared surface's ::before would have. */
 	--split-panel-fill: var(--color-bg-primary);
+}
+
+/* Where the two gaps cross: the session's last top-bar control ends on the
+ * session panel's edge and the inspector's first tab starts on the inspector
+ * panel's edge, so the space between them is the gap between the panels. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split[data-inspector-expanded] .session-topbar-actions:not([data-fullscreen]) {
+	padding-right: 0;
+	/* Out over the panel's 1px edge, which the control sits above. */
+	margin-right: -1px;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"] .session-inspector__topbar {
+	padding-left: 0;
 }
 
 /* Translucent dark: that fill is the darker centre plate, not the clear
@@ -9271,7 +9379,11 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	--split-panel-fill: var(--ao-center-plate);
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface[data-inspector-unsettled]::before {
+/* The second selector outranks the translucent dark rule that paints the
+ * shared plate; without it the plate drew under both panels' own plates and
+ * across the gap, so the panels darkened twice and the gap took a tint. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface[data-inspector-unsettled]::before,
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]):not([data-browser-native-live]) .center-panel-shell--floating-topbar > .center-panel-surface[data-inspector-unsettled]::before {
 	background-color: transparent;
 }
 
@@ -9346,6 +9458,13 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::before,
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::after {
 	left: var(--split-panel-gap);
+}
+
+/* The gap between the two panels already marks where they divide, so the
+ * resize strip in it shows no hover line. It still resizes, with the
+ * col-resize cursor. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-testid="inspector-resize-handle"] [data-resize-line] {
+	display: none;
 }
 
 /* The context ring drew at 20px (17.5px of ink) beside 14px icons, so it
@@ -9432,7 +9551,7 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] [data-slot="dialog-title"
 }
 
 html[data-new-desktop-ui] [data-slot="dialog-content"] [data-slot="dialog-description"] {
-	font-size: 13px;
+	font-size: var(--font-size-base);
 	line-height: 20px;
 }
 
@@ -9617,23 +9736,6 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 
 html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar {
 	border-bottom-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-item] {
-	border-radius: var(--radius-overlay-row);
-	padding-block: 6px;
-	font-size: var(--font-size-base);
-	line-height: 20px;
-	color: var(--foreground);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-item]:is(:hover, :focus-visible) {
-	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-shortcut] {
-	letter-spacing: normal;
-	color: var(--muted-foreground);
 }
 
 /* The design canvas while it zooms (SessionCanvasView): the parts drawn at

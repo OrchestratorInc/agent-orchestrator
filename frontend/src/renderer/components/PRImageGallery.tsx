@@ -61,7 +61,7 @@ export function PRImageGallery({ images, index, onIndexChange }: {
 				<div className="relative flex min-h-[50vh] items-center justify-center overflow-hidden rounded-md bg-muted/40">
 					{broken ? (
 						<div className="flex max-w-sm flex-col items-center gap-2 p-6 text-center text-xs text-muted-foreground">
-							<ImageIcon aria-hidden="true" className="size-icon-lg text-passive" />
+							<ImageIcon aria-hidden="true" className="size-icon-md text-passive" />
 							<p className="m-0">{t("pr.description.imageFailed")}</p>
 						</div>
 					) : (
@@ -76,10 +76,10 @@ export function PRImageGallery({ images, index, onIndexChange }: {
 					{count > 1 ? (
 						<>
 							<button aria-label={t("pr.description.previousImage")} className="absolute top-1/2 left-2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-background/90 text-foreground shadow-md transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" onClick={() => step(-1)} type="button">
-								<ChevronLeft aria-hidden="true" className="size-icon-md" />
+								<ChevronLeft aria-hidden="true" className="size-icon-sm" />
 							</button>
 							<button aria-label={t("pr.description.nextImage")} className="absolute top-1/2 right-2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-background/90 text-foreground shadow-md transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" onClick={() => step(1)} type="button">
-								<ChevronRight aria-hidden="true" className="size-icon-md" />
+								<ChevronRight aria-hidden="true" className="size-icon-sm" />
 							</button>
 						</>
 					) : null}
@@ -103,7 +103,7 @@ export function PRImageGallery({ images, index, onIndexChange }: {
 					) : <span className="flex-1" />}
 					<ProductExternalLink className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground" href={image.src}>
 						{t("pr.description.openOriginal")}
-						<ArrowUpRight aria-hidden="true" className="size-icon-2xs" />
+						<ArrowUpRight aria-hidden="true" className="size-icon-xs" />
 					</ProductExternalLink>
 				</div>
 			</DialogContent>

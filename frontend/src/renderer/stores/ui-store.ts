@@ -1,4 +1,6 @@
 import { uiUsage } from "../lib/ui-usage-telemetry";
+import * as telemetry from "../lib/telemetry";
+import { toastMessageKey } from "../lib/toast-message-key";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
@@ -32,6 +34,17 @@ export type { Theme, ThemePreference, ThemeStyle } from "../lib/theme";
 export { readStoredThemePreference, readStoredThemeStyle, resolveTheme } from "../lib/theme";
 
 export type ChatSendKeyMode = "enter" | "mod-enter";
+/**
+ * How a bot's chat is drawn: its replies in bubbles, or the full chat with every step.
+ * A view of the same conversation; switching it never changes the session.
+ */
+export type BotChatStyle = "bubbles" | "full";
+
+/** A bot's chat style: Bubbles unless the full chat was chosen for that bot. */
+export function useBotChatStyle(botId: string): BotChatStyle {
+	// Only this bot's value: a page redraws when its own style changes, not on other UI settings.
+	return useUiStore((state) => state.botChatStyles[botId] ?? "bubbles");
+}
 
 export type GlobalSettingsSection =
 	| "general"
@@ -362,6 +375,8 @@ export type UiState = {
 	terminalSelectHintShown: boolean;
 	/** Chat only: plain Enter sends by default; mod-enter reserves it for newlines. */
 	chatSendKeyMode: ChatSendKeyMode;
+	/** Each bot's chat style by bot id; a bot not here opens in Bubbles. */
+	botChatStyles: Record<string, BotChatStyle>;
 	navigationGestures: boolean;
 	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
 	openOrchestratorOnProjectClick: boolean;
@@ -458,6 +473,7 @@ export type UiState = {
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
 	markTerminalSelectHintShown: () => void;
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
+	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markProjectClickOrchestratorNoticeSeen: () => void;
@@ -591,6 +607,7 @@ const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
 const chatSendKeyModeStorageKey = "ao.chatSendKeyMode";
+const botChatStylesStorageKey = "ao.botChatStyles";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
 export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
@@ -643,6 +660,17 @@ function initialProjectAvatars() {
 
 function initialChatSendKeyMode(): ChatSendKeyMode {
 	return getLocalStorage()?.getItem(chatSendKeyModeStorageKey) === "mod-enter" ? "mod-enter" : "enter";
+}
+
+/** The bots set to the full chat; anything unreadable or unknown reads as Bubbles. */
+function initialBotChatStyles(): Record<string, BotChatStyle> {
+	try {
+		const saved: unknown = JSON.parse(getLocalStorage()?.getItem(botChatStylesStorageKey) ?? "{}");
+		if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+		return Object.fromEntries(Object.entries(saved).filter(([, style]) => style === "full")) as Record<string, BotChatStyle>;
+	} catch {
+		return {};
+	}
 }
 
 function syncDeveloperModeToUpdater(enabled: boolean): void {
@@ -800,6 +828,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	terminalClickMode: initialTerminalClickMode(),
 	terminalSelectHintShown: getLocalStorage()?.getItem(terminalSelectHintShownStorageKey) === "true",
 	chatSendKeyMode: initialChatSendKeyMode(),
+	botChatStyles: initialBotChatStyles(),
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
@@ -980,6 +1009,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		} catch {
 			// Persistence is best-effort; always apply the choice in memory so the modal can dismiss.
 		}
+		telemetry.setProjectClickOpensOrchestratorSnapshot?.(openOrchestratorOnProjectClick);
 		set({ openOrchestratorOnProjectClick });
 	},
 	markProjectClickOrchestratorNoticeSeen: () => {
@@ -1013,6 +1043,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setChatSendKeyMode: (chatSendKeyMode) => {
 		getLocalStorage()?.setItem(chatSendKeyModeStorageKey, chatSendKeyMode);
 		set({ chatSendKeyMode });
+	},
+	setBotChatStyle: (botId, style) => {
+		// Only the full chat is kept: Bubbles is what a bot not in the list opens in.
+		const botChatStyles = { ...get().botChatStyles };
+		if (style === "full") botChatStyles[botId] = style;
+		else delete botChatStyles[botId];
+		try {
+			getLocalStorage()?.setItem(botChatStylesStorageKey, JSON.stringify(botChatStyles));
+		} catch {
+			// Storage is full or blocked: the style still applies, until the app restarts.
+		}
+		set({ botChatStyles });
 	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
@@ -1560,7 +1602,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return { globalToast: toast, globalToasts: [...globalToasts, toast], globalToastSequence: nonce };
 		});
 		// Every error toast in the app passes through here, so this one line counts them all.
-		if (get().globalToast?.tone === "error") uiUsage.errorShown("toast", "toast");
+		// It is named by the catalog key of its title, never by what it says.
+		if (get().globalToast?.tone === "error") uiUsage.errorShown("toast", "toast", undefined, undefined, toastMessageKey(title));
 	},
 	dismissGlobalToast: (nonce) =>
 		set((state) => ({

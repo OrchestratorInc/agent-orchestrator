@@ -2,7 +2,6 @@ package agyacp
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // serverPathEnvVar points AO at an exact agy_acp_server executable, like
@@ -97,7 +97,7 @@ func (r resolver) target(ctx context.Context) (launchTarget, error) {
 func (r resolver) serverPath(ctx context.Context) (string, error) {
 	if override := strings.TrimSpace(r.getenv(serverPathEnvVar)); override != "" {
 		if !r.isFile(override) {
-			return "", fmt.Errorf("%s=%q is not an executable file", serverPathEnvVar, override)
+			return "", errors.Errorf("%s=%q is not an executable file", serverPathEnvVar, override)
 		}
 		return override, nil
 	}
@@ -110,7 +110,7 @@ func (r resolver) serverPath(ctx context.Context) (string, error) {
 	}
 	path, err := r.resolveSpec(ctx, serverSpec)
 	if err != nil {
-		return "", fmt.Errorf("antigravity ACP server is not installed (update agy to %s or newer, which "+
+		return "", errors.Errorf("antigravity ACP server is not installed (update agy to %s or newer, which "+
 			"includes `agy acp`; or install Google's ACP registry entry \"antigravity-acp\" beside agy or "+
 			"on PATH, or set %s): %w", minimumCLIACPVersion, serverPathEnvVar, err)
 	}

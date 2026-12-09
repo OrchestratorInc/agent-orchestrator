@@ -53,7 +53,7 @@ export const tabHoverFadeClassName =
  * leave too little of to read.
  */
 export const tabWideActionTitleClassName =
-	"pr-[calc(2*var(--size-icon-base)+var(--space-2)+2*var(--space-1))]";
+	"pr-[calc(2*var(--size-icon-md)+var(--space-2)+2*var(--space-1))]";
 
 /**
  * A tab's close button or menu, shared so they match. A ghost at full strength:
@@ -62,7 +62,7 @@ export const tabWideActionTitleClassName =
  * selected tab's fill. The wash is the enlarged hit area, kept behind the glyph.
  */
 export const terminalTabActionClassName =
-	"relative isolate grid size-icon-base cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12";
+	"relative isolate grid size-icon-md cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12";
 
 // Laid over the label's own box, growing outward by its padding so the text
 // stays exactly where the label drew it. The ring takes no layout space.
@@ -141,7 +141,7 @@ export function TerminalTabFrame({
 		>
 			{editingContent ? (
 				<span className={cn("flex h-full min-w-0 flex-1 items-center gap-2 text-control leading-4", slotted ? "pl-2 pr-1.5" : "px-2")}>
-					{icon ? <span className="grid size-icon-base shrink-0 place-items-center">{icon}</span> : null}
+					{icon ? <span className="grid size-icon-md shrink-0 place-items-center">{icon}</span> : null}
 					<span className="relative flex min-w-0 flex-1">
 						<span aria-hidden="true" className="invisible min-w-0 truncate whitespace-pre">{editingValue || "\u200b"}</span>
 						{editingContent}
@@ -163,7 +163,7 @@ export function TerminalTabFrame({
 					)}
 					{...buttonProps}
 				>
-					{icon ? <span className="pointer-events-none grid size-icon-base shrink-0 place-items-center">{icon}</span> : null}
+					{icon ? <span className="pointer-events-none grid size-icon-md shrink-0 place-items-center">{icon}</span> : null}
 					<span className="truncate">{label}</span>
 				</Pressable>
 			)}
@@ -172,7 +172,7 @@ export function TerminalTabFrame({
 					className={cn(
 						"grid shrink-0 place-items-center",
 						// One control is a fixed box; two grow it to fit them side by side.
-						actionWide ? "h-icon-base w-auto" : "size-icon-base",
+						actionWide ? "h-icon-base w-auto" : "size-icon-md",
 						slotted ? "mr-2" : cn("absolute right-2 top-1/2 -translate-y-1/2", !shownAtRest && tabHoverRevealClassName),
 						// Renaming hides the control (keeping the ⋮'s room, so the tab holds its width).
 						editingContent && "invisible",

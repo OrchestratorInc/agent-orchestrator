@@ -155,6 +155,137 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenInspectorView).toHaveBeenCalledWith("canvas");
 	});
 
+	it("counts only uncommitted work once every PR of the session is merged or closed", () => {
+		const mergedPR = (number: number, state: "merged" | "closed") => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state,
+			ci: "passing",
+			review: "approved",
+			mergeability: "mergeable",
+			reviewComments: false,
+			updatedAt: "2026-11-23T08:00:00Z",
+		});
+		const branchFiles = [
+			{ path: "src/a.ts", status: "modified" as const, additions: 1500, deletions: 1400, size: 1000, binary: false },
+			{ path: "src/b.ts", status: "added" as const, additions: 88, deletions: 150, size: 500, binary: false },
+		];
+		const filesData = (uncommitted: WorkspaceFilesResponse["files"]): WorkspaceFilesResponse => ({
+			sessionId: "s",
+			commits: [],
+			summary: { files: 2, additions: 1588, deletions: 1550 },
+			truncated: false,
+			files: branchFiles,
+			sections: { committed: branchFiles, staged: [], unstaged: [], untracked: [], uncommitted },
+			compareBaseRef: "origin/main",
+		});
+		// The session's own list is the whole branch as well.
+		const session = makeSession({
+			prs: [mergedPR(41, "merged"), mergedPR(42, "closed")],
+			changedFiles: [{ path: "src/a.ts", additions: 1500, deletions: 1400 }],
+		} as Partial<WorkspaceSession>);
+
+		const clean = makeQueryClient();
+		clean.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData([]));
+		const { unmount } = renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />,
+			clean,
+		);
+		// What merged is not shown as pending work.
+		expect(screen.queryByTestId("quick-details-diff-stats")).not.toBeInTheDocument();
+		expect(within(screen.getByTestId("quick-details-changes-row")).getByText("No changes")).toBeInTheDocument();
+		unmount();
+
+		const dirty = makeQueryClient();
+		dirty.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData([
+			{ path: "src/c.ts", status: "modified", additions: 4, deletions: 1, size: 100, binary: false },
+		]));
+		renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />,
+			dirty,
+		);
+		const diffStats = screen.getByTestId("quick-details-diff-stats");
+		expect(within(diffStats).getByText("+4")).toBeInTheDocument();
+		expect(within(diffStats).getByText("-1")).toBeInTheDocument();
+	});
+
+	it("does not add up a file's staged and unstaged lines when an older daemon lists it in both groups", () => {
+		const session = makeSession({
+			prs: [{
+				url: "https://github.com/org/repo/pull/42",
+				number: 42,
+				state: "merged",
+				ci: "passing",
+				review: "approved",
+				mergeability: "mergeable",
+				reviewComments: false,
+				updatedAt: "2026-11-23T08:00:00Z",
+			}],
+		});
+		const file = (path: string, additions: number, deletions: number) => ({ path, status: "modified" as const, additions, deletions, size: 100, binary: false });
+		const queryClient = makeQueryClient();
+		const filesData: WorkspaceFilesResponse = {
+			sessionId: session.id,
+			commits: [],
+			summary: { files: 0, additions: 0, deletions: 0 },
+			truncated: false,
+			files: [],
+			// No `uncommitted` group: an older daemon.
+			sections: {
+				committed: [],
+				staged: [file("src/both.ts", 1, 1), file("src/staged.ts", 3, 0)],
+				unstaged: [file("src/both.ts", 1, 1)],
+				untracked: [file("src/new.ts", 5, 0)],
+			},
+		};
+		queryClient.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData);
+		renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />,
+			queryClient,
+		);
+
+		// Three files; the one in both groups adds no lines, the other two do.
+		expect(within(screen.getByTestId("quick-details-changes-row")).getByText("3 files")).toBeInTheDocument();
+		const diffStats = screen.getByTestId("quick-details-diff-stats");
+		expect(within(diffStats).getByText("+8")).toBeInTheDocument();
+		expect(diffStats).not.toHaveTextContent("-");
+	});
+
+	it("does not say No changes when a merged session's Git state could not be read", () => {
+		const session = makeSession({
+			prs: [{
+				url: "https://github.com/org/repo/pull/42",
+				number: 42,
+				state: "merged",
+				ci: "passing",
+				review: "approved",
+				mergeability: "mergeable",
+				reviewComments: false,
+				updatedAt: "2026-11-23T08:00:00Z",
+			}],
+		});
+		const queryClient = makeQueryClient();
+		const filesData: WorkspaceFilesResponse = {
+			sessionId: session.id,
+			commits: [],
+			summary: { files: 0, additions: 0, deletions: 0 },
+			truncated: false,
+			files: [],
+			// A degraded reading comes back with every group empty.
+			sections: { committed: [], staged: [], unstaged: [], untracked: [], uncommitted: [] },
+			degraded: true,
+		};
+		queryClient.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData);
+		renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />,
+			queryClient,
+		);
+
+		const row = screen.getByTestId("quick-details-changes-row");
+		expect(within(row).queryByText("No changes")).not.toBeInTheDocument();
+		expect(within(row).getByText("—")).toBeInTheDocument();
+	});
+
 	it("shows project, diff stats, PR, artifact previews, and quick links without Browser or an agent/model row", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();
@@ -354,6 +485,55 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(inspector).toMatchObject({ isOpen: true, view: "pr:https://github.com/org/repo/pull/138" });
 		expect(inspector?.openTabs).toEqual(expect.arrayContaining([141, 142, 138].map((number) => `pr:https://github.com/org/repo/pull/${number}`)));
 		expect(openExternalMock).not.toHaveBeenCalled();
+	});
+
+	it("says a just-opened PR's checks are starting instead of a bare Open", () => {
+		const queryClient = makeQueryClient();
+		const now = Date.now();
+		const summary = (number: number, updatedAt: number) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open",
+			updatedAt: new Date(updatedAt).toISOString(),
+			detailsObservedAt: new Date(now).toISOString(),
+			ci: { state: "unknown", autoInjectCI: false, failingChecks: [], checks: [] },
+		});
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			// #151 was opened seconds ago; #152 has sat long enough that nothing checks it.
+			prs: [summary(151, now - 5_000), summary(152, now - 60 * 60_000)] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		const fact = (number: number) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci: "unknown",
+			review: "none",
+			mergeability: "unknown",
+			reviewComments: false,
+			updatedAt: new Date(now).toISOString(),
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [fact(151), fact(152), fact(153)] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const rows = screen.getAllByTestId("quick-details-pr-row");
+		const row = (number: number) => rows.find((candidate) => candidate.textContent?.includes(`#${number}`))!;
+		const starting = row(151).querySelector('[data-quick-row-meta] [data-checks-state="starting"]');
+		expect(starting).toHaveTextContent("Checks starting");
+		// The empty ring a running count fills from.
+		expect(starting?.querySelector("svg")).not.toBeNull();
+		expect(row(151).querySelector("[data-quick-row-meta]")).not.toHaveTextContent("Open");
+		// Nothing checks #152, and #153's details have not loaded: both stay a plain Open.
+		for (const number of [152, 153]) {
+			expect(row(number).querySelector('[data-checks-state="starting"]')).toBeNull();
+			expect(row(number)).toHaveTextContent("Open");
+		}
 	});
 
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {

@@ -6,6 +6,18 @@ on:
       windows:
         type: boolean
         required: true
+      core_packages:
+        type: string
+        required: false
+        default: all
+      core_shards:
+        type: string
+        required: false
+        default: '[0,1,2]'
+      storage_packages:
+        type: string
+        required: false
+        default: './internal/storage/sqlite ./internal/service/chat ./internal/session_manager ./internal/storage/sqlite/store'
 
 permissions:
   contents: read
@@ -20,12 +32,13 @@ env:
 
 jobs:
   backend-core:
+    if: inputs.core_packages != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: ${{ fromJSON(inputs.core_shards) }}
     defaults:
       run:
         working-directory: backend
@@ -36,7 +49,47 @@ jobs:
         with:
           name: backend-core-${{ matrix.shard }}
 
+      - name: Select shard packages
+        id: select
+        env:
+          CORE_PACKAGES: ${{ inputs.core_packages }}
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ strategy.job-total }}
+        run: |
+          mod=$(go list -m)
+          all_packages=$(go list ./... | grep -v -e '/internal/storage/sqlite$' -e '/internal/service/chat$' -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$')
+          if [ "$CORE_PACKAGES" = "all" ]; then
+            packages="$all_packages"
+          else
+            packages=$(printf '%s\n' "$all_packages" | awk -v mod="$mod" -v list="$CORE_PACKAGES" '
+              BEGIN { n = split(list, a, /[[:space:]]+/); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 }
+              {
+                if ($0 == mod) rel = "."
+                else if (index($0, mod "/") == 1) rel = "." substr($0, length(mod) + 1)
+                else next
+                if (rel in want) print $0
+              }
+            ')
+          fi
+          test -n "$packages"
+          selected=$(printf '%s\n' "$packages" | awk -v shard="$SHARD" -v total="$SHARD_COUNT" 'NF && ((NR - 1) % total) == shard')
+          if [ "$CORE_PACKAGES" = "all" ]; then
+            test -n "$selected"
+          fi
+          printf '%s\n' "$selected" > "$RUNNER_TEMP/go-core-selected.txt"
+          if printf '%s\n' "$selected" | grep -q '/internal/service/shellterm$'; then
+            echo "has_shellterm=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_shellterm=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$selected" ]; then
+            echo "has_packages=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_packages=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Cue test shells
+        if: steps.select.outputs.has_shellterm == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zsh fish
@@ -45,12 +98,14 @@ jobs:
       # (~3s) into an ephemeral directory shared across all packages in this
       # shard that import sqlitetest (22 packages across backend-core).
       - name: Pre-warm SQLite test template
+        if: steps.select.outputs.has_packages == 'true'
         run: |
           cache_dir="$(mktemp -d)"
           echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
           AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
 
       - name: Test
+        if: steps.select.outputs.has_packages == 'true'
         env:
           skip_global_compinit: "1"
         # -count=1 disables Go's test-result cache. The build cache restored
@@ -60,14 +115,14 @@ jobs:
         # tests actually touch — subprocesses, PATH contents, the network — so
         # a required check must still run every test. Compilation stays cached.
         run: |
-          packages=$(go list ./... | grep -v -e '/internal/storage/sqlite$' -e '/internal/service/chat$' -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$')
-          selected=$(printf '%s\n' "$packages" | awk -v shard=${{ matrix.shard }} '((NR - 1) % 3) == shard')
+          selected=$(cat "$RUNNER_TEMP/go-core-selected.txt")
           test -n "$selected"
           printf '%s\n' "$selected" | xargs go test -race -count=1 -timeout=10m
 
   # These packages run their tests serially inside one test binary, for minutes
   # each, so this job splits each across processes to use the runner's cores.
   storage-race:
+    if: inputs.storage_packages != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -85,13 +140,20 @@ jobs:
       # run the 73 single-threaded historical migration test files (//go:build
       # !race, enforced by TestNonRaceSQLiteTestsAreSingleThreaded) in ~30-45s
       # instead of spending ~15 worker-minutes under modernc.org/sqlite -race.
-      # Compiling sqlite and sqlitetest in one parallel invocation avoids
-      # rebuilding sqlite three times.
+      # When ./internal/storage/sqlite is unaffected on a PR, only the lightweight
+      # sqlitetest template (~3s) is pre-warmed.
       - name: Pre-warm SQLite snapshots and run historical migrations
+        env:
+          STORAGE_PACKAGES: ${{ inputs.storage_packages }}
         run: |
           set -euo pipefail
           cache_dir="$(mktemp -d)"
           echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
+          if ! printf '%s\n' "${storage_pkgs[@]}" | grep -qx './internal/storage/sqlite'; then
+            AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
+            exit 0
+          fi
           bindir="$(mktemp -d)"
           trap 'rm -rf "$bindir"' EXIT
           go test -c -o "$bindir/" ./internal/storage/sqlite ./internal/storage/sqlite/sqlitetest
@@ -127,7 +189,11 @@ jobs:
           ' _
 
       - name: Test SQLite, chat, session manager and SQLite store
-        run: ../.github/scripts/go-test-parallel.sh 4 ./internal/storage/sqlite ./internal/service/chat ./internal/session_manager ./internal/storage/sqlite/store
+        env:
+          STORAGE_PACKAGES: ${{ inputs.storage_packages }}
+        run: |
+          read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
+          ../.github/scripts/go-test-parallel.sh 4 "${storage_pkgs[@]}"
 
   # The suite above only ever runs on Linux, so the packages whose behaviour is
   # genuinely platform-specific have never been exercised on Windows: worktree

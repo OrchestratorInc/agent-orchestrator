@@ -341,7 +341,7 @@ export function AgentModelCombobox({
 					{effortInMenu && showEffortInTrigger && <span className="shrink-0 text-settings-muted"> · {currentEffortLabel}</span>}
 					{variant?.variant.effort && tuning && showEffortInTrigger && <span className="shrink-0 text-settings-muted"> · {formatEffortLabel(variant.variant.effort, t)}</span>}
 					<ChevronDown
-						className="size-icon-sm shrink-0 opacity-70 transition-transform duration-slow ease-out group-data-[state=open]/agent-model-trigger:rotate-180"
+						className="size-icon-sm shrink-0 text-muted-foreground transition-transform duration-slow ease-out group-data-[state=open]/agent-model-trigger:rotate-180"
 						aria-hidden="true"
 					/>
 				</Pressable>
@@ -540,7 +540,7 @@ export function AgentModelCombobox({
 								aria-expanded={otherOpen}
 							>
 								<span className="truncate text-settings-muted">{t("settings.models.otherModels")}</span>
-								<ChevronDown className={cn("ml-auto opacity-70 transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
+								<ChevronDown className={cn("ml-auto text-muted-foreground transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
 							</DropdownMenuItem>
 						) : null}
 
