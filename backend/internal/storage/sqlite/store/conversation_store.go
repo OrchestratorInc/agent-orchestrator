@@ -4220,6 +4220,20 @@ func (s *Store) AutoResumeTurns(ctx context.Context) ([]domain.ConversationTurn,
 	return turns, nil
 }
 
+// ArmUsageLimitedTurn schedules a turn that just failed on a usage limit to
+// resume at resetsAt. Inside a provider event's projection it commits with the
+// failure, so a crash after the settle cannot lose the schedule.
+func (s *Store) ArmUsageLimitedTurn(ctx context.Context, conversationID, turnID string, resetsAt time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
+		ID: turnID, ConversationID: conversationID, ResetsAt: timeToNullTime(resetsAt), Enabled: 1,
+	}); err != nil {
+		return errors.Errorf("arm usage-limited turn %s: %w", turnID, err)
+	}
+	return nil
+}
+
 // DisarmSessionAutoResume cancels every resume scheduled for the session's prompts.
 func (s *Store) DisarmSessionAutoResume(ctx context.Context, id domain.SessionID) error {
 	s.writeMu.Lock()

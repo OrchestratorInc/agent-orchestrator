@@ -4409,11 +4409,29 @@ func TestResumeAgentMapsManagerModeToServiceView(t *testing.T) {
 type disarmingStore struct {
 	*fakeStore
 	disarmed []domain.SessionID
+	err      error
 }
 
 func (s *disarmingStore) DisarmSessionAutoResume(_ context.Context, id domain.SessionID) error {
+	if s.err != nil {
+		return s.err
+	}
 	s.disarmed = append(s.disarmed, id)
 	return nil
+}
+
+// A stop that cannot cancel the scheduled usage-limit resume fails before it
+// stops the agent, so sending it again cancels it.
+func TestExitAgentFailsWhenItCannotCancelTheScheduledResume(t *testing.T) {
+	st := &disarmingStore{fakeStore: newFakeStore(), err: errors.New("database is locked")}
+	fc := &fakeCommander{restoreResult: sessionmanager.RestoreResult{Session: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"}}}
+	svc := &Service{manager: fc, store: st}
+	if _, err := svc.ExitAgent(context.Background(), "mer-1"); err == nil {
+		t.Fatal("ExitAgent succeeded without cancelling the scheduled resume")
+	}
+	if len(fc.exited) != 0 {
+		t.Fatalf("exit calls = %v, want the agent left running", fc.exited)
+	}
 }
 
 func TestExitAgentPreservesSessionAndMapsExitedReadModel(t *testing.T) {

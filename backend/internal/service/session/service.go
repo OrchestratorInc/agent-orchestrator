@@ -1326,16 +1326,17 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 		return ExitAgentOutcome{}, apierr.Conflict(
 			"AGENT_EXIT_UNSUPPORTED", "This build cannot exit an agent independently", nil)
 	}
+	// A person stopped this agent: a prompt waiting out a usage limit must not
+	// start it again at the reset. It is cancelled first, so a stop that could
+	// not record it fails and can be sent again, even for an agent already out.
+	if disarm, ok := s.store.(autoResumeDisarmer); ok {
+		if err := disarm.DisarmSessionAutoResume(ctx, id); err != nil {
+			return ExitAgentOutcome{}, toAPIError(err)
+		}
+	}
 	rec, err := manager.ExitAgent(ctx, id)
 	if err != nil {
 		return ExitAgentOutcome{}, toAPIError(err)
-	}
-	// A person stopped this agent: a prompt waiting out a usage limit must not
-	// start it again at the reset.
-	if disarm, ok := s.store.(autoResumeDisarmer); ok {
-		if err := disarm.DisarmSessionAutoResume(context.WithoutCancel(ctx), id); err != nil && s.logger != nil {
-			s.logger.Warn("cancel scheduled usage-limit resume", "session", id, "err", err)
-		}
 	}
 	session, err := s.toSession(ctx, rec)
 	if err != nil {
