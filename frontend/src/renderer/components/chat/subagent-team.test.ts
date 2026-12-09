@@ -440,6 +440,13 @@ describe("readSubagent", () => {
 		expect(agent.report).toBeUndefined();
 	});
 
+	it("never presents the note as a report on a Copilot launch stored without the background mark", () => {
+		const stored = copilotLaunch("a");
+		const agent = readSubagent({ ...stored, detail: { ...stored.detail, background: undefined } }, [step("a1", "tool-a")], false);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
 	// Grok's driver files the child's work itself: its background launch completes at
 	// once, with a plain note, and says it is background in the detail.
 	function grokLaunch(id: string): ConversationActivity {

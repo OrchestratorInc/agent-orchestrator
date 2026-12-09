@@ -52,6 +52,9 @@ LAUNCH_TOOLS.add("subagent_fork");
 const ASYNC_RESULT = /^Async agent launched/;
 const DELIVERED_ELSEWHERE = /^This agent's report was delivered/;
 
+/** Copilot's note for a background launch. Rows stored before its driver marked them carry only this. */
+const STARTED_IN_BACKGROUND = /^Agent started in background with agent_id:/;
+
 export type SubagentState = "working" | "done" | "failed" | "stopped" | "unknown";
 
 /**
@@ -197,7 +200,7 @@ export function readSubagent(
 	const result = launchResultText(launch);
 	// A background launch settles as soon as the child starts. The OpenCode, Codex,
 	// Copilot and Grok drivers say so in the detail; Claude says it in the result note.
-	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
+	const background = launch.detail?.background === true || ASYNC_RESULT.test(result) || STARTED_IN_BACKGROUND.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
 	const base = {
