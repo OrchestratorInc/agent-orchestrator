@@ -2048,7 +2048,7 @@ const OPERATORS = new Set(["&&", "||", "|", ";", "&", "(", ")"]);
 // part of the word, as in the shell); quoted text, `$(...)`, and
 // backtick substitutions stay in one word, and `2>&1` and `&>` stay whole so
 // their `&` is not read as "run in the background".
-const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`|\\[^\s]|>&\d*|[^ \t\n|;&()"'`])+/g;
+const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`|\\.|>&\d*|[^ \t\n|;&()"'`])+/g;
 
 function tokenize(line: string): Word[] {
 	const words: Word[] = [];
@@ -2157,8 +2157,9 @@ function toSegment(segmentWords: Word[]): Segment | undefined {
 }
 
 function unquote(value: string): string {
-	return value.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'/g, (_, double: string | undefined, single: string | undefined) =>
-		double !== undefined ? double.replace(/\\(.)/g, "$1") : single ?? "",
+	// Outside quotes only an escaped blank is decoded: other backslashes may be Windows path separators.
+	return value.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(\s)/g, (_, double: string | undefined, single: string | undefined, blank: string | undefined) =>
+		double !== undefined ? double.replace(/\\(.)/g, "$1") : (single ?? blank ?? ""),
 	);
 }
 

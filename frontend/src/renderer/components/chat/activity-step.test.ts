@@ -189,6 +189,8 @@ describe("describeCommandStep", () => {
 		expect(done(unwrapShellCommand("bash -c 'cat src/three\u00a0#four.txt'"))).toBe("Read three\u00a0#four.txt");
 		expect(done("cat src/three #four.txt")).toBe("Read three");
 		expect(done("cat src/one two.txt")).toBe("Read 2 files one, two.txt");
+		expect(done("cat src/one\\\u00a0two.txt src/my\\ file.txt")).toBe("Read 2 files one\u00a0two.txt, my file.txt");
+		expect(done("cat C:\\Users\\me\\a.txt")).toBe("Read a.txt");
 	});
 
 	it("reads `&>` as a redirect and `$(...)` as part of its word", () => {
