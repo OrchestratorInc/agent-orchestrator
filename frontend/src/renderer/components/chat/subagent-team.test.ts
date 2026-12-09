@@ -823,6 +823,24 @@ describe("Antigravity subagents", () => {
 		expect(agent).toMatchObject({ state: "done", report: "beta" });
 		expect(agent.steps.map((item) => item.id)).toEqual(["hb-1", "ls"]);
 	});
+
+	// agy 1.5.26 closes each child with one more message after its report (#10735).
+	it("keeps the report when the child says it is done after handing it back", () => {
+		const said = (id: string, sequence: number, status: ConversationActivity["status"] = "completed") =>
+			step(id, "tool-agy", { activityKind: "mcp_tool", summary: "Subagent response", status, sequence, detail: { nestedAgent: true, text: "Done; reported back to the parent agent." } });
+		const reported = [run("run-1", "completed", 2), report("hb", "alpha", 3)];
+
+		for (const live of [true, false]) {
+			const agent = readSubagent(agyLaunch, [...reported, said("bye", 4)], live);
+			expect(agent).toMatchObject({ state: "done", report: "alpha" });
+			expect(agent.steps.map((item) => item.id)).toEqual(["bye"]);
+		}
+		// With no run before the report either: the child reported without a tool call.
+		expect(readSubagent(agyLaunch, [report("hb", "alpha", 3), said("bye", 4)], false)).toMatchObject({ state: "done", report: "alpha" });
+		// A message still being written, or a tool call, is the child at work again.
+		expect(readSubagent(agyLaunch, [...reported, said("more", 4, "running")], false).state).toBe("working");
+		expect(readSubagent(agyLaunch, [...reported, said("bye", 4), step("ls", "tool-agy", { sequence: 5 })], false).state).toBe("unknown");
+	});
 });
 
 // The shape AO's DeepSeek Harness driver records: an ordinary tool call that
