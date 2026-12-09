@@ -12,7 +12,7 @@ import { Button, type ButtonProps } from "../ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { AttachmentLightbox, MEDIA_BUTTON_FILL } from "./AttachmentLightbox";
+import { AttachmentLightbox } from "./AttachmentLightbox";
 import { copyChatImage } from "./chat-image-actions";
 import { useChatRemoteSession } from "./chat-image-source";
 import { formatAttachmentSize } from "./messageAttachments";
@@ -142,15 +142,15 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 
 	const actionBar = (
 		<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-fast group-hover/media:opacity-100 group-focus-within/media:opacity-100 motion-reduce:transition-none">
-			<MediaAction className={MEDIA_BUTTON_FILL} label={t("chat.media.save")} disabled={saving} onClick={save}>
+			<MediaAction variant="media" label={t("chat.media.save")} disabled={saving} onClick={save}>
 				<Download aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
 			{!remote ? (
-				<MediaAction className={MEDIA_BUTTON_FILL} label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
+				<MediaAction variant="media" label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
 					<FilePlus aria-hidden="true" className="size-icon-sm" />
 				</MediaAction>
 			) : null}
-			<MediaAction className={MEDIA_BUTTON_FILL} label={t("chat.media.expand")} onClick={() => setExpanded(true)}>
+			<MediaAction variant="media" label={t("chat.media.expand")} onClick={() => setExpanded(true)}>
 				<Maximize2 aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
 		</div>

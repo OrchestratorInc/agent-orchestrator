@@ -10,15 +10,12 @@ import { Button, type ButtonProps } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { VideoPlayer } from "../VideoPlayer";
 
-/** A button on the picture: its own 75% fill of the theme's opaque secondary colour, no border and no hover pill, so every button looks alike. `--solid-secondary` is the real colour in translucent windows, where `--secondary` itself is a faint tint. */
-export const MEDIA_BUTTON_FILL = "[background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)] text-foreground before:hidden hover:[background-color:var(--solid-secondary,var(--secondary))]! hover:text-foreground";
-
 /** An icon-only action in the viewer's bar, named by a tooltip like the in-chat media bar. */
 function ViewerAction({ label, children, ...props }: ButtonProps & { label: string }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<Button variant="ghost" size="icon-sm" aria-label={label} {...props}>
+				<Button variant="media" size="icon-sm" aria-label={label} {...props}>
 					{children}
 				</Button>
 			</TooltipTrigger>
@@ -112,17 +109,17 @@ export function AttachmentLightbox({
 						<TooltipProvider>
 							<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
 								{kind === "image" ? (
-									<ViewerAction className={MEDIA_BUTTON_FILL} label={t("chat.media.save")} onClick={save}>
+									<ViewerAction label={t("chat.media.save")} onClick={save}>
 										<Download aria-hidden="true" className="size-icon-sm" />
 									</ViewerAction>
 								) : null}
 								{onSaveAsArtifact ? (
-									<ViewerAction className={MEDIA_BUTTON_FILL} label={t("chat.media.saveAsArtifact")} disabled={artifactBusy} onClick={onSaveAsArtifact}>
+									<ViewerAction label={t("chat.media.saveAsArtifact")} disabled={artifactBusy} onClick={onSaveAsArtifact}>
 										<FilePlus aria-hidden="true" className="size-icon-sm" />
 									</ViewerAction>
 								) : null}
 								<DialogPrimitive.Close asChild>
-									<ViewerAction className={MEDIA_BUTTON_FILL} label={t("common.close")}>
+									<ViewerAction label={t("common.close")}>
 										<X aria-hidden="true" className="size-icon-sm" />
 									</ViewerAction>
 								</DialogPrimitive.Close>
