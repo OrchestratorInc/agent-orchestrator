@@ -85,6 +85,8 @@ export function FooterDevicesMenu({
 		// A hidden window still swaps the code before it expires.
 		refetchIntervalInBackground: true,
 		staleTime: PAIRING_CODE_REFRESH_MS,
+		// The Generate row is the retry, so a failure shows it at once.
+		retry: false,
 	});
 	// A hidden window or a sleeping Mac can outlive a code, so while it is up its
 	// expiry is checked every 30 seconds and an expired one is fetched again.
