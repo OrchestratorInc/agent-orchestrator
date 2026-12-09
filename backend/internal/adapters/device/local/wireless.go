@@ -62,8 +62,14 @@ func (p *Provider) Pair(ctx context.Context, addr, code string) (string, error) 
 	if runtime.GOOS == "darwin" && bytes.Contains(out, []byte("No route to host")) {
 		return "", fmt.Errorf("%w: %s", ports.ErrLocalNetworkBlocked, strings.TrimSpace(string(out)))
 	}
-	if err == nil {
-		err = errors.New(strings.TrimSpace(string(out)))
+	said := strings.TrimSpace(string(out))
+	switch {
+	case err == nil:
+		err = errors.New(said)
+	case said != "":
+		// adb's exit status alone says nothing: keep what it printed (a wrong
+		// code, a dropped connection).
+		err = fmt.Errorf("%w: %s", err, said)
 	}
 	return "", err
 }
