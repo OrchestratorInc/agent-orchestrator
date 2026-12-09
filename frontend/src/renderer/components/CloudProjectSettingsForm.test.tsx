@@ -140,22 +140,24 @@ describe("Cloud project settings", () => {
 
 	it("edits an agy reviewer's model and approval, its effort riding in the model id", async () => {
 		project.config.reviewers = [{ harness: "agy", agentConfig: { permissions: "auto" } }];
+		// agy's list names each effort as its own model id and reports no separate levels.
 		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
-			{ id: "local-default", label: "Local default", isDefault: true, efforts: ["low", "high", "max"], defaultEffort: "low" },
-			{ id: "other-model", label: "Other model", efforts: ["low", "high", "max"] },
+			{ id: "gemini-3-pro-high", label: "Gemini 3 Pro (High)", isDefault: true },
+			{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" },
+			{ id: "gemini-3-flash", label: "Gemini 3 Flash" },
 		] } });
 		const view = mount();
 		expect(await screen.findByRole("button", { name: "Reviewer agent" })).toHaveTextContent("AGY");
 		const model = await screen.findByRole("button", { name: "Reviewer model" });
-		await waitFor(() => expect(model).toHaveTextContent("Local default"));
+		await waitFor(() => expect(model).toHaveTextContent("Gemini 3 Pro"));
 		const expectedPatch = (agentConfig: { model: string; permissions: string }) => ({ config: { reviewers: [{ harness: "agy", agentConfig: { ...agentConfig, effort: "", mode: "" } }] } });
 		await choose("Reviewer approval", "Bypass permissions");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "", permissions: "bypass-permissions" })));
-		await choose("Reviewer model", "Other model");
-		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "other-model", permissions: "bypass-permissions" })));
+		await choose("Reviewer model", "Gemini 3 Flash");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "gemini-3-flash", permissions: "bypass-permissions" })));
 		view.unmount();
 		mount();
-		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Other model"));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Gemini 3 Flash"));
 		expect(screen.getByRole("button", { name: "Reviewer approval" })).toHaveTextContent("Bypass permissions");
 		expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("AGY");
 	});
