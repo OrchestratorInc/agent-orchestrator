@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -1010,6 +1012,24 @@ func TestReconnectOnlyNeverPreparesOrStartsMissingHost(t *testing.T) {
 	}
 	if _, err := readDescriptor(cfg.DataDir, cfg.SessionID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("health check wrote a descriptor: %v", err)
+	}
+}
+
+func TestConnectOrStartReportsMissingWorkdir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+	cfg := Config{SessionID: "missing-dir", DataDir: t.TempDir(), Workdir: missing, Argv: []string{"provider"}}
+	_, err := ConnectOrStart(context.Background(), cfg)
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), "fork/exec") {
+		t.Fatalf("missing workdir error = %v, want os.ErrNotExist naming %q without fork/exec", err, missing)
+	}
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Workdir = file
+	_, err = ConnectOrStart(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("file workdir error = %v, want not a directory", err)
 	}
 }
 

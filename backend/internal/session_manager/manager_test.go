@@ -2792,7 +2792,7 @@ func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports
 		Harness:   domain.HarnessCodex,
 		Activity:  domain.Activity{State: domain.ActivityExited},
 		Metadata: domain.SessionMetadata{
-			WorkspacePath:   "/ws/mer-1",
+			WorkspacePath:   t.TempDir(),
 			Branch:          "ao/mer-1",
 			RuntimeHandleID: "tmux-mer-1",
 			RuntimeLaunchID: "launch-old",
@@ -2867,6 +2867,97 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 	if !reflect.DeepEqual(lcm.cancelled, []string{"mer-1:launch-new"}) {
 		t.Fatalf("launch cleanup = %v, want new generation released", lcm.cancelled)
 	}
+}
+
+func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
+	t.Run("recreates missing TUI workspace before relaunch", func(t *testing.T) {
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
+		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+		m, st, ws := newExitedResumeManager(t, runtime, agent)
+		missingPath := filepath.Join(t.TempDir(), "missing-ws")
+		ws.path = missingPath
+		rec := st.sessions["mer-1"]
+		rec.Metadata.WorkspacePath = missingPath
+		st.sessions[rec.ID] = rec
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+			t.Fatalf("ResumeAgentWithMode: %v", err)
+		}
+		if len(ws.restoreConfigs) != 1 || ws.restoreConfigs[0].Path != missingPath || ws.restoreConfigs[0].Branch != "ao/mer-1" {
+			t.Fatalf("restore configs = %+v, want restore for %q on ao/mer-1", ws.restoreConfigs, missingPath)
+		}
+		if runtime.restarted != 1 {
+			t.Fatalf("restarted = %d, want 1", runtime.restarted)
+		}
+	})
+
+	t.Run("recreates missing Chat workspace before relaunch", func(t *testing.T) {
+		launcher := &recordingLauncher{}
+		m, st, _ := newChatManager(t, launcher)
+		seedChatResumeSession(st, domain.ActivityExited)
+		missingPath := filepath.Join(t.TempDir(), "missing-chat-ws")
+		ws := m.workspace.(*fakeWorkspace)
+		ws.path = missingPath
+		rec := st.sessions["mer-1"]
+		rec.Metadata.WorkspacePath = missingPath
+		st.sessions[rec.ID] = rec
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+			t.Fatalf("ResumeAgentWithMode: %v", err)
+		}
+		if len(ws.restoreConfigs) != 1 || ws.restoreConfigs[0].Path != missingPath || ws.restoreConfigs[0].Branch != "ao/mer-1" {
+			t.Fatalf("restore configs = %+v, want restore for %q on ao/mer-1", ws.restoreConfigs, missingPath)
+		}
+		if len(launcher.started) != 1 || launcher.started[0].WorkspacePath != missingPath {
+			t.Fatalf("chat starts = %+v, want one start in %q", launcher.started, missingPath)
+		}
+	})
+
+	t.Run("reruns owed setup when a prior resume recreated the workspace", func(t *testing.T) {
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
+		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+		m, st, ws := newExitedResumeManager(t, runtime, agent)
+		workspacePath := st.sessions["mer-1"].Metadata.WorkspacePath
+		ws.path = workspacePath
+		project := st.projects["mer"]
+		project.Config.PostCreate = []string{"echo setup >> setup-runs"}
+		st.projects["mer"] = project
+		if err := m.noteSetupOwed("mer-1"); err != nil {
+			t.Fatalf("noteSetupOwed: %v", err)
+		}
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+			t.Fatalf("ResumeAgentWithMode: %v", err)
+		}
+		output, err := os.ReadFile(filepath.Join(workspacePath, "setup-runs"))
+		if err != nil || strings.Count(string(output), "setup") != 1 {
+			t.Fatalf("setup runs = %q, err = %v", output, err)
+		}
+		if owed, err := m.setupOwed("mer-1", false); err != nil || owed {
+			t.Fatalf("setupOwed after completion = %v, %v; want cleared", owed, err)
+		}
+	})
+
+	t.Run("aborts relaunch when workspace restore fails", func(t *testing.T) {
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
+		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+		m, st, ws := newExitedResumeManager(t, runtime, agent)
+		missingPath := filepath.Join(t.TempDir(), "missing-ws")
+		ws.createErr = errors.New("branch missing")
+		rec := st.sessions["mer-1"]
+		rec.Metadata.WorkspacePath = missingPath
+		st.sessions[rec.ID] = rec
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err == nil || !strings.Contains(err.Error(), "branch missing") {
+			t.Fatalf("ResumeAgentWithMode error = %v, want workspace restore error", err)
+		}
+		if runtime.restarted != 0 || baseRuntime.created != 0 {
+			t.Fatalf("failed workspace restore still relaunched runtime: restarted=%d created=%d", runtime.restarted, baseRuntime.created)
+		}
+	})
 }
 
 func TestResumeAgent_FallsBackToRuntimeRecreateWithoutRestartCapability(t *testing.T) {
