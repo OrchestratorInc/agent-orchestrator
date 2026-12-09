@@ -250,3 +250,31 @@ func TestEscalateHandsTheQuestionToTheUser(t *testing.T) {
 		t.Fatalf("err = %v, want no question to escalate", err)
 	}
 }
+
+// A worker another worker started reports to it (#10636), so its question
+// asks that session, not the project's orchestrator; --for user still asks
+// the user.
+func TestCreateAsksTheSessionThatStartedTheWorker(t *testing.T) {
+	orchestrator := domain.SessionRecord{ID: "ao-orch", ProjectID: "ao", Kind: domain.KindOrchestrator, Activity: domain.Activity{State: domain.ActivityIdle}}
+	for _, tc := range []struct {
+		input CreateInput
+		want  domain.ReportAudience
+		asked domain.SessionID
+	}{
+		{CreateInput{State: domain.ReportNeedsInput, Note: "Which fixture should I extend?"}, domain.ReportForOrchestrator, "lead"},
+		{CreateInput{State: domain.ReportNeedsInput, Note: "Push to QA?", For: domain.ReportForUser}, domain.ReportForUser, ""},
+	} {
+		st := &askingStore{fakeStore: fakeStore{ok: true,
+			session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker, ParentSessionID: "lead"},
+			others:  map[domain.SessionID]domain.SessionRecord{"lead": {ID: "lead", ProjectID: "ao", Kind: domain.KindWorker}},
+		}, sessions: []domain.SessionRecord{orchestrator}}
+		tc.input.SessionID = "ao-7"
+		r, err := New(Deps{Store: st}).Create(context.Background(), tc.input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.TargetSessionID != "lead" || r.Audience != tc.want || r.AudienceSessionID != tc.asked {
+			t.Fatalf("report = target %q audience %q asked %q, want target lead audience %q asked %q", r.TargetSessionID, r.Audience, r.AudienceSessionID, tc.want, tc.asked)
+		}
+	}
+}

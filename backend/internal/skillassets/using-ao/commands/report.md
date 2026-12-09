@@ -59,9 +59,10 @@ A `--needs-input` note must ask the question, with its question mark. A note
 that asks nothing, such as a status or a completion, is refused: report progress
 with `--checkpoint` and finished work with `--done`.
 
-A question or stuck report asks the project's live orchestrator by default. The
-worker's card shows "Waiting on orchestrator", not the user's question mark,
-until the orchestrator answers it with `ao send` to that worker alone, or hands
+A question or stuck report asks the session the report goes to by default: the
+session that started the worker, or else the project's live orchestrator. The
+worker's card shows "Waiting on orchestrator" ("Asked <session> …"), not the
+user's question mark, until that session answers it with `ao send` to the worker alone, or hands
 it to the user with [`ao session escalate <worker-id>`](session.md).
 Unanswered for 30 minutes, it becomes the user's question mark.
 
