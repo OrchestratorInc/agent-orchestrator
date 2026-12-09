@@ -478,10 +478,16 @@ export function CenterPane({
 		scrollRegion.scrollTo({ behavior, left: Math.max(0, nextScrollLeft) });
 	}, [activeAuxiliaryTabKey, tabsOverflowRef]);
 	revealActiveTabRef.current = revealActiveTab;
+	// Animate only a selection change within the same tab set. A session switch
+	// (new tab set) must land on the active tab instantly, not scroll the strip.
+	const lastRevealedTabSetRef = useRef<string | null>(null);
 	useEffect(() => {
-		revealActiveTab("smooth");
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the selection and tab set only (see above)
-	}, [activeAuxiliaryTabKey, auxiliaryTabSet]);
+		const tabSetId = `${sessionId ?? ""}|${auxiliaryTabSet}`;
+		const sameTabSet = lastRevealedTabSetRef.current === tabSetId;
+		lastRevealedTabSetRef.current = tabSetId;
+		revealActiveTab(sameTabSet ? "smooth" : "auto");
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the selection, session and tab set only (see above)
+	}, [activeAuxiliaryTabKey, auxiliaryTabSet, sessionId]);
 
 	useEffect(() => {
 		const pane = paneRef.current;
