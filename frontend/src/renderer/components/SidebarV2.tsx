@@ -193,8 +193,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
-import { isProjectBotWorkspace } from "./projectbots/ProjectBotsSidebar";
-import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { isBotSession } from "../lib/bots";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
@@ -1001,16 +1000,12 @@ export const SidebarV2 = memo(function SidebarV2({
 	// gets its own Sessions section above the project list rather than a
 	// project row appended to the end of it. The person's own Cloud standalone
 	// agents join it there; each keeps its project, which routes it.
-	// In Orchestrator V2 the projects shown as bots leave the project list.
-	const orchestratorMode = useOrchestratorMode();
+	// In Orchestrator V2 the same list shows each project as its orchestrator.
 	const projectWorkspaces = useMemo(() => {
 		const scratchpads = new Set(ownScratchpadWorkspaces(orderedWorkspaces));
-		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace) && (orchestratorMode !== "v2" || !isProjectBotWorkspace(workspace)));
-	}, [orchestratorMode, orderedWorkspaces]);
-	const listedRemoteWorkspaces = useMemo(
-		() => orchestratorMode === "v2" ? remoteWorkspaces.filter((workspace) => !isProjectBotWorkspace(workspace)) : remoteWorkspaces,
-		[orchestratorMode, remoteWorkspaces],
-	);
+		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace));
+	}, [orderedWorkspaces]);
+	const listedRemoteWorkspaces = remoteWorkspaces;
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
 		const scratchpads = ownScratchpadWorkspaces(workspaces);
 		const local = scratchpads.find((workspace) => workspace.kind === STANDALONE_PROJECT_KIND);
@@ -1880,7 +1875,13 @@ const ProjectItem = memo(function ProjectItem({
 	onProjectDrop,
 }: ProjectItemProps) {
 	const { t } = useTranslation();
-	const nameWithHost = hostLabel ? `${workspace.name} · ${hostLabel}` : workspace.name;
+	// In Orchestrator V2 a local or self-hosted project shows as its
+	// orchestrator: the bot's face and name, and the row opens its chat.
+	const v2Bot = useProjectOrchestratorBot(workspace);
+	const botViewActive = useProjectBotViewActive(workspace, Boolean(v2Bot));
+	const openBotView = useOpenProjectBotView(workspace);
+	const displayName = v2Bot?.name ?? workspace.name;
+	const nameWithHost = hostLabel ? `${displayName} · ${hostLabel}` : displayName;
 	const isStandalone = workspace.id === STANDALONE_WORKSPACE_ID;
 	// A Cloud standalone agent (here, one shared with the person) is one
 	// session: it has no board, orchestrator or project settings to offer.
@@ -1889,11 +1890,11 @@ const ProjectItem = memo(function ProjectItem({
 	const projectHeaderRef = useRef<HTMLDivElement>(null);
 	const projectSessionsRef = useRef<HTMLDivElement>(null);
 	const dashboardActive = activeProjectMatches && !selection.activeSessionId;
-	const orchestratorActive =
+	const orchestratorActive = botViewActive || (
 		activeProjectMatches &&
 		workspace.sessions.some(
 			(session) => session.id === selection.activeSessionId && session.kind === "orchestrator",
-		);
+		));
 
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
@@ -2048,6 +2049,10 @@ const ProjectItem = memo(function ProjectItem({
 		selection.goSession(workspace.id, sessionId);
 	};
 	const openOrchestrator = async () => {
+		if (v2Bot) {
+			openBotView();
+			return;
+		}
 		if (isSpawning || isProjectProvisioning || isProjectRestarting) return;
 		if (onOpenOrchestrator) {
 			onOpenOrchestrator();
@@ -2117,8 +2122,8 @@ const ProjectItem = memo(function ProjectItem({
 		}
 	};
 
-	const clickOpensOrchestrator =
-		openOrchestratorOnProjectClick && !isStandalone && !isAgent && (!workspace.shared || Boolean(orchestrator));
+	const clickOpensOrchestrator = Boolean(v2Bot) ||
+		(openOrchestratorOnProjectClick && !isStandalone && !isAgent && (!workspace.shared || Boolean(orchestrator)));
 	const collapsedReply = !expanded && (projectActivity === "working" || projectActivity === "unread") ? projectActivity : null;
 	const rowOrchestratorReply = clickOpensOrchestrator ? orchestratorReply : null;
 	const folderReply = collapsedReply === "unread" || rowOrchestratorReply === "unread"
@@ -2408,7 +2413,9 @@ const ProjectItem = memo(function ProjectItem({
 										>
 											{!expanded && projectActivity === "input" ? (
 												<SessionMarkerIcon data-project-marker="input" marker="input" />
-											) : <ProjectIcon avatarUrl={avatarUrl} expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
+											) : v2Bot
+												? <BotMascot color={v2Bot.color} baton={false} size="xs" className="size-icon-sm" />
+												: <ProjectIcon avatarUrl={avatarUrl} expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 											{!(!expanded && projectActivity === "input") && folderReply ? (
 												<ReplyBadge
 													data-project-marker={collapsedReply ?? undefined}
@@ -2436,7 +2443,9 @@ const ProjectItem = memo(function ProjectItem({
 										aria-hidden="true"
 										className="relative z-[1] hidden size-8 items-center justify-center group-data-[collapsible=icon]:inline-flex"
 									>
-										<ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />
+										{v2Bot
+											? <BotMascot color={v2Bot.color} baton={false} size="sm" />
+											: <ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 										{projectNeedsInput ? (
 											<span
 												className="absolute right-0.5 top-0.5 size-2 rounded-full bg-status-in-review ring-2 ring-sidebar"
@@ -2448,7 +2457,7 @@ const ProjectItem = memo(function ProjectItem({
 										className="sidebar-expanded-chrome relative z-[1] min-w-0 truncate group-data-[collapsible=icon]:hidden"
 										data-project-label=""
 									>
-										{workspace.name}
+										{displayName}
 									</span>
 									{workspace.shared ? <SharedProjectMark share={workspace.shared} /> : null}
 									{/* The host badge shrinks and truncates in narrow sidebars so it never
@@ -2478,8 +2487,10 @@ const ProjectItem = memo(function ProjectItem({
 									data-project-label-row=""
 									expanded={expanded}
 									// The group names the project once, so its rows show only their branch.
-									icon={<ProjectIcon avatarUrl={avatarUrl} className="size-4 shrink-0" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />}
-									label={workspace.name}
+									icon={v2Bot
+										? <BotMascot color={v2Bot.color} baton={false} size="xs" className="shrink-0" />
+										: <ProjectIcon avatarUrl={avatarUrl} className="size-4 shrink-0" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />}
+									label={displayName}
 									marks={
 										<>
 											{workspace.shared ? <SharedProjectMark share={workspace.shared} /> : null}
@@ -3123,12 +3134,16 @@ function OrchestratorListRow({
 		source: "sidebar",
 		hostId: project.hostId,
 	});
-	const active = Boolean(orchestrator && orchestrator.id === activeSessionId);
+	const v2Bot = useProjectOrchestratorBot(project);
+	const botViewActive = useProjectBotViewActive(project, Boolean(v2Bot));
+	const openBotView = useOpenProjectBotView(project);
+	const open = () => v2Bot ? openBotView() : action.openOrchestrator();
+	const active = botViewActive || Boolean(orchestrator && orchestrator.id === activeSessionId);
 	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
 	// Added from "+": open (or start) it once, right away.
-	const openRef = useRef(action.openOrchestrator);
-	openRef.current = action.openOrchestrator;
+	const openRef = useRef(open);
+	openRef.current = open;
 	useEffect(() => {
 		if (!openOnMount) return;
 		onOpened();
@@ -3167,7 +3182,7 @@ function OrchestratorListRow({
 					<NavRowHighlight active={active} />
 					<Pressable
 						aria-current={active ? "page" : undefined}
-						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${project.name}`}
+						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${v2Bot?.name ?? project.name}`}
 						// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
 						className={cn(
 							"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
@@ -3177,19 +3192,23 @@ function OrchestratorListRow({
 						data-telemetry-id="sidebar.orchestrator_row"
 						onClick={() => {
 							preview.hide();
-							action.openOrchestrator();
+							open();
 						}}
 						type="button"
 					>
-						<ProjectIcon
-							avatarUrl={avatarUrl}
-							className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}
-							expanded={false}
-							name={project.name}
-							seed={project.path || project.id}
-						/>
+						{v2Bot ? (
+							<BotMascot color={v2Bot.color} baton={false} size={detailed ? "md" : "sm"} className="relative z-[1]" />
+						) : (
+							<ProjectIcon
+								avatarUrl={avatarUrl}
+								className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}
+								expanded={false}
+								name={project.name}
+								seed={project.path || project.id}
+							/>
+						)}
 						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
-							<span className="truncate">{project.name}</span>
+							<span className="truncate">{v2Bot?.name ?? project.name}</span>
 							{detailed ? (
 								<span className="truncate text-caption text-passive" data-orchestrator-detail="">
 									{activity}
