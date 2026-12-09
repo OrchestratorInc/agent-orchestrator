@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -81,30 +80,35 @@ func TestTauMintsSessionID(t *testing.T) {
 	}
 }
 
-func TestContinueDiscoversNewestSession(t *testing.T) {
-	home := t.TempDir()
+func writeContinueSession(t *testing.T, dir, id, workspace string) {
+	t.Helper()
+	data := `{"sessionId":"` + id + `","workspaceDirectory":"` + workspace + `","history":[]}`
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestContinueDiscoversOnlyThisTurnsSession(t *testing.T) {
+	home, workspace, other := t.TempDir(), t.TempDir(), t.TempDir()
 	sessions := filepath.Join(home, "sessions")
 	if err := os.MkdirAll(sessions, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
-	old := filepath.Join(sessions, "old.json")
-	if err := os.WriteFile(old, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
+	turn := Turn{Cwd: workspace, Env: map[string]string{"CONTINUE_GLOBAL_DIR": home}}
+	writeContinueSession(t, sessions, "older", workspace)
+	before := continueRecipe.Snapshot(turn)
+
+	writeContinueSession(t, sessions, "foreign", other)
+	if got := continueRecipe.Discover(turn, before); got != "" {
+		t.Fatalf("adopted %q, a session from another workspace", got)
 	}
-	past := started.Add(-time.Hour)
-	if err := os.Chtimes(old, past, past); err != nil {
-		t.Fatal(err)
+	writeContinueSession(t, sessions, "mine", workspace)
+	if got := continueRecipe.Discover(turn, before); got != "mine" {
+		t.Fatalf("discovered %q, want mine", got)
 	}
-	if err := os.WriteFile(filepath.Join(sessions, "sessions.json"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sessions, "new-id.json"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got := continueRecipe.Discover(Turn{Env: map[string]string{"CONTINUE_GLOBAL_DIR": home}}, started)
-	if got != "new-id" {
-		t.Fatalf("discovered %q, want new-id", got)
+	writeContinueSession(t, sessions, "also-here", workspace)
+	if got := continueRecipe.Discover(turn, before); got != "" {
+		t.Fatalf("adopted %q from an ambiguous match", got)
 	}
 }
 

@@ -1,12 +1,12 @@
 package acp
 
 import (
-	acpsdk "github.com/coder/acp-go-sdk"
-
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )

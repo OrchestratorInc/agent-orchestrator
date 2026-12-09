@@ -213,3 +213,33 @@ func stringData(err *acpsdk.RequestError) string {
 	}
 	return ""
 }
+
+func TestBridgeKeepsAMintedSessionOnlyAfterSuccess(t *testing.T) {
+	ctx := context.Background()
+	marker := filepath.Join(t.TempDir(), "logged-in")
+	provider, argvLog := fakeProvider(t, "[ -f "+marker+" ] || { echo 'not logged in' >&2; exit 1; }\necho '{\"type\":\"result\",\"result\":\"ok\"}'\n")
+	recipe, _ := RecipeFor(domain.HarnessTau)
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: provider, StateDir: t.TempDir()})
+	a.conn = &recordingUpdater{}
+	created, err := a.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("first")}); err == nil {
+		t.Fatal("first turn should fail before login")
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"second", "third"} {
+		if _, err := a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt(text)}); err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+	}
+	argv, _ := os.ReadFile(argvLog)
+	turns := strings.Split(string(argv), "\n--turn--\n")
+	if len(turns) != 3 || !strings.Contains(turns[0], "--session-id") || !strings.Contains(turns[1], "--session-id") ||
+		!strings.Contains(turns[2], "--session ") {
+		t.Fatalf("turns = %q; a failed first turn must not pin --session", turns)
+	}
+}
