@@ -170,6 +170,7 @@ import { Badge } from "./ui/badge";
 import { cn } from "../lib/utils";
 import { getDisplayStatusLabel } from "@aoagents/product-ui";
 import { AgentAvatar } from "./AgentAvatar";
+import { sessionPRLine } from "../lib/session-pr-line";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
@@ -4018,8 +4019,8 @@ function ProjectlessMark({ className }: { className?: string }) {
 const QUIET_DISPLAY_STATUSES = new Set(["Exited", "Idle", "Terminated"]);
 
 /**
- * A Detailed row's second line: what the session is doing (the daemon's status
- * phrase, else the project or the branch), then where it runs when that is not
+ * A Detailed row's second line: what the session is doing (its PRs' state, else
+ * the daemon's status phrase, else the project or the branch), then where it runs when that is not
  * this computer (the cloud, or a remote machine by name), and the time or the
  * status mark at the right end. Hovered, the harness's logo leads the line.
  */
@@ -4040,10 +4041,15 @@ function SessionRowDetail({
 	className?: string;
 }) {
 	const { t } = useTranslation();
+	const prLine = sessionPRLine(session.prs ?? []);
 	const phrase = session.displayStatus && !QUIET_DISPLAY_STATUSES.has(session.displayStatus) ? session.displayStatus : undefined;
-	const label = phrase
-		? getDisplayStatusLabel(phrase, (key, values) => t(key as never, values))
-		: (project?.name ?? session.branch ?? t("shell.noProject"));
+	let label: string;
+	if (prLine?.key === "shell.prLine.allMerged") label = t(prLine.key, { total: prLine.total });
+	else if (prLine) {
+		const line = t(prLine.key, { number: prLine.number });
+		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
+	} else if (phrase) label = getDisplayStatusLabel(phrase, (key, values) => t(key as never, values));
+	else label = project?.name ?? session.branch ?? t("shell.noProject");
 	// The resting mark makes way for the harness's logo while the row is hovered.
 	const restingMark = "group-hover/session-row:hidden focus-visible-in-session-row:hidden";
 	return (
@@ -4056,7 +4062,7 @@ function SessionRowDetail({
 			</span>
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className={cn("size-icon-sm shrink-0", restingMark)} expanded={false} name={project.name} seed={project.seed} />
-			) : session.branch || phrase ? null : (
+			) : session.branch || phrase || prLine ? null : (
 				<ProjectlessMark className={cn("size-icon-sm", restingMark)} />
 			)}
 			<span className="min-w-0 shrink truncate" data-session-detail-text="">{label}</span>

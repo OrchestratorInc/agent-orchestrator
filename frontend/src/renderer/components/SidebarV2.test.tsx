@@ -643,6 +643,26 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(detail?.querySelector("[data-session-harness]")).toHaveClass("hidden", "group-hover/session-row:inline-flex");
 	});
 
+	it("leads a detailed row's second line with its PRs", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const facts = (number: number, overrides: Partial<WorkspaceSession["prs"][number]> = {}) => ({
+			url: `https://github.com/acme/app/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci: "passing",
+			review: "review_required",
+			mergeability: "blocked",
+			reviewComments: false,
+			updatedAt: "2026-06-30T00:00:00Z",
+			...overrides,
+		});
+		const withPRs = { ...session, displayStatus: "Reviewing", prs: [facts(6, { state: "merged" }), facts(7, { ci: "failing" })] };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [withPRs] }] });
+
+		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail-text]");
+		expect(detail).toHaveTextContent("#7 CI failing · 2 PRs");
+	});
+
 	it("names the project, not Exited, on a stopped detailed row's second line", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		const stopped = { ...session, displayStatus: "Exited" };
