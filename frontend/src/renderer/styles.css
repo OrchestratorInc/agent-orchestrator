@@ -5149,7 +5149,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* Windows custom title bar (WindowTitlebar): the app paints the sidebar toggle,
- * menus and drag region. Electron owns the caption buttons on the right. Interactive children opt out of the
+ * menus and drag region. Electron owns the caption buttons. Interactive children opt out of the
  * drag region with -webkit-app-region: no-drag. */
 .window-titlebar {
 	position: relative;
@@ -5228,6 +5228,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .platform-windows .window-titlebar {
 	/* BaseWindow shells without overlay geometry still reserve the three native buttons. */
+	margin-left: env(titlebar-area-x, 0px);
+	margin-right: auto;
 	width: env(titlebar-area-width, calc(100% - 138px / var(--ao-window-zoom, 1)));
 }
 
