@@ -10,6 +10,7 @@ import {
 	artifactCommentMarkers,
 	artifactCommentsEtag,
 	formatArtifactCommentMessage,
+	formatArtifactCommentThreadsMessages,
 	groupArtifactCommentThreads,
 	isArtifactCommentAnchor,
 	isArtifactCommentsConnectMessage,
@@ -231,6 +232,31 @@ describe("groupArtifactCommentThreads", () => {
 			{ path: "body>p:3", textHash: "9f2c00112233aabb", count: 2 },
 			{ path: "body>table:1", textHash: "9f2c00112233aabb", count: 1 },
 		]);
+	});
+});
+
+describe("formatArtifactCommentThreadsMessages", () => {
+	it("numbers each thread with its place and comments in one message", () => {
+		const [only, ...rest] = formatArtifactCommentThreadsMessages(
+			[thread("a", "body>h1:1", "2026-11-23T10:00:00Z", "open", [comment("1", "Shorter title", sam), comment("2", "Agreed", aditi)]), thread("b", "body>p:2", "2026-11-23T10:00:00Z")],
+			{ path: "a.html", version: 2 },
+		);
+		expect(rest).toEqual([]);
+		expect(only!.threadIds).toEqual(["a", "b"]);
+		expect(only!.message).toContain("File: a.html  (shared link version 2)");
+		expect(only!.message).toContain("1. Where: <h1>  [selector: body>h1:1]\n- Sam: Shorter title\n- Aditi: Agreed");
+		expect(only!.message).toContain("2. Where: <p>  [selector: body>p:2]\n- Sam: hi");
+	});
+
+	it("splits threads across messages that each fit the limit, keeping every thread", () => {
+		const threads = Array.from({ length: 6 }, (_, index) => thread(`t${index}`, `body>p:${index}`, "2026-11-23T10:00:00Z", "open", [comment(`${index}`, "word ".repeat(220))]));
+		const messages = formatArtifactCommentThreadsMessages(threads, { path: "a.html", version: 1 });
+		expect(messages.length).toBeGreaterThan(1);
+		expect(messages.flatMap((item) => item.threadIds)).toEqual(threads.map((item) => item.id));
+		for (const { message } of messages) {
+			expect(message.length).toBeLessThanOrEqual(MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
+			expect(message).not.toContain("[truncated]");
+		}
 	});
 });
 

@@ -157,3 +157,50 @@ export function formatArtifactCommentMessage(
 	const threadBody = threadLines(thread.comments, MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH - frameLength);
 	return limitMessage([...before, ...threadBody, ...after].join("\n"), MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
 }
+
+/** One message of a multi-thread send, with the threads it carries. */
+export type ArtifactCommentThreadsMessage = { message: string; threadIds: string[] };
+
+const BATCH_INTRO = "The owner forwarded review comments on a shared artifact they published from this session.";
+const BATCH_CLOSE = "Update the file to address each thread, then tell the owner what changed. They will republish it.";
+
+/**
+ * Several threads on one artifact, as few messages as fit the send limit
+ * (usually one). Each thread keeps its own "Where:" and comments, numbered
+ * across the whole send; a thread too long to share a message gets one alone.
+ */
+export function formatArtifactCommentThreadsMessages(
+	threads: readonly ArtifactCommentThread[],
+	artifact: ArtifactCommentMessageArtifact,
+): ArtifactCommentThreadsMessage[] {
+	if (threads.length === 0) return [];
+	const path = compactText(artifact.path, MAX_PATH_LENGTH);
+	const head = [BATCH_INTRO, "", `File: ${path}  (shared link version ${artifact.version})`];
+	const tail = ["", BATCH_CLOSE];
+	const frameLength = [...head, ...tail].reduce((sum, line) => sum + lineCost(line), 0);
+	const blocks = threads.map((thread, index) => {
+		const top = ["", `${index + 1}. ${artifactCommentWhere(thread.anchor)}`];
+		const budget = MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH - frameLength - top.reduce((sum, line) => sum + lineCost(line), 0);
+		return { id: thread.id, lines: [...top, ...threadLines(thread.comments, budget)] };
+	});
+	const messages: ArtifactCommentThreadsMessage[] = [];
+	let lines: string[] = [];
+	let ids: string[] = [];
+	let length = frameLength;
+	const flush = () => {
+		if (ids.length === 0) return;
+		messages.push({ message: limitMessage([...head, ...lines, ...tail].join("\n"), MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH), threadIds: ids });
+		lines = [];
+		ids = [];
+		length = frameLength;
+	};
+	for (const block of blocks) {
+		const cost = block.lines.reduce((sum, line) => sum + lineCost(line), 0);
+		if (ids.length > 0 && length + cost > MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH) flush();
+		lines.push(...block.lines);
+		ids.push(block.id);
+		length += cost;
+	}
+	flush();
+	return messages;
+}
