@@ -90,7 +90,7 @@ import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
 import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
-import { isPlanPausedReason } from "../lib/cloud-plan-pause";
+import { planHoldsOpenWake } from "../lib/cloud-plan-pause";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
 import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
@@ -1215,7 +1215,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// The plan holds it paused for its usage window or week: a wake would only
 		// be refused (and open Upgrade). Chat's limit nudge says why and when it
 		// picks up again; once the control plane resumes it, this runs then.
-		if (session.cloud.desiredState === "paused" && isPlanPausedReason(session.cloud.pausedReason)) return;
+		// So too once its auto-resume is off: the person resumes it from the nudge.
+		if (planHoldsOpenWake(session.cloud)) return;
 		cloudResumeRef.current = session.id;
 		// Opening the session asks the worker to prepare its workspace, which
 		// retries a failed checkout. A failed Setup is not re-run just because

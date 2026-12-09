@@ -40,6 +40,16 @@ export function isPlanPausedReason(reason: string | undefined): boolean {
 	return reason === PLAN_PAUSED_WINDOW || reason === PLAN_PAUSED_WEEK;
 }
 
+/**
+ * Opening the session must not wake it: the plan holds it paused for its
+ * usage window or week (a wake would only be refused), or the person stopped
+ * its auto-resume (a control plane that clears the reason at the reset would
+ * otherwise have an open view undo that; the band's Resume now is the way).
+ */
+export function planHoldsOpenWake(cloud: { desiredState?: string; pausedReason?: string; pausedAutoResume?: boolean } | undefined): boolean {
+	return cloud?.desiredState === "paused" && (isPlanPausedReason(cloud.pausedReason) || cloud.pausedAutoResume === false);
+}
+
 /** The session's sandbox is meant to stay paused (not waking). */
 function heldPaused(session: Pick<WorkspaceSession, "cloud" | "isTerminated">): boolean {
 	return Boolean(session.cloud && !session.isTerminated && session.cloud.desiredState === "paused");
@@ -61,7 +71,13 @@ function payloadOf(event: CloudCpClientEvent): Record<string, unknown> {
 	return payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
 }
 
-/** The sequence of the newest plan_limit_paused notice for a usage window or week, or undefined. */
+/**
+ * The sequence of the newest plan_limit_paused notice for a usage window or
+ * week, or undefined. A newer notice for another limit (running slots, no
+ * plan) ends the search: those pauses are not the plan's usage window or
+ * week, so on an older control plane a turn they cut off is left as it was
+ * (out of scope here; a newer control plane ends it with chat.turn_interrupted).
+ */
 export function latestPlanPauseNotice(events: readonly CloudCpClientEvent[]): { sequence: number; pause: CloudPlanPause; createdAt: string } | undefined {
 	for (let index = events.length - 1; index >= 0; index -= 1) {
 		const event = events[index]!;

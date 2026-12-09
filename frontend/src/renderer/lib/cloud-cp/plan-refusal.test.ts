@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createCloudCpClient } from "./client";
 import type { CloudCpError } from "./errors";
 import type { CloudCpClientEvent } from "./index";
-import { planPauseFromNotice, planPauseFromRefusal, planPauseFromSession } from "../cloud-plan-pause";
+import { planHoldsOpenWake, planPauseFromNotice, planPauseFromRefusal, planPauseFromSession } from "../cloud-plan-pause";
 
 function respond(status: number, body: unknown): typeof fetch {
 	return (async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) as typeof fetch;
@@ -73,6 +73,14 @@ describe("a session paused for the plan's usage limit", () => {
 		] as unknown as CloudCpClientEvent[];
 		expect(planPauseFromNotice(paused as never, events)).toEqual({ scope: "window", resetsAt: "2026-09-22T06:00:00Z" });
 		expect(planPauseFromNotice({ cloud: { orgId: "org-1", desiredState: "running" } } as never, events)).toBeUndefined();
+	});
+
+	it("never wakes on open a session the plan holds, or whose auto-resume the person stopped", () => {
+		expect(planHoldsOpenWake({ desiredState: "paused", pausedReason: "window_limit" })).toBe(true);
+		// A control plane that clears the reason at the reset still must not undo a Stop.
+		expect(planHoldsOpenWake({ desiredState: "paused", pausedAutoResume: false })).toBe(true);
+		expect(planHoldsOpenWake({ desiredState: "paused", pausedReason: "idle" })).toBe(false);
+		expect(planHoldsOpenWake({ desiredState: "running", pausedReason: "window_limit", pausedAutoResume: false })).toBe(false);
 	});
 
 	it("turns a session's auto-resume off with a PUT of enabled", async () => {

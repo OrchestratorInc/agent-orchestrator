@@ -28,7 +28,7 @@ import {
 } from "../../lib/nudges/hooks";
 import { canContinueOnCredits, nextPlan, planGain, type NearLimitNudge, type ReengageNudge, type UpgradeNudge } from "../../lib/nudges/rules";
 import type { NudgeSurface } from "../../lib/nudges/telemetry";
-import type { CloudPlanPause } from "../../lib/cloud-plan-pause";
+import { planPauseFromRefusal, type CloudPlanPause } from "../../lib/cloud-plan-pause";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { SettingsRow } from "../settings/SettingsRow";
@@ -243,6 +243,7 @@ function NearLimitBand({ shown }: { shown: ShownNudge<NearLimitNudge> }) {
  * unless the person turns it off here (and back on). It is this session's own
  * setting, so stopping it never holds a teammate's session. Null when the
  * control plane does not say (the session was idle, or an older control plane).
+ * Its state is one session's: PlanPausedBand is keyed by the session.
  */
 function useAutoResumeToggle(shown: ShownNudge<NearLimitNudge>, pause: CloudPlanPause, orgId: string | undefined, sessionId: string | undefined) {
 	const { t } = useTranslation();
@@ -265,11 +266,46 @@ function useAutoResumeToggle(shown: ShownNudge<NearLimitNudge>, pause: CloudPlan
 			try {
 				const result = await client.setSessionPausedAutoResume(orgId, sessionId, !on);
 				setAnswered({ from: pause.autoResume, to: result.autoResume });
-				void refreshCloudSessionLifecycle(queryClient);
-			} catch {
-				setFailed(true);
+			} catch (error) {
+				// Resumed meanwhile (409 SESSION_NOT_PLAN_PAUSED): the session's
+				// next read drops this strip, so it is not a failure to retry.
+				if ((error as { code?: string } | null)?.code !== "SESSION_NOT_PLAN_PAUSED") setFailed(true);
 			} finally {
 				setPending(false);
+				void refreshCloudSessionLifecycle(queryClient);
+			}
+		},
+	};
+}
+
+/**
+ * Resume now, on a session whose auto-resume is off: the control plane keeps
+ * it paused for the plan's limit after the window or week resets (its record
+ * goes only with a wake), and the chat never wakes it on its own, so this is
+ * how the person resumes it. A wake the plan still refuses says so.
+ */
+function useResumeNow(orgId: string | undefined, sessionId: string | undefined, autoResume: boolean | undefined) {
+	const { t } = useTranslation();
+	const { client } = useCloudCp();
+	const queryClient = useQueryClient();
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	if (autoResume !== false || !orgId || !sessionId) return null;
+	return {
+		pending,
+		error,
+		run: async () => {
+			setPending(true);
+			setError(null);
+			try {
+				await client.resumeSession(orgId, sessionId);
+			} catch (caught) {
+				setError(planPauseFromRefusal(caught as { code?: string; retryAfterMs?: number })
+					? t("nudges.planPaused.stillAtLimit")
+					: t("nudges.planPaused.resumeFailed"));
+			} finally {
+				setPending(false);
+				void refreshCloudSessionLifecycle(queryClient);
 			}
 		},
 	};
@@ -285,7 +321,8 @@ function planPausedMessage(autoResume: boolean | undefined, when: string, t: TFu
  * The limit-reached strip for a session the control plane paused for the
  * plan's usage window or week: the full window's nudge (its title, reset
  * time and offers) and, when the session's work resumes on its own once the
- * plan admits it, "Stop auto-resume" (and "Resume automatically" after).
+ * plan admits it, "Stop auto-resume" (and "Resume automatically" and
+ * "Resume now" after).
  */
 function PlanPausedBand({ shown, offers, pause, orgId, sessionId }: {
 	shown: ShownNudge<NearLimitNudge>;
@@ -297,6 +334,7 @@ function PlanPausedBand({ shown, offers, pause, orgId, sessionId }: {
 	const { t, i18n } = useTranslation();
 	useReportNudgeShown(shown);
 	const toggle = useAutoResumeToggle(shown, pause, orgId, sessionId);
+	const resume = useResumeNow(orgId, sessionId, toggle?.on);
 	const when = formatNudgeReset(pause.resetsAt, i18n.language);
 	const hours = shown.nudge.windowHours || 6;
 	return (
@@ -313,7 +351,13 @@ function PlanPausedBand({ shown, offers, pause, orgId, sessionId }: {
 							{toggle.on ? t("nudges.planPaused.stopAutoResume") : t("nudges.planPaused.resumeAutomatically")}
 						</Button>
 					) : null}
+					{resume ? (
+						<Button type="button" size="xs" variant="secondary" disabled={resume.pending} onClick={() => void resume.run()}>
+							{t("nudges.planPaused.resumeNow")}
+						</Button>
+					) : null}
 					{toggle?.error ? <span role="alert" className="text-destructive">{toggle.error}</span> : null}
+					{resume?.error ? <span role="alert" className="text-destructive">{resume.error}</span> : null}
 				</>
 			) : undefined}
 		/>
@@ -337,7 +381,9 @@ export function CloudChatNudge({ shared, orgId, sessionId, planPause }: {
 	const paused = usePlanPausedNudge("chat", planPause, { shared, orgId });
 	const shown = useNearLimitNudge("chat", { shared, orgId });
 	if (paused && planPause) {
-		return <PlanPausedBand shown={paused.shown} offers={paused.offers} pause={planPause} orgId={orgId} sessionId={sessionId} />;
+		// Keyed by the session: switching chats remounts it, so one session's
+		// answer, error or late reply never shows on another's strip.
+		return <PlanPausedBand key={sessionId ?? ""} shown={paused.shown} offers={paused.offers} pause={planPause} orgId={orgId} sessionId={sessionId} />;
 	}
 	return shown ? <NearLimitBand shown={shown} /> : null;
 }

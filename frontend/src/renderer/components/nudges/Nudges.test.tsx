@@ -14,7 +14,7 @@ const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
 const mocks = vi.hoisted(() => ({
-	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn(), listProjects: vi.fn(), setCreditOverflow: vi.fn(), setSessionPausedAutoResume: vi.fn() },
+	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn(), listProjects: vi.fn(), setCreditOverflow: vi.fn(), setSessionPausedAutoResume: vi.fn(), resumeSession: vi.fn() },
 	capture: vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true),
 	status: "authenticated" as "authenticated" | "unauthenticated" | "loading",
 	role: "owner",
@@ -299,6 +299,48 @@ describe("in-app nudges", () => {
 			expect(band).toHaveTextContent("Cloud agents are paused until the limit resets. Local agents keep working.");
 			expect(screen.queryByRole("button", { name: "Stop auto-resume" })).toBeNull();
 			expect(screen.queryByRole("button", { name: "Resume automatically" })).toBeNull();
+		});
+
+		it("keeps each session's answer to itself: switching chats never carries one session's Stop to another", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.setSessionPausedAutoResume.mockResolvedValue({ sessionId: "session-a", autoResume: false });
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const chat = (sessionId: string) => (
+				<QueryClientProvider client={queryClient}>
+					<CloudChatNudge shared={false} orgId="org-1" sessionId={sessionId} planPause={{ scope: "window", resetsAt, autoResume: true }} />
+				</QueryClientProvider>
+			);
+			const view = render(chat("session-a"));
+			fireEvent.click(await screen.findByRole("button", { name: "Stop auto-resume" }));
+			expect(await screen.findByRole("button", { name: "Resume automatically" })).toBeInTheDocument();
+			view.rerender(chat("session-b"));
+			expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeInTheDocument();
+			expect(screen.getByTestId("nudge-composer-band")).toHaveTextContent("This session picks its work back up then.");
+			expect(screen.queryByRole("button", { name: "Resume now" })).toBeNull();
+		});
+
+		it("does not call a session resumed meanwhile a failure (409 SESSION_NOT_PLAN_PAUSED)", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.setSessionPausedAutoResume.mockRejectedValue(Object.assign(new Error("not plan paused"), { code: "SESSION_NOT_PLAN_PAUSED", status: 409 }));
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt, autoResume: true }} />);
+			fireEvent.click(await screen.findByRole("button", { name: "Stop auto-resume" }));
+			await waitFor(() => expect(mocks.client.setSessionPausedAutoResume).toHaveBeenCalled());
+			await waitFor(() => expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeEnabled());
+			expect(screen.queryByText("Couldn't change auto-resume. Try again.")).toBeNull();
+		});
+
+		it("offers Resume now once auto-resume is off, and says when the plan still refuses it", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.resumeSession.mockRejectedValueOnce(Object.assign(new Error("limit"), { code: "WINDOW_LIMIT_REACHED", status: 429 }));
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt, autoResume: false }} />);
+			fireEvent.click(await screen.findByRole("button", { name: "Resume now" }));
+			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledWith("org-1", "session-1"));
+			expect(await screen.findByText("Still at the plan's limit. Try again once it resets.")).toBeInTheDocument();
+
+			mocks.client.resumeSession.mockResolvedValueOnce({});
+			fireEvent.click(screen.getByRole("button", { name: "Resume now" }));
+			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledTimes(2));
+			await waitFor(() => expect(screen.queryByText("Still at the plan's limit. Try again once it resets.")).toBeNull());
 		});
 
 		it("shows no plan offers for another org's chat, and nothing to a guest", async () => {

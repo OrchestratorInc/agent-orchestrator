@@ -97,7 +97,7 @@ import { sameSentence, usageLimitSentence } from "../../../../../packages/shared
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
 import { CloudChatNudge } from "../nudges/Nudges";
-import { isPlanPausedReason, latestPlanPauseNotice, planPauseFromNotice, planPauseFromRefusal, planPauseFromSession, type CloudPlanPause } from "../../lib/cloud-plan-pause";
+import { isPlanPausedReason, latestPlanPauseNotice, planHoldsOpenWake, planPauseFromNotice, planPauseFromRefusal, planPauseFromSession, type CloudPlanPause } from "../../lib/cloud-plan-pause";
 
 type EventPayload = {
 	attempt?: unknown;
@@ -2131,10 +2131,10 @@ export function CloudSessionChatSurface({
 	// A wake the plan refused for its usage window or week (an older control
 	// plane says so only here): the limit nudge shows it, with its reset.
 	const [wakePlanPause, setWakePlanPause] = useState<{ sessionId: string; pause: CloudPlanPause }>();
-	// The control plane already says the plan holds the session paused: a wake
-	// would only be refused, so opening Chat does not ask; the limit nudge says
-	// why and when it picks up again.
-	const planHeld = isPlanPausedReason(cloud?.pausedReason) && cloud?.desiredState === "paused";
+	// The control plane already says the plan holds the session paused (a wake
+	// would only be refused), or its auto-resume is off (the person resumes it
+	// from the limit nudge): opening Chat does not wake it.
+	const planHeld = planHoldsOpenWake(cloud);
 	useEffect(() => {
 		setWakeError(undefined);
 		if (!cloud || !ready || planHeld || liveRef.current.connected || liveRef.current.terminated) return;
