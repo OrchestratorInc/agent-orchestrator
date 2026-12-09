@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -65,7 +66,7 @@ async function requestFork(
 	failed: string,
 ): Promise<string> {
 	if (session.cloud) {
-		if (!cloud.orgId) throw new Error(failed);
+		if (!cloud.orgId) throw new AoError("SESSION_FORK_NO_ORG", failed);
 		const { session: fork } = await cloud.client.forkSession(cloud.orgId, session.id, turnId ? { turnId } : {}, { idempotencyKey: requestId });
 		return fork.id;
 	}
