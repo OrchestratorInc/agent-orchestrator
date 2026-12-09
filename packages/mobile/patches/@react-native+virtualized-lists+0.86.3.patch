@@ -121,7 +121,7 @@ index 2264507c3a..f1a0a652d5 100644
  
    return result;
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
-index df53cc7ddb..188da632d8 100644
+index df53cc7ddb..3e68c4fbbc 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 @@ -627,7 +627,11 @@ class VirtualizedList extends StateSafePureComponent<
@@ -137,15 +137,16 @@ index df53cc7ddb..188da632d8 100644
          return cellsAroundViewport.last >= getItemCount(data)
            ? VirtualizedList._constrainToItemCount(cellsAroundViewport, props)
            : cellsAroundViewport;
-@@ -695,6 +699,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -695,6 +699,8 @@ class VirtualizedList extends StateSafePureComponent<
        this.context.unregisterAsNestedChild({ref: this});
      }
      clearTimeout(this._updateCellsToRenderTimeoutID);
 +    clearTimeout(this._pendingScrollUpdateTimeoutID);
++    clearTimeout(this._holdRecheckTimeoutID);
      this._viewabilityTuples.forEach(tuple => {
        tuple.viewabilityHelper.dispose();
      });
-@@ -709,7 +714,20 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -709,7 +715,20 @@ class VirtualizedList extends StateSafePureComponent<
      // sure we're rendering a reasonable range here.
      const itemCount = newProps.getItemCount(newProps.data);
      if (itemCount === prevState.renderMask.numCells()) {
@@ -167,7 +168,7 @@ index df53cc7ddb..188da632d8 100644
      }
  
      let maintainVisibleContentPositionAdjustment: ?number = null;
-@@ -743,12 +761,27 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -743,12 +762,27 @@ class VirtualizedList extends StateSafePureComponent<
        }
      }
  
@@ -196,7 +197,7 @@ index df53cc7ddb..188da632d8 100644
              last:
                prevState.cellsAroundViewport.last +
                maintainVisibleContentPositionAdjustment,
-@@ -990,6 +1023,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -990,6 +1024,7 @@ class VirtualizedList extends StateSafePureComponent<
      }
  
      // 2b. Add cells and spacers for each item
@@ -204,7 +205,7 @@ index df53cc7ddb..188da632d8 100644
      if (itemCount > 0) {
        _usedIndexForKey = false;
        _keylessItemComponentName = '';
-@@ -1059,6 +1093,16 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1059,6 +1094,16 @@ class VirtualizedList extends StateSafePureComponent<
        }
      }
  
@@ -221,7 +222,7 @@ index df53cc7ddb..188da632d8 100644
      // 3. Add cell for ListFooterComponent
      if (ListFooterComponent) {
        const element = isValidElement(ListFooterComponent) ? (
-@@ -1116,7 +1160,8 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1116,7 +1161,8 @@ class VirtualizedList extends StateSafePureComponent<
                // Adjust index to account for ListHeaderComponent.
                minIndexForVisible:
                  this.props.maintainVisibleContentPosition.minIndexForVisible +
@@ -231,7 +232,7 @@ index df53cc7ddb..188da632d8 100644
              }
            : undefined,
      };
-@@ -1185,7 +1230,41 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1185,7 +1231,42 @@ class VirtualizedList extends StateSafePureComponent<
      }
    }
  
@@ -269,12 +270,13 @@ index df53cc7ddb..188da632d8 100644
 +            (this.props.maintainVisibleContentPosition?.minIndexForVisible ??
 +              0),
 +        );
++        this._recheckWindowAfterHold();
 +      }
 +    }
      const {data, extraData, getItemLayout} = this.props;
      if (data !== prevProps.data || extraData !== prevProps.extraData) {
        // clear the viewableIndices cache to also trigger
-@@ -1228,6 +1307,10 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1228,6 +1309,11 @@ class VirtualizedList extends StateSafePureComponent<
    _hasWarned: {[string]: boolean} = {};
    _headerLength = 0;
    _hiPriInProgress: boolean = false; // flag to prevent infinite hiPri cell limit update
@@ -282,10 +284,11 @@ index df53cc7ddb..188da632d8 100644
 +  _contentLengthsDifferSince: ?number = null;
 +  _pendingScrollUpdate: ?{contentLength: number, at: number} = null;
 +  _pendingScrollUpdateTimeoutID: ?TimeoutID = null;
++  _holdRecheckTimeoutID: ?TimeoutID = null;
    _indicesToKeys: Map<number, string> = new Map();
    _lastFocusedCellKey: ?string = null;
    _nestedChildLists: ChildListCollection<VirtualizedList> =
-@@ -1613,11 +1696,40 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1613,11 +1699,52 @@ class VirtualizedList extends StateSafePureComponent<
      }
    }
  
@@ -306,7 +309,19 @@ index df53cc7ddb..188da632d8 100644
 +      this._contentLengthsDifferSince = null;
 +    } else if (this._contentLengthsDifferSince == null) {
 +      this._contentLengthsDifferSince = Date.now();
++      this._recheckWindowAfterHold();
 +    }
++  }
++
++  // A window held while the metrics catch up is taken again once the hold
++  // ends. Nothing else may come to take it (the list at rest): it stayed on
++  // the rows it held, over blank space, until the next touch.
++  _recheckWindowAfterHold() {
++    clearTimeout(this._holdRecheckTimeoutID);
++    this._holdRecheckTimeoutID = setTimeout(() => {
++      this._holdRecheckTimeoutID = null;
++      this._scheduleCellsToRenderUpdate();
++    }, 510);
 +  }
 +
 +  _scrollMetricsBehindContent(props: VirtualizedListProps): boolean {
@@ -326,16 +341,27 @@ index df53cc7ddb..188da632d8 100644
  
      this._maybeScrollToInitialScrollIndex(width, height);
  
-@@ -1745,10 +1857,31 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1745,11 +1872,9 @@ class VirtualizedList extends StateSafePureComponent<
        visibleLength,
        zoomScale,
      };
-+    this._lastScrollContentLength = contentLength;
-+    this._noteContentLengths();
-     if (this.state.pendingScrollUpdateCount > 0) {
+-    if (this.state.pendingScrollUpdateCount > 0) {
 -      this.setState<'pendingScrollUpdateCount'>(state => ({
 -        pendingScrollUpdateCount: state.pendingScrollUpdateCount - 1,
 -      }));
+-    }
++    this._lastScrollContentLength = contentLength;
++    this._noteContentLengths();
++    this._releasePendingScrollUpdate(contentLength);
+     this._updateViewableItems(this.props, this.state.cellsAroundViewport);
+     if (!this.props) {
+       return;
+@@ -1762,6 +1887,68 @@ class VirtualizedList extends StateSafePureComponent<
+     this._scheduleCellsToRenderUpdate();
+   };
+ 
++  _releasePendingScrollUpdate(contentLength: number) {
++    if (this.state.pendingScrollUpdateCount > 0) {
 +      // A window moved for rows put in above waits for the event that
 +      // reports where the scroll view moved the content. Events sent before
 +      // those rows mounted still report the content size from before, and an
@@ -358,10 +384,56 @@ index df53cc7ddb..188da632d8 100644
 +            : {pendingScrollUpdateCount: 0},
 +        );
 +      }
-     }
-     this._updateViewableItems(this.props, this.state.cellsAroundViewport);
-     if (!this.props) {
-@@ -1907,6 +2040,14 @@ class VirtualizedList extends StateSafePureComponent<
++    }
++  }
++
++  // Where a scroll ends, the scroll view says where it is. Holding the rows
++  // on screen when rows are put in above can move the content with no
++  // scroll event after (Android): the offset known here stayed from before
++  // the move, and a window taken from it covered rows far from the screen.
++  _takeScrollEndPosition(e: ScrollEvent) {
++    const nativeEvent = e?.nativeEvent;
++    if (
++      nativeEvent?.contentOffset == null ||
++      nativeEvent.contentSize == null ||
++      nativeEvent.layoutMeasurement == null ||
++      this._isNestedWithSameOrientation()
++    ) {
++      return;
++    }
++    const offset = this._offsetFromScrollEvent(e);
++    const contentLength = this._selectLength(nativeEvent.contentSize);
++    if (
++      offset === this._scrollMetrics.offset &&
++      contentLength === this._lastScrollContentLength
++    ) {
++      return;
++    }
++    this._scrollMetrics = {
++      ...this._scrollMetrics,
++      dOffset: offset - this._scrollMetrics.offset,
++      offset,
++      velocity: 0,
++      visibleLength: this._selectLength(nativeEvent.layoutMeasurement),
++    };
++    this._lastScrollContentLength = contentLength;
++    this._noteContentLengths();
++    this._releasePendingScrollUpdate(contentLength);
++    this._scheduleCellsToRenderUpdate();
++  }
++
+   _offsetFromScrollEvent(e: ScrollEvent): number {
+     const {contentOffset, contentSize, layoutMeasurement} = e.nativeEvent;
+     const {horizontal, rtl} = this._orientation();
+@@ -1899,6 +2086,7 @@ class VirtualizedList extends StateSafePureComponent<
+       childList._onMomentumScrollEnd(e);
+     });
+     this._scrollMetrics.velocity = 0;
++    this._takeScrollEndPosition(e);
+     this._computeBlankness();
+     this.props.onMomentumScrollEnd && this.props.onMomentumScrollEnd(e);
+   };
+@@ -1907,6 +2095,14 @@ class VirtualizedList extends StateSafePureComponent<
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
  
      this.setState<'cellsAroundViewport' | 'renderMask'>((state, props) => {
