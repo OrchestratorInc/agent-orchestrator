@@ -1,7 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearArtifactFrameCache } from "../lib/artifact-frame-cache";
 import { ArtifactScrollMemory, ArtifactScrollMemoryContext } from "../lib/artifact-scroll-memory";
 import { ArtifactZoomContext, ArtifactZoomController } from "../lib/artifact-zoom";
+import { aoBridge } from "../lib/bridge";
 import { AppBrowserLinkContext } from "./AppLink";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 
@@ -115,5 +117,76 @@ describe("ArtifactPageFrame scroll", () => {
 		for (const [message] of postMessage.mock.calls) {
 			expect((message as { params?: object }).params).not.toHaveProperty("scrollReport");
 		}
+	});
+});
+
+describe("ArtifactPageFrame clipboard", () => {
+	let writeText: ReturnType<typeof vi.spyOn>;
+
+	beforeEach(() => {
+		writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+	});
+
+	afterEach(() => {
+		writeText.mockRestore();
+		vi.unstubAllGlobals();
+	});
+
+	it("delegates clipboard-write permission and fulfills guarded ao/clipboard-write fallback requests", async () => {
+		render(<ArtifactPageFrame src="http://ao-inline-artifact.sess-1.localhost/report.html" title="report.html" />);
+		const iframe = frame();
+		expect(iframe).toHaveAttribute("allow", "clipboard-write");
+		const reply = vi.spyOn(iframe.contentWindow!, "postMessage");
+
+		// Denied when frame is not focused.
+		post({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "secret" } }, iframe.contentWindow);
+		expect(writeText).not.toHaveBeenCalled();
+		expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-1", error: { code: -32000, message: "Clipboard write denied" } }, "*");
+
+		// Granted when focused with active user gesture.
+		act(() => iframe.focus());
+		post({ jsonrpc: "2.0", id: "ao-copy-2", method: "ao/clipboard-write", params: { text: "turn=45" } }, iframe.contentWindow);
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith("turn=45"));
+		expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-2", result: {} }, "*");
+	});
+});
+
+describe("ArtifactPageFrame persistence", () => {
+	const originalMoveBefore = (Element.prototype as Element & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore;
+
+	beforeEach(() => {
+		(Element.prototype as Element & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore = function (node: Node, child: Node | null) {
+			this.insertBefore(node, child);
+		};
+	});
+
+	afterEach(() => {
+		clearArtifactFrameCache();
+		if (originalMoveBefore) {
+			(Element.prototype as Element & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore = originalMoveBefore;
+		} else {
+			delete (Element.prototype as Element & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore;
+		}
+	});
+
+	it("preserves the same iframe instance across unmount/remount for the same revision and reloads on revision change", () => {
+		const first = render(<ArtifactPageFrame revision="v1" src="http://ao-inline-artifact.sess-1.localhost/studio.html" title="studio.html" />);
+		const initialFrame = screen.getByTitle("studio.html") as HTMLIFrameElement;
+		first.unmount();
+
+		const memory = new ArtifactScrollMemory({ x: 0, y: 200 });
+		const second = render(
+			<ArtifactScrollMemoryContext.Provider value={memory}>
+				<ArtifactPageFrame revision="v1" src="http://ao-inline-artifact.sess-1.localhost/studio.html" title="studio.html" />
+			</ArtifactScrollMemoryContext.Provider>,
+		);
+		const reusedFrame = screen.getByTitle("studio.html") as HTMLIFrameElement;
+		expect(reusedFrame).toBe(initialFrame);
+		expect(memory.pendingPosition()).toBeUndefined();
+		second.unmount();
+
+		render(<ArtifactPageFrame revision="v2" src="http://ao-inline-artifact.sess-1.localhost/studio.html" title="studio.html" />);
+		const updatedFrame = screen.getByTitle("studio.html") as HTMLIFrameElement;
+		expect(updatedFrame).not.toBe(initialFrame);
 	});
 });

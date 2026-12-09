@@ -225,8 +225,17 @@
     window.clearTimeout(restoreTimer);
     scheduleScrollReport();
   }
+  var pendingCopies = Object.create(null);
   window.addEventListener("message", function (e) {
     var d = e.data;
+    if (e.source === window.parent && d && d.jsonrpc === "2.0" && typeof d.id === "string" && pendingCopies[d.id]) {
+      var pending = pendingCopies[d.id];
+      delete pendingCopies[d.id];
+      window.clearTimeout(pending.timer);
+      if (d.error) pending.reject(pending.error);
+      else pending.resolve();
+      return;
+    }
     var p = d && d.params;
     if (e.source !== window.parent || !d || d.jsonrpc !== "2.0" ||
         d.method !== "ui/notifications/host-context-changed" || !p) return;
@@ -258,6 +267,48 @@
     if (id !== undefined) message.id = id;
     window.parent.postMessage(message, "*");
   }
+  function hostCopyText(text, fallbackError) {
+    return new Promise(function (resolve, reject) {
+      var id = "ao-copy-" + (++seq);
+      var err = fallbackError || new Error("Clipboard write failed");
+      var timer = window.setTimeout(function () {
+        if (!pendingCopies[id]) return;
+        delete pendingCopies[id];
+        reject(err);
+      }, 2000);
+      pendingCopies[id] = { resolve: resolve, reject: reject, timer: timer, error: err };
+      notify("ao/clipboard-write", { text: String(text) }, id);
+    });
+  }
+  try {
+    var nav = window.navigator;
+    if (nav) {
+      var clip = nav.clipboard;
+      if (clip && typeof clip.writeText === "function") {
+        var nativeWriteText = clip.writeText.bind(clip);
+        var wrappedWriteText = function (text) {
+          try {
+            return Promise.resolve(nativeWriteText(text)).catch(function (err) {
+              return hostCopyText(text, err);
+            });
+          } catch (err) {
+            return hostCopyText(text, err);
+          }
+        };
+        try {
+          Object.defineProperty(clip, "writeText", { configurable: true, writable: true, value: wrappedWriteText });
+        } catch (e) {
+          var proto = Object.getPrototypeOf(clip);
+          if (proto) Object.defineProperty(proto, "writeText", { configurable: true, writable: true, value: wrappedWriteText });
+        }
+      } else {
+        Object.defineProperty(nav, "clipboard", {
+          configurable: true,
+          value: { writeText: function (text) { return hostCopyText(text); } },
+        });
+      }
+    }
+  } catch (e) {}
   function zoomRequest(params) {
     notify("ao/zoom", params);
   }

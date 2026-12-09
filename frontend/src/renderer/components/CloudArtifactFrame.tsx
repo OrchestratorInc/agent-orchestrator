@@ -1,9 +1,76 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup } from "../lib/artifact-frame-cache";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
+
+function CachedCloudIframe({ cacheGroup, cacheKey, onLoad, title, url, zoom }: {
+	cacheGroup: string;
+	cacheKey: string;
+	onLoad: () => void;
+	title: string;
+	url: string;
+	zoom: number;
+}) {
+	const slotRef = useRef<HTMLDivElement>(null);
+	const [frameState, setFrameState] = useState<{ frame: HTMLIFrameElement; reused: boolean } | null>(null);
+	const frame = frameState?.frame ?? null;
+	const reused = frameState?.reused ?? false;
+	const urlRef = useRef(url);
+	urlRef.current = url;
+	const titleRef = useRef(title);
+	titleRef.current = title;
+	const onLoadRef = useRef(onLoad);
+	onLoadRef.current = onLoad;
+
+	useLayoutEffect(() => {
+		const slot = slotRef.current;
+		if (!slot) return;
+		const acquired = acquireArtifactFrame(slot, {
+			key: cacheKey,
+			group: cacheGroup,
+			src: urlRef.current,
+			title: titleRef.current,
+			className: "block h-full w-full border-0 bg-white",
+			sandbox: "allow-scripts allow-forms",
+			allow: "clipboard-write *",
+			referrerPolicy: "no-referrer",
+		});
+		setFrameState({ frame: acquired.frame, reused: acquired.reused });
+		return () => {
+			acquired.release();
+		};
+	}, [cacheGroup, cacheKey]);
+
+	useLayoutEffect(() => {
+		if (!frame) return;
+		frame.title = title;
+		if (zoom !== 1) {
+			frame.style.width = `${100 / zoom}%`;
+			frame.style.height = `${100 / zoom}%`;
+			frame.style.transform = `scale(${zoom})`;
+			frame.style.transformOrigin = "0 0";
+		} else {
+			frame.style.width = "";
+			frame.style.height = "";
+			frame.style.transform = "";
+			frame.style.transformOrigin = "";
+		}
+	}, [frame, title, zoom]);
+
+	useEffect(() => {
+		if (slotRef.current) commitArtifactFramesInside(slotRef.current);
+		if (!frame) return;
+		if (reused) onLoadRef.current();
+		const handleLoad = () => onLoadRef.current();
+		frame.addEventListener("load", handleLoad);
+		return () => frame.removeEventListener("load", handleLoad);
+	}, [frame, reused]);
+
+	return <div className="contents" ref={slotRef} />;
+}
 
 /**
  * A cloud session's HTML artifact, framed from the control plane. The frame
@@ -23,11 +90,13 @@ import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
  * policy for its preview origins, so this frame's sandbox is what keeps the
  * page in an opaque origin, as for a Cloud page.
  */
-export function CloudArtifactFrame({ title, url, source = "cloud", onAccessRefused, onAccessGranted, onNavigate, onThumbnailState, thumbnail, zoom = 1 }: {
+export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cacheGroup, onAccessRefused, onAccessGranted, onNavigate, onThumbnailState, thumbnail, zoom = 1 }: {
 	title: string;
 	url: string;
 	/** Where the page is read from: the control plane, or a remote host's loopback proxy. */
 	source?: "cloud" | "host";
+	cacheKey?: string;
+	cacheGroup?: string;
 	onAccessRefused?: () => void;
 	onAccessGranted?: () => void;
 	onNavigate?: (path: string) => void;
@@ -74,14 +143,33 @@ export function CloudArtifactFrame({ title, url, source = "cloud", onAccessRefus
 	useEffect(() => {
 		if (thumbnailState) onThumbnailState?.(thumbnailState);
 	}, [thumbnailState, onThumbnailState]);
-	if (thumbnail && (status.isPending || refused || status.isError || (status.data !== undefined && status.data >= 400))) return thumbnail.fallback;
+	const unavailable = status.isError || (status.data !== undefined && status.data >= 400);
+	useEffect(() => {
+		if (!thumbnail && unavailable && !refused && (cacheGroup ?? cacheKey)) {
+			evictArtifactFrameGroup(cacheGroup ?? cacheKey!);
+		}
+	}, [thumbnail, unavailable, refused, cacheGroup, cacheKey]);
+	if (thumbnail && (status.isPending || refused || unavailable)) return thumbnail.fallback;
 	if (status.isPending || refused) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 	if (status.data === 404) return <PanelMessage>{t("artifacts.unavailable")}</PanelMessage>;
-	if (status.isError || (status.data !== undefined && status.data >= 400)) {
+	if (unavailable) {
 		return <PanelMessage action={<RetryButton onClick={() => void status.refetch()} />}>{t("artifacts.accessError")}</PanelMessage>;
+	}
+	if (!thumbnail && cacheKey) {
+		return (
+			<CachedCloudIframe
+				cacheGroup={cacheGroup ?? cacheKey}
+				cacheKey={cacheKey}
+				onLoad={() => setLoadedUrl(url)}
+				title={title}
+				url={url}
+				zoom={zoom}
+			/>
+		);
 	}
 	return (
 		<iframe
+			allow={thumbnail ? undefined : "clipboard-write *"}
 			className={thumbnail ? "absolute left-0 top-0 origin-top-left border-0 bg-white" : "block h-full w-full border-0 bg-white"}
 			style={thumbnail
 				? { width: 1000, height: thumbnail.height ?? 625, transform: `scale(${thumbnail.width / 1000})` }

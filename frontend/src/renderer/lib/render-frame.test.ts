@@ -7,6 +7,7 @@ import {
 	mediaFileName,
 	readArtifactRef,
 	readMediaRef,
+	readRenderClipboardWriteRequest,
 	readRenderContentHeight,
 	readRenderImageRequest,
 	readRenderLinkRequest,
@@ -548,5 +549,50 @@ describe("render page bootstrap", () => {
 		page.resize();
 		for (const frame of page.frames.splice(0)) frame();
 		expect(page.view.scrollTo).not.toHaveBeenCalled();
+	});
+
+	it("validates ao/clipboard-write requests", () => {
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "hello" } })).toEqual({ id: "ao-copy-1", text: "hello" });
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", method: "ao/clipboard-write", params: { text: "no id" } })).toBeUndefined();
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: 42 } })).toBeUndefined();
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "x".repeat(1_048_577) } })).toBeUndefined();
+	});
+
+	it("falls back to host clipboard RPC when native navigator.clipboard.writeText rejects", async () => {
+		const location = new URL("https://reports.example/studio.html");
+		const frame = document.createElement("iframe");
+		document.body.append(frame);
+		const page = frame.contentDocument!;
+		page.head.innerHTML = `<style id="ao-theme">:root{}</style>`;
+		const windowEvents = new Map<string, (event: unknown) => void>();
+		const postMessage = vi.fn();
+		const host = { postMessage };
+		const nativeWriteText = vi.fn().mockRejectedValue(new Error("Permissions policy blocked"));
+		const view = {
+			parent: host,
+			navigator: { clipboard: { writeText: nativeWriteText } },
+			innerWidth: 720,
+			innerHeight: 480,
+			scrollX: 0,
+			scrollY: 0,
+			scrollTo: vi.fn(),
+			addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+			requestAnimationFrame: vi.fn(),
+			setTimeout: vi.fn(() => 1),
+			clearTimeout: vi.fn(),
+		};
+		runInNewContext(bootstrapSource, { window: view, document: page, location, history: { state: null, replaceState: vi.fn() }, URL, URLSearchParams });
+
+		const copyPromise = view.navigator.clipboard.writeText("settings=ok");
+		await vi.waitFor(() => {
+			expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ method: "ao/clipboard-write" }), "*");
+		});
+		const call = postMessage.mock.calls.find(([message]) => (message as { method?: string }).method === "ao/clipboard-write");
+		const request = call![0] as { id: string; params: { text: string } };
+		expect(request.params.text).toBe("settings=ok");
+
+		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, result: {} } });
+		await expect(copyPromise).resolves.toBeUndefined();
+		frame.remove();
 	});
 });
