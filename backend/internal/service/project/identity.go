@@ -118,6 +118,39 @@ func explicitOrDefaultIdentityName(row domain.ProjectRecord) string {
 	return projectDisplayName(row)
 }
 
+// defaultIdentityColors gives each orchestrator without a chosen color its own,
+// in registration order: first the palette colors none chose, then the palette
+// again from the start.
+func defaultIdentityColors(ordered []domain.ProjectRecord) map[string]string {
+	chosen := map[string]bool{}
+	for _, row := range ordered {
+		if identity := row.Config.Identity; identity != nil && identity.Color != "" {
+			base, _, _ := strings.Cut(identity.Color, ".")
+			chosen[base] = true
+		}
+	}
+	var free []string
+	for _, color := range domain.OrchestratorDefaultColors {
+		if !chosen[color] {
+			free = append(free, color)
+		}
+	}
+	out := make(map[string]string, len(ordered))
+	next := 0
+	for _, row := range ordered {
+		if identity := row.Config.Identity; identity != nil && identity.Color != "" {
+			continue
+		}
+		if next < len(free) {
+			out[row.ID] = free[next]
+		} else {
+			out[row.ID] = domain.OrchestratorDefaultColors[(next-len(free))%len(domain.OrchestratorDefaultColors)]
+		}
+		next++
+	}
+	return out
+}
+
 // identities resolves every project's orchestrator identity. Chosen names are
 // taken first; a project showing its own name gets a "-2", "-3" suffix when
 // that name is already taken, in registration order.
@@ -131,8 +164,9 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 			taken[strings.ToLower(row.Config.Identity.Name)] = true
 		}
 	}
+	defaults := defaultIdentityColors(ordered)
 	for _, row := range ordered {
-		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: domain.DefaultOrchestratorColor}
+		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: defaults[row.ID]}
 		if stored := row.Config.Identity; stored != nil {
 			view.Objective, view.SetUp = stored.Objective, stored.SetUp
 			if stored.Color != "" {

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
+import { apiClient } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
@@ -87,5 +88,24 @@ export function useEnsureChatOrchestrator(projectId: string, hostId?: string, en
 			const state = query.state.data?.state;
 			return state === "switching" || state === "waiting" ? ENSURE_CHAT_POLL_MS : false;
 		},
+	});
+}
+
+/**
+ * Creates a project for a new orchestrator: an Orchestrator-owned root with no
+ * repos yet, and its bot already set up in the chosen look. Resolves to the
+ * project's id.
+ */
+export function useCreateOrchestratorProject() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ name, color }: { name: string; color: string }) => {
+			const { data, error } = await apiClient.POST("/api/v1/projects", {
+				body: { path: "", name, repos: [], config: { bot: { color, setUp: true } } },
+			});
+			if (error) throw error;
+			return data.project.id;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) }),
 	});
 }

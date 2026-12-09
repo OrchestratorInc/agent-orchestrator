@@ -19,6 +19,11 @@ const (
 	orchestratorColorCharacterPart = `[a-z][a-z0-9-]*`
 )
 
+// OrchestratorDefaultColors are the colors orchestrators show before the user
+// picks one, handed out in this order so they start apart. They are the app's
+// palette names (frontend lib/bot-palette.ts), starting at the default.
+var OrchestratorDefaultColors = []string{"blue", "green", "violet", "amber", "teal", "pink", "orange", "red"}
+
 // ErrProjectConfigUnreadable refuses a config write over a stored config that
 // cannot be parsed, so the stored one is left as it is.
 var ErrProjectConfigUnreadable = errors.New("stored project config cannot be read")

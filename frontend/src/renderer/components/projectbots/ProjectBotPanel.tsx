@@ -1,5 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
-import { Folder, Plus, X } from "@/components/app-icons";
+import { FolderOpen, GitBranch, Folder, Plus, X } from "@/components/app-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, type OrchestratorIdentityView, type ProjectRepo, useAddProjectRepo, useProjectRepos, useRemoveProjectRepo, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
@@ -9,7 +8,7 @@ import type { WorkspaceSummary } from "../../types/workspace";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { BotLookPopover } from "../bots/BotLookPopover";
-import { BotRepoAdder } from "../bots/BotRepoAdder";
+import { BotRepoAdder, useBotRepoAdding } from "../bots/BotRepoAdder";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -132,19 +131,18 @@ export function ProjectRepoTray({ projectId, hostId, hostLabel }: { projectId: s
 }
 
 /**
- * The bot's details in the right rail: its look and name, its objective (the
- * orchestrator works toward it, alongside the project's orchestrator rules),
- * the sessions it started and its repos. Every field saves as it changes.
+ * The orchestrator's details in the right rail: its look and name, its
+ * objective (it works toward it, alongside the project's orchestrator rules)
+ * and its repos. Its sessions are in the sidebar. Every field saves as it
+ * changes.
  */
-export function ProjectBotPanel({ workspace, bot, hostId, hostLabel, homeSessionId }: {
+export function ProjectBotPanel({ workspace, bot, hostId, hostLabel }: {
 	workspace: WorkspaceSummary;
 	bot: OrchestratorIdentityView;
 	hostId?: string;
 	hostLabel?: string;
-	homeSessionId: string;
 }) {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
 	const projectId = workspace.id;
 	const setBot = useSetOrchestratorIdentity(projectId, hostId);
 	const reposQuery = useProjectRepos(projectId, hostId);
@@ -152,10 +150,6 @@ export function ProjectBotPanel({ workspace, bot, hostId, hostLabel, homeSession
 	const remove = useRemoveProjectRepo(projectId, hostId);
 	const name = useInlineField(bot.name, (next) => next && setBot.mutate({ name: next }));
 	const objective = useInlineField(bot.objective ?? "", (next) => setBot.mutate({ objective: next }));
-	const sessions = workspace.sessions.filter((session) => session.id !== homeSessionId && session.kind !== "orchestrator");
-	const openSession = (sessionId: string) => hostId
-		? void navigate({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId, projectId, sessionId } })
-		: void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId, sessionId } });
 
 	return (
 		<div className="flex flex-col gap-6 p-4">
@@ -198,19 +192,6 @@ export function ProjectBotPanel({ workspace, bot, hostId, hostLabel, homeSession
 					}}
 				/>
 			</Section>
-			{sessions.length > 0 ? (
-				<Section title={t("projectBots.sessions.title")}>
-					<ul className={cn(CARD, "divide-y divide-border")}>
-						{sessions.slice(0, 20).map((session) => (
-							<li key={session.id}>
-								<button type="button" className="flex min-h-10 w-full min-w-0 items-center gap-2.5 px-3 text-left text-sm text-foreground hover:bg-interactive-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/60" onClick={() => openSession(session.id)}>
-									<span className="min-w-0 flex-1 truncate">{session.title || session.id}</span>
-								</button>
-							</li>
-						))}
-					</ul>
-				</Section>
-			) : null}
 			<Section title={t("projectBots.repos.title")}>
 				<ul className={cn(CARD, "divide-y divide-border")}>
 					{repos.map((repo) => (
@@ -250,5 +231,51 @@ export function ProjectBotPanel({ workspace, bot, hostId, hostLabel, homeSession
 				<ErrorText error={remove.error ? apiErrorMessage(remove.error, t("projectBots.saveFailed")) : undefined} />
 			</Section>
 		</div>
+	);
+}
+
+/**
+ * Shown in an orchestrator's view while its project has no repos: the code it
+ * should work on, from a local folder or a clone, or later from "+ Repo" under
+ * the composer. On a self-hosted host, the host's folder browser.
+ */
+export function ProjectRepoSetupCard({ projectId, hostId, hostLabel, onLater }: {
+	projectId: string;
+	hostId?: string;
+	hostLabel?: string;
+	onLater: () => void;
+}) {
+	const { t } = useTranslation();
+	const add = useAddProjectRepo(projectId, hostId);
+	const adding = useBotRepoAdding({ onAdd: (path) => add.mutateAsync(path) });
+	const error = add.error ? apiErrorMessage(add.error) : undefined;
+	return (
+		<section aria-labelledby="project-repo-setup-title" className="mx-auto flex w-full max-w-md flex-col gap-4 rounded-lg bg-card p-4" data-project-repo-setup="">
+			<div className="flex flex-col gap-1">
+				<h2 id="project-repo-setup-title" className="text-subtitle font-semibold text-foreground">{t("projectBots.repoSetup.title")}</h2>
+				<p className="text-control leading-5 text-muted-foreground">{t("projectBots.repoSetup.hint")}</p>
+			</div>
+			<div className="flex flex-wrap gap-2">
+				{hostId ? (
+					<RepoAdder
+						projectId={projectId}
+						hostId={hostId}
+						hostLabel={hostLabel}
+						repos={[]}
+						trigger={<Button type="button" variant="secondary"><FolderOpen aria-hidden="true" />{t("bots.repos.openFolder")}</Button>}
+					/>
+				) : (
+					<>
+						<Button type="button" variant="secondary" disabled={add.isPending} onClick={adding.openFolder}><FolderOpen aria-hidden="true" />{t("bots.repos.openFolder")}</Button>
+						<Button type="button" variant="secondary" disabled={add.isPending} onClick={adding.openClone}><GitBranch aria-hidden="true" />{t("bots.repos.clone")}</Button>
+					</>
+				)}
+			</div>
+			<ErrorText error={error} />
+			<div className="flex justify-end">
+				<Button type="button" variant="ghost" onClick={onLater}>{t("projectBots.repoSetup.later")}</Button>
+			</div>
+			{hostId ? null : adding.elements}
+		</section>
 	);
 }
