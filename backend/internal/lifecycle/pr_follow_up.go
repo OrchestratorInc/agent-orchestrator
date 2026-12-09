@@ -388,18 +388,21 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 	for _, c := range conflicts {
 		told := m.seenSig(c.key) == c.sig
 		outcome, err := m.sendOnce(ctx, rec.ID, c.prURL, c.key, c.sig, c.msg, 0, true)
-		if err != nil {
-			errs = append(errs, err)
-		} else if outcome == sendOnceAccounted {
-			if !told {
-				kind, _, _ := strings.Cut(c.key, ":")
-				slog.Default().Info("lifecycle: PR follow-up notice sent", "session", rec.ID, "pr", c.prURL, "kind", kind, "head", c.head)
-			}
-			movePlanOn(plans, later, c.prURL, now, 0)
+		errs = append(errs, err)
+		// Sent now, even when its record then failed to save: what follows
+		// the notice happens with it, or the next pass, finding it sent,
+		// never does it.
+		sent := !told && m.seenSig(c.key) == c.sig
+		if sent {
+			kind, _, _ := strings.Cut(c.key, ":")
+			slog.Default().Info("lifecycle: PR follow-up notice sent", "session", rec.ID, "pr", c.prURL, "kind", kind, "head", c.head)
 			// Told its base passes again: its CI work starts a fresh budget.
 			if c.key == baseFixedKey(c.prURL) {
 				errs = append(errs, m.freshCIBudget(ctx, c.prURL, c.head))
 			}
+		}
+		if err == nil && outcome == sendOnceAccounted || sent {
+			movePlanOn(plans, later, c.prURL, now, 0)
 		}
 	}
 	due = m.withoutResolvedThreads(ctx, due)

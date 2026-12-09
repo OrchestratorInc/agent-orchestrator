@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +160,28 @@ func TestCIReactionLeavesAFailureTheBaseBranchHasToo(t *testing.T) {
 	observe("https://ci/run/3")
 	if len(f.msg.msgs) != 1 {
 		t.Fatalf("msgs = %v, want the CI nudge once the base passes", f.msg.msgs)
+	}
+}
+
+// The rebase notice was delivered but its record failed to save. Its fresh CI
+// budget still holds: the next pass, which finds the notice sent and saves the
+// record, does not keep the budget the notice should have reset.
+func TestSweepPRFollowUpsResetsTheCIBudgetWhenTheBaseFixedNoticeFailsToSave(t *testing.T) {
+	f, reader, _ := inheritedFixture(t)
+	key := "ci:pr1"
+	f.st.signatures["pr1"] = fmt.Sprintf(`{"seen":{%q:"failing:head-1"},"sentHead":{%q:"head-1"},"followUps":{%q:{"head":"head-1","count":%d,"at":"2026-12-08T14:00:00Z"}}}`,
+		key, key, key, domain.PRFollowUpLimit)
+	reader.land("base-2", "run-base-2", false, true)
+	f.st.signatureWriteErr = errors.New("disk full")
+	resume := func(context.Context, domain.SessionID) error { return nil }
+	_ = f.m.SweepPRFollowUps(ctx, resume)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master") {
+		t.Fatalf("msgs = %v, want the rebase notice", f.msg.msgs)
+	}
+	f.st.signatureWriteErr = nil
+	f.sweep(t)
+	if fu := domain.ParseNudgeLog(f.st.signatures["pr1"]).FollowUps[key]; fu.Count != 0 {
+		t.Fatalf("ci follow-up = %+v, want the budget the notice reset", fu)
 	}
 }
 
