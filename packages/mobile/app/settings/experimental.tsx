@@ -8,10 +8,11 @@ import { useTheme } from "../../lib/ThemeProvider";
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
 /**
- * Features that are not finished yet. Nothing here runs until the master
- * switch is on and then the experiment's own switch; both start off. The
- * master switch lists the experiments, and turning it off stops them all while
- * keeping each one's switch for next time.
+ * Features that are not finished yet. Everyone can open this page; nothing
+ * here runs until the master switch is on and then the experiment's own
+ * switch, and both start off. The master switch lists the experiments this
+ * phone can run, and turning it off stops them all while keeping each one's
+ * switch for next time.
  */
 export default function ExperimentalScreen() {
 	const t = useTheme();
@@ -21,7 +22,7 @@ export default function ExperimentalScreen() {
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
 			<SettingsForm testID="settings-experimental-list">
-				<SettingsSection>
+				<SettingsSection footer={enabled && experiments.length === 0 ? "No experiments right now." : undefined}>
 					<SettingsToggleRow
 						icon="experimental"
 						label="Experimental features"

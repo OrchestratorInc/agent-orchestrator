@@ -21,7 +21,7 @@ import { discordFeatureRequestURL } from "../../lib/discord";
 import { isEmulatedHost, setEmulatedMachines, useEmulatedMachines } from "../../lib/emulatedMachines";
 import { takeEnvironmentNotice } from "../../lib/environmentNotice";
 import { environmentStatus } from "../../lib/environmentView";
-import { experimentsAvailable, useExperimentsState } from "../../lib/experiments/store";
+import { useExperimentsState } from "../../lib/experiments/store";
 import { haptics } from "../../lib/haptics";
 import { activeHost, loadHosts, type Host as PairedHost } from "../../lib/hosts";
 import { checkStore, openOrStartUpdate } from "../../lib/inAppUpdates";
@@ -78,7 +78,6 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundar
 
 export default function SettingsScreen() {
 	const notificationsRow = useNotificationsRow();
-	const experimentalRow = useExperimentalRow();
 	const emulatingMachines = useEmulatedMachines();
 	const t = useTheme();
 	const router = useRouter();
@@ -320,7 +319,7 @@ export default function SettingsScreen() {
 					<AppearanceRow />
 					<ColorThemeRow />
 					{notificationsRow}
-					{experimentalRow}
+					<ExperimentalRow />
 				</SettingsSection>
 
 				<SettingsSection title="Updates">
@@ -407,13 +406,12 @@ function ColorThemeRow() {
 }
 
 /**
- * The row that opens Settings › Experimental, or nothing while this phone has
- * no experiment to offer. Placed as a result, like the Notifications row.
+ * The row that opens Settings › Experimental. Everyone sees it; nothing
+ * experimental runs until they turn the master switch on there.
  */
-function useExperimentalRow(): ReactElement | null {
+function ExperimentalRow() {
 	const router = useRouter();
 	const { enabled } = useExperimentsState();
-	if (experimentsAvailable().length === 0) return null;
 	return (
 		<SettingsLinkRow
 			icon="experimental"
