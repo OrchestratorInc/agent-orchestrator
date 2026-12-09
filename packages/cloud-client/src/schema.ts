@@ -848,6 +848,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the caller has browser sign-ins saved in the project, with their counts. Never returns cookie values. */
+        get: operations["getBrowserSignins"];
+        /** @description Replace the caller's browser sign-ins in the project. They are stored encrypted and loaded into the agent browser of every session the caller starts in the project, except sessions issue intake starts. The coding agent in those sessions can read every cookie. Localhost cookies are refused with 422 validation_error. The response lists the caller's live sessions in the project, which load the new sign-ins when told to refresh. */
+        put: operations["putBrowserSignins"];
+        post?: never;
+        /** @description Delete the caller's browser sign-ins in the project. The response lists the caller's live sessions in the project, whose agent browsers clear their cookies when told to refresh. */
+        delete: operations["deleteBrowserSignins"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake": {
         parameters: {
             query?: never;
@@ -5543,6 +5565,33 @@ export interface components {
             assignee?: string;
             /** @description A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too. */
             label?: string;
+        };
+        BrowserSignins: {
+            saved: boolean;
+            sites: number;
+            cookies: number;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** @description The caller's live sessions in the project, returned by PUT and DELETE. */
+            sessions?: string[];
+        };
+        BrowserSigninCookie: {
+            name: string;
+            value: string;
+            /** @description A host, or a leading dot for the host and its subdomains. Never localhost. */
+            domain: string;
+            path: string;
+            secure: boolean;
+            httpOnly: boolean;
+            /** @enum {string} */
+            sameSite?: "" | "Strict" | "Lax" | "None";
+            /** @description Unix seconds; 0 for a session cookie. */
+            expires: number;
+        };
+        PutBrowserSigninsInput: {
+            /** @description How many sites the cookies come from, for counts in logs and the UI. */
+            sites: number;
+            cookies: components["schemas"]["BrowserSigninCookie"][];
         };
         ProjectEnvironment: {
             variables: components["schemas"]["ProjectEnvironmentVariable"][];
@@ -11279,6 +11328,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectEnvironment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutBrowserSigninsInput"];
+            };
+        };
+        responses: {
+            /** @description The saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-ins are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
                 };
             };
             default: components["responses"]["Error"];

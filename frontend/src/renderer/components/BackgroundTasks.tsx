@@ -336,7 +336,7 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 				disabled={stopping.has(task.id)}
 				onClick={() => stop(task.id)}
 			>
-				<span aria-hidden="true" className="size-2 rounded-[2px] bg-current" />
+				<span aria-hidden="true" className="size-2 rounded-(--radius-swatch) bg-current" />
 			</Button>
 		);
 	};

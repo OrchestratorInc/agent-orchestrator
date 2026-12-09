@@ -22,7 +22,7 @@ export function PersonAvatar({ name, email, invited, size = "md", className }: {
 				className={cn("inline-grid shrink-0 place-items-center rounded-full border border-dashed border-foreground/25 text-muted-foreground", box, className)}
 				data-person-avatar="email"
 			>
-				<Mail className={size === "md" ? "size-icon-xs" : "size-2.5"} />
+				<Mail className={size === "md" ? "size-icon-xs" : "size-icon-glyph"} />
 			</span>
 		);
 	}

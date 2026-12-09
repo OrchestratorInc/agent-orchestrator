@@ -17,6 +17,23 @@ Do **not** infer a visual rule from another AO screen merely because it exists t
 
 The guide is a future-state standard and a review tool. When current code conflicts with it, preserve functional behavior but move the surface toward this standard in the smallest safe change. Do not copy a legacy inconsistency into new work.
 
+### Hard rules, checked by CI
+
+Four rules are mechanical, apply to every file under `frontend/src/renderer` and `packages/product-ui/src` (not only the approved references above), and fail CI when broken. `frontend/src/renderer/design-system-guard.test.ts` scans the source for them and prints the file, the class and what to write instead.
+
+| Rule | Never write | Write |
+| --- | --- | --- |
+| Text strength | `text-muted-foreground/60`, `text-foreground/80` | `text-foreground`, `text-muted-foreground` or `text-passive` |
+| Type size | `text-[12.5px]`, `text-[length:11px]`, a retired name (`text-micro`, `text-2xs`, `text-sm-md`, `text-md-sm`) | `text-caption` (11), `text-xs` / `text-label` (12), `text-control` (13), `text-sm` / `text-body` (14), `text-subtitle` (16), `text-heading-sm` (18), `text-heading` (22) |
+| Icon size | `size-4`, `h-3 w-3` or `size={16}` on an icon, `[&_svg]:size-4`, a retired name (`size-icon-base`, `size-icon-xl`, `size-icon-2xs`) | `size-icon-xs` (12), `size-icon-sm` (14), `size-icon-md` (16), `size-icon-lg` (18) |
+| Corner radius | `rounded-[7px]` | `rounded-xs` (4), `rounded-sm` (6), `rounded-md` (8), `rounded-lg` (10), `rounded-full`, or a named token such as `rounded-(--radius-control)` |
+
+- Existing code is not precedent. Do not copy a class from a neighbouring component because it is there; take the size from the tables in sections 6 to 9.
+- If the guard fails, change the class. Do not add an exception to the guard, a new token, or a different spelling of the same literal (`h-[13px] w-[13px]`, an inline `style`) to get past it.
+- If a design really needs a size the scales lack, that is a change to this guide and to the guard, made on purpose in its own pull request.
+- The guard cannot see everything. It does not check an inline `style`, a size set in a `.css` file, an icon size that reaches the icon through a prop or a computed value, or `opacity-*` used to dim a label or icon; those are still wrong, and a reviewer still has to catch them.
+- The first-run illustrations (`components/onboarding/Onboarding{Schematic,Previews,Phone}.tsx`) are miniature drawings of the app, not interface, and are the only files the guard skips.
+
 ### Reference implementation map
 
 Use these files to inspect the approved references. They show current behavior and component boundaries; this guide decides which details are intentional future-state rules.
@@ -296,17 +313,24 @@ The shell has one gap, the window inset (`--size-center-panel-inset-mac`, 8px in
 
 ### Tooltips and iconography
 
-- Use Lucide icons through the existing shared icon/button primitives. Icons are functional marks, never decoration or a substitute for a missing information hierarchy.
-- Icon sizes (hard): every icon is one of four sizes, set with the `size-icon-*` classes. Never a pixel literal, a `size={n}` prop, or an in-between size such as 13 or 15px.
+- Import icons from `@/components/app-icons` (the set is specified in `ICONS.md`). Do not import an icon package directly in new code. Icons are functional marks, never decoration or a substitute for a missing information hierarchy.
+- Icon sizes (hard, checked by CI): every icon is one of four sizes, set with the `size-icon-*` classes. Never a Tailwind number (`size-4`, `h-3 w-3`), a pixel literal, a `size={n}` prop, or an in-between size such as 13 or 15px.
 
   | Class | Size | Use |
   | --- | --- | --- |
   | `size-icon-xs` | 12px | dense metadata, chevrons and marks beside 11 to 12px text |
-  | `size-icon-sm` | 14px | the default: rows, menus, tabs, anything beside 12 to 13px text |
+  | `size-icon-sm` | 14px | the default: rows, menu rows, tabs, anything beside 12 to 13px text |
   | `size-icon-md` | 16px | icon buttons, toolbars and the top bar |
-  | `size-icon-lg` | 18px | a source choice or an empty-state action |
+  | `size-icon-lg` | 18px | the icon of a large button or a section heading |
 
-  Pick by the text the icon sits with, so an icon and its label always read as one line. Icons in one row or one toolbar are all the same size. Do not enlarge an icon merely to fill empty space. Tailwind's `size-3`, `size-3.5` and `size-4` are the same pixels and remain in older code; new and touched code uses the `size-icon-*` names.
+  Two more sizes exist, each for one job, and neither belongs in chrome:
+
+  | Class | Size | Use |
+  | --- | --- | --- |
+  | `size-icon-glyph` | 10px | a mark inside a control or badge: the stop square in a stop button, a warning mark on an avatar |
+  | `size-icon-display` | 24px | the one icon that heads an empty state or a choice tile |
+
+  Pick by the text the icon sits with, so an icon and its label always read as one line. Icons in one row or one toolbar are all the same size. Do not enlarge an icon merely to fill empty space. A wrapper that only holds an icon takes the icon's `size-icon-*` class too. A descendant selector sizes icons the same way: `[&_svg]:size-icon-sm`, never `[&_svg]:size-4`.
 - Keep stroke weight, optical size, and alignment consistent with nearby controls. Do not mix filled, multicolor, emoji, or custom illustration styles into the working UI.
 - A tooltip names an icon-only action, disambiguates a truncated value, or reveals a compact metric. It must be a short phrase, not a paragraph, help article, or duplicate of visible text.
 - Tooltips appear after the existing deliberate hover delay, never block pointer interaction, and remain available to keyboard focus. They should use elevated surface contrast and at most a subtle transient elevation—no dramatic shadow, animation, or callout treatment.
@@ -472,6 +496,8 @@ Approve only when the answer to every applicable check is yes. Otherwise classif
 
 ## Decisions log
 
+This log is history: it records why a rule was made, in the order decisions were taken, and older rows quote sizes, radii and class names that later rows replaced. Do not take a value from it. The numbered sections above are the current standard, and where a row disagrees with them the sections win.
+
 | Date | Decision | Rationale |
 | --- | --- | --- |
 | 2026-09-03 | Dark-first, token-led, compact operational UI | Matches AO's long-running desktop workflow and renderer source of truth. |
@@ -527,3 +553,4 @@ Approve only when the answer to every applicable check is yes. Otherwise classif
 | 2026-12-06 | A Cloud session the plan's usage limit paused shows the limit-reached composer strip (destructive, not dismissible) from what the session says, whether or not near-limit warnings are on: when agents resume, the plan's offers (Continue on credits, Upgrade plan, See usage), and, when its cut-off work resumes on its own, a `secondary` "Stop auto-resume" that becomes "Resume automatically" after. A paused session never reads as Thinking | A session frozen mid-turn by the usage enforcer kept saying Thinking with no reason or way out; the existing limit strip already says when agents resume, so the pause reuses it instead of a new surface. |
 | 2026-12-07 | Left sidebar v2, a preview behind Developer mode's "Left sidebar v2" switch (Settings > General, off by default; off, the app keeps the current left sidebar, and `components/SidebarV2.tsx` holds the new one). In it the Sessions and Projects sections merge into one Sessions list. Top to bottom: a brand row (mascot and name, Search at its right end; with the sidebar open, the titlebar's sidebar toggle sits above Search); an Orchestrators section; a Sessions section; one bottom row. Section labels are 14px medium in foreground, the session title size, on a 36px row, with their buttons at the right end; those buttons are the session row's action buttons (24px, 14px icon, 2px gap) in muted foreground. Orchestrators: "+" picks a project, opens its orchestrator (starting one when it has none) and adds a row; ⋯ holds Density (Compact, Detailed) and Sort by (Recent, Name). A row is the project's avatar (22px, 28px Detailed) and name with the time of the orchestrator's last message at the right end, a blue spinner while it works or its status mark when it needs something; Detailed adds a second line saying what it is doing. Hovered, the row's ⋯ (Remove from list, which does not stop the orchestrator) takes the time's place. Sessions: "+" opens "New session in" (Projectless, then each project); ⋯ is words only: New folder, New project; Density and Group by (None, Projects, Folders) as inline choices that keep the menu open; Mark all as read, Archived sessions. None is the default and lists every session by last activity, pins first; Projects puts a Projectless group and then each project under a muted label that folds its group, led by the project's avatar at 16px (a dashed tile for Projectless), with the session count and a chevron on hover and the project's actions at the right end; an open group is followed by 20px of space before the next label, so groups read as separate blocks; Folders lists unfiled sessions and then the person's folders. Detailed is the default row: a 48px two-line card, the title over the project's icon and name, then where the session runs when that is not this computer (the cloud mark, or a remote machine's name beside a monitor icon), and the agent's logo at the right end; a projectless session shows a dashed tile. The title is cut 6px before whatever ends its line, however wide that is. The title line ends in the time of the last message with a blue dot while unread, or, while there is something to say, the activity in words in its mark's colour (blue working, amber needs input, red CI failing, conflicts or changes requested, green ready, muted review); hovered, archive and the row menu take that place. Compact is one 32px line. The bottom row has the app menu at its left (the avatar when signed in, a person icon otherwise: account, Settings, Usage, Connect mobile, Stay Awake on macOS, Sign in or Sign out) and Automations, Artifacts, Threads when available and Projects at its right; its icons carry no counts (Threads shows a blue dot while unread; a paused Stay Awake badges the app menu). The Bots section, when on, takes the same small label above Orchestrators. View choices and folders are kept in this app only | The two stacked sections with separate collapse states were hard to scan, four full-width nav rows took about 200px before the first session, and a row that only named a session said too little: people wanted to see at a glance which project a session belongs to, where it runs, which agent runs it and what it needs. |
 | 2026-12-08 | One scale each for text strength (three), chrome type (11/12/13/14px), icons (12/14/16/18px) and control radius, written as hard rules above; retired names (`text-micro`, `size-icon-base`, `size-icon-xl`, half-step sizes, opacity-dimmed text) are gone. In dark, hover and press fills are 7% and 11% of the text colour. Every button and sidebar row shows a pressed fill while held (a section header that only expands does not), and a held control keeps its lit label when the pointer leaves it. A clicked sidebar session row takes the selected fill at once, before the route changes. A caret turns at once wherever its list opens without animation. In Interface v2 the session panel and inspector sit half the window inset apart, with no hover line in that gap. | Sizes, strengths and radii had drifted into dozens of near-duplicates, and controls answered a press inconsistently or a few frames late. |
+| 2026-12-08 | The text strength, type size, icon size and radius rules are checked in CI by `design-system-guard.test.ts`, with no allowlist; the leftovers it found were moved onto the scales. Two named icon sizes join the four for jobs the scale does not cover: `size-icon-glyph` (10px, a mark inside a control or badge) and `size-icon-display` (24px, the icon heading an empty state or choice tile). The icons that were 20px are now 18px and the two that were 32px are now 24px. | Code merged around the first pass used retired and literal sizes, and nothing but review stood in the way. |
