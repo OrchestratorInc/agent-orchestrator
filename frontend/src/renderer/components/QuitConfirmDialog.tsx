@@ -65,7 +65,7 @@ export function QuitConfirmDialog({
 						onClick={() => onResolve(true)}
 					>
 						{t("quitConfirm.quit")}
-						<CornerDownLeft aria-hidden="true" className="size-3.5 opacity-80" />
+						<CornerDownLeft aria-hidden="true" className="size-icon-sm opacity-80" />
 					</Button>
 				</div>
 			</DialogContent>

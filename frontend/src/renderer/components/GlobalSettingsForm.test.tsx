@@ -14,8 +14,15 @@ import { useTelemetryPolicyStore } from "../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../stores/analytics-opt-out-store";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { harnessSettingsSectionMock, triageLaunch } = vi.hoisted(() => ({
-	harnessSettingsSectionMock: vi.fn(), triageLaunch: vi.fn(),
+const { harnessSettingsSectionMock, triageLaunch, captureRendererEventMock } = vi.hoisted(() => ({
+	harnessSettingsSectionMock: vi.fn(),
+	triageLaunch: vi.fn(),
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("../lib/telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
 }));
 vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }) }));
 
@@ -266,6 +273,7 @@ beforeEach(async () => {
 describe("GlobalSettingsForm", () => {
 	it("offers open orchestrator on project click on by default and saves the switch", async () => {
 		const user = userEvent.setup();
+		captureRendererEventMock.mockClear();
 		renderForm("general");
 		const toggle = screen.getByRole("switch", { name: "Open orchestrator on project click" });
 		expect(toggle).toHaveAttribute("aria-checked", "true");
@@ -273,9 +281,17 @@ describe("GlobalSettingsForm", () => {
 		expect(toggle).toHaveAttribute("aria-checked", "false");
 		expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: false,
+			source: "settings",
+		});
 		await user.click(toggle);
 		expect(toggle).toHaveAttribute("aria-checked", "true");
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("true");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: true,
+			source: "settings",
+		});
 	});
 
 	it("offers navigation gestures off by default and saves the switch", async () => {

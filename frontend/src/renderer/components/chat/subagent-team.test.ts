@@ -5,7 +5,9 @@ import {
 	latestSubagentLine,
 	partitionSubagentSteps,
 	readSubagent,
+	sessionChildTranscript,
 	stepSections,
+	withSpawnedSessions,
 } from "./subagent-team";
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 9, 24, 10, 0, seconds)).toISOString();
@@ -702,6 +704,24 @@ describe("latestSubagentLine", () => {
 		});
 		expect(latestSubagentLine([edit])).toEqual({ kind: "edit", running: false, path: "page.tsx" });
 	});
+
+	it("preserves remaining-count suffixes and live tense on failed subagent steps", () => {
+		const grep = step("a1", "tool-a", {
+			activityKind: "mcp_tool",
+			status: "completed",
+			summary: "Grep",
+			detail: { providerToolName: "Grep", toolKind: "search", input: { pattern: "ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow" } },
+		});
+		expect(latestSubagentLine([grep])).toEqual({ kind: "tool", running: false, name: "Searched for ActivityRow +3" });
+
+		const failedEdit = step("a2", "tool-a", {
+			activityKind: "mcp_tool",
+			status: "failed",
+			summary: "Edit README.md",
+			detail: { providerToolName: "Edit", toolKind: "edit", input: { file_path: "README.md" } },
+		});
+		expect(latestSubagentLine([failedEdit])).toEqual({ kind: "tool", running: false, name: "Editing README.md" });
+	});
 });
 
 // The shape the ACP driver records for Qwen's default background agent: the launch
@@ -920,5 +940,76 @@ describe("Cursor subagents", () => {
 	it("reports the child's last message once its Task completes", () => {
 		const subagent = readSubagent(cursorLaunch("completed"), [handback("h1", "tool-c", "The second line says kiwi.")], false);
 		expect(subagent).toMatchObject({ state: "done", report: "The second line says kiwi." });
+	});
+});
+
+describe("withSpawnedSessions", () => {
+	function spawned(child: string, harness = "codex"): ConversationActivity {
+		return {
+			kind: "activity",
+			id: `act-${child}`,
+			turnId: "t1",
+			providerItemId: `ao-action:session.spawned:${child}`,
+			sequence: 5,
+			revision: 0,
+			activityKind: "ao_action",
+			status: "completed",
+			summary: "Spawned an agent",
+			detail: { action: "session.spawned", targetSessionId: child, displayName: `${child}-helper`, harness },
+			createdAt: at(0),
+		};
+	}
+	const read = (items: ConversationItem[]) => {
+		const launchItem = items.find(isSubagentLaunch)!;
+		const { steps } = partitionSubagentSteps(items);
+		return readSubagent(launchItem, steps.get(launchItem.id) ?? [], false);
+	};
+
+	it("reads a session this chat started as a subagent that works until it reports", () => {
+		const items = withSpawnedSessions([message("m1", 1), spawned("c2")], new Set(["c2"]), new Map());
+		expect(read(items)).toMatchObject({ title: "c2-helper", agentType: "Codex", harness: "codex", state: "working" });
+		expect(partitionSubagentSteps(items).items.map((item) => item.id)).toEqual(["m1", "act-c2"]);
+	});
+
+	it("takes the child's latest report to this chat as its hand-back", () => {
+		const reports = new Map([["c2", { state: "done", body: "ANSWER=396", createdAt: at(30) }]]);
+		expect(read(withSpawnedSessions([spawned("c2")], new Set(), reports))).toMatchObject({ state: "done", report: "ANSWER=396" });
+		const stuck = new Map([["c2", { state: "stuck", body: "No python3.", createdAt: at(30) }]]);
+		expect(read(withSpawnedSessions([spawned("c2")], new Set(), stuck))).toMatchObject({ state: "failed", error: "No python3." });
+	});
+
+	it("keeps a working child working when the parent's controller stops", () => {
+		const items = withSpawnedSessions([spawned("c2")], new Set(["c2"]), new Map());
+		const launchItem = items.find(isSubagentLaunch)!;
+		expect(readSubagent(launchItem, partitionSubagentSteps(items).steps.get(launchItem.id) ?? [], false, true).state).toBe("working");
+	});
+
+	it("reads a child working again after its report as working", () => {
+		const reports = new Map([["c2", { state: "done", body: "ANSWER=396", createdAt: at(30) }]]);
+		expect(read(withSpawnedSessions([spawned("c2")], new Set(["c2"]), reports)).state).toBe("working");
+	});
+
+	it("reads a child that stopped without a report as unknown, and ignores a plain message from it", () => {
+		const messages = new Map([["c2", { body: "hello", createdAt: at(30) }]]);
+		expect(read(withSpawnedSessions([spawned("c2")], new Set(), messages)).state).toBe("unknown");
+	});
+
+	it("reads the child session's own chat as the prompt and steps the Subagents tab shows", () => {
+		const items = withSpawnedSessions([spawned("c2")], new Set(), new Map());
+		const child: ConversationItem[] = [
+			{ kind: "message", id: "u1", sequence: 1, revision: 0, role: "user", origin: "human", text: "Compute 17 * 23 + 5.", streaming: false, createdAt: at(0) },
+			step("s1", "", { sequence: 2, summary: "python3 -c 'print(17*23+5)'" }),
+			{ ...step("r1", "", { sequence: 3 }), activityKind: "reasoning" },
+			{ kind: "message", id: "a1", sequence: 4, revision: 0, role: "assistant", origin: "provider", text: "It is 396.", streaming: false, createdAt: at(4) },
+		];
+		const shown = sessionChildTranscript(read(items), child, true);
+		expect(shown.prompt).toBe("Compute 17 * 23 + 5.");
+		expect(shown.steps.map((each) => each.id)).toEqual(["s1", "a1"]);
+		expect(stepSections(shown.steps).map((section) => section.kind)).toEqual(["run", "said"]);
+	});
+
+	it("leaves a failed spawn alone", () => {
+		const failed = { ...spawned("c2"), status: "failed" as const };
+		expect(withSpawnedSessions([failed], new Set(), new Map())).toEqual([failed]);
 	});
 });

@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { CloudCpError, type CloudCpAutomation, type CloudCpAutomationRun, type CloudCpClient, type CloudCpCreateAutomationRequest, type CloudCpUpdateAutomationRequest } from "../lib/cloud-cp";
 import { agentLabel } from "../lib/agent-options";
+import { withQueryFields } from "../lib/query-result";
 import { AUTOMATIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudMeUserId } from "./useCloudMeUserId";
@@ -131,7 +132,7 @@ export function useCloudAutomations() {
 		refetchInterval: (current) => cloudAutomationPollInterval(current.state.data),
 	});
 	/** The signed-in Cloud user's control-plane id, undefined until known: an edit by anyone else makes the automation run as the editor. */
-	return { ...query, available, orgId, userId };
+	return withQueryFields(query, { available, orgId, userId });
 }
 
 /**

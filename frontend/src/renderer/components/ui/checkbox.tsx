@@ -19,7 +19,7 @@ const Checkbox = React.forwardRef<
 		{...props}
 	>
 		<CheckboxPrimitive.Indicator>
-			<Check className="size-3 stroke-[2.5]" aria-hidden="true" />
+			<Check className="size-icon-xs stroke-[2.5]" aria-hidden="true" />
 		</CheckboxPrimitive.Indicator>
 	</CheckboxPrimitive.Root>
 ));

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { fetchCloudArtifact, fetchSharedArtifact, MAX_CLOUD_ARTIFACT_BYTES, readLimitedBody, registerCloudArtifactIpc, sharedArtifactRawUrl } from "./cloud-artifact-ipc";
 

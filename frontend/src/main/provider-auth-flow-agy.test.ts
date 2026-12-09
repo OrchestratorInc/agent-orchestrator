@@ -12,16 +12,17 @@ describe("Antigravity authentication lifecycle", () => {
 	let server: EventEmitter & { close: ReturnType<typeof vi.fn> };
 	let cancellation: AbortController;
 	const fetchMock = vi.fn<typeof fetch>();
-	let finishUserInfo: (response: Response) => void;
-	let userInfo: Promise<Response>;
+	let finishExchange: (response: Response) => void;
+	let exchangeAnswer: Promise<Response>;
 	let browserUrl: Promise<string>;
 	let browserLaunch: Promise<void>;
-	let userInfoRequested: Promise<void>;
+	let exchangeRequested: Promise<void>;
+	const cloud = { apiBase: "https://cp.example/api/cloud/v1", token: "cloud-token" };
+	const signIn = JSON.stringify({ token: { access_token: "ya29.access", refresh_token: "1//refresh" }, auth_method: "consumer", id_token_email: "person@example.com" });
 
 	beforeEach(() => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		vi.setSystemTime(new Date("2026-12-03T10:00:00Z"));
-		vi.stubEnv("AO_AGY_OAUTH_CLIENT_SECRET", "test-client-secret");
 		vi.stubGlobal("fetch", fetchMock);
 		cancellation = new AbortController();
 		server = Object.assign(new EventEmitter(), {
@@ -37,10 +38,9 @@ describe("Antigravity authentication lifecycle", () => {
 		browserUrl = new Promise<string>((resolve) => {
 			vi.mocked(shell.openExternal).mockImplementationOnce((url) => { resolve(url); return browserLaunch; });
 		});
-		userInfo = new Promise<Response>((resolve) => { finishUserInfo = resolve; });
-		fetchMock.mockResolvedValueOnce(Response.json({ access_token: "test-access", refresh_token: "test-refresh", expires_in: 3600 }));
-		userInfoRequested = new Promise<void>((resolve) => {
-			fetchMock.mockImplementationOnce(() => { resolve(); return userInfo; });
+		exchangeAnswer = new Promise<Response>((resolve) => { finishExchange = resolve; });
+		exchangeRequested = new Promise<void>((resolve) => {
+			fetchMock.mockImplementationOnce(() => { resolve(); return exchangeAnswer; });
 		});
 	});
 
@@ -51,6 +51,9 @@ describe("Antigravity authentication lifecycle", () => {
 		vi.unstubAllGlobals();
 		vi.clearAllMocks();
 		fetchMock.mockReset();
+		// clearAllMocks keeps queued one-shot implementations; a test that never
+		// opens the browser would otherwise hand its stale one to the next test.
+		vi.mocked(shell.openExternal).mockReset().mockResolvedValue(undefined);
 	});
 
 	async function callback() {
@@ -61,14 +64,14 @@ describe("Antigravity authentication lifecycle", () => {
 		const response = { writeHead: vi.fn(), end: vi.fn(() => endResponse()), ended };
 		const handler = vi.mocked(createServer).mock.calls[0][0] as (req: IncomingMessage, res: ServerResponse) => void;
 		handler(request as IncomingMessage, response as unknown as ServerResponse);
-		await userInfoRequested;
+		await exchangeRequested;
 		return response;
 	}
 
 	it("rejects immediately and closes the callback server when the browser cannot launch", async () => {
 		let failLaunch!: (error: Error) => void;
 		browserLaunch = new Promise<void>((_resolve, reject) => { failLaunch = reject; });
-		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal).catch((error: unknown) => error);
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud).catch((error: unknown) => error);
 		await browserUrl;
 		const failure = new Error("No application can open the authorize URL");
 		failLaunch(failure);
@@ -82,12 +85,12 @@ describe("Antigravity authentication lifecycle", () => {
 	it("aborts an active exchange after browser launch failure and prevents late success", async () => {
 		let failLaunch!: (error: Error) => void;
 		browserLaunch = new Promise<void>((_resolve, reject) => { failLaunch = reject; });
-		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal).catch((error: unknown) => error);
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud).catch((error: unknown) => error);
 		const response = await callback();
 		failLaunch(new Error("Browser launch failed"));
 		expect(await login).toMatchObject({ code: "AGY_SIGNIN_BROWSER_FAILED" });
-		expect(fetchMock.mock.calls[1][1]?.signal?.aborted).toBe(true);
-		finishUserInfo(Response.json({ email: "person@example.com" }));
+		expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+		finishExchange(Response.json({ credentialType: "google_oauth", secret: signIn }));
 		await response.ended;
 		expect(response.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
 		expect(response.writeHead).not.toHaveBeenCalledWith(200, expect.any(Object));
@@ -96,9 +99,9 @@ describe("Antigravity authentication lifecycle", () => {
 	it("ignores browser launch rejection after the login has already completed", async () => {
 		let failLaunch!: (error: Error) => void;
 		browserLaunch = new Promise<void>((_resolve, reject) => { failLaunch = reject; });
-		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal);
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud);
 		const response = await callback();
-		finishUserInfo(Response.json({ email: "person@example.com" }));
+		finishExchange(Response.json({ credentialType: "google_oauth", secret: signIn }));
 		await login;
 		failLaunch(new Error("Late browser failure"));
 		await Promise.resolve();
@@ -107,25 +110,48 @@ describe("Antigravity authentication lifecycle", () => {
 		expect(response.writeHead).not.toHaveBeenCalledWith(400, expect.any(Object));
 	});
 
-	it("bases stored expiry on token receipt before a slow user-info response", async () => {
-		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal);
+	it("has the control plane exchange the code and saves what it answers", async () => {
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud);
 		const response = await callback();
-		vi.setSystemTime(new Date("2026-12-03T10:02:00Z"));
-		finishUserInfo(Response.json({ email: "person@example.com" }));
-		const credential = await login;
-		expect(JSON.parse(credential.secret).token.expiry).toBe("2026-12-03T11:00:00.000Z");
+		finishExchange(Response.json({ credentialType: "google_oauth", secret: signIn }));
+		expect(await login).toEqual({ provider: "agy", credentialType: "google_oauth", secret: signIn });
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe("https://cp.example/api/cloud/v1/me/providers/agy/google-sign-in");
+		expect(init?.method).toBe("POST");
+		expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer cloud-token");
+		const body = JSON.parse(String(init?.body));
+		expect(body).toEqual({ code: "test-code", codeVerifier: expect.any(String), redirectUri: "http://127.0.0.1:54321/oauth-callback" });
+		// The verifier is the one whose challenge went to Google.
+		const challenge = new URL(await browserUrl).searchParams.get("code_challenge");
+		const { createHash } = await import("node:crypto");
+		expect(createHash("sha256").update(body.codeVerifier).digest("base64url")).toBe(challenge);
+		expect(String(init?.body)).not.toContain("client_secret");
 		expect(response.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
 	});
 
+	it("shows the control plane's refusal and does not say signed in", async () => {
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud).catch((error: unknown) => error);
+		const response = await callback();
+		finishExchange(Response.json({ code: "agy_sign_in_unconfigured", message: "Antigravity sign-in is not configured on this Orchestrator Cloud." }, { status: 503 }));
+		expect(await login).toMatchObject({ code: "AGY_SIGNIN_EXCHANGE_FAILED", message: "Antigravity sign-in is not configured on this Orchestrator Cloud." });
+		await response.ended;
+		expect(response.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
+	});
+
+	it("needs a signed-in Cloud", async () => {
+		await expect(providerAuthFlow("agy").authenticate("unused", cancellation.signal)).rejects.toMatchObject({ code: "AGY_SIGNIN_NEEDS_CLOUD" });
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it("aborts an exchange on server error and prevents late success", async () => {
-		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal).catch((error: unknown) => error);
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, cloud).catch((error: unknown) => error);
 		const response = await callback();
 		const failure = new Error("callback server failed");
 		server.emit("error", failure);
 		expect(await login).toBe(failure);
-		const exchangeSignal = fetchMock.mock.calls[1][1]?.signal;
+		const exchangeSignal = fetchMock.mock.calls[0][1]?.signal;
 		// Also finish a response that ignores cancellation: it must never show success.
-		finishUserInfo(Response.json({ email: "person@example.com" }));
+		finishExchange(Response.json({ credentialType: "google_oauth", secret: signIn }));
 		await response.ended;
 		expect(exchangeSignal?.aborted).toBe(true);
 		expect(response.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
@@ -135,15 +161,7 @@ describe("Antigravity authentication lifecycle", () => {
 
 
 describe("Antigravity browser login availability", () => {
-	afterEach(() => vi.unstubAllEnvs());
-
-	it.each([undefined, "", "   "])("does not offer login without configured OAuth (%s)", (secret) => {
-		vi.stubEnv("AO_AGY_OAUTH_CLIENT_SECRET", secret);
-		expect(providerAuthAvailable("agy")).toBe(false);
-	});
-
-	it("offers login when the main process has OAuth configuration", () => {
-		vi.stubEnv("AO_AGY_OAUTH_CLIENT_SECRET", " test-secret ");
+	it("offers login without any client secret in the app", () => {
 		expect(providerAuthAvailable("agy")).toBe(true);
 	});
 
@@ -154,8 +172,7 @@ describe("Antigravity browser login availability", () => {
 		}));
 	});
 
-	it("keeps other browser flows available without Antigravity configuration", () => {
-		vi.stubEnv("AO_AGY_OAUTH_CLIENT_SECRET", undefined);
+	it("keeps other browser flows available", () => {
 		expect(providerAuthAvailable("claude-code")).toBe(true);
 		expect(providerAuthAvailable("codex")).toBe(true);
 		expect(providerAuthAvailable("github")).toBe(true);

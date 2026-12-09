@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Loader2, Minus } from "@/components/app-icons";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,14 +12,13 @@ import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { CloudCpBillingInterval, CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../../lib/cloud-cp/types";
 import { useCloudSession } from "../../lib/cloud-session";
 import { reportUpgradeViewed, takeUpgradeSource } from "../../lib/cloud-telemetry";
+import { runningSlots } from "../../lib/plan-usage";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { BayerVortex } from "./BayerVortex";
 import { CreditsSection } from "./CreditsSection";
-import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsUpgradeNudge, useUpgradeNudge } from "../nudges/Nudges";
 
@@ -38,6 +36,7 @@ const ENTERPRISE_BOOKING_URL = "https://cal.com/agentwrapper/ao-design-partner?o
  * in the system browser, which return to the app afterwards.
  */
 export function BillingSection({ titleHidden }: { titleHidden?: boolean }) {
+	"use no memo";
 	const { cloudEnabled } = useCloudGate();
 	if (!cloudEnabled) return null;
 	return <BillingSectionInner titleHidden={titleHidden} />;
@@ -47,7 +46,6 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
 	const { status } = useCloudSession();
 	const { client } = useCloudCp();
-	const queryClient = useQueryClient();
 	const [pollUntil, setPollUntil] = useState(0);
 	const billing = useCloudBilling({ pollUntil });
 	const orgId = billing.orgId;
@@ -62,7 +60,6 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 		if (pending === null) setPortalFor("");
 	}, [pending]);
 	const [actionError, setActionError] = useState<string | null>(null);
-	const [confirmReset, setConfirmReset] = useState(false);
 	// The billing period the viewer picked for the plan cards, and the org it was picked for.
 	// Until they pick one, and in another org, the cards follow that org's own subscription
 	// (or monthly) while it loads and changes.
@@ -141,12 +138,6 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 		interval === "year" ? client.createBillingCheckout(orgId, plan, { interval }) : client.createBillingCheckout(orgId, plan));
 	const openPortal = () => openExternal("portal", () => client.createBillingPortal(orgId));
 	const openCancel = () => openExternal("portal:cancel", () => client.createBillingPortal(orgId, "cancel"));
-	const reset = () =>
-		runAction("reset", async () => {
-			const next = await client.resetBillingUsage(orgId);
-			queryClient.setQueryData([...cloudBillingQueryKey, orgId], { ...summary, ...next, plans: summary.plans });
-			setConfirmReset(false);
-		});
 
 	const currentPlan = summary.entitled && !summary.exempt ? (summary.limits?.plan ?? summary.plan) : "free";
 	const subscribed = currentPlan !== "free";
@@ -175,12 +166,9 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	const renewsAt = subscribed && !endsAt && !onTrial && !lapsed && summary.billingInterval && summary.currentPeriodEnd
 		? formatDay(summary.currentPeriodEnd)
 		: "";
-	const limits = summary.limits;
-	const usage = summary.usage;
 	// The free first hour, while this person can still use it here.
 	const freeCloud = freeCloudFromSummary(summary);
 	const freeMinutesLeft = freeCloudOffered(freeCloud) ? freeCloud.minutesLeft : 0;
-	const resetsLeft = usage ? Math.max(0, usage.manualResetsAllowed - usage.manualResetsUsed) : 0;
 	const spinner = <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />;
 
 	return (
@@ -350,65 +338,10 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					/>
 				</div>
 				{manage ? null : <p className="px-1 text-xs text-muted-foreground">{t("settings.billing.adminOnly")}</p>}
-				{actionError && !confirmReset ? <p role="alert" className="px-1 text-xs text-destructive">{actionError}</p> : null}
+				{actionError ? <p role="alert" className="px-1 text-xs text-destructive">{actionError}</p> : null}
 			</SettingsSection>
-			{subscribed && limits && usage ? (
-					<SettingsSection title={t("settings.billing.usage")} grouped>
-						<UsageRow
-							label={t("settings.billing.windowUsage", { hours: usage.windowHours })}
-							used={usage.windowUsedMinutes}
-							limit={usage.windowLimitMinutes}
-							resetsAt={usage.windowResetsAt}
-							t={t}
-						/>
-						<UsageRow
-							label={t("settings.billing.weeklyUsage")}
-							used={usage.weeklyUsedMinutes}
-							limit={usage.weeklyLimitMinutes}
-							resetsAt={usage.weeklyResetsAt}
-							absoluteReset
-							t={t}
-						/>
-						<SettingsRow label={t("settings.billing.runningSessions")} description={t("settings.billing.runningDetail", {
-							orchestrators: usage.runningOrchestrators, orchestratorSlots: limits.orchestratorSlots,
-							workers: usage.runningWorkers, workerSlots: runningSlots(limits) - limits.orchestratorSlots,
-						})}>
-							<Count used={usage.runningOrchestrators + usage.runningWorkers} limit={runningSlots(limits)} />
-						</SettingsRow>
-						<SettingsRow label={t("settings.billing.totalSessions")} description={t("settings.billing.totalDetail")}>
-							<Count used={usage.activeOrchestrators + usage.activeWorkers} limit={limits.maxActiveSandboxes} />
-						</SettingsRow>
-						{manage ? <SettingsRow
-							label={t("settings.billing.reset")}
-							description={resetsLeft > 0
-								? t("settings.billing.resetDetail", { left: resetsLeft, allowed: usage.manualResetsAllowed })
-								: t("settings.billing.resetNoneLeft", { date: formatDate(usage.manualResetsRenewAt) })}
-						>
-							<Button size="sm" variant="quiet" disabled={resetsLeft === 0 || pending !== null} onClick={() => setConfirmReset(true)}>
-								{t("settings.billing.resetNow")}
-							</Button>
-						</SettingsRow> : null}
-						<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("settings.billing.usageNote")}</p>
-					</SettingsSection>
-			) : null}
 			{/* Running on credits is the owners' and admins' to change; a role the renderer does not know leaves it to the control plane. */}
 			<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={offering.org?.role === undefined || manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
-			<Dialog open={confirmReset} onOpenChange={(open) => { if (pending !== "reset") setConfirmReset(open); }}>
-				<DialogContent showCloseButton={false}>
-					<DialogHeader>
-						<DialogTitle>{t("settings.billing.resetConfirmTitle")}</DialogTitle>
-						<DialogDescription>{t("settings.billing.resetConfirmBody")}</DialogDescription>
-					</DialogHeader>
-					{actionError ? <p role="alert" className="text-xs text-destructive">{actionError}</p> : null}
-					<DialogFooter>
-						<Button variant="ghost" size="sm" disabled={pending === "reset"} onClick={() => setConfirmReset(false)}>{t("settings.billing.cancel")}</Button>
-						<Button size="sm" disabled={pending === "reset"} onClick={() => void reset()}>
-							{pending === "reset" ? spinner : null}
-							{t("settings.billing.resetConfirm")}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
 		</>
 	);
 }
@@ -613,53 +546,6 @@ function PlanFeature({ text, excluded }: { text: string; excluded?: boolean }) {
 	);
 }
 
-function Count({ used, limit }: { used: number; limit: number }) {
-	return (
-		<span className={cn("text-sm tabular-nums", used >= limit ? "text-destructive" : "text-settings-label")}>
-			{used}/{limit}
-		</span>
-	);
-}
-
-function UsageRow({ label, used, limit, resetsAt, absoluteReset, t }: {
-	label: string;
-	used: number;
-	limit: number;
-	resetsAt?: string;
-	absoluteReset?: boolean;
-	t: TFunction;
-}) {
-	const fraction = limit > 0 ? Math.min(1, used / limit) : 0;
-	const values = { used: formatHours(used), limit: formatHours(limit) };
-	const description = resetsAt
-		? t("settings.billing.usageDetail", { ...values, resets: absoluteReset ? formatDate(resetsAt) : formatRelative(resetsAt, t) })
-		: t("settings.billing.usageDetailNoReset", values);
-	return (
-		<SettingsRow label={label} description={description}>
-			<div
-				role="meter"
-				aria-label={label}
-				aria-valuemin={0}
-				aria-valuemax={limit}
-				aria-valuenow={Math.min(used, limit)}
-				className="h-1.5 w-28 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)]"
-			>
-				<div
-					className={cn(
-						"h-full rounded-full transition-[width] duration-(--duration-normal)",
-						fraction >= 1 ? "bg-destructive" : fraction >= 0.8 ? "bg-[var(--color-status-in-review)]" : "bg-[var(--color-accent)]",
-					)}
-					style={{ width: `${fraction * 100}%` }}
-				/>
-			</div>
-		</SettingsRow>
-	);
-}
-
-function runningSlots(limits: CloudCpPlanLimits): number {
-	return limits.maxRunningSandboxes && limits.maxRunningSandboxes > 0 ? limits.maxRunningSandboxes : limits.maxActiveSandboxes;
-}
-
 function planName(plan: string): string {
 	return plan.charAt(0).toUpperCase() + plan.slice(1);
 }
@@ -721,35 +607,11 @@ function offerPrice(offer: Pick<CloudCpPlanOffer, "unitAmount" | "currency" | "i
 	};
 }
 
-/** Session-minutes as hours with at most one decimal: 252 → "4.2". */
-export function formatHours(minutes: number): string {
-	const hours = Math.round((minutes / 60) * 10) / 10;
-	return Number.isInteger(hours) ? String(hours) : hours.toFixed(1);
-}
-
-function formatDate(iso: string | undefined): string {
-	if (!iso) return "";
-	const date = new Date(iso);
-	if (Number.isNaN(date.getTime())) return "";
-	return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
-
 /** A day such as "Tue, 10 Nov 2026", for when a cancelled plan ends. */
 function formatDay(iso: string): string {
 	const date = new Date(iso);
 	if (Number.isNaN(date.getTime())) return "";
 	return date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-}
-
-/** Time until `iso` as "in 1 h 20 m" / "in 5 m" / "now". */
-export function formatRelative(iso: string, t: TFunction, now = Date.now()): string {
-	const ms = new Date(iso).getTime() - now;
-	if (!Number.isFinite(ms) || ms <= 0) return t("settings.billing.resetsNow");
-	const totalMinutes = Math.ceil(ms / 60_000);
-	const hours = Math.floor(totalMinutes / 60);
-	const minutes = totalMinutes % 60;
-	if (hours === 0) return t("settings.billing.inMinutes", { minutes });
-	return t("settings.billing.inHoursMinutes", { hours, minutes });
 }
 
 function billingActionError(error: unknown, t: TFunction): string {

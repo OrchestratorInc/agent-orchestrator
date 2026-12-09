@@ -111,7 +111,7 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 						onAdd={adding.add}
 						trigger={
 							<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none px-3 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
-								<Plus aria-hidden="true" className="size-icon-md shrink-0" />
+								<Plus aria-hidden="true" className="size-icon-sm shrink-0" />
 								{t("bots.repos.add")}
 							</Button>
 						}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,19 +15,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
-	maxWaitSessions            = 20
-	maxWaitSeconds             = 110
-	defaultWaitSeconds         = 50
-	sessionReadBudget          = 20_000
-	quietPollsAfterWork        = 2
-	quietPollsNeverSeenWorking = 5
+	maxWaitSessions    = 20
+	maxWaitSeconds     = 110
+	defaultWaitSeconds = 50
+	sessionReadBudget  = 20_000
 )
 
-var waitPollInterval = 2 * time.Second
+var (
+	waitPollInterval   = 2 * time.Second
+	waitStreamFallback = 10 * time.Second
+	quietAfterWork     = 2 * time.Second
+	quietNeverWorked   = 8 * time.Second
+)
 
 func sessionPath(id, rest string) string { return "sessions/" + url.PathEscape(id) + rest }
 
@@ -166,11 +171,18 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	quiet, worked := map[string]int{}, map[string]bool{}
+	recheck := waitPollInterval
+	wake := cdc.OpenSessionWakes(ctx, ids, func(ctx context.Context) (io.ReadCloser, error) {
+		return s.daemon.Stream(ctx, "events?after=latest")
+	})
+	if wake != nil {
+		recheck = waitStreamFallback
+	}
+	quietSince, worked := map[string]time.Time{}, map[string]bool{}
 	var lastRound []map[string]any
 	for {
 		round := make([]map[string]any, 0, len(ids))
-		done := true
+		done, next := true, recheck
 		for _, id := range ids {
 			var response struct {
 				Session map[string]any `json:"session"`
@@ -181,7 +193,8 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 				}
 				round = append(round, map[string]any{"id": id, "error": err.Error()})
 				if !notFound(err) {
-					quiet[id], done = 0, false
+					delete(quietSince, id)
+					done, next = false, min(next, waitPollInterval)
 				}
 				continue
 			}
@@ -209,15 +222,24 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 				}
 			}
 			if busy {
-				quiet[id], done = 0, false
+				if activity != "active" && summary["provisionState"] != "provisioning" {
+					next = min(next, waitPollInterval)
+				}
+				delete(quietSince, id)
+				done = false
 				continue
 			}
-			quiet[id]++
-			needed := quietPollsNeverSeenWorking
-			if exact || worked[id] || summary["isTerminated"] == true || summary["provisionState"] == "failed" {
-				needed = quietPollsAfterWork
+			now := time.Now()
+			if quietSince[id].IsZero() {
+				quietSince[id] = now
 			}
-			done = done && quiet[id] >= needed
+			needed := quietNeverWorked
+			if exact || worked[id] || summary["isTerminated"] == true || summary["provisionState"] == "failed" {
+				needed = quietAfterWork
+			}
+			if left := quietSince[id].Add(needed).Sub(now); left > 0 {
+				done, next = false, min(next, left)
+			}
 		}
 		if len(round) == len(ids) {
 			lastRound = round
@@ -234,7 +256,11 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 		select {
 		case <-ctx.Done():
 			return map[string]any{"timedOut": true, "sessions": lastRound}, nil
-		case <-time.After(waitPollInterval):
+		case _, open := <-wake:
+			if !open {
+				wake, recheck = nil, waitPollInterval
+			}
+		case <-time.After(next):
 		}
 	}
 }
@@ -398,6 +424,75 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 		return nil, err
 	}
 	return sessionSummary(response.Session), nil
+}
+
+func callSessionRestore(ctx context.Context, s *server, args map[string]any) (any, error) {
+	id := stringArg(args, "sessionId")
+	var current struct {
+		Session struct {
+			IsTerminated   bool   `json:"isTerminated"`
+			ProvisionState string `json:"provisionState"`
+			Activity       struct {
+				State string `json:"state"`
+			} `json:"activity"`
+		} `json:"session"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &current); err != nil {
+		return nil, err
+	}
+	sess := current.Session
+	route, mode := "/restore", "restoreMode"
+	if !sess.IsTerminated && (sess.Activity.State == "exited" || sess.ProvisionState == "failed") {
+		route, mode = "/resume-agent", "resumeMode"
+	}
+	var res map[string]any
+	if err := s.daemon.DoJSON(ctx, http.MethodPost, sessionPath(id, route), map[string]any{}, &res); err != nil {
+		return nil, err
+	}
+	if session, _ := res["session"].(map[string]any); session != nil && session["provisionState"] == "provisioning" {
+		settled, err := s.awaitSessionStart(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		res["session"] = settled
+	}
+	out := keep(res, "ok", "sessionId")
+	if value, ok := res[mode]; ok {
+		out["restoreMode"] = value
+	}
+	if session, ok := res["session"].(map[string]any); ok {
+		out["session"] = sessionSummary(session)
+	}
+	return out, nil
+}
+
+func (s *server) awaitSessionStart(ctx context.Context, id string) (map[string]any, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(waitPollInterval):
+		}
+		var current struct {
+			Session map[string]any `json:"session"`
+		}
+		if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &current); err != nil {
+			return nil, fmt.Errorf("session %s: wait for start: %w", id, err)
+		}
+		session := current.Session
+		switch {
+		case session["isTerminated"] == true:
+			return nil, fmt.Errorf("session %s was archived before it started", id)
+		case session["provisionState"] == "failed":
+			reason, _ := session["provisionError"].(string)
+			if reason = strings.TrimSpace(reason); reason == "" {
+				reason = "unknown error"
+			}
+			return nil, fmt.Errorf("session %s failed to start: %s", id, reason)
+		case session["provisionState"] != "provisioning":
+			return session, nil
+		}
+	}
 }
 
 func callSessionFork(ctx context.Context, s *server, args map[string]any) (any, error) {

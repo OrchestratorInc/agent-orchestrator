@@ -10,7 +10,8 @@ import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSession
 import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, prCanMerge, prCommitCount, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prNounKeys, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
-import type { PRTabSection } from "../lib/pr-tabs";
+import { notePRTabSection, type PRTabSection } from "../lib/pr-tabs";
+import { sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import type { WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
@@ -65,7 +66,7 @@ export function PRTabChip({ active, hostId, onActivate, onClose, session, url }:
 				title: name,
 				type: "button",
 			}}
-			icon={<state.icon aria-hidden="true" className={cn("size-icon-base shrink-0", state.className)} />}
+			icon={<state.icon aria-hidden="true" className={cn("size-icon-md shrink-0", state.className)} />}
 			label={name}
 			onClose={onClose}
 		/>
@@ -299,11 +300,19 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const requestKey = request?.key;
 	const requestSection = request?.section;
+	const lastHandledRequestKeyRef = useRef<typeof requestKey>(undefined);
 	useEffect(() => {
 		if (requestKey === undefined || !requestSection) return;
+		if (lastHandledRequestKeyRef.current === requestKey) return;
+		lastHandledRequestKeyRef.current = requestKey;
 		setSection(requestSection);
 		if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
 	}, [requestKey, requestSection]);
+	// The part on screen is what a tab dragged to the other side opens on.
+	const uiKey = sessionUiKey(session.id, hostId);
+	useEffect(() => {
+		notePRTabSection(uiKey, variant, url, section);
+	}, [section, uiKey, url, variant]);
 	const ready = Boolean(pr);
 	// The tabs stick over the body as it scrolls. In a translucent window the
 	// pane's background is clear, so the body would show through them: it is
@@ -397,7 +406,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							<TabsTrigger className={tabClass} value="comments">
 								<MessageSquare aria-hidden="true" className="size-icon-sm" />
 								{t("pr.tab.comments")}
-								{comments > 0 ? <span className="rounded-full bg-muted px-1.5 text-micro font-medium tabular-nums text-muted-foreground">{comments}</span> : null}
+								{comments > 0 ? <span className="rounded-full bg-muted px-1.5 text-caption font-medium tabular-nums text-muted-foreground">{comments}</span> : null}
 							</TabsTrigger>
 						</TabsList>
 					</div>
