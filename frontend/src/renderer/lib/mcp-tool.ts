@@ -305,6 +305,18 @@ export function isMessageBreak(activity: ConversationActivity): boolean {
 }
 
 /**
+ * The message a new_message call ends, as the agent passed it. The chat draws it
+ * when no reply text came before the call: Claude often writes that text as
+ * thinking, which the chat never shows.
+ */
+export function messageBreakText(activity: ConversationActivity): string {
+	const args = mcpToolArguments(activity);
+	if (!args || typeof args !== "object") return "";
+	const message = (args as { message?: unknown }).message;
+	return typeof message === "string" ? message.trim() : "";
+}
+
+/**
  * media_post. A posted photo or video needs no tool row once shown: AO records
  * the inline media row right after, and the tool's answer is a note to the agent.
  */

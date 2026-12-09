@@ -30,7 +30,7 @@ func TestMCPOffersNewMessageOnlyToBotSessions(t *testing.T) {
 // The call reaches no daemon: it only ends the agent's message and tells it to go on.
 func TestMCPNewMessageTellsTheAgentToKeepWriting(t *testing.T) {
 	t.Setenv(sessionenv.EnvBotID, "bot-1")
-	result := runMCP(t, mcpCall("new_message", map[string]any{}))[0].Result
+	result := runMCP(t, mcpCall("new_message", map[string]any{"message": "The build is fixed."}))[0].Result
 	if result.IsError || len(result.Content) != 1 || result.Content[0].Text != newMessageAnswer {
 		t.Fatalf("result = %+v", result)
 	}

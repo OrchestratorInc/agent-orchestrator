@@ -1605,7 +1605,8 @@ func TestBotHomeTalksConciselyAndWorkersAreUnchanged(t *testing.T) {
 		"Answer only what the user asked, directly and concisely",
 		"Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers",
 		"Never paste the error.",
-		"call the `new_message` tool between them",
+		"call the `new_message` tool, then send the question",
+		"a message written only there is lost",
 	} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home prompt lacks %q", want)

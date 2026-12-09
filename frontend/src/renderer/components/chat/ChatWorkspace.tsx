@@ -78,7 +78,7 @@ import {
 	useVirtualizer,
 	type Virtualizer,
 } from "@tanstack/react-virtual";
-import { isMessageBreak, isShownAORender } from "../../lib/mcp-tool";
+import { isMessageBreak, isShownAORender, messageBreakText } from "../../lib/mcp-tool";
 import { isOrchestratorPlumbing } from "./activity-step";
 import { cn } from "../../lib/utils";
 import { sessionBranchPresentation } from "../../lib/session-branch";
@@ -3443,11 +3443,18 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	const readable: ConversationItem[] = [];
 	for (const item of snapshot.items) {
 		// new_message draws nothing: it marks the reply it ended, so the turn keeps
-		// that reply with the one after it as one response.
+		// that reply with the one after it as one response. Loading the tool
+		// (ToolSearch) can sit between the two.
 		if (item.kind === "activity" && isMessageBreak(item)) {
-			const last = readable.at(-1);
-			if (last?.kind === "message" && last.role === "assistant" && last.turnId === item.turnId && last.text.trim() !== "") {
-				readable[readable.length - 1] = splitReply(last);
+			let index = readable.length - 1;
+			while (index >= 0 && isToolLoad(readable[index])) index -= 1;
+			const last = readable[index];
+			if (last?.kind === "message" && last.role === "assistant" && last.turnId === item.turnId && last.text.trim() !== "" && !last.splitAfter) {
+				readable[index] = splitReply(last);
+			} else if (messageBreakText(item) !== "") {
+				// No reply text before the call (the agent wrote it as thinking): the
+				// call's own copy of the message stands in for it.
+				readable.push(splitReplyFromBreak(item));
 			}
 			continue;
 		}
@@ -3460,6 +3467,27 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 // per message, so the marked copy is the same object on every pass and a turn
 // whose items did not change keeps its memoized render.
 const splitReplies = new WeakMap<ConversationMessage, ConversationMessage>();
+
+// The message a new_message call carried, drawn as the reply it ended. Kept per
+// call, for the same reason as splitReplies.
+const breakReplies = new WeakMap<ConversationActivity, ConversationMessage>();
+
+function splitReplyFromBreak(call: ConversationActivity): ConversationMessage {
+	let reply = breakReplies.get(call);
+	if (!reply) {
+		reply = {
+			kind: "message", id: `${call.id}:message`, turnId: call.turnId, sequence: call.sequence, revision: call.revision,
+			role: "assistant", origin: "provider", text: messageBreakText(call), streaming: false, createdAt: call.createdAt, splitAfter: true,
+		};
+		breakReplies.set(call, reply);
+	}
+	return reply;
+}
+
+/** Claude loading a deferred tool before calling it: no work on the task. */
+function isToolLoad(item: ConversationItem | undefined): boolean {
+	return item?.kind === "activity" && item.activityKind === "mcp_tool" && item.detail?.providerToolName === "ToolSearch";
+}
 
 function splitReply(message: ConversationMessage): ConversationMessage {
 	let marked = splitReplies.get(message);

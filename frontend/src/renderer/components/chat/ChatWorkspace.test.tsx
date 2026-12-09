@@ -1779,6 +1779,121 @@ describe("ChatWorkspace timeline", () => {
 		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "early");
 	});
 
+	// A bot's work reads as the bot typing: a bubble beside its face that names the
+	// step, in place of the live row.
+	it("shows a bubbles chat's live work as a typing bubble", () => {
+		const turnId = "turn-typing";
+		const at = "2026-08-11T10:01:00Z";
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={{
+						...chatFixtureEmpty,
+						latestSequence: 2,
+						turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }],
+						items: [
+							{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Fix the build", streaming: false, createdAt: at },
+							{ kind: "activity", id: "build", turnId, sequence: 2, revision: 0, activityKind: "command", status: "running", summary: "go build ./...", detail: { command: "go build ./..." }, createdAt: at },
+						],
+					}} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		const typing = document.querySelector("[data-bubble-typing]");
+		expect(typing).not.toBeNull();
+		// A named step reads in the bubble, without the dots.
+		expect(typing!.querySelector("[data-testid=live-working-task]")?.textContent).toBe("Building project");
+		expect(typing!.querySelectorAll(".chat-typing-dot")).toHaveLength(0);
+		expect(typing!.querySelector("[data-testid=face]")).not.toBeNull();
+	});
+
+	it("shows three dots in the typing bubble while there is no step to name", () => {
+		const turnId = "turn-typing-dots";
+		const at = "2026-08-11T10:01:00Z";
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={{
+						...chatFixtureEmpty,
+						latestSequence: 2,
+						turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }],
+						items: [
+							{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Fix the build", streaming: false, createdAt: at },
+							{ kind: "message", id: "early", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "On it.", streaming: false, createdAt: at },
+						],
+					}} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		const typing = document.querySelector("[data-bubble-typing]");
+		expect(typing!.querySelectorAll(".chat-typing-dot")).toHaveLength(3);
+		expect(typing!.querySelector("[data-testid=live-working-task]")).toBeNull();
+	});
+
+	it("keeps one face per response when a reply came before the typing bubble", () => {
+		const turnId = "turn-typing-after-reply";
+		const at = "2026-08-11T10:01:00Z";
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={{
+						...chatFixtureEmpty,
+						latestSequence: 3,
+						turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }],
+						items: [
+							{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Fix the build", streaming: false, createdAt: at },
+							{ kind: "message", id: "early", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "On it.", streaming: false, createdAt: at },
+							{ kind: "activity", id: "build", turnId, sequence: 3, revision: 0, activityKind: "command", status: "running", summary: "go build ./...", detail: { command: "go build ./..." }, createdAt: at },
+						],
+					}} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(document.querySelector("[data-bubble-typing]")).not.toBeNull();
+		expect(document.querySelectorAll("[data-testid=face]")).toHaveLength(1);
+		expect(document.querySelector("[data-bubble-typing] [data-testid=face]")).toBeNull();
+	});
+
+	// Claude often writes the text before a tool call as thinking, which the chat
+	// never shows. The call carries the message, so the reply still has both parts.
+	it("draws the message a new_message call carried when the agent wrote it as thinking", () => {
+		const turnId = "turn-split-thought";
+		const at = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 5,
+			turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:09Z" }],
+			items: [
+				{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Fix the build", streaming: false, createdAt: at },
+				{ kind: "activity", id: "thought", turnId, sequence: 2, revision: 0, activityKind: "reasoning", status: "completed", summary: "Reasoning", detail: { text: "The build is fixed." } as ConversationActivity["detail"], createdAt: at },
+				{
+					kind: "activity", id: "load", turnId, sequence: 3, revision: 0, activityKind: "mcp_tool", status: "completed", summary: "ToolSearch",
+					detail: { protocol: "acp", providerToolName: "ToolSearch", input: { query: "select:mcp__ao__new_message" } } as ConversationActivity["detail"], createdAt: at,
+				},
+				{
+					kind: "activity", id: "split", turnId, sequence: 4, revision: 0, activityKind: "mcp_tool", status: "completed", summary: "mcp__ao__new_message",
+					detail: { protocol: "acp", providerToolName: "mcp__ao__new_message", input: { message: "The build is fixed." } } as ConversationActivity["detail"], createdAt: at,
+				},
+				{ kind: "message", id: "second", turnId, sequence: 5, revision: 0, role: "assistant", origin: "provider", text: "Want a PR for it?", streaming: false, createdAt: at },
+			],
+		};
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(screen.getByText("The build is fixed.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
+		expect(screen.getByText("Want a PR for it?").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
+		const faces = document.querySelectorAll("[data-chat-focus-id] [data-testid=face]");
+		expect(faces).toHaveLength(1);
+		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "split:message");
+		expect(document.querySelectorAll("[data-bubble-copy]")).toHaveLength(1);
+		// The two bubbles are marked so styles.css draws them as one group.
+		expect(document.querySelectorAll("[data-reply-bubble]")).toHaveLength(2);
+	});
+
 	// A turn that ended before the agent started on it (a Cloud message refused
 	// when its turn came) says it was not run, with the reason, in the turn's
 	// own voice: it did not work, and nothing went wrong in a run.
