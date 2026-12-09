@@ -4268,9 +4268,8 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 }
 
 // ResumeAgentWithMode replaces an exited agent inside its still-live session.
-// Unlike RestoreWithMode, it preserves the existing worktree and terminal
-// identity and never changes the durable terminated flag as an intermediate
-// step.
+// It preserves the workspace and terminal identity without changing the
+// durable terminated flag. Chat can recover a missing managed worktree.
 func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
 	mover, ok := m.chat.(ChatUsageLimitMover)
 	open := ok && mover.HasChatView(id)
@@ -4532,8 +4531,9 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 	}
 
 	meta := rec.Metadata
+	projectKind := projectKindForSession(project, rec.ProjectID)
 	if meta.WorkspacePath == "" ||
-		(meta.Branch == "" && projectKindForSession(project, rec.ProjectID) != domain.ProjectKindScratch) {
+		(meta.Branch == "" && projectKind != domain.ProjectKindScratch) {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
 	ws := ports.WorkspaceInfo{
@@ -4543,7 +4543,29 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		SessionID: rec.ID,
 		ProjectID: rec.ProjectID,
 	}
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || meta.RuntimeHandleID == "" {
+	isChat := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+	if isChat && projectKind != domain.ProjectKindScratch && meta.ImportSource == nil {
+		if !forceFresh && strings.TrimSpace(meta.ProviderConversationID) == "" {
+			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+		}
+		missing, err := workspacePathMissing(ws.Path)
+		if err != nil {
+			return RestoreResult{}, errors.Errorf("%s %s: inspect workspace: %w", operation, rec.ID, err)
+		}
+		restore, err := m.setupOwed(rec.ID, missing)
+		if err != nil {
+			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
+		}
+		if restore {
+			release := m.acquireWorkspaceGate(rec.ProjectID)
+			defer release()
+			ws, err = m.restoreSessionWorkspace(ctx, project, rec)
+			if err != nil {
+				return RestoreResult{}, errors.Errorf("%s %s: restore workspace: %w", operation, rec.ID, err)
+			}
+		}
+	}
+	if isChat || meta.RuntimeHandleID == "" {
 		return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, project, ws, nil, forceFresh, requireNativeHistory, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict, nil)
 	}
 	handle := ports.RuntimeHandle{ID: meta.RuntimeHandleID}

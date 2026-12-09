@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
@@ -1158,6 +1159,57 @@ func TestResumeStaleChatSessionWhenNoControllerIsLive(t *testing.T) {
 	}
 	if len(launcher.started) != 1 {
 		t.Fatalf("started %d chat controllers, want 1", len(launcher.started))
+	}
+}
+
+func TestResumeChatRecreatesMissingRegisteredWorktree(t *testing.T) {
+	launcher := &recordingLauncher{providerConversationID: "thread-existing"}
+	mgr, store, _ := newChatManager(t, launcher)
+	repo := newManagerGitRepo(t)
+	root := t.TempDir()
+	adapter, err := gitworktree.New(gitworktree.Options{
+		ManagedRoot:  root,
+		RepoResolver: gitworktree.StaticRepoResolver{chatTestProject: repo},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.workspace = adapter
+	project := store.projects[string(chatTestProject)]
+	project.Path = repo
+	project.Config.DefaultBranch = "main"
+	project.Config.PostCreate = []string{"echo ready > setup-ready"}
+	store.projects[string(chatTestProject)] = project
+
+	seedChatResumeSession(store, domain.ActivityExited)
+	rec := store.sessions["mer-1"]
+	rec.Kind = domain.KindOrchestrator
+	rec.Metadata.Branch = "orchestrator/mer-orchestrator"
+	rec.Metadata.WorkspacePath = filepath.Join(root, "mer", "orchestrator", "mer-orchestrator")
+	rec.Metadata.WorkspaceRepoPath = repo
+	store.sessions[rec.ID] = rec
+	runManagerGit(t, repo, "worktree", "add", "-b", rec.Metadata.Branch, rec.Metadata.WorkspacePath, "main")
+	if err := os.RemoveAll(rec.Metadata.WorkspacePath); err != nil {
+		t.Fatal(err)
+	}
+
+	launcher.beforeStart = func(cfg ChatStart) {
+		if cfg.WorkspacePath != rec.Metadata.WorkspacePath || cfg.ProviderConversationID != rec.Metadata.ProviderConversationID {
+			t.Fatalf("started with workspace %q and conversation %q", cfg.WorkspacePath, cfg.ProviderConversationID)
+		}
+		if _, err := os.Stat(filepath.Join(cfg.WorkspacePath, "setup-ready")); err != nil {
+			t.Fatalf("controller started before worktree recovery and Setup: %v", err)
+		}
+		if branch := strings.TrimSpace(runManagerGit(t, cfg.WorkspacePath, "branch", "--show-current")); branch != rec.Metadata.Branch {
+			t.Fatalf("restored branch = %q, want %q", branch, rec.Metadata.Branch)
+		}
+	}
+	result, err := mgr.ResumeAgentWithMode(context.Background(), rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Mode != RestoreModeNative || result.Session.IsTerminated || len(launcher.started) != 1 {
+		t.Fatalf("resume mode = %q, terminated = %v, starts = %d", result.Mode, result.Session.IsTerminated, len(launcher.started))
 	}
 }
 
