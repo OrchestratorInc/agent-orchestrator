@@ -26,6 +26,9 @@ type pairingProvider struct {
 	lookErr error
 	// stalls makes adb mdns services hang until it is cancelled.
 	stalls bool
+	// listStalls makes listing devices hang, once paired, until cancelled.
+	listStalls bool
+	paired     bool
 	// connects, when set, puts the phone on the list once paired.
 	connects bool
 	name     string
@@ -52,7 +55,7 @@ func (p *pairingProvider) PairingServices(ctx context.Context) (map[string]strin
 
 func (p *pairingProvider) Pair(_ context.Context, addr, code string) (string, error) {
 	p.mu.Lock()
-	p.pairedAt, p.code = addr, code
+	p.pairedAt, p.code, p.paired = addr, code, true
 	err, connects := p.pairErr, p.connects
 	p.mu.Unlock()
 	if err != nil {
@@ -62,6 +65,17 @@ func (p *pairingProvider) Pair(_ context.Context, addr, code string) (string, er
 		p.addDevice(ports.DeviceInfo{ID: "adb-69101XEA33V537-AbCdEf._adb-tls-connect._tcp", Name: "Google Pixel 10a", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true, Wireless: true})
 	}
 	return "adb-69101XEA33V537-AbCdEf", nil
+}
+
+func (p *pairingProvider) List(ctx context.Context) ([]ports.DeviceInfo, error) {
+	p.mu.Lock()
+	stalls := p.listStalls && p.paired
+	p.mu.Unlock()
+	if stalls {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return p.fakeProvider.List(ctx)
 }
 
 func fastPairing(t *testing.T, scan, connect time.Duration) {
@@ -205,6 +219,17 @@ func TestWirelessPairingExpiresWhileAdbIsStuck(t *testing.T) {
 	p := &pairingProvider{fakeProvider: phoneFleet(), scanned: func(int) bool { return true }, stalls: true}
 	svc, pairing := startPairing(t, p)
 	waitPairing(t, svc, pairing.ID, PairingExpired)
+}
+
+// adb stuck listing devices after pairing still ends the wait on time.
+func TestWirelessPairingStopsWaitingWhileAdbIsStuckListing(t *testing.T) {
+	fastPairing(t, time.Minute, 30*time.Millisecond)
+	p := &pairingProvider{fakeProvider: phoneFleet(), scanned: func(int) bool { return true }, listStalls: true}
+	svc, pairing := startPairing(t, p)
+	got := waitPairing(t, svc, pairing.ID, PairingFailed)
+	if !strings.Contains(got.Message, "did not connect") {
+		t.Fatalf("message = %q, want the phone did not connect", got.Message)
+	}
 }
 
 // A machine without the Android tools has nothing to pair with.
