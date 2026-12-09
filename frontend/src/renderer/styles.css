@@ -8802,9 +8802,8 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-composer {
 }
 
 /* With the New Chat tray under it, the composer and the tray read as one
- * shape with one edge: the composer's bottom edge breaks where the tray
- * hangs, and the tray's sides flow out of the break through two small
- * fillets. The tray sits one fillet lower and far enough in that the fillets
+ * shape: the tray's sides flow out of the composer's bottom edge through two
+ * small fillets, and the composer's own hairline divides the two. The tray sits one fillet lower and far enough in that the fillets
  * start where the composer's corners end; its total height is unchanged. */
 html[data-new-desktop-ui]:not([data-theme="light"]) :is([data-composer-tray], .chat-composer-tray) {
 	--composer-merge-fillet: 6px;
@@ -8817,7 +8816,8 @@ html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor
 	box-shadow: none;
 }
 
-/* The outline, with the break in its bottom edge. */
+/* The outline, unbroken along the bottom so a hairline divides the composer
+ * from the tray. */
 html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor-chat-composer::after {
 	content: "";
 	position: absolute;
@@ -8825,10 +8825,6 @@ html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor
 	border: 1px solid var(--composer-merge-edge);
 	border-radius: calc(var(--radius-chat-composer) + 1px);
 	pointer-events: none;
-	mask:
-		linear-gradient(#000 0 0),
-		linear-gradient(#000 0 0) 50% 100% / calc(100% - 2px - 2 * var(--radius-chat-composer)) 1px no-repeat;
-	mask-composite: exclude;
 }
 
 /* The fillets, and the tray's fill between them, in the one-fillet band
