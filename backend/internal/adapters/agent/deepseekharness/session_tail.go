@@ -10,8 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A live DeepSeek Harness session log, read while the harness appends to it.

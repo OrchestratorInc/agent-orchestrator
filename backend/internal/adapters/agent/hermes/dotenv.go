@@ -10,9 +10,10 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Python's Unicode whitespace (str.isspace, and \s in a str pattern), which

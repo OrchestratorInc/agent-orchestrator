@@ -12,12 +12,13 @@ import (
 	"regexp"
 	"time"
 
+	_ "modernc.org/sqlite" // read-only native identity and collision checks
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/importcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	_ "modernc.org/sqlite" // read-only native identity and collision checks
 )
 
 var _ ports.AgentImportedSessionPreparer = (*Plugin)(nil)

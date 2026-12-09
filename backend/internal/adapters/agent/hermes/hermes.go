@@ -25,6 +25,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+	"gopkg.in/yaml.v3"
+	_ "modernc.org/sqlite" // Register the driver for read-only native history queries.
+	sqlite3 "modernc.org/sqlite/lib"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
@@ -33,11 +39,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	"golang.org/x/text/cases"
-	"golang.org/x/text/language"
-	"gopkg.in/yaml.v3"
-	_ "modernc.org/sqlite" // Register the driver for read-only native history queries.
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Plugin supervises the official native interactive terminal.

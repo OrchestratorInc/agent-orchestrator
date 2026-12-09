@@ -18,6 +18,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+
+	// Registers the "sqlite" driver used to read Antigravity conversation databases.
 	_ "modernc.org/sqlite"
 )
 
