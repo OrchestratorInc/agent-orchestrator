@@ -336,7 +336,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 	const turning = useTrailing(status === "in_progress" && live, ARC_FADE_MS);
 	return (
 		<span aria-hidden="true" className="flex h-5 w-4 shrink-0 items-center justify-center">
-			<svg viewBox="0 0 16 16" className="size-3.5 overflow-visible">
+			<svg viewBox="0 0 16 16" className="size-icon-sm overflow-visible">
 				{/* Not started: a thin ring, present but quiet. */}
 				<circle
 					cx="8"

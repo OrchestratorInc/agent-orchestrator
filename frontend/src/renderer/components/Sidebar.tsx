@@ -85,6 +85,7 @@ import {
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
@@ -1316,7 +1317,7 @@ export const Sidebar = memo(function Sidebar({
 					className={cn(
 						"group/brand flex w-full shrink-0 items-center gap-1.5 rounded-md px-0.5 text-left",
 						// macOS/Linux show the brand in TitlebarNav instead.
-						brandInTitlebar && "hidden",
+						(brandInTitlebar || (isCollapsed && collapsible === "rail")) && "hidden",
 						"group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pb-2",
 						"pb-2",
 					)}
@@ -3239,6 +3240,7 @@ const SessionRow = memo(function SessionRow({
 		if (isListDraggingRef?.current) return;
 		clearTimeout(menuPrefetchTimerRef.current);
 		prefetchEditorHandoffState(queryClient, session);
+		if (!active) warmSessionArtifactPreviews(session, queryClient, session.hostId, { speculative: true });
 	};
 	const prefetchConversation = () => {
 		if (!canPrefetchChat || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
@@ -3831,7 +3833,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 			{attention ? (
 				<TriangleAlert
 					aria-hidden="true"
-					className="absolute -right-1 -top-1 size-2.5! fill-background text-error"
+					className="absolute -right-1 -top-1 size-icon-glyph! fill-background text-error"
 					data-testid="awake-inactive-indicator"
 					strokeWidth={2.5}
 				/>
@@ -3913,13 +3915,13 @@ function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; o
 					<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
 						<span className="break-words">{name}</span>
 						{plan ? (
-							<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-[length:var(--font-size-caption)] font-medium leading-4 text-white">
+							<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-caption font-medium leading-4 text-white">
 								{plan}
 							</span>
 						) : null}
 					</span>
 					{email && email !== name ? (
-						<span className="break-all text-[length:var(--font-size-caption)] text-muted-foreground">{email}</span>
+						<span className="break-all text-caption text-muted-foreground">{email}</span>
 					) : null}
 				</div>
 			</div>
@@ -4086,7 +4088,7 @@ function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; 
 		) : <User aria-hidden="true" />;
 	}
 	return (
-		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-[length:var(--font-size-caption)] font-medium leading-none text-settings-label")}>
+		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-caption font-medium leading-none text-settings-label")}>
 			{initials}
 		</span>
 	);

@@ -837,7 +837,7 @@ export function WorkspaceReviewPane({
 							<Pressable
 								aria-expanded={!collapsed}
 								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
-								className="flex h-full min-w-0 flex-1 items-center gap-2 text-[length:var(--font-size-base)] focus-visible:underline"
+								className="flex h-full min-w-0 flex-1 items-center gap-2 text-control focus-visible:underline"
 								onClick={() => toggleCollapsed(file)}
 							>
 								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
@@ -1037,7 +1037,7 @@ export function WorkspaceReviewPane({
 													<Pressable
 														aria-expanded={!isCollapsed}
 														aria-label={isCollapsed ? t("files.expandFile", { file: file.path }) : t("files.collapseFile", { file: file.path })}
-														className="flex min-w-0 shrink items-baseline text-[length:var(--font-size-base)] focus-visible:underline"
+														className="flex min-w-0 shrink items-baseline text-control focus-visible:underline"
 														title={file.path}
 													>
 														{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}

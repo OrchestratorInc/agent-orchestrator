@@ -104,7 +104,7 @@ import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/u
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
+import { prAwaitingChecks, prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -483,6 +483,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
 	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
 	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
+	// A PR tab's name says "Checks starting" only until its empty rollup settles.
+	usePRNoChecksClock(sidebarPRs);
 	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
 	// session fact's URL; the list may hold the SCM summary's spelling of the same
 	// PR, so match by canonical identity.
@@ -649,7 +651,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
 		// The shown summary's state wins: just after a merge the session's facts can
 		// still say open and mergeable. The facts add checks, review and conflicts.
-		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks, pr.ci.state);
+		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks, pr.ci.state, prAwaitingChecks(pr));
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {
@@ -880,7 +882,7 @@ export const SessionInspector = memo(function SessionInspector({
 							{launcherTabs.map((item) => (
 								// A panel already open is still listed: picking it goes to its tab.
 								<DropdownMenuItem data-testid={`inspector-launcher-item-${item.id}`} key={item.id} onSelect={() => openLauncherTab(item.id)}>
-									<span className="inline-flex size-icon-md shrink-0 items-center justify-center [&_svg]:size-icon-md">{item.icon}</span>
+									<span className="inline-flex size-icon-sm shrink-0 items-center justify-center [&_svg]:size-icon-sm">{item.icon}</span>
 									<span className="truncate">{item.label}</span>
 									{item.badge ? <span aria-hidden="true" className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary" /> : null}
 									{item.shortcut || item.count ? (
@@ -2019,7 +2021,7 @@ function ArtifactSummaryList({
 		});
 		observer.observe(element);
 		return () => observer.disconnect();
-	}, []);
+	}, [previewLive]);
 	const previews = artifacts.slice(0, columns);
 	const rest = artifacts.slice(columns);
 	const rows = expanded ? rest : rest.slice(0, ARTIFACT_ROWS_COLLAPSED);

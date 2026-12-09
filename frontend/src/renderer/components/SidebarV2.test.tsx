@@ -666,6 +666,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 	it("keeps the bottom row's destinations as icons in the collapsed rail", () => {
 		useUiStore.setState({ newDesktopUi: true });
 		renderSidebar({ workspaces: [project], initialOpen: false });
+		expect(document.querySelector("[data-sidebar-brand]")).toBeNull();
 		const topNav = document.querySelector("[data-sidebar-topnav]");
 		expect(topNav).toHaveTextContent("Automations");
 		expect(topNav).toHaveTextContent("Artifacts");
@@ -674,6 +675,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 	it("leaves those destinations to the bottom row while the sidebar is open", () => {
 		useUiStore.setState({ newDesktopUi: true });
 		renderSidebar({ workspaces: [project] });
+		expect(document.querySelector("[data-sidebar-brand]")).toBeInTheDocument();
 		expect(document.querySelector("[data-sidebar-topnav]")).not.toHaveTextContent("Automations");
 		const footer = document.querySelector<HTMLElement>("[data-sidebar-footer-expanded]")!;
 		expect(within(footer).getByRole("button", { name: "Automations" })).toBeInTheDocument();

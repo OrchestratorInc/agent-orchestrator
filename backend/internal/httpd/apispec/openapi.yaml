@@ -29460,6 +29460,8 @@ components:
           - failed
           - cancelled
           type: string
+        switchTo:
+          type: string
         usageLimit:
           $ref: '#/components/schemas/ConversationUsageLimitResponse'
       required:
@@ -32735,6 +32737,8 @@ components:
           - auto
           - bypass-permissions
           type: string
+        queueWhenBusy:
+          type: boolean
         resumeTurnId:
           maxLength: 200
           type: string
@@ -32760,6 +32764,8 @@ components:
         status:
           type: string
         stoppedTurn:
+          type: boolean
+        switchPending:
           type: boolean
         warnings:
           items:

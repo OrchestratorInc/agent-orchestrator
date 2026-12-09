@@ -1480,7 +1480,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 					<>
 						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("inline-flex min-w-0 shrink items-center gap-1", hoverText)}>
-							<AgentAvatar provider={automation.reviewer} className="size-3.5 shrink-0" decorative />
+							<AgentAvatar provider={automation.reviewer} className="size-icon-sm shrink-0" decorative />
 							<span className="truncate font-medium text-foreground">{agentLabel(automation.reviewer)}</span>
 						</span>
 					</>
