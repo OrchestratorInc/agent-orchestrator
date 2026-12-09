@@ -2034,7 +2034,7 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 			if (char === '"') quote = undefined;
 		} else if (char === '"' || char === "'") {
 			quote = char;
-		} else if (char === "#" && (i === 0 || /\s/.test(text[i - 1]!))) {
+		} else if (char === "#" && (i === 0 || /[ \t]/.test(text[i - 1]!))) {
 			return { text: text.slice(0, i), quote };
 		}
 	}
@@ -2044,10 +2044,11 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 type Word = { text: string; operator?: boolean; quoted?: boolean };
 
 const OPERATORS = new Set(["&&", "||", "|", ";", "&", "(", ")"]);
-// A word runs until whitespace or an operator; quoted text, `$(...)`, and
+// A word runs until a space, tab, newline or operator (a nonbreaking space is
+// part of the word, as in the shell); quoted text, `$(...)`, and
 // backtick substitutions stay in one word, and `2>&1` and `&>` stay whole so
 // their `&` is not read as "run in the background".
-const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`|\\[^\s]|>&\d*|[^\s|;&()"'`])+/g;
+const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`|\\[^\s]|>&\d*|[^ \t\n|;&()"'`])+/g;
 
 function tokenize(line: string): Word[] {
 	const words: Word[] = [];
