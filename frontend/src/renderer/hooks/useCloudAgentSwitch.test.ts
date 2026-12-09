@@ -67,8 +67,9 @@ describe("useCloudAgentSwitch", () => {
 		const toAgy = renderHook(() => useCloudAgentSwitch({ ...session, mode })).result.current;
 		expect(toAgy.agents.map((agent) => agent.id)).toEqual(["claude-code", "codex", "agy"]);
 		expect(toAgy.available).toBe(true);
-		await toAgy.start({ harness: "agy", model: "gemini-3-pro", shownEffort: "high" });
-		expect(mocks.start).toHaveBeenLastCalledWith({ targetMode: mode, policy: mode === "chat" ? "drain" : "interrupt", targetHarness: "agy", model: "gemini-3-pro", reasoningEffort: "high" });
+		// agy lists model variants: the effort is part of the model id, so a shown effort is not sent.
+		await toAgy.start({ harness: "agy", model: "gemini-3-pro-high", shownEffort: "high" });
+		expect(mocks.start).toHaveBeenLastCalledWith({ targetMode: mode, policy: mode === "chat" ? "drain" : "interrupt", targetHarness: "agy", model: "gemini-3-pro-high" });
 		const fromAgy = renderHook(() => useCloudAgentSwitch({ ...session, provider: "agy", mode })).result.current;
 		expect(fromAgy.available).toBe(true);
 		await fromAgy.start({ harness: "claude-code" });
