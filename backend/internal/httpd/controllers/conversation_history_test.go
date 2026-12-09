@@ -511,12 +511,22 @@ func TestActivateConversationBranchRouteReportsMissingBranch(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusNotFound, "CHAT_BRANCH_NOT_FOUND")
 }
 
-func TestActivateConversationBranchRouteRejectsPreviousAgentProvider(t *testing.T) {
-	svc := &fakeChatService{activateErr: chatsvc.ErrBranchProviderMismatch}
-	srv := newChatTestServer(t, svc)
-	body, status, _ := doRequest(t, srv, http.MethodPost,
-		"/api/v1/sessions/ao-1/conversation/branches/source-agent-branch/activate", "")
-	assertErrorCode(t, body, status, http.StatusConflict, "CHAT_BRANCH_PROVIDER_MISMATCH")
+func TestActivateConversationBranchRouteReportsConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{chatsvc.ErrBranchProviderMismatch, "CHAT_BRANCH_PROVIDER_MISMATCH"},
+		{fmt.Errorf("resume conversation branch: %w", ports.ErrSessionOpenElsewhere), "SESSION_OPEN_ELSEWHERE"},
+		{fmt.Errorf("resume conversation branch: %w", ports.ErrChatResumeFailed), "CHAT_RESUME_FAILED"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			srv := newChatTestServer(t, &fakeChatService{activateErr: tc.err})
+			body, status, _ := doRequest(t, srv, http.MethodPost,
+				"/api/v1/sessions/ao-1/conversation/branches/source-agent-branch/activate", "")
+			assertErrorCode(t, body, status, http.StatusConflict, tc.code)
+		})
+	}
 }
 
 // Every refusal maps to a stable code and a status the client can branch on. A 500

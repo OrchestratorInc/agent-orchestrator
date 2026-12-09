@@ -88,6 +88,7 @@ import {
 } from "../types/workspace";
 import {
 	getSessionRowIndicator,
+	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -157,10 +158,10 @@ import { AOMascot } from "./AOMascot";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
+import { lastProjectId } from "../lib/last-project";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
-import { AgentAvatar } from "./AgentAvatar";
 import { ProjectIcon } from "./ProjectIcon";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
@@ -650,8 +651,8 @@ function SessionStatusDot({ session, indicator }: {
 	// A working agent shows the spinner even when its PR has a state to flag:
 	// the agent may be on another PR, and the hover card has the PR detail.
 	// The marker returns once the agent stops.
-	const working = indicator === "working";
-	const marker = working ? null : indicator;
+	const working = isSessionRowWorkingIndicator(indicator);
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	// Filled until the user has opened the session since it last changed.
 	const unread = useSessionUnread(session);
 	const previous = useRef(marker);
@@ -677,7 +678,11 @@ function SessionStatusDot({ session, indicator }: {
 					popped={popped}
 				/>
 			) : working ? (
-				<SessionActivityGlyph data-session-spinner="" data-session-status={session.status} state="working" />
+				<SessionActivityGlyph
+					data-session-spinner=""
+					data-session-status={session.status}
+					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
+				/>
 			) : (
 				<SessionActivityGlyph
 					data-session-idle={stopped ? "stopped" : "idle"}
@@ -1407,7 +1412,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				<SidebarGroup className="min-h-0 flex-1 p-0">
 					{/* Tree (project-sidebar__tree) */}
 					<SidebarGroupContent
-						className="sidebar-sections-container grid min-h-0 flex-1 auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
+						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
 						{/* The create-project flow stays mounted out of sight so it keeps
 						    owning ⌘N on every route; the strip's ⋯ menu opens it on request. */}
@@ -1448,7 +1453,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								projects={projectWorkspaces}
 							/>
 						) : null}
-						{!isIconRail ? <SessionsSectionHeader avatars={projectAvatars} onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
+						{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
 						{workspaceError ? (
 							<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 								<p className="text-sm text-foreground">{t("shell.couldNotLoadProjects")}</p>
@@ -1913,7 +1918,7 @@ const ProjectItem = memo(function ProjectItem({
 		() => visibleSessions.map((session) => getSessionRowIndicator(session)),
 		[visibleSessions],
 	);
-	const projectWorking = !projectNeedsInput && sessionIndicators.includes("working");
+	const projectWorking = !projectNeedsInput && sessionIndicators.some(isSessionRowWorkingIndicator);
 	const projectHasUnread = useSessionReadStore((state) => {
 		if (projectNeedsInput || projectWorking) return false;
 		return visibleSessions.some(
@@ -2733,45 +2738,52 @@ function OrchestratorsSection({
 		name: t("shell.sortName"),
 	};
 	// A shared project's orchestrator belongs to someone else.
+	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const addable = projects.filter((project) => !projectIds.includes(project.id) && !project.shared);
 
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{addable.length > 0 ? (
-					<DropdownMenu>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<DropdownMenuTrigger asChild>
-									<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
-										<Plus aria-hidden="true" />
-									</Button>
-								</DropdownMenuTrigger>
-							</TooltipTrigger>
-							<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
-						</Tooltip>
-						<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-add-orchestrator-menu="">
-							{addable.map((project) => (
-								<DropdownMenuItem
-									key={project.id}
-									onSelect={() => {
-										addOrchestrator(project.id);
-										setOpenOnMount(project.id);
-									}}
-								>
-									<ProjectIcon
-										avatarUrl={avatars.get(projectAvatarKey(project))}
-										className="size-icon-md"
-										expanded={false}
-										name={project.name}
-										seed={project.path || project.id}
-									/>
-									<span className="min-w-0 flex-1 truncate">{project.name}</span>
-								</DropdownMenuItem>
-							))}
-						</DropdownMenuContent>
-					</DropdownMenu>
-				) : null}
+				{/* New project leads; projects without a listed orchestrator follow. */}
+				<DropdownMenu>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<DropdownMenuTrigger asChild>
+								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
+									<Plus aria-hidden="true" />
+								</Button>
+							</DropdownMenuTrigger>
+						</TooltipTrigger>
+						<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
+					</Tooltip>
+					{/* Keeps its icons: the avatars name each project, and New project's
+					    folder lines up with them. */}
+					<DropdownMenuContent align="end" className="menu-keeps-icons max-h-96 min-w-56 overflow-y-auto" data-add-orchestrator-menu="">
+						<DropdownMenuItem data-testid="add-orchestrator-new-project" onSelect={() => requestCreateProject()}>
+							<FolderPlus aria-hidden="true" className="size-icon-md" />
+							<span className="min-w-0 flex-1 truncate">{t("shell.newProject")}</span>
+						</DropdownMenuItem>
+						{addable.length > 0 ? <DropdownMenuSeparator /> : null}
+						{addable.map((project) => (
+							<DropdownMenuItem
+								key={project.id}
+								onSelect={() => {
+									addOrchestrator(project.id);
+									setOpenOnMount(project.id);
+								}}
+							>
+								<ProjectIcon
+									avatarUrl={avatars.get(projectAvatarKey(project))}
+									className="size-icon-md"
+									expanded={false}
+									name={project.name}
+									seed={project.path || project.id}
+								/>
+								<span className="min-w-0 flex-1 truncate">{project.name}</span>
+							</DropdownMenuItem>
+						))}
+					</DropdownMenuContent>
+				</DropdownMenu>
 				{/* How the orchestrator rows look and the order they sit in. */}
 				<DropdownMenu>
 					<Tooltip>
@@ -2929,12 +2941,10 @@ function SidebarSectionHeader({ label, children, ...props }: { label: string; ch
 function SessionsSectionHeader({
 	projects,
 	remoteProjects,
-	avatars,
 	onMarkAllRead,
 }: {
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
-	avatars: ReadonlyMap<string, string>;
 	onMarkAllRead: () => void;
 }) {
 	const { t } = useTranslation();
@@ -2950,62 +2960,32 @@ function SessionsSectionHeader({
 		}
 		return [...hosts].map(([hostId, label]) => ({ hostId, label }));
 	}, [remoteProjects]);
+	// A project shared with this person belongs to its organization, and a Cloud
+	// standalone agent is one session, so neither takes a new one.
 	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const createFolder = useSidebarViewStore((state) => state.createFolder);
 	return (
 		<SidebarSectionHeader data-sessions-header="" label={t("shell.sessions")}>
-			{/* Where the new session goes: no project, or one of the projects. */}
-			<DropdownMenu>
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button
-								aria-label={t("shell.newSession")}
-								className={SECTION_HEADER_BUTTON_CLASS}
-								data-ao-target="new-session"
-								data-telemetry-id="sidebar.new_session"
-								size="none"
-								type="button"
-								variant="quiet"
-							>
-								<Plus aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent>{t("shell.newSession")}</TooltipContent>
-				</Tooltip>
-				<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-new-session-menu="">
-					<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.newSessionIn")}</DropdownMenuLabel>
-					<DropdownMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
-						<ProjectlessMark className="size-4" />
-						<span className="min-w-0 flex-1 truncate">{t("shell.noProject")}</span>
-					</DropdownMenuItem>
-					{/* A project shared with this person belongs to its organization, and
-					    a Cloud standalone agent is one session, so neither takes a new one. */}
-					{projects.filter(takesNewSession).map((project) => (
-						<DropdownMenuItem key={project.id} onSelect={() => requestNewTask(project.id, project.hostId)}>
-							<ProjectIcon
-								avatarUrl={avatars.get(projectAvatarKey(project))}
-								className="size-icon-md"
-								expanded={false}
-								name={project.name}
-								seed={project.path || project.id}
-							/>
-							<span className="min-w-0 flex-1 truncate">{project.name}</span>
-						</DropdownMenuItem>
-					))}
-					{/* A connected computer's projects, named with the computer they are on.
-					    One that is offline cannot start a session. */}
-					{remoteProjects.filter(({ workspace, connected }) => connected && takesNewSession(workspace)).map(({ workspace, hostLabel }) => (
-						<DropdownMenuItem key={sessionUiKey(workspace.id, workspace.hostId)} onSelect={() => requestNewTask(workspace.id, workspace.hostId)}>
-							<ProjectIcon className="size-icon-md" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
-							<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-							<DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut>
-						</DropdownMenuItem>
-					))}
-				</DropdownMenuContent>
-			</DropdownMenu>
+			{/* A new chat in the project last worked in (Projectless when there is
+			    none); the chat page's picker changes it before the first message. */}
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						aria-label={t("shell.newSession")}
+						className={SECTION_HEADER_BUTTON_CLASS}
+						data-ao-target="new-session"
+						data-telemetry-id="sidebar.new_session"
+						onClick={() => requestNewTask(lastProjectId(projects.filter(takesNewSession)) ?? STANDALONE_WORKSPACE_ID)}
+						size="none"
+						type="button"
+						variant="quiet"
+					>
+						<Plus aria-hidden="true" />
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{t("shell.newSession")}</TooltipContent>
+			</Tooltip>
 			<SessionsViewMenu
 				archiveHosts={archiveHosts}
 				onMarkAllRead={onMarkAllRead}
@@ -4035,13 +4015,28 @@ function ProjectlessMark({ className }: { className?: string }) {
 /**
  * A Detailed row's second line: the project (or the branch), then where the
  * session runs when that is not this computer (the cloud, or a remote machine
- * by name), and the agent's logo at the right end.
+ * by name), and the time or the activity in words at the right end.
  */
-function SessionRowDetail({ session, project, cloud, hostLabel }: { session: WorkspaceSession; project?: SessionRowProject; cloud: boolean; hostLabel?: string }) {
+function SessionRowDetail({
+	session,
+	project,
+	cloud,
+	hostLabel,
+	trailing,
+	className,
+}: {
+	session: WorkspaceSession;
+	project?: SessionRowProject;
+	cloud: boolean;
+	hostLabel?: string;
+	/** The time or the activity in words, at the line's right end. */
+	trailing?: ReactNode;
+	className?: string;
+}) {
 	const { t } = useTranslation();
 	const label = project?.name ?? session.branch ?? t("shell.noProject");
 	return (
-		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
+		<span className={cn("flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground", className)} data-session-detail="">
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
 			) : session.branch ? null : (
@@ -4053,15 +4048,13 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 					<CloudMark className="opacity-70" />
 				</span>
 			) : hostLabel ? (
-				<span className="inline-flex min-w-0 max-w-1/2 shrink-0 items-center gap-1 text-passive" data-session-where="host" title={t("shell.runsOnHost", { host: hostLabel })}>
+				<span className="inline-flex min-w-0 max-w-1/2 shrink items-center gap-1 text-passive" data-session-where="host" title={t("shell.runsOnHost", { host: hostLabel })}>
 					<Monitor aria-hidden="true" className="size-icon-xs shrink-0" />
 					<span className="truncate">{hostLabel}</span>
 				</span>
 			) : null}
 			<span className="min-w-1 flex-1" />
-			<span className="inline-flex shrink-0" data-session-agent={session.provider}>
-				<AgentAvatar className="size-icon-sm! shrink-0 opacity-70" decorative provider={session.provider} />
-			</span>
+			{trailing}
 		</span>
 	);
 }
@@ -4069,6 +4062,7 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 /** A detailed row's activity, in words, where the time otherwise sits. */
 const ACTIVITY_LABEL_KEYS = {
 	working: "shell.activityWorking",
+	fixing_ci: "shell.activityFixingCi",
 	input: "shell.activityInput",
 	review: "shell.activityReview",
 	ready: "shell.activityReady",
@@ -4076,10 +4070,11 @@ const ACTIVITY_LABEL_KEYS = {
 } as const;
 
 // The words take their mark's colour, so a glance down the right edge sorts
-// the list: blue is working, amber is a question, red is something to fix,
-// green is ready. A review is yours to do but nothing is wrong, so it stays quiet.
+// the list: blue is working, pink is fixing CI, amber is a question, red is
+// something to fix, green is ready. A review is yours to do but nothing is wrong, so it stays quiet.
 const ACTIVITY_LABEL_TONE = {
 	working: "text-status-working",
+	fixing_ci: "text-status-validating",
 	input: "text-status-in-review",
 	attention: "text-destructive",
 	ready: "text-status-ready",
@@ -4113,7 +4108,7 @@ const ACTIVITY_LABEL_FLOW_CLASS =
  * needs, in words beside its mark, while there is something; otherwise the
  * time of the last message, with the unread dot after it.
  */
-const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { session: WorkspaceSession }) {
+const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinned = false }: { session: WorkspaceSession; pinned?: boolean }) {
 	const { t } = useTranslation();
 	const indicator = getSessionRowIndicator(session);
 	const unread = useSessionUnread(session);
@@ -4138,6 +4133,8 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { s
 		>
 			<SessionStatusDot indicator={indicator} session={session} />
 			<span className="min-w-0 truncate">{t(key)}</span>
+			{/* A pinned row that has something to say keeps its pin after the words. */}
+			{pinned ? <Pin aria-hidden="true" className="ml-1.5 size-icon-xs shrink-0 text-muted-foreground" data-session-pin-inline="" /> : null}
 		</span>
 	);
 });
@@ -4362,7 +4359,7 @@ const SessionRow = memo(function SessionRow({
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
-	const working = indicator === "working";
+	const working = isSessionRowWorkingIndicator(indicator);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -4371,7 +4368,7 @@ const SessionRow = memo(function SessionRow({
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
 	const shimmer = working && !active;
-	const marker = working ? null : indicator;
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
@@ -4487,7 +4484,7 @@ const SessionRow = memo(function SessionRow({
 				}}
 			>
 				<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-				{shimmer ? <span aria-hidden="true" className="sidebar-working-shimmer"><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
+				{shimmer ? <span aria-hidden="true" className={cn("sidebar-working-shimmer", indicator === "fixing_ci" && "sidebar-working-shimmer--validating")}><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 			</span>
 			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 			{cloud && !detailed ? <CloudMark /> : null}
@@ -4654,25 +4651,27 @@ const SessionRow = memo(function SessionRow({
 							type="button"
 						>
 							{detailed ? (
-								// Detailed is a card: the title, whose right end has the time
-								// (or the activity in words), over the project with the agent's
-								// logo at its right end. Hovered, archive and the menu take the
-								// time's place, so the title ends before them.
+								// Detailed is a card: the title has the first line to itself, so
+								// no time, status or button ever cuts it short. The second line is
+								// the project, then the time (or the activity in words) at its
+								// right end. Hovered, archive and the menu take that end, so the
+								// project name ends before them.
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-									<span
+									<span className="flex h-5 min-w-0 items-center gap-1.5">{titleLine}</span>
+									<SessionRowDetail
 										className={cn(
-											"flex h-5 min-w-0 items-center gap-1.5",
 											// The row menu keeps the buttons up after the pointer has left
-											// the row for it, so the title keeps their room until it closes.
-											// Otherwise a pinned row's pin sits over this end of the line.
+											// the row for it, so the line keeps their room until it closes.
+											// Otherwise a pinned row's pin sits at this end of the line.
 											actionsMenuOpen ? "pr-sidebar-project-actions" : session.isPinned && !indicator && "pr-6",
 											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 										)}
-									>
-										{titleLine}
-										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel session={session} />}
-									</span>
-									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+										cloud={cloud}
+										hostLabel={hostLabel}
+										project={project}
+										session={session}
+										trailing={actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
+									/>
 								</span>
 							) : (
 								<>
@@ -4818,8 +4817,10 @@ const SessionActions = memo(function SessionActions({
 
 	return (
 		<div
-			// Detailed rows keep the time and the hover buttons on the title line.
-			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-1.25 h-5" : "bottom-0")}
+			// Detailed rows keep the hover buttons at the second line's end, 4px
+			// in from the row's bottom as from its right, so their 6px corners
+			// nest in the row's 10px one (outer radius less the gap).
+			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-auto bottom-1 h-6" : "bottom-0")}
 			data-session-actions=""
 			onPointerDown={(event) => event.stopPropagation()}
 		>

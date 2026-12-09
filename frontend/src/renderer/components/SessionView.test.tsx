@@ -532,8 +532,8 @@ vi.mock("./chat/SessionChatSurface", async () => {
 
 vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => ({
 	...await importOriginal<typeof import("./chat/CloudSessionChatSurface")>(),
-	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, onConversationWorkChange, onOpenFileAnnotation, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { onOpenFileAnnotation?: (reference: ChatFileReference, resolution: FileAnnotationResolution) => void; sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
-		<div data-testid="cloud-chat-surface" data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"}>
+	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, accountMoving, accountMoveQueues, onConversationWorkChange, onOpenFileAnnotation, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { onOpenFileAnnotation?: (reference: ChatFileReference, resolution: FileAnnotationResolution) => void; sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; accountMoving?: boolean; accountMoveQueues?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
+		<div data-testid="cloud-chat-surface" data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"} data-account-moving={accountMoving ? "true" : "false"} data-account-move-queues={accountMoveQueues ? "true" : "false"}>
 			<div data-testid="cloud-chat-header-actions">{headerActions}</div>
 			{sessionTabAction}
 			<button type="button" onClick={() => onConversationWorkChange?.({ ...chatSurfaceWorkState })}>report cloud chat work</button>
@@ -576,6 +576,7 @@ vi.mock("./chat/CloudReviewerChatSurface", () => ({
 vi.mock("./CenterPane", () => ({
 	CenterPane: ({
 		agentInputDisabled,
+		terminalSwitchingLabel,
 		session,
 		terminalGeneration,
 		shellTerminals = [],
@@ -595,6 +596,7 @@ vi.mock("./CenterPane", () => ({
 		auxiliaryTabOrder,
 	}: {
 		agentInputDisabled?: boolean;
+		terminalSwitchingLabel?: string;
 		session?: WorkspaceSession;
 		terminalGeneration?: string;
 		shellTerminals?: Array<{ handleId: string; title: string }>;
@@ -619,7 +621,7 @@ vi.mock("./CenterPane", () => ({
 			}
 		}, [onSessionTerminalAttached, session?.cloud, session?.runtimeConnected, session?.terminalGeneration]);
 		return (
-		<div data-testid="terminal-center" data-agent-input-disabled={agentInputDisabled ? "true" : "false"} data-terminal-generation={terminalGeneration ?? ""}>
+		<div data-testid="terminal-center" data-terminal-switching-label={terminalSwitchingLabel} data-agent-input-disabled={agentInputDisabled ? "true" : "false"} data-terminal-generation={terminalGeneration ?? ""}>
 
 			terminal center
 			<div data-testid={`auxiliary-tab-order-tui-${session?.id ?? "none"}`}>
@@ -2634,6 +2636,36 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("multi-step-loader-step")).toHaveTextContent("Connecting your terminal");
 	});
 
+	it.each([
+		["stopped", false],
+		["provisioning", false],
+		["bootstrapping", false],
+		["running", true],
+	] as const)("keeps the account-move terminal cover over Cloud lifecycle state %s (reconnect=%s)", (observedState, reconnecting) => {
+		const session = workerSession("sess-2");
+		session.mode = "tui";
+		session.runtimeConnected = false;
+		session.cloud = { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState };
+		useTerminalResetStore.setState({ reconnecting: { "sess-2": reconnecting } });
+		interfaceTransitionState.status = {
+			supported: true, targetMode: "tui",
+			transition: {
+				id: "terminal-account-move", sessionId: session.id, sourceMode: "tui", targetMode: "tui",
+				policy: "interrupt", historyPolicy: "strict", phase: "target_starting",
+				sourceAccountId: "account-a", targetAccountId: "account-b",
+				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:01Z",
+			},
+		};
+		const view = render(<SessionView sessionId="sess-2" />);
+		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
+		expect(screen.getByTestId("terminal-center").getAttribute("data-terminal-switching-label")).toBeTruthy();
+		// Once the account move ends, an unresolved workspace restart still gets its loader.
+		interfaceTransitionState.status.transition!.phase = "failed";
+		view.rerender(<SessionView sessionId="sess-2" />);
+		expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
+	});
+
 	it("never covers a restored Chat-mode cloud session with the terminal reconnect loader", () => {
 		// Restore marks the session reconnecting; only its terminal pane clears
 		// that, and a Chat-mode session never mounts one.
@@ -3853,6 +3885,28 @@ describe("SessionView", () => {
 		interfaceTransitionState.status.transition!.phase = "source_stopping";
 		view.rerender(<SessionView sessionId="sess-1" />);
 		expect(screen.getByTestId("cloud-interface-switch-loader-screen")).toBeInTheDocument();
+	});
+
+	it.each(["source_stopped", "target_starting", "activating"] as const)("keeps Cloud sends locked during an account move in %s", (phase) => {
+		const session = workerSession("sess-1");
+		session.cloud = { orgId: "org-1", sandboxProvider: "docker" };
+		session.mode = "chat";
+		interfaceTransitionState.status = {
+			supported: true,
+			targetMode: "chat",
+			transition: {
+				id: "cloud-account-move", sessionId: session.id, sourceMode: "chat", targetMode: "chat",
+				policy: "interrupt", historyPolicy: "strict", phase,
+				sourceAccountId: "account-a", targetAccountId: "account-b",
+				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:01Z",
+			},
+		};
+		render(<SessionView sessionId="sess-1" />);
+		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
+		const chat = screen.getByTestId("cloud-chat-surface");
+		expect(chat).toHaveAttribute("data-account-moving", "true");
+		expect(chat).toHaveAttribute("data-transitioning", "true");
+		expect(chat).toHaveAttribute("data-account-move-queues", "false");
 	});
 
 	it("shows the compact wait spinner while a Cloud drain request is pending", () => {

@@ -56,6 +56,11 @@ const RULES: Rule[] = [
 		pattern: /\[&[_>]svg\]:size-(?:\d[\d.]*|\[[\d.]+(?:px|rem)\])/g,
 		fix: "Use size-icon-xs (12), size-icon-sm (14), size-icon-md (16) or size-icon-lg (18).",
 	},
+	{
+		name: "web cursor on control",
+		pattern: /(?<![\w-])cursor-(?:pointer|not-allowed)(?![\w-])/g,
+		fix: "Desktop controls keep the default arrow cursor (including disabled controls). Real a[href] links get pointer from styles.css.",
+	},
 ];
 
 /** Modules whose named exports are icons. */
@@ -189,6 +194,7 @@ describe("design system guard", () => {
 		expect(flagged(`rounded-t-${"[0.5rem]"}`)).toEqual(["radius literal"]);
 		expect(flagged(`[&_svg]:size-${"4"}`)).toEqual(["icon size literal"]);
 		expect(flagged(`[&>svg]:size-${"[13px]"}`)).toEqual(["icon size literal"]);
+		expect(flagged(`cursor-${"pointer"} disabled:cursor-${"not-allowed"}`)).toEqual(["web cursor on control", "web cursor on control"]);
 	});
 
 	it("leaves the allowed forms alone", () => {
@@ -199,6 +205,7 @@ describe("design system guard", () => {
 		expect(flagged("rounded-(--radius-control) rounded-full [&_svg]:size-icon-md")).toEqual([]);
 		// A plain box (a switch thumb, a dot) may be any size; only icons are held to the scale.
 		expect(flagged("size-3.5 size-3 size-4")).toEqual([]);
+		expect(flagged("cursor-default cursor-text cursor-grab cursor-grabbing cursor-col-resize cursor-crosshair")).toEqual([]);
 	});
 
 	it("checks the size on an icon component, however its tag is written", () => {
