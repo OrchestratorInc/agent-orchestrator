@@ -1812,6 +1812,12 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, Session: "immybot-459", Blocker: "fails CI"}, {Number: 11800}}
 		}), "Waiting on #11855 (immybot-459), which fails CI; #11800 to merge"},
 		{"an agent waiting on its person", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityWaitingInput }), conflicting, "Waiting on your answer to the agent"},
+		// A usage limit stopped it: AO resumes it at the reset, so the card says
+		// when, not the follow-up the sweep would otherwise start it for.
+		{"an agent waiting out a usage limit", idle(func(s *contract.KanbanSessionFacts) {
+			s.Activity, s.UsageLimitResumesAt = contract.ActivityExited, now.Add(3*time.Hour)
+		}), withPR(func(p *contract.KanbanPRFacts) { p.FollowUpDueAt, p.FollowUpStartsAgent = now, true }), "Agent resumes 20:00"},
+		{"a resume past its reset", idle(func(s *contract.KanbanSessionFacts) { s.UsageLimitResumesAt = now.Add(-time.Minute) }), conflicting, "Agent resumes within a minute"},
 		{"a working agent says nothing more", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityActive }), conflicting, ""},
 	}
 	for _, tc := range tests {
@@ -1911,6 +1917,13 @@ func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {
 			column:   contract.KanbanNeedsAttention,
 			status:   contract.DisplayIdle,
 			nextStep: "Stopped 14:05 without a report",
+		},
+		{
+			name:     "a usage limit says when the agent resumes",
+			session:  contract.KanbanSessionFacts{SessionFacts: idle, UsageLimitResumesAt: now.Add(4 * time.Hour)},
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayUsageLimit,
+			nextStep: "Agent resumes 20:00",
 		},
 		{
 			name:     "files with no report wait on a review",

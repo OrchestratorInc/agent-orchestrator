@@ -681,6 +681,8 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 	switch {
 	case session.Activity == ActivityWaitingInput || session.Activity == ActivityBlocked:
 		return "Waiting on your answer to the agent"
+	case !session.UsageLimitResumesAt.IsZero():
+		return usageLimitStep(session, now)
 	case len(pr.WaitingOn) > 0:
 		return dependencyStep(pr.WaitingOn)
 	case pr.ParentSettling.Number > 0:
@@ -881,6 +883,8 @@ func stoppedStep(session KanbanSessionFacts, claim KanbanReport, superseded, art
 	switch {
 	case askingPerson(session):
 		return "Waiting on your answer to the agent"
+	case !session.UsageLimitResumesAt.IsZero():
+		return usageLimitStep(session, now)
 	case claim.State == ReportCheckpoint:
 		return "Stopped mid-task" + whenStopped(session, now) + "; last checkpoint: " + shortNote(claim.Note)
 	case superseded:
@@ -890,6 +894,14 @@ func stoppedStep(session KanbanSessionFacts, claim KanbanReport, superseded, art
 	default:
 		return "Stopped" + whenStopped(session, now) + " without a report"
 	}
+}
+
+// usageLimitStep says when AO resumes a worker a provider usage limit stopped.
+func usageLimitStep(session KanbanSessionFacts, now time.Time) string {
+	if !session.UsageLimitResumesAt.After(now) {
+		return "Agent resumes within a minute"
+	}
+	return "Agent resumes " + clockTime(session.UsageLimitResumesAt, now)
 }
 
 // whenStopped is " 14:05" for the agent's last activity, or nothing when that

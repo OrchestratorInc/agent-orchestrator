@@ -175,12 +175,14 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	}
 	parents := stackParents(all)
 	m.recordStackParents(parents)
+	limited := m.usageLimitResumes(ctx, listedBy)
 	for _, rec := range recs {
 		listed, ok := listedBy[rec.ID]
 		if !ok {
 			continue
 		}
-		if err := m.followUpSession(ctx, rec, listed, all, deps, parents, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume); err != nil {
+		_, waitsOutLimit := limited[rec.ID]
+		if err := m.followUpSession(ctx, rec, listed, all, deps, parents, waitsOnPersonsAnswer(rec, claims[rec.ID]), waitsOutLimit, plans, resume); err != nil {
 			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
 	}
@@ -193,6 +195,26 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	return errors.Join(errs...)
 }
 
+// usageLimitResumes reads which swept sessions wait out a usage limit AO
+// resumes them from. A failed read sweeps them as before.
+func (m *Manager) usageLimitResumes(ctx context.Context, listedBy map[domain.SessionID][]domain.PullRequest) map[domain.SessionID]time.Time {
+	reader, ok := m.store.(interface {
+		UsageLimitResumes(context.Context, []domain.SessionID) (map[domain.SessionID]time.Time, error)
+	})
+	if !ok || len(listedBy) == 0 {
+		return nil
+	}
+	ids := make([]domain.SessionID, 0, len(listedBy))
+	for id := range listedBy {
+		ids = append(ids, id)
+	}
+	resumes, err := reader.UsageLimitResumes(ctx, ids)
+	if err != nil {
+		slog.Default().Warn("lifecycle: read usage-limit resumes", "err", err)
+	}
+	return resumes
+}
+
 // FollowUpPlan reports what the follow-up sweep will next do about the PR at
 // prURL, as of its last pass; false when it has nothing scheduled for it.
 func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
@@ -202,13 +224,15 @@ func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
 	return plan, ok
 }
 
-func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, deps map[string]prDeps, parents map[string]domain.PullRequest, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, deps map[string]prDeps, parents map[string]domain.PullRequest, heldForPerson, waitsOutLimit bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
 	// A working agent, and one waiting on its person (asking on screen, or
 	// in a question or stuck report it has not moved past), is left alone,
 	// and so is a session whose move to AO Cloud is still pending (a person's
 	// to finish or roll back). Its PRs' finished work is still forgotten now,
 	// so a count that ran out does not outlive the work it was for.
-	leftAlone := heldForPerson
+	// One waiting out a provider usage limit is too: AO resumes it at the
+	// reset, and anything sent before then would only meet the limit again.
+	leftAlone := heldForPerson || waitsOutLimit
 	switch rec.Activity.State {
 	case domain.ActivityActive, domain.ActivityWaitingInput, domain.ActivityBlocked:
 		leftAlone = true

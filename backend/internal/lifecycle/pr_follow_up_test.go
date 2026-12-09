@@ -1050,6 +1050,43 @@ func (c claimsStore) ListReportClaims(_ context.Context, ids []domain.SessionID)
 // leaving work, so the sweep sends it nothing and does not start it. A later
 // checkpoint restating the hold keeps it; a message from a person or another
 // session (its orchestrator answering) ends it.
+type usageLimitStore struct {
+	*fakeStore
+	resumes map[domain.SessionID]time.Time
+}
+
+func (u usageLimitStore) UsageLimitResumes(context.Context, []domain.SessionID) (map[domain.SessionID]time.Time, error) {
+	return u.resumes, nil
+}
+
+// An agent a usage limit stopped is resumed by AO at the reset: until then the
+// sweep neither reminds it nor starts it, which would only meet the limit again.
+func TestSweepPRFollowUpsLeavesAnAgentWaitingOutAUsageLimit(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	store := usageLimitStore{fakeStore: f.st, resumes: map[domain.SessionID]time.Time{"mer-1": f.now.Add(3 * time.Hour)}}
+	f.m.store = store
+	for range domain.PRFollowUpLimit + 1 {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("msgs = %v, want nothing sent while it waits out its limit", f.msg.msgs)
+	}
+	if _, ok := f.m.FollowUpPlan("pr1"); ok {
+		t.Fatal("a follow-up was planned for an agent waiting out its limit")
+	}
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	f.sweep(t)
+	if len(f.calls) != 0 {
+		t.Fatalf("resumes = %v, want the limited agent left stopped", f.calls)
+	}
+	delete(store.resumes, "mer-1")
+	f.sweep(t)
+	if len(f.calls) != 1 {
+		t.Fatalf("resumes = %v, want the follow-up once no resume is scheduled", f.calls)
+	}
+}
+
 func TestSweepPRFollowUpsLeavesAnAgentWaitingOnAPersonsAnswer(t *testing.T) {
 	f := idleWithDeliveredThread(t)
 	asked := f.now.Add(-2 * time.Hour)
