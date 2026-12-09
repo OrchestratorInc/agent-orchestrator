@@ -378,3 +378,43 @@ func TestWorkspaceDestroyKeepsRestorableAgentState(t *testing.T) {
 		}
 	})
 }
+
+// A retired bot session became a Scratchpad worker whose folder stays under
+// <data>/bots. It restores there and its worktrees count as user work; the
+// retired root itself, and any path outside both roots, stays refused.
+func TestWorkspaceRestoresSessionsUnderARetiredRoot(t *testing.T) {
+	data := t.TempDir()
+	bots := filepath.Join(data, "bots")
+	ws, err := scratch.New(scratch.Options{ManagedRoot: filepath.Join(data, "worktrees"), RetiredRoots: []string{bots}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	folder := filepath.Join(bots, "bot-1", "s-1")
+	if err := os.MkdirAll(filepath.Join(folder, "web"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "web", "main.go"), []byte("package main"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.Restore(context.Background(), ports.WorkspaceConfig{Path: folder, SessionID: "s-1"})
+	if err != nil {
+		t.Fatalf("Restore under retired root: %v", err)
+	}
+	if want, _ := filepath.EvalSymlinks(folder); info.Path != want {
+		t.Fatalf("restored path = %q, want %q", info.Path, want)
+	}
+	if err := ws.Destroy(context.Background(), ports.WorkspaceInfo{Path: folder, SessionID: "s-1"}); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("Destroy with worktrees err = %v, want ErrWorkspaceDirty", err)
+	}
+	for _, refused := range []string{bots, t.TempDir()} {
+		if _, err := ws.Restore(context.Background(), ports.WorkspaceConfig{Path: refused, SessionID: "s-1"}); !errors.Is(err, ports.ErrWorkspaceUnsafePath) {
+			t.Fatalf("Restore %q err = %v, want ErrWorkspaceUnsafePath", refused, err)
+		}
+	}
+	if _, err := ws.Create(context.Background(), ports.WorkspaceConfig{SessionID: "s-2"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if entries, _ := os.ReadDir(bots); len(entries) != 1 {
+		t.Fatalf("Create wrote into the retired root: %v", entries)
+	}
+}

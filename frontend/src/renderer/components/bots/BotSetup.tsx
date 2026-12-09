@@ -602,7 +602,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	};
 	const blockedOf = (path: string) => blocked[path] ?? (otherAccount(path) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined);
 	const pickedBlocked = picked.some((path) => blockedOf(path));
-	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked, orchestrator: bot.orchestrator });
+	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
 	const cloning = useChatClone({ bot, onCloned: addRepo });
 
 	let choices: Choice[] = [];
