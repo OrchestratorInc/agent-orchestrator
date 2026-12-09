@@ -118,6 +118,33 @@ describe("FormKeyboardScrollView", () => {
 		expect(fixtures.scrollTo).toHaveBeenCalledWith({ y: 176, animated: true });
 	});
 
+	it("drops a measurement for a field that lost focus while it was measured", async () => {
+		// Two Hosts, named in mount order: a low one under the keys, a high one clear of them.
+		fixtures.positions.low = { x: 0, y: 600, width: 400, height: 60 };
+		fixtures.positions.high = { x: 0, y: 200, width: 400, height: 60 };
+		fixtures.keyboard = { isVisible: true, height: 300 };
+		const reveals: Record<string, () => void> = {};
+		const hostNames = ["low", "high"];
+		function Named({ name }: { name: string }) {
+			reveals[name] = useRevealField()!;
+			return null;
+		}
+		act(() => {
+			renderer = create(
+				<FormKeyboardScrollView>
+					<FormHost><Named name="low" /></FormHost>
+					<FormHost><Named name="high" /></FormHost>
+				</FormKeyboardScrollView>,
+				{ createNodeMock: (element) => ({ tag: element.type === "Host" ? hostNames.shift() : element.type, scrollTo: fixtures.scrollTo }) },
+			);
+		});
+		// Focus moves on to the high field before the low field's measurement returns.
+		fixtures.duringMeasure = () => reveals.high!();
+		act(() => reveals.low!());
+		await settle();
+		expect(fixtures.scrollTo).not.toHaveBeenCalled();
+	});
+
 	it("leaves a section the keyboard does not cover where it is", async () => {
 		fixtures.positions.Host = { x: 0, y: 200, width: 400, height: 60 };
 		fixtures.keyboard = { isVisible: true, height: 300 };
