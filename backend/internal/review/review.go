@@ -2205,6 +2205,9 @@ func (e *Engine) reviewerRules(ctx stdctx.Context, id domain.ProjectID) (string,
 	}
 
 	rules := strings.TrimSpace(project.Config.ReviewerRules)
+	if len(rules) > domain.MaxProjectRulesBytes {
+		return "", errors.Errorf("reviewerRules exceeds %d bytes", domain.MaxProjectRulesBytes)
+	}
 	path := strings.TrimSpace(project.Config.ReviewerRulesFile)
 	if path == "" {
 		return rules, nil
@@ -2216,7 +2219,11 @@ func (e *Engine) reviewerRules(ctx stdctx.Context, id domain.ProjectID) (string,
 	if err != nil {
 		return "", errors.Errorf("reviewerRulesFile %q: read from the project default branch: %w", path, err)
 	}
-	return strings.TrimSpace(rules + "\n\n" + strings.TrimSpace(body)), nil
+	trimmedBody := strings.TrimSpace(body)
+	if len(trimmedBody) > domain.MaxProjectRulesBytes {
+		return "", errors.Errorf("reviewerRulesFile %q exceeds %d bytes", path, domain.MaxProjectRulesBytes)
+	}
+	return strings.TrimSpace(rules + "\n\n" + trimmedBody), nil
 }
 
 func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness, handleID, agentSessionID, reviewerLaunchID string, activityState domain.ActivityState, now time.Time) (domain.Review, error) {

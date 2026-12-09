@@ -524,7 +524,7 @@ func TestProjectGet_NotFound(t *testing.T) {
 
 func TestProjectSetConfig_RulesFlags(t *testing.T) {
 	cfg := setConfigEnv(t)
-	srv, capture := projectServer(t, http.StatusOK, `{"status":"ok","project":{"id":"demo","config":{"agentRules":"Run tests.","agentRulesFile":"docs/rules.md","orchestratorRules":"Delegate.","orchestratorRulesFile":"docs/orch.md","reviewerRules":"Flag missing tests.","reviewerRulesFile":"docs/review.md"}}}`)
+	srv, capture := projectServer(t, http.StatusOK, `{"status":"ok","project":{"id":"demo","config":{"agentRules":"Old worker.","agentRulesFile":"old/rules.md","orchestratorRules":"Old orch.","orchestratorRulesFile":"old/orch.md","reviewerRules":"Old reviewer.","reviewerRulesFile":"old/review.md"}}}`)
 	writeRunFileFor(t, cfg, srv)
 
 	out, errOut, err := executeCLI(t, Deps{

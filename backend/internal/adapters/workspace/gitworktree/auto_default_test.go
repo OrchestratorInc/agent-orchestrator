@@ -275,7 +275,10 @@ func TestReadDefaultBranchFileUsesOnlyCommittedRules(t *testing.T) {
 	}
 	ws.waitForHeadRefreshes()
 	runGit(t, git, repo, "update-ref", "-d", "refs/remotes/origin/main")
-	if _, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path); err == nil {
-		t.Error("ReadDefaultBranchFile used the local branch after the remote-tracking ref disappeared")
+	if got, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path); err != nil || got != trusted {
+		t.Errorf("ReadDefaultBranchFile local fallback = %q, %v; want committed rules", got, err)
+	}
+	if body, err := ws.ReadDefaultBranchFile(ctx, repo, "origin/main", path); err == nil {
+		t.Errorf("ReadDefaultBranchFile(origin/main) without remote ref returned %q; want an error", body)
 	}
 }

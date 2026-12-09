@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// ReadDefaultBranchFile reads a committed regular file from the default remote-tracking branch, never a PR's head or worktree.
+// ReadDefaultBranchFile reads a committed regular file from the resolved default branch (remote-tracking when present, or local branch fallback), never a PR's head or worktree.
 func (w *Workspace) ReadDefaultBranchFile(ctx context.Context, repo, branch, path string) (string, error) {
 	branch = strings.TrimSpace(branch)
 	path = strings.TrimSpace(path)
@@ -25,8 +25,8 @@ func (w *Workspace) ReadDefaultBranchFile(ctx context.Context, repo, branch, pat
 		return "", err
 	}
 	ref := target.BaseRef
-	if !strings.HasPrefix(ref, "refs/remotes/") {
-		return "", errors.New("default branch needs a remote-tracking ref")
+	if !strings.HasPrefix(ref, "refs/remotes/") && !strings.HasPrefix(ref, "refs/heads/") {
+		return "", errors.New("default branch needs a remote-tracking or local branch ref")
 	}
 
 	// Replacement objects and non-regular entries could swap in content the default branch does not hold.

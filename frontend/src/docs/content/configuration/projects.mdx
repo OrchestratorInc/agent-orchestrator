@@ -165,11 +165,11 @@ ao review ls <worker-session-id>
 
 ### Reviewer rules
 
-Native reviewers check a pull request against the project's reviewer rules: `reviewerRules` for inline text and `reviewerRulesFile` for a file in the repository. If both are set, Orchestrator combines them. Every configured reviewer receives the same rules. A concrete violation of a rule is reported as a finding.
+Native reviewers check a pull request against the project's reviewer rules: `reviewerRules` for inline text and `reviewerRulesFile` for a file in the repository (each capped at 16 KB). If both are set, Orchestrator combines them. Every configured reviewer receives the same rules. A concrete violation of a rule is reported as a finding.
 
 Reviewers never receive `agentRules` or `orchestratorRules`. Worker instructions such as "run the full build before committing" rarely suit a reviewer, so a project without reviewer rules reviews with none. To give reviewers your worker rules, point both fields at the same file.
 
-Orchestrator reads `reviewerRulesFile` for every review pass from the project's default branch, as resolved for `defaultBranch`, never from the pull request, so a change cannot edit the rules it is reviewed against. Commit the file to the default branch and fetch it before reviewing. If Orchestrator cannot read the file there, the review run fails preflight before a reviewer starts. Rule edits apply from the next review pass, including for a reviewer that is already running.
+Orchestrator reads `reviewerRulesFile` for every review pass from the project's default branch, as resolved for `defaultBranch` (the remote-tracking branch when present, or the local branch fallback for local-only repositories), never from the pull request, so a change cannot edit the rules it is reviewed against. For multi-repo workspace projects, it reads the file from the workspace root repository. Orchestrator does not guarantee a fetch before reading the file, so commit edits to the default branch and fetch before reviewing; inline `reviewerRules` edits take effect immediately from the next review pass, including for a reviewer that is already running. If Orchestrator cannot read the file there, the review run fails preflight before a reviewer starts.
 
 Set reviewer rules in project config or from the CLI. **Project Settings → Instructions** does not edit them yet.
 

@@ -3967,6 +3967,23 @@ func TestTriggerFailsReviewerRulesFilePreflightBeforeDispatch(t *testing.T) {
 	}
 }
 
+func TestTriggerFailsOversizedReviewerRulesFilePreflightBeforeDispatch(t *testing.T) {
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"),
+		fakeProjects{cfg: domain.ProjectConfig{ReviewerRulesFile: "guide/colors.md"}}, launcher)
+	eng.ruleFiles = ruleFileFunc(func(context.Context, string, string, string) (string, error) {
+		return strings.Repeat("a", domain.MaxProjectRulesBytes+1), nil
+	})
+	_, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{})
+	if err == nil || !strings.Contains(err.Error(), "reviewerRulesFile") {
+		t.Fatalf("trigger error = %v; want oversized reviewerRulesFile error", err)
+	}
+	if launcher.spawned || launcher.notified || len(store.runs) != 1 || store.runs[0].FailureReason != domain.ReviewFailurePreflightFailed {
+		t.Fatalf("expected a failed preflight before reviewer dispatch, got runs %+v", store.runs)
+	}
+}
+
 func TestTriggerNeverSendsWorkerRulesToReviewers(t *testing.T) {
 	const workerRule = "Run the full build before every commit."
 	const orchestratorRule = "Split work into small tasks."
