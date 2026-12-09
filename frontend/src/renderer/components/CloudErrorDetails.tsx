@@ -7,7 +7,7 @@ export function CloudErrorDetails({ detail, className }: { detail?: string; clas
 	if (!detail) return null;
 	return (
 		<details className={cn("w-full text-left text-xs text-muted-foreground", className)}>
-			<summary className="cursor-pointer select-none">{t("cloudError.details")}</summary>
+			<summary className="select-none">{t("cloudError.details")}</summary>
 			<pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-mono text-xs select-text">
 				{detail}
 			</pre>
