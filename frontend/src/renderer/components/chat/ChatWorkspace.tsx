@@ -8232,9 +8232,11 @@ const isAccountFailure = (group: TimelineGroup) => Boolean(group.outcome && acco
 
 const LOOSE_ACTIONS: Readonly<Record<string, "started" | "stopped">> = { "session.spawned": "started", "session.terminated": "stopped" };
 
-function looseNotice(item: ConversationItem): "started" | "stopped" | "reset" | undefined {
+function looseNotice(item: ConversationItem): "started" | "stopped" | "reset" | "v2" | undefined {
 	if (item.kind !== "activity" || outlived.has(item)) return undefined;
 	if (item.activityKind === "system" && item.detail?.event === "context.reset") return "reset";
+	// Where an orchestrator's conversation moved from Orchestrator V1 to V2.
+	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v2") return "v2";
 	return item.activityKind === "ao_action" && item.status === "completed" ? LOOSE_ACTIONS[aoActionName(item)] : undefined;
 }
 

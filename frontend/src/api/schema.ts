@@ -11496,6 +11496,7 @@ export interface components {
             name?: string;
             objective?: string;
             setUp?: boolean;
+            v2Marked?: boolean;
         };
         ProjectBotIdentity: {
             color: string;

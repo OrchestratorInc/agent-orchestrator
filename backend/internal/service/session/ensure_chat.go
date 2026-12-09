@@ -2,6 +2,10 @@ package session
 
 import (
 	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 
@@ -67,6 +71,62 @@ var busyReasonCodes = map[string]bool{
 // project's orchestrator lock, so a second caller sees what the first did and
 // joins it.
 func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
+	result, err := s.ensureChatOrchestrator(ctx, projectID)
+	if err == nil && result.State == EnsureChatReady && result.Session != nil {
+		s.markOrchestratorV2(ctx, projectID, result.Session.ID)
+	}
+	return result, err
+}
+
+// orchestratorV2Marker writes a conversation's "V1 → V2" marker and records
+// that the project has it.
+type orchestratorV2Marker interface {
+	ConversationForSession(ctx context.Context, session domain.SessionID) (domain.ConversationRecord, error)
+	UpsertActivity(ctx context.Context, conversationID, providerTurnID string, activity domain.ConversationActivity, now time.Time) error
+	MarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error)
+}
+
+// markOrchestratorV2 marks, once per project, where its orchestrator's
+// conversation moved to V2: the first time its orchestrator is ready in Chat
+// here, a "V1 → V2" line follows the V1 history. With no history there is
+// nothing to mark, and that is recorded too. A failure is retried on the next
+// call.
+func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.ProjectID, sessionID domain.SessionID) {
+	marker, ok := s.store.(orchestratorV2Marker)
+	if !ok {
+		return
+	}
+	project, err := s.requireProject(ctx, projectID)
+	if err != nil || (project.Config.Bot != nil && project.Config.Bot.V2Marked) {
+		return
+	}
+	conversation, err := marker.ConversationForSession(ctx, sessionID)
+	if err != nil {
+		// Not written yet (the orchestrator is still starting); ask again next time.
+		return
+	}
+	if conversation.LatestSequence > 0 {
+		detail, _ := json.Marshal(map[string]string{"event": domain.OrchestratorV2Event})
+		if err := marker.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+			ID:             uuid.NewString(),
+			Kind:           domain.ActivityKindSystem,
+			Status:         domain.ActivityStatusCompleted,
+			Summary:        "V1 → V2",
+			Detail:         detail,
+			ProviderItemID: domain.OrchestratorV2ProviderItemID,
+		}, s.now()); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("ensure-chat: write the V1 → V2 marker", "project", projectID, "err", err)
+			}
+			return
+		}
+	}
+	if _, err := marker.MarkProjectOrchestratorV2(ctx, project.ID); err != nil && s.logger != nil {
+		s.logger.Warn("ensure-chat: record the V1 → V2 marker", "project", projectID, "err", err)
+	}
+}
+
+func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
 	project, err := s.requireProject(ctx, projectID)
 	if err != nil {
 		return EnsureChatResult{}, err

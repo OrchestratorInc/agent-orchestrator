@@ -32976,6 +32976,8 @@ components:
           type: string
         setUp:
           type: boolean
+        v2Marked:
+          type: boolean
       type: object
     ProjectBotIdentity:
       properties:

@@ -4117,6 +4117,8 @@
 	"chat.background.tally.stopped_other": "{{count}} ajan durduruldu",
 	"chat.background.tally.reset_one": "bağlam sıfırlandı",
 	"chat.background.tally.reset_other": "{{count}} bağlam sıfırlama",
+	"chat.background.tally.v2_one": "V1 → V2",
+	"chat.background.tally.v2_other": "V1 → V2",
 	"chat.reports.count_one": "{{count}} aracı raporu",
 	"chat.reports.count_other": "{{count}} aracı raporu",
 	"chat.reports.needsYou_one": "{{count}} tanesi sizi bekliyor",

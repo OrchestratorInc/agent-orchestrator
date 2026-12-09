@@ -3049,6 +3049,13 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	if got.Config.Orchestrator.Harness != domain.HarnessCodex || got.Config.AgentRules != "be brief" || got.Config.Bot == nil {
 		t.Fatalf("config = %+v, want only the orchestrator agent changed", got.Config)
 	}
+	if ok, err := s.MarkProjectOrchestratorV2(ctx, "ao"); err != nil || !ok {
+		t.Fatalf("mark v2: ok=%v err=%v", ok, err)
+	}
+	got, _, _ = s.GetProject(ctx, "ao")
+	if got.Config.Bot == nil || !got.Config.Bot.V2Marked || got.Config.Bot.Name != "Ops" || got.Config.Bot.Color != "green" || got.Config.Orchestrator.Harness != domain.HarnessCodex {
+		t.Fatalf("config = %+v, want only the bot's V2 mark set", got.Config)
+	}
 }
 
 // A worktree row keeps the source repo it recorded when a later write (a

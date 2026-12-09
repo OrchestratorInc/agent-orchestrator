@@ -186,6 +186,10 @@ func TestCreateOwnedProjectWithAndWithoutRepos(t *testing.T) {
 	if empty.ID != "docs-bot" || empty.Kind != domain.ProjectKindWorkspace || !empty.RootManaged || empty.Path != domain.OwnedProjectRoot(f.dataDir, "docs-bot") {
 		t.Fatalf("empty project = %+v", empty)
 	}
+	// Only V2 makes a project without a folder, so its orchestrator needs no "V1 → V2" marker.
+	if got, err := f.mgr.Get(ctx, empty.ID); err != nil || got.Project.Config == nil || got.Project.Config.Bot == nil || !got.Project.Config.Bot.V2Marked {
+		t.Fatalf("owned project config = %+v, %v; want its bot marked V2", got.Project, err)
+	}
 	site := f.repo(t, "site")
 	full, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs bot"), Repos: []project.AddRepoInput{{Path: f.repo(t, "docs")}, {Path: site}}})
 	if err != nil {

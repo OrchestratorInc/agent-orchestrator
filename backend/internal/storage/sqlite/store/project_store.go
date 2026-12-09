@@ -648,6 +648,38 @@ func (s *Store) SetProjectBot(ctx context.Context, id string, bot domain.Project
 	return updated, err
 }
 
+// MarkProjectOrchestratorV2 sets only the project's bot's V2Marked flag,
+// against the config stored at the time of the write.
+func (s *Store) MarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "mark project orchestrator v2", func(q *gen.Queries) error {
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		config := unmarshalProjectConfig(row.Config)
+		bot := domain.ProjectBot{}
+		if config.Bot != nil {
+			bot = *config.Bot
+		}
+		bot.V2Marked = true
+		config.Bot = &bot
+		encoded, err := marshalProjectConfig(config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		return err
+	})
+	return updated, err
+}
+
 // SetProjectOrchestratorAgent saves only a project's orchestrator agent,
 // clearing its agent-specific settings, against the config stored at the time
 // of the write.
