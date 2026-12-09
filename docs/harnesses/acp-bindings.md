@@ -1,11 +1,11 @@
-# ACP Chat bindings and the TUI-only harness matrix
+# ACP Chat bindings
 
 Chat is opt-in per harness. The registry
 (`backend/internal/adapters/chatdriver/registry/registry.go`) is the whole
 capability gate: a harness with no driver returns `ErrChatUnsupported`, and the
 desktop never offers the TUI ⇄ Chat toggle for it. This page records each
 binding's launch shape, how AO maps its permission and standing-instruction
-policy, and why the remaining harnesses are still TUI-only.
+policy. Every user-selectable harness now has a Chat driver.
 
 ## Shipped bindings
 
@@ -133,16 +133,62 @@ convention it is env-gated with `t.Skip` (`AO_LIVE_AUGGIE_ACP=1`) rather than
 build-tagged, and it requires Auggie to be installed and logged in. CI never
 depends on it.
 
-## TUI-only harnesses: blocker matrix
+## First-party ACP bindings added after the blocker matrix
 
-| Harness | Structured protocol found | Evidence | Outcome |
+Each server below was probed with a live `initialize` on Linux x86_64; every
+one advertises `loadSession`.
+
+| Harness | Version probed | Launch | Permissions | Standing instructions |
+| --- | --- | --- | --- | --- |
+| Gemini CLI | 0.73.0 | `gemini --acp --skip-trust --approval-mode <mode> [--model]` | `--approval-mode` fixed at launch; ACP requests | first-prompt preamble |
+| MiniMax Code | 0.8.7 | `mcode acp` | ACP requests; `auto`/`bypass` allow once | `--append-system-prompt-file` |
+| MiMo Code | 0.1.18 | `mimo acp` | ACP requests; `auto`/`bypass` allow once | first-prompt preamble |
+| Devin for Terminal | 3000.16.16 | `devin acp [--model]` | `DEVIN_PERMISSION_MODE` (`normal`/`accept-edits`/`smart`/`dangerous`) fixed at launch | first-prompt preamble |
+| Muse Code | 1.4.28 | `muse acp --trust-workspace [--model]` | ACP requests; `auto`/`bypass` allow once | first-prompt preamble |
+| fx | 0.0.19 | `fx acp --permission-mode <ask\|auto\|full-access> [--model]` | fixed at launch | first-prompt preamble |
+| Open Interpreter | 0.0.56 | `interpreter acp -c check_for_update_on_startup=false` | ACP requests; `auto`/`bypass` allow once | first-prompt preamble |
+| Stakpak | 0.3.88 | `stakpak acp` | ACP requests; `auto`/`bypass` allow once | `--system-prompt-file` |
+| Prime Agent | 0.10.8 | `prime-agent --mode acp` | ACP requests; `auto`/`bypass` allow once | `--append-system-prompt` |
+| OpenHands | 1.14.0 | `openhands acp [--llm-approve\|--always-approve]` | fixed at launch, mirroring the TUI | first-prompt preamble |
+
+fx refuses `initialize` until `fx login` (or `AI_GATEWAY_API_KEY`) is set; AO
+surfaces that as an auth failure. Stakpak's `session/load` neither reloads nor replays
+stored messages: a restored Chat shows AO's transcript, but Stakpak continues
+without the earlier turns in context.
+
+## Headless bridge (`ao chat-bridge`)
+
+Harnesses whose CLI has a non-interactive mode but no ACP server run behind
+AO's own ACP agent, `ao chat-bridge`
+(`backend/internal/adapters/chatdriver/bridgeacp`). AO's ACP transport launches
+the bridge; the bridge runs the provider's documented headless mode once per
+turn, continues the provider's own session or thread, streams what it prints as
+ACP updates, and keeps a transcript under
+`$AO_DATA_DIR/chat-bridge/<harness>/` so `session/load` restores the
+conversation after a restart. The provider is still the exact executable the
+agent plugin resolved, and the plugin still answers auth.
+
+| Harness | Per-turn command | Continuation | Output |
 | --- | --- | --- | --- |
-| Aider | none | One-shot `--message`/`--message-file` only; no persistent agent protocol. | Blocked: no ACP or native structured control surface. |
-| Amp | none | `@ampcode/cli` (renamed from `@sourcegraph/amp`); no ACP entrypoint published. | Blocked. |
-| Crush | native server protocol, not ACP | `internal/server`, `internal/proto/server.go`, and a `/control` endpoint implement Crush's own client/server API. Upstream ACP is still an open request (charmbracelet/crush#2091, #990); the only ACP surface is the unofficial `crush-acp` npm adapter. | Blocked for the ACP transport, on the same rule as Muse: no first-party protocol. A bespoke driver over Crush's native protocol would be a new non-ACP transport and could not be validated here. |
-| Continue | none | `cn` (`@continuedev/cli`) is a one-shot/TUI CLI; no ACP or persistent bidirectional protocol. | Blocked. |
-| Devin | none | Vendor CLI exposes no local ACP or structured session protocol. | Blocked. |
-| Kilo Code | ACP | `@kilocode/cli` is a fork of OpenCode with a native `acp` subcommand. | Implemented. |
-| Muse | third-party, unofficial | `@bex-co/muse-code-acp` is an unofficial community adapter for Meta's `muse` CLI; Meta publishes no first-party ACP server. | Not implemented: no first-party protocol and no local binary to validate the community adapter. |
-| Prime Agent | ACP | `prime-agent --mode acp` advertises neither permission requests nor `session/load`; verified against 0.7.2. | Blocked: bypass can waive approvals, but AO's production floor still requires resumability. |
-| Autohand | ACP | Vendor-published `@autohandai/autohand-acp` adapter (0.2.1). Its `session/new` accepts only an `autohand login` account token and refuses provider API keys, which AO's Autohand sign-in check currently counts as signed in. | Deferred to a follow-up that fixes that check together with the binding. |
+| Amp | `amp -x <prompt> --stream-json` | `amp threads continue <thread>` | Claude-compatible stream-json |
+| Crush | `crush run --quiet --data-dir <private>` | `--continue` in the private data dir | text |
+| Continue | `cn -p --format json` | `--fork <session>` | JSON document |
+| Aider | `aider --message <prompt>` with a private chat-history file | `--restore-chat-history` | text |
+| memcode | `memcode run --protocol stream-json` | `--resume <session>` | JSON lines |
+| Codewhale | `codewhale exec --output-format stream-json` | `--resume <session>` | JSON lines |
+| Mastra Code | `mastracode --output json --prompt <prompt>` | `--thread <thread>` | JSON document |
+| Tau | `tau --print --mode json --session-id <minted>` | `--session <id>` | JSON lines |
+
+Bridge limitations: headless modes cannot ask the user, so there are no
+interactive approvals. `auto` and `bypass` select each CLI's auto-approve flag;
+`default` and `accept-edits` run under the CLI's non-interactive default, which
+refuses or skips actions that need approval. A model change applies to the
+next launch. Every recipe's argv was run against the real CLI and stopped only
+at the provider's own login or API-key check; full turns were verified with a
+fake provider in `bridgeacp/server_test.go`.
+
+## Not yet in Chat
+
+| Harness | Evidence | Outcome |
+| --- | --- | --- |
+| Autohand | Vendor-published `@autohandai/autohand-acp` adapter (0.2.1). Its `session/new` accepts only an `autohand login` account token and refuses provider API keys, which AO's Autohand sign-in check currently counts as signed in. | Deferred to a follow-up that fixes that check together with the binding. |

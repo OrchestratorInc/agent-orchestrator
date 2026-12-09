@@ -1,6 +1,8 @@
 package acp
 
 import (
+	acpsdk "github.com/coder/acp-go-sdk"
+
 	"context"
 	"os"
 	"path/filepath"
@@ -41,4 +43,13 @@ func WriteSessionPrompt(
 		return "", errors.Errorf("write %s prompt file: %w", binding, err)
 	}
 	return path, nil
+}
+
+// StandingPreamble leads the first prompt with AO's standing instructions.
+func StandingPreamble(cfg LaunchConfig) []acpsdk.ContentBlock {
+	standing := strings.TrimSpace(cfg.SystemPrompt)
+	if standing == "" {
+		return nil
+	}
+	return []acpsdk.ContentBlock{StandingInstructionsBlock(standing)}
 }

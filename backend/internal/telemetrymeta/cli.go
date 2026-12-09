@@ -33,6 +33,7 @@ var routineInternalCLICommands = []string{
 	"ao pty-host",
 	"ao browser-host",
 	"ao unreal-provider",
+	"ao chat-bridge",
 	"ao codex-login",
 	"ao claude-login",
 }
@@ -74,6 +75,7 @@ var legacyActorlessSystemCLICommands = map[string]struct{}{
 	"ao pty-host":                {},
 	"ao start":                   {},
 	"ao unreal-provider":         {},
+	"ao chat-bridge":             {},
 }
 
 var legacyActorlessUserCLICommands = map[string]struct{}{

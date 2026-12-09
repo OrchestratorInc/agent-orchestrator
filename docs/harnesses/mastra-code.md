@@ -53,8 +53,10 @@ cancellation uses native Escape and the official abort-aware sandbox. Enabled
 background tools/schedulers and custom/remote storage are refused pending
 separate ownership qualification.
 
-Chat, reviewer registration, TUI/Chat handoff, native background tasks, and
-unsupported permission policies are outside this integration's scope.
+Chat runs headless `mastracode --output json` per turn behind AO's
+`ao chat-bridge`; see [acp-bindings.md](acp-bindings.md). Reviewer registration, TUI/Chat handoff, native
+background tasks, and unsupported permission policies are outside this
+integration's scope.
 
 Authentication uses Mastra's native `mastracode login` chooser for OAuth or API
 keys, with the same `MASTRA_APP_DATA_DIR` as AO sessions. AO checks the installed

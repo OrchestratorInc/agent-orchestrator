@@ -47,5 +47,6 @@ that exact identity:
 codewhale --workspace <workspace> --skip-onboarding --resume <sess_id>
 ```
 
-Codewhale Chat, reviewer support, TUI/Chat handoff, and first-class nested-agent
-sessions are not part of this integration.
+Chat runs `codewhale exec --output-format stream-json` per turn behind AO's
+`ao chat-bridge`; see [acp-bindings.md](acp-bindings.md). Reviewer support, TUI/Chat handoff, and
+first-class nested-agent sessions are not part of this integration.
