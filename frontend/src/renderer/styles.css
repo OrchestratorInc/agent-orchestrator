@@ -363,6 +363,8 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--animate-overlay-in: overlay-in var(--duration-quick) var(--ease-out);
 	--animate-modal-in: modal-in var(--duration-fast) var(--ease-out);
 	--animate-popover-in: popover-in var(--duration-normal) var(--ease-out);
+	/* The media viewer settles in from just under full size: scale only, the scrim carries the fade. */
+	--animate-lightbox-in: lightbox-in var(--duration-fast) var(--ease-out);
 	/* Exits are shorter than entries: the system is responding, not deciding.
 	   They ease out too, so they start moving at once instead of lagging. */
 	--animate-overlay-out: overlay-out var(--duration-quick) var(--ease-out);
@@ -3262,6 +3264,15 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 	}
 }
 
+@keyframes lightbox-in {
+	from {
+		scale: 0.98;
+	}
+	to {
+		scale: 1;
+	}
+}
+
 @keyframes popover-in {
 	from {
 		opacity: 0;
@@ -5149,7 +5160,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* Windows custom title bar (WindowTitlebar): the app paints the sidebar toggle,
- * menus, drag region, and window controls. Interactive children opt out of the
+ * menus and drag region. Electron owns the caption buttons. Interactive children opt out of the
  * drag region with -webkit-app-region: no-drag. */
 .window-titlebar {
 	position: relative;
@@ -5226,58 +5237,11 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	min-width: 200px;
 }
 
-.platform-windows .window-titlebar__spacer {
-	min-width: 0;
-	flex: 1 1 auto;
-	align-self: stretch;
-}
-
-.platform-windows .window-titlebar__controls {
-	display: flex;
-	height: 100%;
-	flex: 0 0 auto;
-	align-items: stretch;
-	-webkit-app-region: no-drag;
-}
-
-.platform-windows .window-titlebar__control {
-	display: grid;
-	width: 46px;
-	height: 100%;
-	place-items: center;
-	color: var(--fg-muted);
-	transition:
-		background-color var(--duration-fast) var(--ease-out),
-		color var(--duration-fast) var(--ease-out);
-}
-
-.platform-windows .window-titlebar__control:hover {
-	background: color-mix(in srgb, var(--fg) 8%, transparent);
-	color: var(--fg);
-}
-
-.platform-windows .window-titlebar__control:active {
-	background: color-mix(in srgb, var(--fg) 12%, transparent);
-}
-
-.platform-windows .window-titlebar__control--close:hover {
-	background: #c42b1c;
-	color: white;
-}
-
-.platform-windows .window-titlebar__control--close:active {
-	background: #a92015;
-	color: white;
-}
-
-.platform-windows .window-titlebar__control-icon {
-	width: 14px;
-	height: 14px;
-}
-
-.platform-windows .window-titlebar__control-icon--maximize {
-	width: 12px;
-	height: 12px;
+.platform-windows .window-titlebar {
+	/* BaseWindow shells without overlay geometry still reserve the three native buttons. */
+	margin-left: env(titlebar-area-x, 0px);
+	margin-right: auto;
+	width: env(titlebar-area-width, calc(100% - 138px / var(--ao-window-zoom, 1)));
 }
 
 .topbar-project-pills-group {
@@ -8423,6 +8387,17 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shel
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shell--bare > .center-panel-surface {
 	--floating-panel-top: var(--size-center-panel-inset-mac);
+	-webkit-mask:
+		linear-gradient(#000 0 0) 0 calc(var(--floating-panel-edge) + var(--floating-panel-radius)) / 100% calc(100% - var(--floating-panel-edge) - 2 * var(--floating-panel-radius)) no-repeat,
+		linear-gradient(#000 0 0) var(--floating-panel-radius) var(--floating-panel-edge) / calc(100% - 2 * var(--floating-panel-radius)) calc(100% - var(--floating-panel-edge)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 0 var(--floating-panel-edge) / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 100% var(--floating-panel-edge) / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 0 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 100% 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shell--bare > .center-panel-surface .cursor-chat-surface {
+	background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -9614,7 +9589,7 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 }
 
 @media (prefers-reduced-motion: no-preference) {
-	html[data-new-desktop-ui] [data-slot="dialog-content"][data-state="open"]:not(:has(> [data-slot="command"])) {
+	html[data-new-desktop-ui] [data-slot="dialog-content"][data-state="open"]:not(:has(> [data-slot="command"]), [data-dialog-surface="bare"]) {
 		animation: new-ui-dialog-in var(--duration-normal) var(--ease-out);
 	}
 }

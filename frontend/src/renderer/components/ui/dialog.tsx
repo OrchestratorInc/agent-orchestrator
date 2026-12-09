@@ -23,14 +23,13 @@ function DialogClose({ ...props }: React.ComponentProps<typeof DialogPrimitive.C
 	return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
-/** The scrim behind a dialog; a full-window viewer darkens the window further. */
-function DialogOverlay({ className, tone = "scrim", ...props }: React.ComponentProps<typeof DialogPrimitive.Overlay> & { tone?: "scrim" | "viewer" }) {
+/** The one scrim behind every dialog. */
+function DialogOverlay({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
 	return (
 		<DialogPrimitive.Overlay
 			data-slot="dialog-overlay"
 			className={cn(
-				tone === "viewer" ? "fixed inset-0 z-overlay bg-black/75 backdrop-blur-sm" : "dialog-overlay",
-				"data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out motion-reduce:animate-none",
+				"dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out motion-reduce:animate-none",
 				className,
 			)}
 			{...props}
@@ -44,8 +43,8 @@ function DialogOverlay({ className, tone = "scrim", ...props }: React.ComponentP
  * Interface v2 retunes the tokens (styles.css), never a dialog.
  *   frame  the standard modal surface
  *   glass  the shared overlay glass (DESIGN.md names the surfaces allowed it)
- *   bare   no surface, filling the window over a darker scrim (the
- *          attachment viewer); the media is the content
+ *   bare   no surface, filling the window (the attachment viewer); the
+ *          media is the content, and it keeps its own open animation
  */
 const DIALOG_SURFACE = {
 	frame: "rounded-(--radius-settings-dialog-lg) border border-(--color-border-settings-dialog) bg-popover text-foreground shadow-(--shadow-settings-dialog)",
@@ -76,7 +75,7 @@ function DialogContent({
 	const { t } = useTranslation();
 	return (
 		<DialogPortal container={portalContainer}>
-			{overlay === undefined ? <DialogOverlay tone={surface === "bare" ? "viewer" : "scrim"} /> : overlay}
+			{overlay === undefined ? <DialogOverlay /> : overlay}
 			<DialogPrimitive.Content
 				data-slot="dialog-content"
 				data-dialog-surface={surface}
