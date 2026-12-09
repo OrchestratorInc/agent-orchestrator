@@ -2,10 +2,11 @@ package agentaccounts
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -135,7 +136,7 @@ func (s *Service) startUILogin(ctx context.Context, p domain.AgentAccountProvide
 		}
 	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return LoginStart{}, fmt.Errorf("create account folder: %w", err)
+		return LoginStart{}, errors.Errorf("create account folder: %w", err)
 	}
 	// Linking first means the sign-in never creates a private copy of a shared folder.
 	if err := s.prepare(provider, home); err != nil {
@@ -179,7 +180,7 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 	signedIn := func(home string) error {
 		identity, err := provider.Identity(ctx, home)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
+			return errors.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
 		}
 		if !identity.SignedIn {
 			return ports.ErrAgentAccountKeyRejected
@@ -214,7 +215,7 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 	id := uuid.NewString()
 	home := filepath.Join(s.root, string(p), id)
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return LoginStart{}, fmt.Errorf("create account folder: %w", err)
+		return LoginStart{}, errors.Errorf("create account folder: %w", err)
 	}
 	keep := false
 	defer func() {

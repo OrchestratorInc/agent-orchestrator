@@ -31,11 +31,14 @@ const (
 // stays, and the next use starts it again.
 const defaultIdleSuspendAfter = 15 * time.Minute
 
-// evictIdleAfter is how long another session's device must have gone unused
-// before an open may shut it down early to make room. Long enough that a
-// session working on its device with its own tools between AO calls (a build,
-// a test run) is not cut off; a tool still running against it is checked for
-// before the shutdown too (usedOutside).
+// evictIdleAfter is how long a device nobody watches must have gone without
+// work (its agent's command, or an agent's call through the daemon) before an
+// open may shut it down early to make room. Long enough that a session working
+// on its device with its own tools between AO calls (a build, a test run) is
+// not cut off; a tool still running against it is checked for before the
+// shutdown too (usedOutside). A person only looking at a device does not hold
+// it once they look away: someone switching between a session's devices, or
+// skimming sessions, is not kept waiting for a device they just left.
 const evictIdleAfter = 10 * time.Minute
 
 // MemoryPressure is how hard the machine is pressed for memory, as its OS
@@ -149,7 +152,7 @@ func (s *Service) usageLocked(listed []ports.DeviceInfo) (int64, []runningDevice
 		}
 	}
 	for key, owner := range s.reserved {
-		add(key, "", owner, false)
+		add(key, "", owner.session, false)
 	}
 	for key := range s.booting {
 		add(key, "", "", false)
@@ -170,16 +173,27 @@ type roomPlan struct {
 	// unfreed counts what the plan chose but markRoomLocked could not claim
 	// (used again since, or no wake-capable command): the room is short by it.
 	unfreed int
+	// overlap lets the boot start while what the plan shuts down is still
+	// shutting down (prepareRoom): the machine is not short on memory, and
+	// the devices before and after fit in half again the budget together.
+	overlap bool
 }
 
-// planRoomLocked decides whether device fits in the memory budget for session
-// id, given the provider's current listing, and what to shut down when it
-// does not: the session's own device this
-// open replaces (replacing, when set), then parked devices oldest first, then
-// other sessions' devices unused for evictIdleAfter, least recently used
-// first. A machine running nothing may always start one device. Nothing is
-// marked; markRoomLocked does that. Callers hold s.mu.
-func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, replacing *Lease, listed []ports.DeviceInfo) (roomPlan, error) {
+// overlapShare is how far past the budget an open may run for the seconds the
+// devices it replaces take to shut down: half again the budget, three
+// quarters of the machine's memory by default.
+func overlapShare(budget int64) int64 { return budget + budget/2 }
+
+// planRoomLocked decides whether device fits in the memory budget for the
+// lease in sl, given the provider's current listing, and what to shut down
+// when it does not: the device in sl this open replaces (replacing, when
+// set), then parked devices oldest first, then other leases' devices unused
+// for evictIdleAfter, least recently used first (the session's own device of
+// the other platform among them: one it is not using may sleep so the one it
+// opens fits). Unused means unwatched and without work (lastWorkLocked): a
+// device someone only looked at gives way as soon as they look away. A machine running nothing may always start one device. Nothing
+// is marked; markRoomLocked does that. Callers hold s.mu.
+func (s *Service) planRoomLocked(sl slot, device ports.DeviceInfo, replacing *Lease, listed []ports.DeviceInfo) (roomPlan, error) {
 	key := deviceKey(device)
 	used, running := s.usageLocked(listed)
 	counted := make(map[string]bool, len(running))
@@ -199,6 +213,7 @@ func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, r
 		return roomPlan{}, criticalMemoryError(device.Platform)
 	}
 	need, budget := deviceMemory(device.Platform), s.cfg.MemoryBudget
+	usedBefore := used
 	if pressure == PressureWarning && used > 0 {
 		// Short on memory: a new device only starts in place of an idle one.
 		budget = min(budget, used)
@@ -237,18 +252,19 @@ func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, r
 		var idle []Lease
 		// Read once: the agent's activity comes from a file that can change
 		// while the list is sorted.
-		last := map[domain.SessionID]time.Time{}
+		last := map[slot]time.Time{}
 		for owner, l := range s.leases {
 			k := deviceKey(l.Device)
-			if owner == id || !counted[k] || l.Suspended || !s.owned[k] || s.viewers[owner] > 0 || s.busyLocked(k) {
+			if owner == sl || !counted[k] || l.Suspended || !s.owned[k] || s.viewers[owner] > 0 || s.busyLocked(k) {
 				continue
 			}
-			last[owner] = s.lastActivityLocked(owner, l)
-			if now.Sub(last[owner]) >= evictIdleAfter {
+			if now.Sub(s.lastWorkLocked(owner)) >= evictIdleAfter {
+				// Shut down least recently used first, looking included.
+				last[owner] = s.lastActivityLocked(owner, l)
 				idle = append(idle, l)
 			}
 		}
-		sort.Slice(idle, func(i, j int) bool { return last[idle[i].SessionID].Before(last[idle[j].SessionID]) })
+		sort.Slice(idle, func(i, j int) bool { return last[slotOf(idle[i])].Before(last[slotOf(idle[j])]) })
 		for _, l := range idle {
 			if fits() {
 				break
@@ -263,7 +279,34 @@ func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, r
 		}
 		return roomPlan{}, s.fullError(device.Platform, budget, running)
 	}
+	plan.overlap = pressure == PressureNormal && usedBefore+need <= overlapShare(s.cfg.MemoryBudget)
 	return plan, nil
+}
+
+// prepareRoom frees what plan claimed for device's boot. By default the
+// devices shut down first and the boot follows, so the two never run
+// together. When plan.overlap allows it and the machine is still not short on
+// memory, the boot starts at once and the shutdowns run beside it (an
+// emulator takes seconds to save its snapshot and exit), finishing in the
+// background (Shutdown waits for them). Their devices count against the
+// budget until they are off. One that does not shut down is left running
+// beside the new device, over the budget until one of them sleeps.
+func (s *Service) prepareRoom(ctx context.Context, plan roomPlan, device ports.DeviceInfo) error {
+	freeing := len(plan.parked)+len(plan.suspend) > 0 || plan.previous != nil
+	if !plan.overlap || !freeing || s.cfg.MemoryPressure() != PressureNormal {
+		if err := s.makeRoom(ctx, plan, device); err != nil {
+			return err
+		}
+		return s.checkPressureBeforeBoot(device)
+	}
+	s.background.Add(1)
+	go func() {
+		defer s.background.Done()
+		if err := s.makeRoom(context.WithoutCancel(ctx), plan, device); err != nil {
+			s.log.Warn("a device meant to make room is still running beside the one opened", "device", device.Name, "err", err)
+		}
+	}()
+	return nil
 }
 
 // criticalMemoryError refuses a new device while the machine is critically
@@ -344,11 +387,11 @@ func (s *Service) markRoomLocked(plan *roomPlan) {
 	now := s.cfg.Now()
 	claimed := plan.suspend[:0]
 	for _, l := range plan.suspend {
-		if s.viewers[l.SessionID] > 0 || now.Sub(s.lastActivityLocked(l.SessionID, l)) < evictIdleAfter {
+		if s.viewers[slotOf(l)] > 0 || now.Sub(s.lastWorkLocked(slotOf(l))) < evictIdleAfter {
 			plan.unfreed++
 			continue
 		}
-		if l, ok := s.beginSuspendLocked(l.SessionID, l); ok {
+		if l, ok := s.beginSuspendLocked(slotOf(l), l); ok {
 			claimed = append(claimed, l)
 		} else {
 			plan.unfreed++
@@ -357,7 +400,7 @@ func (s *Service) markRoomLocked(plan *roomPlan) {
 	plan.suspend = claimed
 	if plan.previous != nil {
 		// The session's own device, which this open replaces: no idle check.
-		if l, ok := s.beginSuspendLocked(plan.previous.SessionID, *plan.previous); ok {
+		if l, ok := s.beginSuspendLocked(slotOf(*plan.previous), *plan.previous); ok {
 			plan.suspend = append(plan.suspend, l)
 		} else {
 			plan.unfreed++
@@ -405,7 +448,7 @@ func (s *Service) makeRoom(ctx context.Context, plan roomPlan, device ports.Devi
 			// user's): either way nothing of AO's is left to power off.
 			delete(s.parked, key)
 			s.disownLocked(key)
-			s.listed = nil
+			s.dropListLocked()
 			s.saveLocked()
 		}
 		s.mu.Unlock()
@@ -424,7 +467,7 @@ func (s *Service) makeRoom(ctx context.Context, plan roomPlan, device ports.Devi
 		}
 	}
 	for _, l := range plan.suspend {
-		if !s.finishSuspend(ctx, l.SessionID, l) {
+		if !s.finishSuspend(ctx, slotOf(l), l) {
 			short++
 		}
 	}
@@ -457,24 +500,72 @@ func (s *Service) busyLocked(key string) bool {
 	return reserved || s.booting[key] || s.releasing[key] > 0
 }
 
-// touchLocked records that the session used its device now. Callers hold s.mu.
-func (s *Service) touchLocked(id domain.SessionID) {
-	if s.used == nil {
-		s.used = map[domain.SessionID]time.Time{}
-	}
-	s.used[id] = s.cfg.Now()
+// viewerKey marks a context as a person looking at a device.
+type viewerKey struct{}
+
+// AsViewer marks ctx as a person looking at the device (the Device tab or the
+// phone opening it, or fetching its frames) rather than work on it: what it
+// does keeps the device from going idle, but not from giving its room to a
+// device someone opens next (evictIdleAfter).
+func AsViewer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viewerKey{}, true)
 }
 
-// lastActivityLocked is when the session last used its device: the lease
-// opening, a call through the daemon, a viewer, or the agent's own command.
+// IsViewer reports whether ctx is marked AsViewer.
+func IsViewer(ctx context.Context) bool {
+	v, _ := ctx.Value(viewerKey{}).(bool)
+	return v
+}
+
+// touchLocked records work on the lease in sl now. Callers hold s.mu.
+func (s *Service) touchLocked(sl slot) {
+	if s.used == nil {
+		s.used = map[slot]time.Time{}
+	}
+	s.used[sl] = s.cfg.Now()
+}
+
+// seeLocked records that a person looked at the lease in sl now. Callers hold
+// s.mu.
+func (s *Service) seeLocked(sl slot) {
+	if s.seen == nil {
+		s.seen = map[slot]time.Time{}
+	}
+	s.seen[sl] = s.cfg.Now()
+}
+
+// useLocked records a call on the lease in sl as work, or as looking when ctx
+// is a viewer's (AsViewer). Callers hold s.mu.
+func (s *Service) useLocked(ctx context.Context, sl slot) {
+	if IsViewer(ctx) {
+		s.seeLocked(sl)
+		return
+	}
+	s.touchLocked(sl)
+}
+
+// lastActivityLocked is when the lease in sl was last used: its opening, a
+// call through the daemon, a viewer, or the agent's own command for it.
 // Callers hold s.mu.
-func (s *Service) lastActivityLocked(id domain.SessionID, l Lease) time.Time {
+func (s *Service) lastActivityLocked(sl slot, l Lease) time.Time {
 	last := l.OpenedAt
-	if u := s.used[id]; u.After(last) {
+	if u := s.seen[sl]; u.After(last) {
 		last = u
 	}
+	if w := s.lastWorkLocked(sl); w.After(last) {
+		last = w
+	}
+	return last
+}
+
+// lastWorkLocked is when the lease in sl was last worked on: an agent's call
+// through the daemon, or the agent's own command for it. Looking at it does
+// not count, nor does its opening by itself (an open records its own kind).
+// Callers hold s.mu.
+func (s *Service) lastWorkLocked(sl slot) time.Time {
+	last := s.used[sl]
 	if agent, ok := s.cfg.Provider.(ports.DeviceAgentActivity); ok {
-		if a := agent.AgentLastUsed(string(id)); a.After(last) {
+		if a := agent.AgentLastUsed(string(sl.session), sl.platform); a.After(last) {
 			last = a
 		}
 	}
@@ -482,14 +573,16 @@ func (s *Service) lastActivityLocked(id domain.SessionID, l Lease) time.Time {
 }
 
 // Watch records a viewer (a stream or touch socket) on the session's device
-// until the returned func runs: a device someone watches is in use.
-func (s *Service) Watch(id domain.SessionID) func() {
+// of platform until the returned func runs: a device someone watches is in
+// use. The other platform's device is not: unwatched, it may go to sleep.
+func (s *Service) Watch(id domain.SessionID, platform ports.DevicePlatform) func() {
 	s.mu.Lock()
+	sl, _ := s.slotLocked(id, platform, false)
 	if s.viewers == nil {
-		s.viewers = map[domain.SessionID]int{}
+		s.viewers = map[slot]int{}
 	}
-	s.viewers[id]++
-	s.touchLocked(id)
+	s.viewers[sl]++
+	s.seeLocked(sl)
 	s.mu.Unlock()
 	done := false
 	return func() {
@@ -499,11 +592,11 @@ func (s *Service) Watch(id domain.SessionID) func() {
 			return
 		}
 		done = true
-		s.viewers[id]--
-		if s.viewers[id] <= 0 {
-			delete(s.viewers, id)
+		s.viewers[sl]--
+		if s.viewers[sl] <= 0 {
+			delete(s.viewers, sl)
 		}
-		s.touchLocked(id)
+		s.seeLocked(sl)
 	}
 }
 
@@ -511,7 +604,8 @@ func (s *Service) Watch(id domain.SessionID) func() {
 // finishSuspend shuts it down. It refuses (false) when the agent's command
 // cannot be made to wake the device: shut down then, the agent's next command
 // would run against a device that is off. Callers hold s.mu and save.
-func (s *Service) beginSuspendLocked(id domain.SessionID, l Lease) (Lease, bool) {
+func (s *Service) beginSuspendLocked(sl slot, l Lease) (Lease, bool) {
+	id := sl.session
 	// Bound again, so the agent's command is one that starts a sleeping
 	// device: a lease from before this daemon may hold an older command.
 	control, err := s.cfg.Provider.AgentControl(l.Device, string(id))
@@ -520,13 +614,14 @@ func (s *Service) beginSuspendLocked(id domain.SessionID, l Lease) (Lease, bool)
 		return l, false
 	}
 	// The marker is written here, under the lock with the lease it belongs to,
-	// not later beside the shutdown, when the session may hold another lease.
-	if err := s.setAgentAsleep(id, true); err != nil {
+	// not later beside the shutdown, when the slot may hold another lease.
+	if err := s.setAgentAsleep(sl, true); err != nil {
 		return l, false
 	}
 	l.AgentControl = control
 	l.Suspended = true
-	s.leases[id] = l
+	s.leases[sl] = l
+	s.bindSessionCommandLocked(id)
 	s.holdReleaseLocked(deviceKey(l.Device))
 	if s.suspending == nil {
 		s.suspending = map[string]chan struct{}{}
@@ -534,14 +629,15 @@ func (s *Service) beginSuspendLocked(id domain.SessionID, l Lease) (Lease, bool)
 	if s.suspending[deviceKey(l.Device)] == nil {
 		s.suspending[deviceKey(l.Device)] = make(chan struct{})
 	}
-	s.stopWatchLocked(id)
+	s.stopWatchLocked(sl)
 	return l, true
 }
 
 // finishSuspend shuts down a device whose lease beginSuspendLocked marked,
 // and says whether it is off. A failed shutdown takes the suspension back; a
 // device started again outside AO meanwhile is left running, as its user's.
-func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Lease) bool {
+func (s *Service) finishSuspend(ctx context.Context, sl slot, l Lease) bool {
+	id := sl.session
 	key := deviceKey(l.Device)
 	listed, found := s.listedDevice(ctx, l.Device)
 	var err error
@@ -568,20 +664,20 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 		close(done)
 		delete(s.suspending, key)
 	}
-	cur, held := s.leases[id]
+	cur, held := s.leases[sl]
 	held = held && deviceKey(cur.Device) == key
 	switch {
 	case (err != nil || rebooted || inUse) && held && cur.Suspended:
 		// Still running: awake again. The marker is this lease's, cleared
 		// under the same lock that checked it still holds.
 		cur.Suspended = false
-		s.leases[id] = cur
-		_ = s.setAgentAsleep(id, false)
+		s.leases[sl] = cur
+		_ = s.setAgentAsleep(sl, false)
 		if rebooted {
 			s.disownLocked(key)
 		}
 		if inUse {
-			s.touchLocked(id) // in use: its idle time starts over
+			s.touchLocked(sl) // in use: its idle time starts over
 		}
 		s.saveLocked()
 	case rebooted:
@@ -605,7 +701,7 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 			s.saveLocked()
 		}
 	}
-	s.listed = nil
+	s.dropListLocked()
 	s.mu.Unlock()
 	switch {
 	case rebooted:
@@ -622,35 +718,35 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 	return true
 }
 
-func (s *Service) setAgentAsleep(id domain.SessionID, asleep bool) error {
+func (s *Service) setAgentAsleep(sl slot, asleep bool) error {
 	agent, ok := s.cfg.Provider.(ports.DeviceAgentActivity)
 	if !ok {
 		return nil
 	}
-	if err := agent.SetAgentAsleep(string(id), asleep); err != nil {
-		s.log.Warn("mark the agent's device command", "session", id, "asleep", asleep, "err", err)
+	if err := agent.SetAgentAsleep(string(sl.session), sl.platform, asleep); err != nil {
+		s.log.Warn("mark the agent's device command", "session", sl.session, "platform", sl.platform, "asleep", asleep, "err", err)
 		return err
 	}
 	return nil
 }
 
-// idleLeaseLocked reports whether session id's lease is one to put to sleep:
-// on a device AO booted, awake, unwatched, not busy, and unused for after.
+// idleLeaseLocked reports whether the lease in sl is one to put to sleep: on
+// a device AO booted, awake, unwatched, not busy, and unused for after.
 // Callers hold s.mu.
-func (s *Service) idleLeaseLocked(id domain.SessionID, l Lease, after time.Duration, now time.Time) bool {
+func (s *Service) idleLeaseLocked(sl slot, l Lease, after time.Duration, now time.Time) bool {
 	key := deviceKey(l.Device)
-	if l.Suspended || !s.owned[key] || s.viewers[id] > 0 || s.busyLocked(key) {
+	if l.Suspended || !s.owned[key] || s.viewers[sl] > 0 || s.busyLocked(key) {
 		return false
 	}
-	return now.Sub(s.lastActivityLocked(id, l)) >= after
+	return now.Sub(s.lastActivityLocked(sl, l)) >= after
 }
 
 // anyIdleLocked reports whether any lease is one to put to sleep. Callers
 // hold s.mu.
 func (s *Service) anyIdleLocked(after time.Duration) bool {
 	now := s.cfg.Now()
-	for id, l := range s.leases {
-		if s.idleLeaseLocked(id, l, after, now) {
+	for sl, l := range s.leases {
+		if s.idleLeaseLocked(sl, l, after, now) {
 			return true
 		}
 	}
@@ -688,11 +784,11 @@ func (s *Service) suspendIdle(ctx context.Context) {
 	s.forgetRebootedLocked(devices, listGen)
 	now := s.cfg.Now()
 	var idle []Lease
-	for id, l := range s.leases {
-		if !s.idleLeaseLocked(id, l, after, now) {
+	for sl, l := range s.leases {
+		if !s.idleLeaseLocked(sl, l, after, now) {
 			continue
 		}
-		if l, ok := s.beginSuspendLocked(id, l); ok {
+		if l, ok := s.beginSuspendLocked(sl, l); ok {
 			idle = append(idle, l)
 		}
 	}
@@ -701,6 +797,6 @@ func (s *Service) suspendIdle(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	for _, l := range idle {
-		s.finishSuspend(ctx, l.SessionID, l)
+		s.finishSuspend(ctx, slotOf(l), l)
 	}
 }

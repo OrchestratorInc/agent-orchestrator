@@ -84,7 +84,14 @@ async function openConversation(
 		});
 	});
 
-	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	// Navigation can finish before the lazy chat module requests its fixture.
+	// Start layout/interaction assertions only after that conversation is ready.
+	await Promise.all([
+		page.waitForResponse((response) =>
+			new URL(response.url()).pathname === `/api/v1/sessions/${sessionId}/conversation`
+			&& response.request().method() === "GET" && response.ok()),
+		page.goto(`/#/projects/fake-proj/sessions/${sessionId}`),
+	]);
 }
 
 test("long unbroken user messages stay inside their chat bubble @T0", async ({ page }) => {
@@ -181,8 +188,9 @@ test("a tool row named by a long file path truncates inside the chat column @T0"
 });
 
 // agy and other ACP agents title a command with the command line itself and send no
-// separate command, so the row's label is the whole line.
-test("a command row titled with a long command line truncates inside the chat column @T0", async ({ page }) => {
+// separate command, so the row summarizes it cleanly and reveals the full wrapped
+// command when opened.
+test("a command row titled with a long command line stays inside the chat column @T0", async ({ page }) => {
 	const command =
 		"ps -axo pid=,ppid=,pgid=,lstart=,command= | rg 'agent-orchestrator-265/frontend/(node_modules/.bin/electron-forge|node_modules/electron/dist/Electron)' || true; ps -axo pid=,command= | rg 'electron-forge start' || true";
 	await openConversation(page, {
@@ -204,24 +212,32 @@ test("a command row titled with a long command line truncates inside the chat co
 		],
 	});
 
-	const label = page.locator(".activity-row-toggle .activity-row-label").filter({ hasText: "ps -axo" });
-	await expect(label).toBeVisible();
-	const layout = await label.evaluate((node) => {
-		const row = node.closest(".activity-row-toggle");
+	const row = page.locator(".activity-row-toggle").filter({ hasText: "Ran" });
+	await expect(row).toBeVisible();
+	await expect(row.locator(".activity-row-label")).toHaveText("Ran");
+	await expect(row.locator('[data-step-chip="target"]')).toHaveText("ps");
+	const layout = await row.evaluate((node) => {
 		const viewport = node.closest(".chat-scroll-viewport");
-		if (!row || !viewport) throw new Error("activity row or chat scroll viewport not found");
+		if (!viewport) throw new Error("chat scroll viewport not found");
 		return {
-			labelRight: node.getBoundingClientRect().right,
-			rowRight: row.getBoundingClientRect().right,
+			rowRight: node.getBoundingClientRect().right,
 			viewportRight: viewport.getBoundingClientRect().right,
-			truncated: node.scrollWidth > node.clientWidth,
 		};
 	});
-
-	expect(layout.truncated).toBe(true);
-	expect(layout.labelRight).toBeLessThanOrEqual(layout.rowRight);
 	expect(layout.rowRight).toBeLessThanOrEqual(layout.viewportRight);
-	// The full command stays one hover away.
-	await label.hover();
-	await expect(label).toHaveAttribute("title", command);
+
+	// Opening the row reveals the full command wrapped inside the chat column.
+	await row.click();
+	const commandLine = page.locator("[data-command-line] pre");
+	await expect(commandLine).toBeVisible();
+	await expect(commandLine).toHaveAttribute("title", command);
+	const expanded = await commandLine.evaluate((node) => {
+		const viewport = node.closest(".chat-scroll-viewport");
+		if (!viewport) throw new Error("chat scroll viewport not found");
+		return {
+			commandRight: node.getBoundingClientRect().right,
+			viewportRight: viewport.getBoundingClientRect().right,
+		};
+	});
+	expect(expanded.commandRight).toBeLessThanOrEqual(expanded.viewportRight);
 });

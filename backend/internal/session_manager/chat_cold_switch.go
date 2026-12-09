@@ -42,9 +42,6 @@ func (m *Manager) LaunchColdChatSwitch(
 	if err != nil {
 		return err
 	}
-	if m.isBotSession(rec) {
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "a bot's sessions cannot switch agents yet", Cause: ErrBotSessionUnsupported}
-	}
 	if rec.IsTerminated {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "terminated sessions must be restored before switching", Cause: ErrTerminated}
 	}
@@ -72,7 +69,11 @@ func (m *Manager) LaunchColdChatSwitch(
 	// The launch describes the target, never the exited source.
 	targetRec := rec
 	targetRec.Harness = target
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
+	launch, err := m.launchSourceFor(ctx, rec, project)
+	if err != nil {
+		return errors.Errorf("switch %s: %w", id, err)
+	}
+	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, true)
 	if err != nil {
 		return errors.Errorf("switch %s: system prompt: %w", id, err)
 	}
@@ -80,7 +81,7 @@ func (m *Manager) LaunchColdChatSwitch(
 	if err != nil {
 		return errors.Errorf("switch %s: workspace roots: %w", id, err)
 	}
-	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, target)
+	env, err := m.sourceRuntimeEnv(rec, launch, target)
 	if err != nil {
 		return errors.Errorf("switch %s: agent env: %w", id, err)
 	}
@@ -106,10 +107,11 @@ func (m *Manager) LaunchColdChatSwitch(
 		MCPServers:              m.aoMCPServers(ctx, target, env),
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
-			_, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, targetRec, project.Config.Env, expected)
+			_, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, targetRec, launch.env, expected)
 			if prepareErr != nil {
 				return nil, prepareErr
 			}
+			launch.tag(launchEnv)
 			if hasAgent {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}

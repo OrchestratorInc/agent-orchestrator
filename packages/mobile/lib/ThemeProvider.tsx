@@ -47,9 +47,24 @@ export function useThemeState(): ThemeState {
  * The factory must be a module-level const, or its identity changes every
  * render and the memo never hits.
  */
+// Shared across every mounted component instance for the same (theme, factory)
+// pair, so lists of rows/messages build each stylesheet once per theme instead
+// of once per mounted item. WeakMaps let discarded themes or closures be GC'd.
+const themedStyleCache = new WeakMap<Theme, WeakMap<(t: Theme) => unknown, unknown>>();
+
 export function useThemedStyles<T>(factory: (t: Theme) => T): T {
 	const theme = useTheme();
-	return useMemo(() => factory(theme), [factory, theme]);
+	return useMemo(() => {
+		let byFactory = themedStyleCache.get(theme);
+		if (!byFactory) {
+			byFactory = new WeakMap();
+			themedStyleCache.set(theme, byFactory);
+		}
+		if (byFactory.has(factory)) return byFactory.get(factory) as T;
+		const styles = factory(theme);
+		byFactory.set(factory, styles);
+		return styles;
+	}, [factory, theme]);
 }
 
 /**

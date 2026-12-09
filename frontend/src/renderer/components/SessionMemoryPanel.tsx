@@ -105,6 +105,7 @@ function usePressureFacts(projectId?: string) {
  * tooltip holds the machine figures, the window behind it everything else.
  */
 export function AppMemoryIndicator() {
+	"use no memo";
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const memory = useAppMemory();
@@ -129,7 +130,7 @@ export function AppMemoryIndicator() {
 				<TooltipTrigger asChild>
 					<Pressable
 						aria-label={`${word} · ${detail}`}
-						className="inline-flex items-center gap-2 px-2 font-mono text-2xs tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:underline"
+						className="inline-flex items-center gap-2 px-2 font-mono text-caption tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:underline"
 						data-memory-state={state ?? "unknown"}
 						data-testid="app-memory-indicator"
 						onClick={() => setOpen(true)}
@@ -289,7 +290,7 @@ function SortHeader({ active, ascending, className, label, onSort, sortable }: {
 				type="button"
 			>
 				{label}
-				<Arrow aria-hidden="true" className={cn("size-icon-2xs", active ? "opacity-100" : "opacity-50")} />
+				<Arrow aria-hidden="true" className={cn("size-icon-xs", active ? "opacity-100" : "opacity-50")} />
 			</Pressable>
 		</th>
 	);
@@ -467,6 +468,7 @@ export function CpuSection() {
  * appears once the graphs have scrolled away.
  */
 export function DiagnosticsBody({ projectId, scroller, underToolbar }: { projectId?: string; scroller?: RefObject<HTMLElement | null>; underToolbar?: boolean }) {
+	"use no memo";
 	const { t } = useTranslation();
 	const appMemory = useAppMemory().data;
 	const workspaces = useWorkspaceQuery().data ?? EMPTY_WORKSPACES;
@@ -553,6 +555,7 @@ export function SessionMemoryPanel({
 	open: boolean;
 	projectId?: string;
 }) {
+	"use no memo";
 	const { t } = useTranslation();
 	useDocumentFlag("data-diagnostics-overlay-open", open);
 	useFastMemorySampling();
@@ -609,7 +612,7 @@ function RowTitle({ canExpand, children, isExpanded, title }: { canExpand: boole
 				<span className="flex h-5 shrink-0 items-center">
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-icon-2xs text-passive transition-transform", canExpand ? "opacity-100" : "opacity-0", isExpanded && "rotate-90")}
+						className={cn("size-icon-xs text-passive transition-transform", canExpand ? "opacity-100" : "opacity-0", isExpanded && "rotate-90")}
 					/>
 				</span>
 				<div className="min-w-0">
@@ -696,8 +699,9 @@ function SessionRow({
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("group/row memory-row", canExpand && "cursor-pointer hover:bg-interactive-hover")}
+				className={cn("group/row memory-row", canExpand && "hover:bg-interactive-hover")}
 				data-chip-tone={chip}
+				data-pointer-control={canExpand ? "" : undefined}
 				data-testid="session-memory-row"
 				onClick={canExpand ? onToggle : undefined}
 				onKeyDown={canExpand ? toggleOnKeyDown(onToggle) : undefined}
@@ -927,7 +931,8 @@ function FixedRow({ isExpanded, label, maxBytes, onToggle, own = false, reading,
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("memory-row", canExpand && "cursor-pointer hover:bg-interactive-hover")}
+				className={cn("memory-row", canExpand && "hover:bg-interactive-hover")}
+				data-pointer-control={canExpand ? "" : undefined}
 				data-testid={testId}
 				onClick={canExpand ? onToggle : undefined}
 				onKeyDown={canExpand ? toggleOnKeyDown(onToggle) : undefined}
@@ -1004,7 +1009,8 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 			{other ? (
 				<tr
 					aria-expanded={showAll}
-					className="cursor-pointer text-xs hover:bg-interactive-hover"
+					className="text-xs hover:bg-interactive-hover"
+					data-pointer-control=""
 					data-testid="session-memory-process-other"
 					onClick={toggle}
 					onKeyDown={toggleOnKeyDown(toggle)}
@@ -1013,7 +1019,7 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 					<td className={cn("py-1 text-passive", cell.process)}>
 						<span className="flex min-w-0 items-center gap-1" title={showAll ? undefined : other.commands.join("\n")}>
 							<span className="truncate">{showAll ? t("shell.memoryProcessFewer") : t("shell.memoryProcessOther", { count: other.count })}</span>
-							<ChevronRight aria-hidden="true" className={cn("size-icon-2xs shrink-0 transition-transform", showAll ? "-rotate-90" : "rotate-90")} />
+							<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform", showAll ? "-rotate-90" : "rotate-90")} />
 						</span>
 					</td>
 					<td />
@@ -1138,12 +1144,12 @@ function CopyControl({
 		>
 			{children}
 			{copied ? (
-				<Check aria-hidden="true" className="absolute left-full ml-1 size-icon-2xs text-success" />
+				<Check aria-hidden="true" className="absolute left-full ml-1 size-icon-xs text-success" />
 			) : (
 				// A hint that fades in on hover or focus.
 				<Copy
 					aria-hidden="true"
-					className="absolute left-full ml-1 size-icon-2xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+					className="absolute left-full ml-1 size-icon-xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
 				/>
 			)}
 		</Pressable>
@@ -1230,7 +1236,7 @@ function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string
 					<path className={cn("fill-none", stroke)} d={linePath(values, ceiling)} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
 				</svg>
 				{/* The top line's value, so a graph that fills its card at 10% never reads as a pegged CPU. */}
-				<span className="absolute left-0 top-0 -translate-y-1/2 bg-(--color-bg-secondary) pr-1.5 text-2xs leading-none tabular-nums text-passive" data-testid="session-cpu-ceiling">
+				<span className="absolute left-0 top-0 -translate-y-1/2 bg-(--color-bg-secondary) pr-1.5 text-caption leading-none tabular-nums text-passive" data-testid="session-cpu-ceiling">
 					{formatCPU(ceiling)}
 				</span>
 			</div>

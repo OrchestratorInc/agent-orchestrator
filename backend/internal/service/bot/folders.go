@@ -2,13 +2,13 @@ package bot
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -228,7 +228,7 @@ func (g folderGit) inspectFolder(ctx context.Context, raw string) (FolderFacts, 
 		facts.Kind = FolderUnsupported
 		return facts, nil
 	}
-	top, topErr := gitOutput(ctx, path, "rev-parse", "--show-toplevel")
+	top, topErr := gitPathOutput(ctx, path, "rev-parse", "--show-toplevel")
 	switch {
 	case topErr == nil && !samePath(top, path):
 		facts.Kind = FolderInsideRepo
@@ -293,7 +293,7 @@ func folderReadError(path string, err error) error {
 		}
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return fmt.Errorf("%w: %w", ErrFolderNotReadable, err)
+		return errors.Errorf("%w: %w", ErrFolderNotReadable, err)
 	}
 	return err
 }
@@ -384,10 +384,10 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 			return facts, ErrFolderNeedsConfirm
 		}
 	default:
-		return facts, fmt.Errorf("%w: it is %s", ErrFolderNotInitable, facts.Kind)
+		return facts, errors.Errorf("%w: it is %s", ErrFolderNotInitable, facts.Kind)
 	}
 	if len(facts.NestedRepos) > 0 {
-		return facts, fmt.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
+		return facts, errors.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
 	}
 	if in.Gitignore != nil && facts.HasGitignore {
 		return facts, ErrFolderHasGitignore
@@ -416,11 +416,11 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 	if madeGit {
 		step("git_init")
 		if _, err := gitOutput(ctx, path, "init", "--quiet", "-b", domain.DefaultBranchName); err != nil {
-			return facts, fmt.Errorf("%w: init: %w", errFolderInitGitFailure, err)
+			return facts, errors.Errorf("%w: init: %w", errFolderInitGitFailure, err)
 		}
 	}
 	if err := gitdefault.New("git", nil).RecordInitialBranch(ctx, path); err != nil {
-		return facts, fmt.Errorf("%w: %w", errFolderInitGitFailure, err)
+		return facts, errors.Errorf("%w: %w", errFolderInitGitFailure, err)
 	}
 	if in.Gitignore != nil && strings.TrimSpace(*in.Gitignore) != "" {
 		step("gitignore")
@@ -429,19 +429,19 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 			content += "\n"
 		}
 		if err := os.WriteFile(gitignorePath, []byte(content), 0o644); err != nil { //nolint:gosec // a .gitignore is meant to be readable
-			return facts, fmt.Errorf("write .gitignore: %w", err)
+			return facts, errors.Errorf("write .gitignore: %w", err)
 		}
 		wroteGitignore = true
 	}
 	step("first_commit")
 	if facts.Kind != FolderEmpty {
 		if _, err := gitOutput(ctx, path, "add", "-A"); err != nil {
-			return facts, fmt.Errorf("%w: stage files: %w", errFolderInitGitFailure, err)
+			return facts, errors.Errorf("%w: stage files: %w", errFolderInitGitFailure, err)
 		}
 	}
 	commit := append(g.commitIdentity(ctx, path), "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "Initial commit")
 	if _, err := gitOutput(ctx, path, commit...); err != nil {
-		return facts, fmt.Errorf("%w: initial commit: %w", errFolderInitGitFailure, err)
+		return facts, errors.Errorf("%w: initial commit: %w", errFolderInitGitFailure, err)
 	}
 	return g.inspectFolder(ctx, path)
 }
@@ -487,7 +487,7 @@ func (g folderGit) setRemote(ctx context.Context, in RemoteInput) (FolderFacts, 
 			return facts, ErrRemoteInvalid
 		}
 		if _, err := gitOutput(ctx, path, "remote", "add", "origin", url); err != nil {
-			return facts, fmt.Errorf("add origin remote: %w", err)
+			return facts, errors.Errorf("add origin remote: %w", err)
 		}
 		return g.inspectFolder(ctx, path)
 	}
@@ -513,9 +513,9 @@ func (g folderGit) setRemote(ctx context.Context, in RemoteInput) (FolderFacts, 
 		// nothing must not look set up to a retry.
 		if origin, _ := gitOutput(ctx, path, "remote", "get-url", "origin"); strings.TrimSpace(origin) != "" {
 			_, _ = gitOutput(ctx, path, "remote", "remove", "origin")
-			return facts, fmt.Errorf("%w: %s was created on GitHub but nothing was pushed to it; delete it there or pick another name: %w", ErrRemotePushFailed, repository, err)
+			return facts, errors.Errorf("%w: %s was created on GitHub but nothing was pushed to it; delete it there or pick another name: %w", ErrRemotePushFailed, repository, err)
 		}
-		return facts, fmt.Errorf("%w: %w", ErrRemoteCreateFailed, err)
+		return facts, errors.Errorf("%w: %w", ErrRemoteCreateFailed, err)
 	}
 	if in.onStep != nil {
 		in.onStep("pushed")
@@ -538,7 +538,12 @@ func githubNamePart(s string) bool {
 }
 
 func cleanFolderPath(raw string) (string, error) {
-	path := strings.TrimSpace(raw)
+	// Keep a path naming an existing entry as given: a folder name may start
+	// or end with whitespace. Trim only one that does not exist.
+	path := raw
+	if _, err := os.Lstat(raw); err != nil {
+		path = strings.TrimSpace(raw)
+	}
 	if path == "" || !filepath.IsAbs(path) {
 		return "", ErrFolderPath
 	}

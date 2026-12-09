@@ -168,6 +168,39 @@ describe("UiUsageRuntime", () => {
 		expect(surfaceRow(properties, "sidebar")).toMatchObject({ dead_click_count: 1 });
 	});
 
+	it("names the zone a dead click landed in, and nothing for a click outside every zone", async () => {
+		document.body.insertAdjacentHTML("beforeend", `
+			<main data-telemetry-surface="board">
+				<div data-telemetry-zone="board.column_header" id="column-header"><span id="column-title">Working</span></div>
+				<div data-telemetry-zone="not.a.zone" id="unknown-zone">Unknown</div>
+				<div id="unzoned">Gap</div>
+			</main>`);
+		for (const id of ["column-title", "unknown-zone", "unzoned"]) box(document.getElementById(id)!, { left: 0, top: 0, width: 300, height: 100 });
+		click(document.getElementById("column-title")!, 1, 20, 20);
+		now += 2_000;
+		click(document.getElementById("column-title")!, 1, 20, 20);
+		now += 2_000;
+		click(document.getElementById("unknown-zone")!, 1, 20, 20);
+		now += 2_000;
+		click(document.getElementById("unzoned")!, 1, 20, 20);
+		const properties = await summary();
+		expect(surfaceRow(properties, "board")).toMatchObject({ dead_click_count: 4 });
+		// Only the listed zone is named; the other two clicks stay in the surface's count.
+		expect(properties.dead_click_zones).toEqual([{ surface: "board", zone: "board.column_header", dead_click_count: 2 }]);
+	});
+
+	it("keeps dead-click zones across a restart and drops names it does not know", async () => {
+		document.body.insertAdjacentHTML("beforeend", `<main data-telemetry-surface="board"><div data-telemetry-zone="board.footer" id="footer">Footer</div></main>`);
+		box(document.getElementById("footer")!, { left: 0, top: 0, width: 300, height: 100 });
+		click(document.getElementById("footer")!, 1, 20, 20);
+		runtime.checkpoint();
+		const saved = JSON.parse(localStorage.getItem("ao.telemetry.uiUsage.v1") ?? "{}") as { deadZones: Record<string, number> };
+		expect(saved.deadZones).toEqual({ "board|board.footer": 1 });
+		localStorage.setItem("ao.telemetry.uiUsage.v1", JSON.stringify({ ...saved, deadZones: { ...saved.deadZones, "board|/Users/someone": 3, "nowhere|board.footer": 2 } }));
+		runtime = make();
+		expect((await summary()).dead_click_zones).toEqual([{ surface: "board", zone: "board.footer", dead_click_count: 1 }]);
+	});
+
 	it("reports a rage click once per burst and once per surface per day", async () => {
 		const home = document.getElementById("home")!;
 		for (let i = 0; i < 6; i += 1) {
@@ -362,7 +395,33 @@ describe("UiUsageRuntime", () => {
 		]);
 		// Its chord shows beside the button's clicks; Cmd+K does not.
 		expect(controlRow(properties, "topbar.inspector")).toEqual({ control_id: "topbar.inspector", shortcut_count: 2 });
-		expect(properties.measurement_schema_version).toBe(2);
+		expect(properties.measurement_schema_version).toBe(3);
+	});
+
+	it("counts Browser panel actions by kind and drops unknown kinds", async () => {
+		runtime.browserUsed("addressbar_navigation");
+		runtime.browserUsed("link_navigation");
+		runtime.browserUsed("link_navigation");
+		runtime.browserUsed("agent_navigation");
+		runtime.browserUsed("tab_new");
+		runtime.browserUsed("device_preset_change");
+		runtime.browserUsed("devtools_open");
+		runtime.browserUsed("https://private.example" as never);
+		const properties = await summary();
+		expect(properties.browser_user_navigation_addressbar_count).toBe(1);
+		expect(properties.browser_user_navigation_link_count).toBe(2);
+		expect(properties.browser_agent_navigation_count).toBe(1);
+		expect(properties.browser_user_tab_new_count).toBe(1);
+		expect(properties.browser_device_preset_change_count).toBe(1);
+		expect(properties.browser_devtools_open_count).toBe(1);
+		expect(JSON.stringify(properties)).not.toContain("private.example");
+	});
+
+	it("does not count Browser panel actions while analytics is off", async () => {
+		optedOut = true;
+		runtime.browserUsed("addressbar_navigation");
+		optedOut = false;
+		expect((await summary())?.browser_user_navigation_addressbar_count).toBeUndefined();
 	});
 
 	it("names a shortcut as what switched the session", async () => {
@@ -411,6 +470,9 @@ describe("UiUsageRuntime", () => {
 		runtime.attachmentAdded("drop");
 		runtime.draftDiscarded();
 		runtime.modelChanged();
+		// Steering a message that was already queued is not another send.
+		runtime.queuedMessageSteered();
+		runtime.queuedMessageSteered();
 		click(document.getElementById("home")!);
 		runtime.errorShown("toast", "toast");
 		runtime.errorShown("chat_turn_failed", "inline", "chat", "AUTH_REQUIRED");
@@ -421,6 +483,7 @@ describe("UiUsageRuntime", () => {
 			send_button_count: 2,
 			steer_count: 1,
 			queue_count: 1,
+			queued_steer_count: 2,
 			send_with_attachment_count: 1,
 			attachment_add_paste_count: 1,
 			attachment_add_drop_count: 1,
@@ -439,6 +502,25 @@ describe("UiUsageRuntime", () => {
 			surface: "chat",
 			error_code: "AUTH_REQUIRED",
 		});
+	});
+
+	it("names an error toast by its catalog key, and sends each key on its own", async () => {
+		runtime.errorShown("toast", "toast", undefined, undefined, "shell.copyFailed");
+		runtime.errorShown("toast", "toast", undefined, undefined, "shell.copyFailed");
+		runtime.errorShown("toast", "toast", undefined, undefined, "canvas.keepFailed");
+		// Not a catalog key: counted, sent without a name.
+		runtime.errorShown("toast", "toast", undefined, undefined, "Could not copy /Users/someone/secret.txt");
+		// Only a toast is named this way.
+		runtime.errorShown("chat_turn_failed", "inline", "chat", undefined, "shell.copyFailed");
+		await settle();
+		const sent = capture.mock.calls.filter(([event]) => event === "ao.ui.error_shown").map(([, properties]) => properties);
+		expect(sent).toEqual([
+			{ presentation: "toast", error_kind: "toast", toast_key: "shell.copyFailed" },
+			{ presentation: "toast", error_kind: "toast", toast_key: "canvas.keepFailed" },
+			{ presentation: "toast", error_kind: "toast" },
+			{ presentation: "inline", error_kind: "chat_turn_failed", surface: "chat" },
+		]);
+		expect((await summary()).error_toast_count).toBe(4);
 	});
 
 	it("counts every repeat of an error but sends it once per five minutes", async () => {

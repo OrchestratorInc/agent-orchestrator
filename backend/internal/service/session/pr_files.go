@@ -366,7 +366,6 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 	if len(rows) == 0 {
 		rows = []domain.SessionWorktreeRecord{{WorktreePath: rec.Metadata.WorkspacePath}}
 	}
-	want := strings.Trim(strings.ToLower(pr.Repo), "/")
 	for _, row := range rows {
 		if strings.TrimSpace(row.WorktreePath) == "" {
 			continue
@@ -380,17 +379,27 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 			if urlErr != nil {
 				continue
 			}
-			identity, parseErr := domain.ParseRepositoryIdentity(strings.TrimSpace(rawURL))
-			if parseErr != nil {
-				continue
-			}
-			got := strings.ToLower(identity.Namespace + "/" + identity.Name)
-			if strings.EqualFold(identity.Provider, pr.Provider) && strings.EqualFold(identity.Host, pr.Host) && got == want {
+			if remoteURLMatchesPR(rawURL, pr) {
 				return row.WorktreePath, remote, nil
 			}
 		}
 	}
 	return "", "", apierr.NotFound("PR_SOURCE_REPOSITORY_NOT_FOUND", "No registered workspace repository matches the selected pull request")
+}
+
+// remoteURLMatchesPR reports whether a git remote URL is the PR's persisted
+// provider repository.
+func remoteURLMatchesPR(rawURL string, pr domain.PullRequest) bool {
+	want := strings.Trim(strings.ToLower(pr.Repo), "/")
+	if want == "" {
+		return false
+	}
+	identity, err := domain.ParseRepositoryIdentity(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	got := strings.ToLower(identity.Namespace + "/" + identity.Name)
+	return strings.EqualFold(identity.Provider, pr.Provider) && strings.EqualFold(identity.Host, pr.Host) && got == want
 }
 
 // ensurePRRevisionObjects fetches provider-owned review refs only when the

@@ -28,8 +28,7 @@ var ErrDirty = errors.New("worktree has uncommitted changes")
 
 // Repo is one repo a bot session works in.
 type Repo struct {
-	// Name is the folder inside the session folder and what `ao spawn --repo`
-	// names.
+	// Name is the folder inside the session folder.
 	Name string
 	// Path is the local clone the worktree is cut from.
 	Path string
@@ -265,7 +264,7 @@ func (w *Workspace) RemoveRepo(ctx context.Context, folder string, repo Repo, fo
 // Destroy removes a session folder: each worktree in it, then the folder.
 //
 // Without force it removes only what Orchestrator put there: the worktrees
-// Ensure placed, the files recorded by Track, and the setup markers. The
+// Ensure placed, the files recorded by Track, the setup markers and REPOS.md. The
 // session's agent works in the folder, so anything else in it (a file, a repo
 // it cloned or made, a placed worktree that is no longer one) is the agent's
 // work: Destroy keeps the folder and returns ErrDirty, as it does for a
@@ -325,7 +324,7 @@ func (w *Workspace) ownedWorktrees(ctx context.Context, folder string, entries [
 		name := entry.Name()
 		dir := filepath.Join(folder, name)
 		switch {
-		case name == ownedFile || strings.HasPrefix(name, SetupMarkerPrefix):
+		case owned.isBookkeeping(entry):
 		case owned.Repos[name]:
 			if !entry.IsDir() || !isWorktreeDir(dir) {
 				return nil, fmt.Errorf("%s is no longer the worktree Orchestrator placed: %w", dir, ErrDirty)
@@ -355,6 +354,63 @@ func (w *Workspace) ownedWorktrees(ctx context.Context, folder string, entries [
 		}
 	}
 	return worktrees, nil
+}
+
+// WriteReposFile writes content as folder's REPOS.md, replacing what is there
+// in one step. See writeHomeFile.
+func (w *Workspace) WriteReposFile(folder string, content []byte) error {
+	return w.writeHomeFile(folder, ReposFile, reposFileTemp, content,
+		func(o owned) bool { return o.ReposFile }, func(o *owned) { o.ReposFile = true })
+}
+
+// WriteObjectiveFile writes content as folder's OBJECTIVE.md, replacing what
+// is there in one step. See writeHomeFile.
+func (w *Workspace) WriteObjectiveFile(folder string, content []byte) error {
+	return w.writeHomeFile(folder, ObjectiveFile, objectiveFileTemp, content,
+		func(o owned) bool { return o.ObjectiveFile }, func(o *owned) { o.ObjectiveFile = true })
+}
+
+// writeHomeFile writes content as the file name in folder, replacing what is
+// there in one step: it is written to a temporary file beside it (its name
+// starting with temp), then renamed over it, so a reader never sees half a
+// file. The folder is created if missing.
+//
+// Once the new file is in place, the folder's record notes that Orchestrator
+// wrote it (mark), which is what makes Destroy treat it as Orchestrator's.
+// The note is only ever set, after a write that succeeded, and never cleared:
+// a write that fails or is cut short leaves it as it was, and concurrent
+// writes can only add it. A stop between the rename and the note errs on the
+// safe side: Destroy keeps the folder until the next write records it.
+func (w *Workspace) writeHomeFile(folder, name, temp string, content []byte, marked func(owned) bool, mark func(*owned)) error {
+	if err := w.inside(folder); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(folder, 0o750); err != nil {
+		return fmt.Errorf("create session folder: %w", err)
+	}
+	tmp, err := os.CreateTemp(folder, temp+"*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	tmpPath := tmp.Name()
+	_, writeErr := tmp.Write(content)
+	closeErr := tmp.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	if err := os.Rename(tmpPath, filepath.Join(folder, name)); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	ledger, err := readOwned(folder)
+	if err != nil {
+		return err
+	}
+	if marked(ledger) {
+		return nil
+	}
+	return updateOwned(folder, mark)
 }
 
 // Kept is a session folder DestroyBot left in place, and why.

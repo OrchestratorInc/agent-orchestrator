@@ -50,6 +50,12 @@ import type {
 	OpenSessionTargetInput,
 	OpenSessionTargetResult,
 } from "./shared/editor-handoff";
+import type {
+	LocalFileInspectInput,
+	LocalFileInspectResult,
+	OpenDefaultAppInput,
+	OpenDefaultAppResult,
+} from "./shared/local-file";
 import type { TelemetryBootstrap } from "./shared/telemetry";
 import type { CloudPlan } from "./shared/cloud-plan";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
@@ -63,6 +69,7 @@ import {
 } from "./shared/telemetry-policy";
 import type { MigrationState } from "./main/app-state";
 import type { PrivacyGuideRequest, PrivacyGuideTarget, PrivacyPane } from "./main/privacy-guide";
+import type { NotificationShowResult } from "./shared/notification-holdout";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, isExitFeedbackVersion, type ExitFeedbackRequest, type ExitFeedbackState } from "./shared/exit-feedback";
 import type { UpdateSettings, UpdateStatus, UpdateInstallResult } from "./main/update-settings";
 import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
@@ -81,6 +88,7 @@ import {
 } from "./shared/cloud-share";
 import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
 import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./main/cloud-folder-push";
+import type { CloudSigninsPrepared, CloudSigninsSaved } from "./main/cloud-browser-signins";
 export type { PushFolderInput, PushFolderPreview, PushFolderResult };
 import type {
 	CloudCpProxyRequestInit,
@@ -536,6 +544,14 @@ const api = {
 				ipcRenderer.off("window:fullscreen", wrapped);
 			};
 		},
+		isFocused: () => ipcRenderer.invoke("window:isFocused") as Promise<boolean>,
+		onFocused: (listener: (focused: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, focused: boolean) => listener(focused);
+			ipcRenderer.on("window:focused", wrapped);
+			return () => {
+				ipcRenderer.off("window:focused", wrapped);
+			};
+		},
 	},
 	theme: {
 		// Propagate the app's theme preference to Electron's nativeTheme so embedded
@@ -548,11 +564,11 @@ const api = {
 			ipcRenderer.invoke("theme:persist-terminal", scheme) as Promise<void>,
 		// The shell goes transparent over a live native browser page, so whatever
 		// shows through its unpainted gutters is the native window background.
-		setWindowBackground: (color: string) => ipcRenderer.invoke("theme:set-window-background", color) as Promise<void>,
+		setWindowBackground: (color: string, captionSymbolColor?: string) => ipcRenderer.invoke("theme:set-window-background", color, captionSymbolColor) as Promise<void>,
 		// macOS only: swap the painted window background for native vibrancy so
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
-			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<void>,
+			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<{ applied: boolean; requiresRestart: boolean } | void>,
 		// macOS only: Interface v2 moves the native window buttons with its wider
 		// edge spacing.
 		setInterfaceV2: (enabled: boolean) => ipcRenderer.invoke("theme:set-interface-v2", enabled) as Promise<void>,
@@ -616,6 +632,8 @@ const api = {
 	},
 	cloudArtifact: {
 		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
+		/** The file of a link shared with the signed-in person, read by the main process from the link's own view. */
+		fetchShared: (linkId: string) => ipcRenderer.invoke("cloudArtifact:fetchShared", linkId) as Promise<{ bytes: Uint8Array; name: string; contentType: string }>,
 		/**
 		 * Copies the given artifacts of a cloud session to its folder under ~/.ao, replacing an earlier copy, and opens it,
 		 * or shows `reveal` in it; with `open: "browser"`, opens the copied `reveal` file in the default browser instead.
@@ -675,6 +693,12 @@ const api = {
 		copyWorkspacePath: (sessionId: string) =>
 			ipcRenderer.invoke("editorHandoff:copyWorkspacePath", sessionId) as Promise<void>,
 	},
+	localFile: {
+		inspect: (input: LocalFileInspectInput) =>
+			ipcRenderer.invoke("localFile:inspect", input) as Promise<LocalFileInspectResult>,
+		openInDefaultApp: (input: OpenDefaultAppInput) =>
+			ipcRenderer.invoke("localFile:openInDefaultApp", input) as Promise<OpenDefaultAppResult>,
+	},
 	telemetry: {
 		getBootstrap: async () => {
 			const bootstrap = await ipcRenderer.invoke("telemetry:getBootstrap") as TelemetryBootstrap | null;
@@ -694,6 +718,8 @@ const api = {
 		setPlan: (plan: CloudPlan) => ipcRenderer.invoke("telemetry:setPlan", plan) as Promise<boolean>,
 		getGithubLogin: () => ipcRenderer.invoke("telemetry:getGithubLogin") as Promise<string | null>,
 		getLifetimeSessions: () => ipcRenderer.invoke("telemetry:getLifetimeSessions") as Promise<number | null>,
+		getDaemonVersion: () => ipcRenderer.invoke("telemetry:getDaemonVersion") as Promise<string | null>,
+		getSessionStates: () => ipcRenderer.invoke("telemetry:getSessionStates") as Promise<Record<string, unknown> | null>,
 		takeLaunchStart: () => ipcRenderer.invoke("telemetry:takeLaunchStart") as Promise<LaunchTimingStart | null>,
 		takeResourceSummary: () => ipcRenderer.invoke("telemetry:takeResourceSummary") as Promise<ResourceSummary | null>,
 		launchSteps: () => ipcRenderer.invoke("telemetry:launchSteps") as Promise<LaunchSteps | null>,
@@ -782,6 +808,15 @@ const api = {
 			ipcRenderer.invoke("browser:profile:select", input) as Promise<void>,
 		notifyPanelUsed: (viewId: string) => ipcRenderer.send("browser:panelUsed", viewId),
 		notifyPanelBlur: (viewId: string) => ipcRenderer.send("browser:panelBlur", viewId),
+		// Navigations inside Browser panel tabs, for the usage counts: a closed
+		// kind only, never an address.
+		onUsage: (listener: (kind: "link_navigation" | "agent_navigation" | "devtools_open") => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, kind: "link_navigation" | "agent_navigation" | "devtools_open") => listener(kind);
+			ipcRenderer.on("browser:usage", wrapped);
+			return () => {
+				ipcRenderer.off("browser:usage", wrapped);
+			};
+		},
 		onFocusLocation: (listener: (viewId: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, viewId: string) => listener(viewId);
 			ipcRenderer.on("browser:focusLocation", wrapped);
@@ -965,9 +1000,20 @@ const api = {
 			};
 		},
 	},
+	attention: {
+		/** Whether the person is using the app now: focused window, recent input, screen unlocked. */
+		get: () => ipcRenderer.invoke("attention:get") as Promise<boolean>,
+		onChange: (listener: (attended: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, attended: boolean) => listener(attended);
+			ipcRenderer.on("attention:changed", wrapped);
+			return () => {
+				ipcRenderer.off("attention:changed", wrapped);
+			};
+		},
+	},
 	notifications: {
 		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) =>
-			ipcRenderer.invoke("notifications:show", notification) as Promise<void>,
+			ipcRenderer.invoke("notifications:show", notification) as Promise<NotificationShowResult | undefined>,
 		setBadge: (count: number) => ipcRenderer.invoke("notifications:setBadge", count) as Promise<void>,
 		// While on, the window's timers keep their pace when it is hidden, so an
 		// alert that matters most then is not throttled to once a minute.
@@ -1028,6 +1074,10 @@ const api = {
 		set: (settings: UpdateSettings) => ipcRenderer.invoke("updateSettings:set", settings) as Promise<void>,
 		setMacDifferentialUpdates: (enabled: boolean) =>
 			ipcRenderer.invoke("updateSettings:setMacDifferentialUpdates", enabled) as Promise<void>,
+	},
+	systemLoad: {
+		// Memory, power and heat for cloud suggestions; read on demand, never logged.
+		read: () => ipcRenderer.invoke("systemLoad:read") as Promise<import("./shared/system-load").SystemLoadReading>,
 	},
 	uiSettings: {
 		get: () => ipcRenderer.invoke("uiSettings:get") as Promise<UiSettings>,
@@ -1128,6 +1178,7 @@ const api = {
 		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
 		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
+		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<
@@ -1183,6 +1234,13 @@ const api = {
 		// the secret-looking files it leaves out, or why it cannot go.
 		previewFolderUpload: (input: { folder: string }) =>
 			ipcRenderer.invoke("cloud:previewFolderUpload", input) as Promise<PushFolderPreview>,
+		prepareBrowserSignins: (input: { sourceId: string; profileIds: string[] }) =>
+			ipcRenderer.invoke("cloudSignins:prepare", input) as Promise<CloudSigninsPrepared>,
+		sendBrowserSignins: (input: { token: string; sites: string[]; orgId: string; projectId: string }) =>
+			ipcRenderer.invoke("cloudSignins:send", input) as Promise<CloudSigninsSaved>,
+		discardBrowserSignins: () => ipcRenderer.invoke("cloudSignins:discard") as Promise<void>,
+		clearBrowserSignins: (input: { orgId: string; projectId: string }) =>
+			ipcRenderer.invoke("cloudSignins:clear", input) as Promise<CloudSigninsSaved>,
 		// The context a sign-in that just completed added (CloudSignInContext),
 		// with its account, taken once; null when there is none.
 		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,

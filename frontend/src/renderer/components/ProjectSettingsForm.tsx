@@ -166,6 +166,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		intakeEnabled: intake.enabled ?? false,
 		intakeRepo: intake.repo ?? "",
 		intakeAssignee: intake.assignee ?? "",
+		intakeLabel: intake.label ?? "",
 	};
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
@@ -242,6 +243,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 							enabled: values.intakeEnabled,
 							repo: values.intakeRepo,
 							assignee: values.intakeAssignee,
+							label: values.intakeLabel,
 						},
 						config.trackerIntake,
 					),

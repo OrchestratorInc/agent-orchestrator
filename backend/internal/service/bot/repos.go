@@ -2,12 +2,12 @@ package bot
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -37,12 +37,12 @@ func (GitRepos) InspectRepo(ctx context.Context, path string) (RepoFacts, error)
 	ctx, cancel := context.WithTimeout(ctx, repoInspectTimeout)
 	defer cancel()
 
-	top, err := gitOutput(ctx, path, "rev-parse", "--show-toplevel")
+	top, err := gitPathOutput(ctx, path, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return RepoFacts{}, fmt.Errorf("not a git repo: %w", err)
+		return RepoFacts{}, errors.Errorf("not a git repo: %w", err)
 	}
 	if !samePath(top, path) {
-		return RepoFacts{}, fmt.Errorf("not the top of a git repo (the repo starts at %s)", top)
+		return RepoFacts{}, errors.Errorf("not the top of a git repo (the repo starts at %s)", top)
 	}
 	facts := RepoFacts{Path: path}
 	// A repo without an origin is still a repo; it just has no remote identity.
@@ -60,7 +60,7 @@ func ghOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		return "", errors.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -79,6 +79,17 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// gitPathOutput runs git for a path it prints, trimming only git's one "\n":
+// gitOutput's TrimSpace would strip whitespace a folder name ends with.
+func gitPathOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
 // samePath compares two folders after resolving symlinks, so /tmp and

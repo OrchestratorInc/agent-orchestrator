@@ -2,13 +2,14 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A folder is added to a bot only when it is ready: a Git repo with a commit
@@ -387,11 +388,11 @@ func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, Folde
 			return RepoCheck{}, facts, err
 		}
 		if len(facts.NestedRepos) > 0 {
-			return RepoCheck{}, facts, fmt.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
+			return RepoCheck{}, facts, errors.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
 		}
 		check.Gaps = []RepoGap{{ID: GapNotGit, Options: repoOptions(check.Name)}}
 	default:
-		return RepoCheck{}, facts, fmt.Errorf("%w: it is %s", ErrFolderNotInitable, facts.Kind)
+		return RepoCheck{}, facts, errors.Errorf("%w: it is %s", ErrFolderNotInitable, facts.Kind)
 	}
 	return check, facts, nil
 }
@@ -458,7 +459,7 @@ func previewCommit(ctx context.Context, facts FolderFacts, gitignore string, pla
 	if facts.Kind != FolderUnborn {
 		gitDir = filepath.Join(tmp, "git")
 		if _, err := gitOutput(ctx, tmp, "init", "--quiet", "--bare", gitDir); err != nil {
-			return fmt.Errorf("preview the first commit: %w", err)
+			return errors.Errorf("preview the first commit: %w", err)
 		}
 	}
 	excludes := filepath.Join(tmp, "exclude")
@@ -469,7 +470,7 @@ func previewCommit(ctx context.Context, facts FolderFacts, gitignore string, pla
 		args := append([]string{"--git-dir=" + gitDir, "--work-tree=" + facts.Path, "ls-files", "-z", "--others", "--exclude-standard", "--exclude-from=" + excludes}, extra...)
 		out, err := gitRaw(ctx, facts.Path, args...)
 		if err != nil {
-			return nil, fmt.Errorf("preview the first commit: %w", err)
+			return nil, errors.Errorf("preview the first commit: %w", err)
 		}
 		var paths []string
 		for _, p := range strings.Split(out, "\x00") {
@@ -615,7 +616,7 @@ func secretsToPush(ctx context.Context, facts FolderFacts, gitignore string) ([]
 func committedSecrets(ctx context.Context, dir string) ([]string, error) {
 	out, err := gitRaw(ctx, dir, "ls-files", "-z")
 	if err != nil {
-		return nil, fmt.Errorf("list committed files: %w", err)
+		return nil, errors.Errorf("list committed files: %w", err)
 	}
 	secrets := []string{}
 	for _, rel := range strings.Split(out, "\x00") {

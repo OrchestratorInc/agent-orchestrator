@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -138,7 +139,7 @@ func (s *Service) planNativeSessionSafely(ctx context.Context, target domain.Ses
 				target:    target,
 				sourceKey: NativeSourceKey(target.Harness, string(target.ID)),
 				outcome:   nativeFailed,
-				err:       fmt.Errorf("read transcript: panic: %v", recovered),
+				err:       errors.Errorf("read transcript: panic: %v", recovered),
 			}
 		}
 	}()

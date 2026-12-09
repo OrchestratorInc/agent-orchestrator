@@ -23,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -3910,6 +3911,7 @@ func TestRawCommandFromInput(t *testing.T) {
 		},
 		{name: "empty command", raw: map[string]any{"command": "  "}, want: ""},
 		{name: "cmd key", raw: map[string]any{"cmd": "ls"}, want: "ls"},
+		{name: "antigravity run_command", raw: map[string]any{"CommandLine": "gh pr create --fill", "Cwd": "/ws"}, want: "gh pr create --fill"},
 		{
 			name: "edit tool input has no command",
 			raw:  map[string]any{"file_path": "/tmp/x", "old": "a", "new": "b"},
@@ -3974,6 +3976,37 @@ func TestToolEventPreservesCommandExitCode(t *testing.T) {
 			}
 			if detail["output"] != "command output\n" {
 				t.Fatalf("output changed: %#v", detail["output"])
+			}
+		})
+	}
+
+	// Antigravity names the exit code only in the header of its result text and
+	// marks the tool call completed whatever the command exited with.
+	for _, tt := range []struct {
+		name       string
+		harness    domain.AgentHarness
+		output     string
+		wantExit   *int
+		wantStatus domain.ActivityStatus
+	}{
+		{"antigravity failure", domain.HarnessAgy, "Duration: 16s\nCommand exited with code 1.\nCommand output:\nboom\n", intPtr(1), domain.ActivityStatusFailed},
+		{"antigravity success", domain.HarnessAgy, "Command exited with code 0.\nCommand output:\nok\n", intPtr(0), domain.ActivityStatusCompleted},
+		{"antigravity command printing the header", domain.HarnessAgy, "Command output:\nCommand exited with code 1.\n", nil, domain.ActivityStatusCompleted},
+		{"another harness printing the header", domain.HarnessOpenCode, "Command exited with code 1.\nCommand output:\nboom\n", nil, domain.ActivityStatusCompleted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := &toolState{id: "command-1", kind: acpsdk.ToolKindExecute, status: acpsdk.ToolCallStatusCompleted, rawOutput: tt.output, rawInput: map[string]any{"CommandLine": "gh pr create --fill"}}
+			event := (&conversation{harness: tt.harness}).toolEvent("turn-1", tool, true)
+			var detail map[string]any
+			if err := json.Unmarshal(event.Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			exit, hasExit := detail["exitCode"]
+			if event.ActivityStatus != tt.wantStatus || hasExit != (tt.wantExit != nil) || (hasExit && exit != float64(*tt.wantExit)) {
+				t.Fatalf("status/exitCode = %s/%#v, want %s/%v", event.ActivityStatus, exit, tt.wantStatus, tt.wantExit)
+			}
+			if detail["command"] != "gh pr create --fill" {
+				t.Fatalf("command = %#v, want the run_command line", detail["command"])
 			}
 		})
 	}
@@ -7699,4 +7732,99 @@ func TestACPAsyncTasksRequiresBindingOptIn(t *testing.T) {
 		}
 		_ = conv.Close()
 	}
+}
+
+// TestOMPACPThinkingOptionReachesSetConfigOption verifies that an OMP ACP
+// session forwards the user's chosen effort level to session/set_config_option
+// as the "thinking" option (the ID OMP advertises under category thought_level).
+// OMP's --thinking flag and its ACP "thinking" option both accept the same
+// level names (minimal, low, medium, high, xhigh) that the picker offers.
+func TestOMPACPThinkingOptionReachesSetConfigOption(t *testing.T) {
+	// OMP advertises "thinking" with category thought_level.
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("thinking", "Thinking", "thought_level", "medium",
+				"minimal", "low", "medium", "high", "xhigh"),
+		},
+	}
+	driver := New(Config{
+		Harness: domain.HarnessOMP,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			if effort := strings.TrimSpace(settings.Effort); effort != "" {
+				return []SessionOption{{ID: "thinking", Value: effort}}
+			}
+			return nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	c := conv.(*conversation)
+	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Effort: "high"}); err != nil {
+		t.Fatalf("applyTurnSettings: %v", err)
+	}
+	agent.mu.Lock()
+	got := agent.options["thinking"]
+	agent.mu.Unlock()
+	if got != "high" {
+		t.Fatalf("thinking option sent = %q, want %q", got, "high")
+	}
+}
+
+// TestOMPACPThinkingRejectionSurfacesAsError verifies that when OMP returns
+// an error for the "thinking" option (catalog/runtime disagreement), the error
+// propagates rather than being silently swallowed. This ensures the session
+// does not report an effort level it isn't running at.
+func TestOMPACPThinkingRejectionSurfacesAsError(t *testing.T) {
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("thinking", "Thinking", "thought_level", "medium",
+				"minimal", "low", "medium", "high", "xhigh"),
+		},
+		configErr: acpsdk.NewInvalidParams("unsupported thinking level"),
+	}
+	driver := New(Config{
+		Harness: domain.HarnessOMP,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			if effort := strings.TrimSpace(settings.Effort); effort != "" {
+				return []SessionOption{{ID: "thinking", Value: effort}}
+			}
+			return nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	c := conv.(*conversation)
+	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Effort: "high"}); err == nil {
+		t.Fatal("applyTurnSettings: want error when OMP rejects thinking level, got nil")
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&Driver{}).ForkIntoHost(t.Context(), "", "", ports.ChatStartConfig{})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/acp")
+	errorstest.RequireStackless(t, errSteerUnconfirmed)
+	errorstest.RequireStackless(t, errSteerDeclined)
+	errorstest.RequireStackless(t, errSteerNotAcknowledged)
+	errorstest.RequireStackless(t, errConversationClosed)
+	errorstest.RequireStackless(t, errClientCapability)
+	errorstest.RequireStackless(t, ErrACPSetterUnsupported)
+	errorstest.RequireStackless(t, errACPFrameTooLarge)
+	errorstest.RequireStackless(t, errHostNeverStarted)
 }

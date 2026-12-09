@@ -3,6 +3,8 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // PermissionMode controls how much review an agent requires before acting. It
@@ -160,16 +162,27 @@ func (m PermissionMode) Valid() bool {
 	}
 }
 
+// PortablePermissionMode is the mode an agent's own mode means in AO's shared
+// vocabulary. Codex's default already grants full access (AO runs it with no
+// approvals and no sandbox, and shows it as Full access), so it is
+// bypass-permissions; every other mode means the same for every agent.
+func PortablePermissionMode(harness AgentHarness, mode PermissionMode) PermissionMode {
+	if harness == HarnessCodex && mode == PermissionModeDefault {
+		return PermissionModeBypassPermissions
+	}
+	return mode
+}
+
 // Validate rejects values outside the typed vocabulary so a bad config is
 // refused when it is set (CLI/API) rather than silently dropped at spawn.
 func (c AgentConfig) Validate() error {
 	switch c.Mode {
 	case "", "low", "medium", "high", "ultra":
 	default:
-		return fmt.Errorf("invalid mode %q: want one of low, medium, high, ultra", c.Mode)
+		return errors.Errorf("invalid mode %q: want one of low, medium, high, ultra", c.Mode)
 	}
 	if c.Permissions.Valid() {
 		return nil
 	}
-	return fmt.Errorf("invalid permissions %q: choose a supported permission mode", c.Permissions)
+	return errors.Errorf("invalid permissions %q: choose a supported permission mode", c.Permissions)
 }

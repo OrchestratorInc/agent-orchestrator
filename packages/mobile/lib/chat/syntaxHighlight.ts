@@ -22,6 +22,36 @@ const KEYWORDS: Record<string, Set<string>> = {
 };
 
 const SUPPORTED = new Set([...Object.keys(KEYWORDS), "diff", "markup", "markdown"]);
+const EMPTY_KEYWORDS = new Set<string>();
+
+const STRING_LITERAL = "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|\\x60(?:\\\\.|[^\\x60\\\\])*\\x60";
+const NUMBER_AND_IDENT = "(\\b(?:0x[\\da-f]+|\\d+(?:\\.\\d+)?)\\b)|(\\b[A-Za-z_$][\\w$]*\\b)";
+const buildTokenizer = (comment: string) => new RegExp(`(${comment})|(${STRING_LITERAL})|${NUMBER_AND_IDENT}`, "gis");
+
+// Precompiled once per comment grammar instead of recompiling per diff line.
+const TOKENIZERS = {
+	hash: buildTokenizer("#[^\\n]*"),
+	sql: buildTokenizer("--[^\\n]*|/\\*[\\s\\S]*?\\*/"),
+	markup: buildTokenizer("<!--[\\s\\S]*?-->"),
+	cstyle: buildTokenizer("//[^\\n]*|/\\*[\\s\\S]*?\\*/"),
+} as const;
+
+function tokenizerFor(language: string): RegExp {
+	if (language === "python" || language === "shell" || language === "yaml") return TOKENIZERS.hash;
+	if (language === "sql") return TOKENIZERS.sql;
+	if (language === "markup") return TOKENIZERS.markup;
+	return TOKENIZERS.cstyle;
+}
+
+const MAX_HIGHLIGHT_CACHE = 512;
+const MAX_CACHED_CODE_LENGTH = 2_048;
+const highlightCache = new Map<string, SyntaxToken[]>();
+
+function pushToken(tokens: SyntaxToken[], text: string, kind: SyntaxTokenKind): void {
+	const prev = tokens[tokens.length - 1];
+	if (prev && prev.kind === kind) prev.text += text;
+	else tokens.push({ text, kind });
+}
 
 /** Lightweight native tokenization. Unknown grammars stay exact plain text. */
 export function highlightCode(code: string, rawLanguage?: string): SyntaxToken[] | undefined {
@@ -29,23 +59,37 @@ export function highlightCode(code: string, rawLanguage?: string): SyntaxToken[]
 	const lowered = rawLanguage.trim().toLowerCase().replace(/^language-/, "");
 	const language = LANGUAGE_ALIASES[lowered] ?? lowered;
 	if (!SUPPORTED.has(language)) return undefined;
-	if (language === "diff") return diffTokens(code);
 
-	const comment = ["python", "shell", "yaml"].includes(language)
-		? "#[^\\n]*"
-		: language === "sql"
-			? "--[^\\n]*|/\\*[\\s\\S]*?\\*/"
-			: language === "markup"
-				? "<!--[\\s\\S]*?-->"
-				: "//[^\\n]*|/\\*[\\s\\S]*?\\*/";
-	const stringLiteral = "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|\\x60(?:\\\\.|[^\\x60\\\\])*\\x60";
-	const source = new RegExp(`(${comment})|(${stringLiteral})|(\\b(?:0x[\\da-f]+|\\d+(?:\\.\\d+)?)\\b)|(\\b[A-Za-z_$][\\w$]*\\b)`, "gis");
-	const keywords = KEYWORDS[language] ?? new Set<string>();
+	const cacheKey = code.length <= MAX_CACHED_CODE_LENGTH ? `${language}\0${code}` : undefined;
+	if (cacheKey !== undefined) {
+		const cached = highlightCache.get(cacheKey);
+		if (cached) {
+			highlightCache.delete(cacheKey);
+			highlightCache.set(cacheKey, cached);
+			return cached;
+		}
+	}
+
+	const tokens = language === "diff" ? diffTokens(code) : tokenizeCode(code, language);
+	if (cacheKey !== undefined) {
+		if (highlightCache.size >= MAX_HIGHLIGHT_CACHE) {
+			const oldest = highlightCache.keys().next().value;
+			if (oldest !== undefined) highlightCache.delete(oldest);
+		}
+		highlightCache.set(cacheKey, tokens);
+	}
+	return tokens;
+}
+
+function tokenizeCode(code: string, language: string): SyntaxToken[] {
+	const source = tokenizerFor(language);
+	source.lastIndex = 0;
+	const keywords = KEYWORDS[language] ?? EMPTY_KEYWORDS;
 	const tokens: SyntaxToken[] = [];
 	let at = 0;
 	let match: RegExpExecArray | null;
 	while ((match = source.exec(code))) {
-		if (match.index > at) tokens.push({ text: code.slice(at, match.index), kind: "plain" });
+		if (match.index > at) pushToken(tokens, code.slice(at, match.index), "plain");
 		const text = match[0];
 		const kind: SyntaxTokenKind = match[1]
 			? "comment"
@@ -56,10 +100,10 @@ export function highlightCode(code: string, rawLanguage?: string): SyntaxToken[]
 					: keywords.has(text.toLowerCase())
 						? "keyword"
 						: /^[A-Z]/.test(text) ? "type" : "plain";
-		tokens.push({ text, kind });
+		pushToken(tokens, text, kind);
 		at = source.lastIndex;
 	}
-	if (at < code.length) tokens.push({ text: code.slice(at), kind: "plain" });
+	if (at < code.length) pushToken(tokens, code.slice(at), "plain");
 	return tokens;
 }
 

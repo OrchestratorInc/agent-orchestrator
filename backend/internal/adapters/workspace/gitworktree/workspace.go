@@ -1288,7 +1288,7 @@ func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceIn
 	// Unit and record separators avoid ambiguity from spaces in subjects. Git
 	// subjects cannot contain a newline, and the bounded output is local-only.
 	logFormat := "%H%x1f%s%x1f%aI%x1e"
-	logOut, err := w.run(ctx, w.binary, "-C", path, "log", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
+	logOut, err := w.run(ctx, w.binary, "-C", path, "log", "--encoding=UTF-8", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
 	if err != nil {
 		return ports.WorkspaceObservation{}, fmt.Errorf("gitworktree: observe log: %w", err)
 	}
