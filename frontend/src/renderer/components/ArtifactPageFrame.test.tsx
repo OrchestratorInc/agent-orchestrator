@@ -152,10 +152,11 @@ describe("ArtifactPageFrame clipboard", () => {
 });
 
 describe("ArtifactPageFrame persistence", () => {
-	const originalMoveBefore = (Element.prototype as Element & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore;
+	const elementProto = Element.prototype as unknown as { moveBefore?: (node: Node, child: Node | null) => void };
+	const originalMoveBefore = elementProto.moveBefore;
 
 	beforeEach(() => {
-		(Element.prototype as Element & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore = function (node: Node, child: Node | null) {
+		elementProto.moveBefore = function (this: Element, node: Node, child: Node | null) {
 			this.insertBefore(node, child);
 		};
 	});
@@ -163,9 +164,9 @@ describe("ArtifactPageFrame persistence", () => {
 	afterEach(() => {
 		clearArtifactFrameCache();
 		if (originalMoveBefore) {
-			(Element.prototype as Element & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore = originalMoveBefore;
+			elementProto.moveBefore = originalMoveBefore;
 		} else {
-			delete (Element.prototype as Element & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore;
+			Reflect.deleteProperty(Element.prototype, "moveBefore");
 		}
 	});
 

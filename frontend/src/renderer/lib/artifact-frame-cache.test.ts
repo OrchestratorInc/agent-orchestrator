@@ -1,26 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireArtifactFrame, clearArtifactFrameCache, commitArtifactFramesInside, moveElement, parkArtifactFramesInside } from "./artifact-frame-cache";
 
-type AtomicMoveElement = Element & { moveBefore?: (node: Node, child: Node | null) => void };
+type MutableMoveBeforeProto = { moveBefore?: (node: Node, child: Node | null) => void };
 
 describe("artifact-frame-cache", () => {
-	const originalMoveBefore = (Element.prototype as AtomicMoveElement).moveBefore;
+	const elementProto = Element.prototype as unknown as MutableMoveBeforeProto;
+	const originalMoveBefore = elementProto.moveBefore;
 	let moveBeforeSpy: ReturnType<typeof vi.fn>;
 
 	beforeEach(() => {
-		moveBeforeSpy = vi.fn(function (this: Element, node: Node, child: Node | null) {
+		moveBeforeSpy = vi.fn();
+		elementProto.moveBefore = function (this: Element, node: Node, child: Node | null) {
+			moveBeforeSpy(this, node, child);
 			this.insertBefore(node, child);
-		});
-		(Element.prototype as AtomicMoveElement).moveBefore = moveBeforeSpy;
+		};
 	});
 
 	afterEach(() => {
 		clearArtifactFrameCache();
 		document.body.replaceChildren();
 		if (originalMoveBefore) {
-			(Element.prototype as AtomicMoveElement).moveBefore = originalMoveBefore;
+			elementProto.moveBefore = originalMoveBefore;
 		} else {
-			delete (Element.prototype as AtomicMoveElement).moveBefore;
+			Reflect.deleteProperty(Element.prototype, "moveBefore");
 		}
 	});
 
