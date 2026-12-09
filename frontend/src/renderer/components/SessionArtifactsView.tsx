@@ -354,7 +354,8 @@ const FULLSCREEN_FRAME_CLASS =
 	"fixed inset-0 z-overlay flex flex-col bg-background outline-none";
 // The window's macOS traffic lights sit over the overlay's header unless the
 // window itself is full screen.
-const FULLSCREEN_MAC_HEADER_CLASS = "min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) [html[data-native-fullscreen]_&]:min-h-9 [html[data-native-fullscreen]_&]:pl-1";
+const FULLSCREEN_MAC_HEADER_CLASS =
+	"min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) pr-[calc(var(--size-center-panel-inset-mac)+var(--gap-topbar-control))] [html[data-native-fullscreen]_&]:min-h-9 [html[data-native-fullscreen]_&]:pl-1 [html[data-native-fullscreen]_&]:pr-1";
 const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
 
 /**
@@ -1125,7 +1126,7 @@ export function SessionArtifactsView({
 					</ArtifactActionsMenu>
 					{/* The name sizes to its text; the rest of the row stays empty. */}
 					<div aria-hidden="true" className="min-w-0 flex-1" />
-					<div className="flex shrink-0 items-center gap-0.5">
+					<div className={cn("flex shrink-0 items-center gap-0.5", fullscreen && "gap-1")}>
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
 						{/* The artifact's public link. Only the person who started a cloud
 						    session publishes its files. */}

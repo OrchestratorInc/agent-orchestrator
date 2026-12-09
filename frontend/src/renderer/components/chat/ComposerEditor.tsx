@@ -236,7 +236,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 			onBrowserOpen={chatBrowserOpen}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={cn(MARKDOWN_LINK_CLASS, "cursor-pointer [overflow-wrap:anywhere]")}
+			className={cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]")}
 		>
 			<InlineLinkFavicon href={href} />
 			{href}
