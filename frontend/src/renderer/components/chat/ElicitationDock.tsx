@@ -1,6 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
+import {
+	clearChatElicitationDraft,
+	readChatElicitationDraft,
+	writeChatElicitationDraft,
+	type ChatDraftScope,
+} from "../../lib/chat-drafts";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { ConversationActivity } from "../../types/conversation";
@@ -22,11 +28,13 @@ const ANSWER = "input[data-elicitation-answer]";
 export function ElicitationDock({
 	activity,
 	harness,
+	draftScope,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
+	draftScope?: ChatDraftScope;
 	onResolve?: (
 		requestId: string,
 		action: InputAction,
@@ -44,6 +52,7 @@ export function ElicitationDock({
 		setError(undefined);
 		try {
 			await onResolve(requestId, action, content);
+			if (draftScope) clearChatElicitationDraft(draftScope, requestId);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "The answer could not be sent.");
 		} finally {
@@ -61,7 +70,13 @@ export function ElicitationDock({
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
-				<FormRequest activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
+				<FormRequest
+					activity={activity}
+					harness={harness}
+					draftScope={draftScope}
+					disabled={submitting || unavailable}
+					onResolve={resolve}
+				/>
 			)}
 
 			{error ? (
@@ -321,11 +336,13 @@ function URLRequest({
 function FormRequest({
 	activity,
 	harness,
+	draftScope,
 	disabled,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	harness?: string;
+	draftScope?: ChatDraftScope;
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 }) {
@@ -335,10 +352,29 @@ function FormRequest({
 	const questionGroups = form?.groups;
 	const otherAnswers = useMemo(() => otherAnswerFields(properties), [properties]);
 	const required = useMemo(() => new Set(schema?.required ?? []), [schema?.required]);
-	const [values, setValues] = useState<Record<string, InputValue>>(() => initialValues(properties));
+	const requestId = activity.requestId;
+	const [initialDraft] = useState(() =>
+		draftScope && requestId ? readChatElicitationDraft(draftScope, requestId) : undefined,
+	);
+	const [values, setValues] = useState<Record<string, InputValue>>(() =>
+		initialDraft ? initialDraft.values : initialValues(properties),
+	);
 	const [missing, setMissing] = useState<Set<string>>(new Set());
-	const [activeQuestion, setActiveQuestion] = useState(0);
+	const [activeQuestion, setActiveQuestion] = useState(() => {
+		if (!initialDraft) return 0;
+		const maxQuestion = Math.max(0, (questionGroups?.length ?? 1) - 1);
+		return Math.min(initialDraft.activeQuestion, maxQuestion);
+	});
 	const [collapsed, setCollapsed] = useState(false);
+
+	function persistFormDraft(nextValues: Record<string, InputValue>, nextActiveQuestion: number) {
+		if (!draftScope || !requestId) return;
+		writeChatElicitationDraft(draftScope, {
+			requestId,
+			values: nextValues,
+			activeQuestion: nextActiveQuestion,
+		});
+	}
 	const visibleProperties = questionGroups?.[activeQuestion] ?? properties;
 	const hasPreviousQuestion = questionGroups !== undefined && activeQuestion > 0;
 	const hasNextQuestion = questionGroups !== undefined && activeQuestion < questionGroups.length - 1;
@@ -409,7 +445,9 @@ function FormRequest({
 		setMissing(absent);
 		if (absent.size > 0) return;
 		if (hasNextQuestion) {
-			setActiveQuestion((current) => current + 1);
+			const nextQuestion = activeQuestion + 1;
+			setActiveQuestion(nextQuestion);
+			persistFormDraft(values, nextQuestion);
 			return;
 		}
 		void onResolve("accept", values);
@@ -436,9 +474,12 @@ function FormRequest({
 		setValues(next);
 		setMissing(new Set());
 		if (hasNextQuestion) {
-			setActiveQuestion((current) => current + 1);
+			const nextQuestion = activeQuestion + 1;
+			setActiveQuestion(nextQuestion);
+			persistFormDraft(next, nextQuestion);
 			return;
 		}
+		persistFormDraft(next, activeQuestion);
 		// With every question left blank, the whole form was skipped.
 		const answered = properties.some(([name]) => !isBlank(next[name]));
 		void (answered ? onResolve("accept", next) : onResolve("decline"));
@@ -492,6 +533,7 @@ function FormRequest({
 										const next: Record<string, InputValue> = { ...current, [name]: value };
 										const singleChoice = sibling && !Array.isArray(current[question ?? name]) && !Array.isArray(value);
 										if (singleChoice && !isBlank(value) && sibling in current) delete next[sibling];
+										persistFormDraft(next, activeQuestion);
 										return next;
 									});
 									setMissing((current) => {
@@ -518,7 +560,9 @@ function FormRequest({
 								disabled={disabled}
 								onClick={() => {
 									setMissing(new Set());
-									setActiveQuestion((current) => current - 1);
+									const nextQuestion = activeQuestion - 1;
+									setActiveQuestion(nextQuestion);
+									persistFormDraft(values, nextQuestion);
 								}}
 							>
 								<ChevronLeft aria-hidden="true" className="size-icon-md" />
@@ -534,6 +578,7 @@ function FormRequest({
 										onClick={() => {
 											setMissing(new Set());
 											setActiveQuestion(step);
+											persistFormDraft(values, step);
 										}}
 										className={cn(
 											"size-1.5 rounded-full transition-colors",

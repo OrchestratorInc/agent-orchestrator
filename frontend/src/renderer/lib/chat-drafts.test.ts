@@ -13,6 +13,7 @@ import {
 	cancelChatInlineEditMutation,
 	clearAcceptedChatComposer,
 	clearAcceptedChatInlineEdit,
+	clearChatElicitationDraft,
 	clearRejectedChatComposerDelivery,
 	clearRejectedChatInlineEditDelivery,
 	clearUncertainChatInlineEditDelivery,
@@ -28,11 +29,13 @@ import {
 	prepareChatComposerDelivery,
 	chatDraftCanvasCommentIds,
 	prepareChatInlineEditDelivery,
+	readChatElicitationDraft,
 	readChatSessionDraft,
 	restoreUnsentChatComposerDelivery,
 	reviveUnsentChatComposerDelivery,
 	subscribeChatDraftRuntime,
 	writeChatAttachments,
+	writeChatElicitationDraft,
 	writeChatComposerText,
 	writeChatExcerptReferences,
 	writeChatInlineEdit,
@@ -1510,4 +1513,35 @@ it("keeps a delivery's canvas comment ids, so a recovered send still marks them 
 	// Parked in the unsent strip, the message still keeps them from another one.
 	expect(parkChatComposerDelivery(scope, "canvas", storage).ok).toBe(true);
 	expect(chatDraftCanvasCommentIds(scope, storage)).toEqual(["c1", "c2"]);
+});
+
+it("persists elicitation drafts per session incarnation and requestId, and clears only matching requests", () => {
+	const storage = new MemoryStorage();
+	const sessionA = { sessionId: "sess-a", incarnation: "inc-a1" };
+	const sessionB = { sessionId: "sess-b", incarnation: "inc-b1" };
+	const replacedA = { sessionId: "sess-a", incarnation: "inc-a2" };
+
+	expect(writeChatElicitationDraft(sessionA, {
+		requestId: "req-1",
+		values: { choice: "custom", choice_custom: "my custom answer" },
+		activeQuestion: 1,
+	}, storage).ok).toBe(true);
+
+	expect(readChatElicitationDraft(sessionA, "req-1", storage)).toEqual({
+		requestId: "req-1",
+		values: { choice: "custom", choice_custom: "my custom answer" },
+		activeQuestion: 1,
+	});
+	// Isolated per requestId, session, and incarnation.
+	expect(readChatElicitationDraft(sessionA, "req-2", storage)).toBeUndefined();
+	expect(readChatElicitationDraft(sessionB, "req-1", storage)).toBeUndefined();
+	expect(readChatElicitationDraft(replacedA, "req-1", storage)).toBeUndefined();
+
+	// Clearing a non-matching requestId leaves the current draft intact.
+	expect(clearChatElicitationDraft(sessionA, "req-2", storage)).toMatchObject({ ok: true, cleared: false });
+	expect(readChatElicitationDraft(sessionA, "req-1", storage)).toBeDefined();
+
+	// Clearing the matching requestId removes the draft and prunes empty storage.
+	expect(clearChatElicitationDraft(sessionA, "req-1", storage)).toMatchObject({ ok: true, cleared: true });
+	expect(readChatElicitationDraft(sessionA, "req-1", storage)).toBeUndefined();
 });
