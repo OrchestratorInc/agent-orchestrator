@@ -3316,10 +3316,9 @@ describe("ChatWorkspace timeline", () => {
 
 	// Claude Code woken by its own background work (a CI watch) asks between AO
 	// turns: the question, its tool call and the work before it carry no turn id.
-	it("docks a question the agent asks between turns and delivers the answer", async () => {
-		const user = userEvent.setup();
-		const onResolveInput = vi.fn();
+	function questionBetweenTurns() {
 		const snapshot = withUserInput("pending");
+		snapshot.controller = { state: "ready" };
 		snapshot.turns = snapshot.turns.map((turn) => ({ ...turn, state: "completed" as const }));
 		const input = snapshot.items.find((item) => item.id === "input-1");
 		if (!input || input.kind !== "activity") throw new Error("missing input activity");
@@ -3338,7 +3337,13 @@ describe("ChatWorkspace timeline", () => {
 				detail: { providerToolName: "AskUserQuestion" }, createdAt: "2026-08-24T00:00:00Z",
 			},
 		);
-		render(<ChatWorkspace snapshot={snapshot} onResolveInput={onResolveInput} />);
+		return snapshot;
+	}
+
+	it("docks a question the agent asks between turns and delivers the answer", async () => {
+		const user = userEvent.setup();
+		const onResolveInput = vi.fn();
+		render(<ChatWorkspace snapshot={questionBetweenTurns()} onResolveInput={onResolveInput} />);
 
 		const dock = within(screen.getByTestId("elicitation-composer-dock"));
 		expect(dock.getAllByText(codexInput.detail.message).length).toBeGreaterThan(0);
@@ -3346,6 +3351,15 @@ describe("ChatWorkspace timeline", () => {
 		await user.click(dock.getByRole("radio", { name: /Native/ }));
 		await user.click(dock.getByRole("button", { name: "Continue" }));
 		expect(onResolveInput).toHaveBeenCalledExactlyOnceWith("input-1", "accept", { first_value: "Native" });
+	});
+
+	// The agent's process holding the question is gone; the next start closes it.
+	it.each(["stopped", "hibernated"] as const)("does not dock a question asked between turns once the agent is %s", (state) => {
+		const snapshot = questionBetweenTurns();
+		snapshot.controller = { state };
+		render(<ChatWorkspace snapshot={snapshot} onResolveInput={vi.fn()} />);
+
+		expect(screen.queryByTestId("elicitation-composer-dock")).not.toBeInTheDocument();
 	});
 
 	it("does not interrupt while an elicitation is open", () => {

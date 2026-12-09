@@ -300,21 +300,23 @@ const NO_SKILLS: ChatSkill[] = [];
  *
  * A request with no turn id belongs to the session rather than a turn, so a
  * turn-scoped one always wins; between equals the later sequence is the live one.
- * It still shows when no turn is running: an agent woken by its own background
- * work (a CI watch, a timer) asks between AO turns, and the daemon closes any
- * pending request whose provider call is gone, so a pending one is answerable.
+ * It still shows when no turn is running, as long as the agent's process is
+ * alive: an agent woken by its own background work (a CI watch, a timer) asks
+ * between AO turns. Once the process is gone the request cannot be answered, and
+ * it stays pending only until the next start closes it.
  */
 function latestPendingInteraction(
 	items: ConversationItem[],
 	activityKind: "approval" | "user_input",
 	turn: ConversationTurn | undefined,
+	providerLive: boolean,
 ): ConversationActivity | undefined {
 	return items.reduce<ConversationActivity | undefined>((latest, item) => {
 		if (
 			item.kind !== "activity" ||
 			item.activityKind !== activityKind ||
 			item.status !== "pending" ||
-			(item.turnId && item.turnId !== turn?.id)
+			(item.turnId ? item.turnId !== turn?.id : !turn && !providerLive)
 		) {
 			return latest;
 		}
@@ -2073,13 +2075,15 @@ function ChatWorkspaceContent({
 
 	const brokenServers = useMemo(() => brokenMcpServers(snapshot), [snapshot]);
 	const editHumanMessage = onEditMessage;
+	// A request asked between turns is answerable only while the agent's process is.
+	const providerLive = snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
 	const pendingApproval = useMemo(
-		() => latestPendingInteraction(snapshot.items, "approval", turn),
-		[snapshot.items, turn],
+		() => latestPendingInteraction(snapshot.items, "approval", turn, providerLive),
+		[snapshot.items, turn, providerLive],
 	);
 	const pendingUserInput = useMemo(
-		() => latestPendingInteraction(snapshot.items, "user_input", turn),
-		[snapshot.items, turn],
+		() => latestPendingInteraction(snapshot.items, "user_input", turn, providerLive),
+		[snapshot.items, turn, providerLive],
 	);
 	const stableSettings = useStableValue(snapshot.settings);
 	// Claude Code compacts at the window picked for it, well before its model's full context.
