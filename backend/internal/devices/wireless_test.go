@@ -24,6 +24,8 @@ type pairingProvider struct {
 	pairErr error
 	// lookErr, when set, is what adb mdns services fails with.
 	lookErr error
+	// stalls makes adb mdns services hang until it is cancelled.
+	stalls bool
 	// connects, when set, puts the phone on the list once paired.
 	connects bool
 	name     string
@@ -31,7 +33,11 @@ type pairingProvider struct {
 	code     string
 }
 
-func (p *pairingProvider) PairingServices(context.Context) (map[string]string, error) {
+func (p *pairingProvider) PairingServices(ctx context.Context) (map[string]string, error) {
+	if p.stalls {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.polls++
@@ -191,6 +197,14 @@ func TestWirelessPairingSaysWhenAdbCannotLook(t *testing.T) {
 	if !strings.Contains(got.Message, "mdns is not running") {
 		t.Fatalf("pairing = %+v, want it failed with adb's error", got)
 	}
+}
+
+// adb stuck looking for phones still lets the code expire on time.
+func TestWirelessPairingExpiresWhileAdbIsStuck(t *testing.T) {
+	fastPairing(t, 30*time.Millisecond, time.Minute)
+	p := &pairingProvider{fakeProvider: phoneFleet(), scanned: func(int) bool { return true }, stalls: true}
+	svc, pairing := startPairing(t, p)
+	waitPairing(t, svc, pairing.ID, PairingExpired)
 }
 
 // A machine without the Android tools has nothing to pair with.
