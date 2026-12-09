@@ -2618,7 +2618,7 @@
 	"shell.sessionActions": "会话操作",
 	"shell.addOrchestrator": "添加编排器",
 	"shell.newOrchestrator": "新建编排器",
-	"shell.newOrchestratorFor": "为 {{name}} 启动编排器",
+	"shell.newOrchestratorFor": "新建编排器 · {{name}}",
 	"shell.removeFromList": "从列表中移除",
 	"shell.activityWorking": "工作中",
 	"shell.activityFixingCi": "正在修复 CI",

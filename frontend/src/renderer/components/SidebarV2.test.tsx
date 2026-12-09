@@ -757,7 +757,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(starter).toHaveTextContent("New orchestrator");
 		expect(starter).not.toHaveTextContent("Project One");
 
-		await user.click(screen.getByRole("button", { name: "Start an orchestrator for Project One" }));
+		await user.click(screen.getByRole("button", { name: "New orchestrator · Project One" }));
 
 		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-1"]);
 		expect(document.querySelector("[data-orchestrator-starter]")).toBeNull();

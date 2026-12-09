@@ -2634,7 +2634,7 @@
 	"shell.sessionActions": "Sitzungsaktionen",
 	"shell.addOrchestrator": "Orchestrator hinzufügen",
 	"shell.newOrchestrator": "Neuer Orchestrator",
-	"shell.newOrchestratorFor": "Orchestrator für {{name}} starten",
+	"shell.newOrchestratorFor": "Neuer Orchestrator · {{name}}",
 	"shell.removeFromList": "Aus Liste entfernen",
 	"shell.activityWorking": "Arbeitet",
 	"shell.activityFixingCi": "CI wird behoben",
