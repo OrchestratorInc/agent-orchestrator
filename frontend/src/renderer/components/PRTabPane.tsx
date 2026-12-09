@@ -223,57 +223,61 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 		</SideGroup>
 	) : null;
 	return (
-		<aside aria-label={t("pr.tab.status")} className={cn("mb-3 flex min-w-0 flex-col rounded-(--radius-control) bg-card py-1 @3xl:absolute @3xl:mb-0 @3xl:w-[220px] @3xl:rounded-none @3xl:bg-transparent @3xl:py-0", sidebar ? "@3xl:top-4 @3xl:right-4" : "@3xl:top-6 @3xl:right-6")} data-testid="pr-tab-side">
-			{stack?.stack ? stackGroup : null}
-			<SideGroup label={t("pr.tab.reviewers")}>
-				{reviewers.length > 0 ? (
-					<ul aria-label={t("pr.tab.reviewers")} className={sideListClass}>
-						{reviewers.map((reviewer) => {
-							const mark = reviewerMark[reviewer.status];
-							return (
-								<li className={sideRowClass} key={reviewer.login} title={t(mark.label)}>
-									<SideMark className={mark.className} icon={mark.icon} state={mark.state} />
-									<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
-									<span className="min-w-0 truncate">{reviewer.login}</span>
-									<span className="sr-only">{t(mark.label)}</span>
-								</li>
-							);
-						})}
-					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : notLoaded(detailsStatus)}
-			</SideGroup>
-			<SideGroup label={t("pr.tab.checks")} note={checksNote}>
-				{checks.length > 0 ? (
-					<div className="flex min-w-0 flex-1 flex-col gap-1.5 @3xl:w-full">
-						{showBar ? <ChecksProgress counts={checkCounts} /> : null}
-						{listed.complete && !showBar ? <SideEmpty>{t("pr.checks.count.skipped", { count: checks.length })}</SideEmpty> : null}
-						{namedChecks.length > 0 ? (
-							<ul aria-label={t("pr.checks.group.failed")} className={sideListClass}>
-								{namedChecks.map((check, index) => {
-									const tone = checkTone[check.status];
-									return (
-										<li className={sideRowClass} key={namedKeys[index]}>
-											<CheckStateGlyph size="sm" state={tone.key} />
-											{check.url ? <AppLink className={sideLinkClass} href={check.url} noHoverPreview rel="noopener noreferrer" target="_blank">{check.name}</AppLink> : <span className="min-w-0 truncate">{check.name}</span>}
-											<span className="sr-only">{t(`pr.checks.status.${tone.key}`)}</span>
-										</li>
-									);
-								})}
-							</ul>
-						) : null}
-						{listed.complete ? null : <span className="text-xs text-passive" data-testid="pr-tab-checks-failing-only">{t("pr.checks.failingOnly")}</span>}
-					</div>
-				) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
-			</SideGroup>
-			{merge ? (
-				<SideGroup>
-					<span className={sideRowClass}>
-						{merge.state || merge.icon ? <SideMark className={merge.className} icon={merge.icon} state={merge.state} /> : <CircleAlert aria-hidden="true" className={cn(markClass, "text-warning")} />}
-						<span className="min-w-0 truncate" title={merge.label}>{merge.label}</span>
-					</span>
+		// Wide, the column spans the pane's full height so its contents can stick
+		// beside the description as it scrolls.
+		<aside aria-label={t("pr.tab.status")} className={cn("mb-3 min-w-0 rounded-(--radius-control) bg-card py-1 @3xl:absolute @3xl:inset-y-0 @3xl:mb-0 @3xl:w-[220px] @3xl:rounded-none @3xl:bg-transparent @3xl:pb-0", sidebar ? "@3xl:right-4 @3xl:pt-4" : "@3xl:right-6 @3xl:pt-6")} data-testid="pr-tab-side">
+			<div className={cn("flex min-w-0 flex-col @3xl:sticky", sidebar ? "@3xl:top-4" : "@3xl:top-6")}>
+				{stack?.stack ? stackGroup : null}
+				<SideGroup label={t("pr.tab.reviewers")}>
+					{reviewers.length > 0 ? (
+						<ul aria-label={t("pr.tab.reviewers")} className={sideListClass}>
+							{reviewers.map((reviewer) => {
+								const mark = reviewerMark[reviewer.status];
+								return (
+									<li className={sideRowClass} key={reviewer.login} title={t(mark.label)}>
+										<SideMark className={mark.className} icon={mark.icon} state={mark.state} />
+										<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
+										<span className="min-w-0 truncate">{reviewer.login}</span>
+										<span className="sr-only">{t(mark.label)}</span>
+									</li>
+								);
+							})}
+						</ul>
+					) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : notLoaded(detailsStatus)}
 				</SideGroup>
-			) : null}
-			{stack?.stack ? null : stackGroup}
+				<SideGroup label={t("pr.tab.checks")} note={checksNote}>
+					{checks.length > 0 ? (
+						<div className="flex min-w-0 flex-1 flex-col gap-1.5 @3xl:w-full">
+							{showBar ? <ChecksProgress counts={checkCounts} /> : null}
+							{listed.complete && !showBar ? <SideEmpty>{t("pr.checks.count.skipped", { count: checks.length })}</SideEmpty> : null}
+							{namedChecks.length > 0 ? (
+								<ul aria-label={t("pr.checks.group.failed")} className={sideListClass}>
+									{namedChecks.map((check, index) => {
+										const tone = checkTone[check.status];
+										return (
+											<li className={sideRowClass} key={namedKeys[index]}>
+												<CheckStateGlyph size="sm" state={tone.key} />
+												{check.url ? <AppLink className={sideLinkClass} href={check.url} noHoverPreview rel="noopener noreferrer" target="_blank">{check.name}</AppLink> : <span className="min-w-0 truncate">{check.name}</span>}
+												<span className="sr-only">{t(`pr.checks.status.${tone.key}`)}</span>
+											</li>
+										);
+									})}
+								</ul>
+							) : null}
+							{listed.complete ? null : <span className="text-xs text-passive" data-testid="pr-tab-checks-failing-only">{t("pr.checks.failingOnly")}</span>}
+						</div>
+					) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
+				</SideGroup>
+				{merge ? (
+					<SideGroup>
+						<span className={sideRowClass}>
+							{merge.state || merge.icon ? <SideMark className={merge.className} icon={merge.icon} state={merge.state} /> : <CircleAlert aria-hidden="true" className={cn(markClass, "text-warning")} />}
+							<span className="min-w-0 truncate" title={merge.label}>{merge.label}</span>
+						</span>
+					</SideGroup>
+				) : null}
+				{stack?.stack ? null : stackGroup}
+			</div>
 		</aside>
 	);
 }
