@@ -14,6 +14,8 @@
  */
 
 import { fileChangeFiles, type ConversationActivity, type ConversationItem } from "../../types/conversation";
+import { activityCommandStep, activityToolStep, pastTenseHoldsOnFailure, type CommandStep } from "./activity-step";
+import { formatMcpToolDisplay } from "../../lib/mcp-tool";
 
 /**
  * Tool names a provider uses for "start a subagent". `Task` is Claude's older name;
@@ -246,6 +248,15 @@ export type SubagentLine =
 	| { kind: "edit"; running: boolean; path: string }
 	| { kind: "tool"; running: boolean; name: string };
 
+function formatSubagentStep(step: ConversationActivity, parsed: CommandStep): string {
+	const running = step.status === "running" || step.status === "pending";
+	const unfinished = step.status === "failed" || step.status === "cancelled" || step.status === "recovered";
+	const verb = running || (unfinished && !pastTenseHoldsOnFailure(parsed)) ? parsed.live : parsed.done;
+	return [verb, parsed.site, parsed.target, parsed.extraCount ? `+${parsed.extraCount}` : undefined]
+		.filter(Boolean)
+		.join(" ");
+}
+
 export function latestSubagentLine(steps: readonly ConversationActivity[]): SubagentLine {
 	const step = steps.at(-1);
 	if (!step) return { kind: "starting" };
@@ -255,11 +266,24 @@ export function latestSubagentLine(steps: readonly ConversationActivity[]): Suba
 		if (text) return { kind: "said", text };
 	}
 	if (step.activityKind === "command") {
-		return { kind: "command", running, command: displayCommand(step.detail?.command ?? step.summary) };
+		const cmd = displayCommand(step.detail?.command ?? step.summary);
+		if (cmd.length > 48 || /(?:&&|\|\||\||\n)/.test(cmd)) {
+			const parsed = activityCommandStep(step);
+			return { kind: "tool", running, name: formatSubagentStep(step, parsed) };
+		}
+		return { kind: "command", running, command: cmd };
 	}
 	if (step.activityKind === "file_change") {
 		const path = fileChangeFiles(step)[0]?.path;
 		if (path) return { kind: "edit", running, path: basename(path) };
+	}
+	if (step.activityKind === "mcp_tool") {
+		const parsed = activityToolStep(step);
+		if (parsed) {
+			return { kind: "tool", running, name: formatSubagentStep(step, parsed) };
+		}
+		const display = formatMcpToolDisplay(step);
+		return { kind: "tool", running, name: [display.label, display.target].filter(Boolean).join(" ") };
 	}
 	return { kind: "tool", running, name: step.detail?.providerToolName ?? step.summary };
 }

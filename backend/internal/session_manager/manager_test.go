@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 var ctx = context.Background()
@@ -2393,6 +2394,9 @@ func TestSpawnOMPEffortInheritanceAndExplicitValidation(t *testing.T) {
 		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return binary, nil },
 		Executable: func() (string, error) { return binary, nil }, NewLaunchID: func() string { return "omp-launch" },
 	})
+	m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "omp-model", IsDefault: true, Efforts: []string{"high"}},
+	}}})
 	rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI, Prompt: "do the work"})
 	if err != nil {
 		t.Fatal(err)
@@ -2412,18 +2416,26 @@ func TestSpawnOMPEffortInheritanceAndExplicitValidation(t *testing.T) {
 	if rec.Metadata.Effort != "high" || initialEffort != "high" {
 		t.Fatalf("OMP effort final=%q initial=%q, want high in both", rec.Metadata.Effort, initialEffort)
 	}
-	for _, effort := range []string{"high", "bogus"} {
-		beforeRows, beforeLaunches := len(st.createdRows), rt.created
-		_, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
-			ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI,
-			AgentConfig: ports.AgentConfig{Effort: effort}, EffortOverride: true, Prompt: "do the work",
-		})
-		if !errors.Is(err, ports.ErrUnsupportedEffort) {
-			t.Fatalf("explicit OMP effort %q error = %v, want unsupported effort", effort, err)
-		}
-		if len(st.createdRows) != beforeRows || rt.created != beforeLaunches {
-			t.Fatalf("explicit OMP effort %q created session row or runtime", effort)
-		}
+	explicitRec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Effort: "high"}, EffortOverride: true, Prompt: "do the work",
+	})
+	if err != nil {
+		t.Fatalf("explicit OMP effort high: %v", err)
+	}
+	if explicitRec.Metadata.Effort != "high" {
+		t.Fatalf("explicit OMP effort final=%q, want high", explicitRec.Metadata.Effort)
+	}
+	beforeRows, beforeLaunches := len(st.createdRows), rt.created
+	_, _, _, err = m.Spawn(t.Context(), ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Effort: "bogus"}, EffortOverride: true, Prompt: "do the work",
+	})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("explicit OMP effort bogus error = %v, want unsupported effort", err)
+	}
+	if len(st.createdRows) != beforeRows || rt.created != beforeLaunches {
+		t.Fatal("explicit OMP bogus effort created session row or runtime")
 	}
 }
 
@@ -7395,14 +7407,16 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	}
 	chatPointer := m.aoSkillPointer(true)
 	for _, want := range []string{
-		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. If you cannot see them, search your tools for them. If you find nothing, read `",
-		"` and use `ao render`. Do not use a built-in visualize skill.",
+		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
+			"call `html_preview` then `html_render` (search tools if hidden; else read `",
+		"` and run `ao render`). Do not use a built-in visualize skill.",
+		"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `",
 	} {
 		if !strings.Contains(chatPointer, want) {
 			t.Fatalf("chat pointer missing %q:\n%s", want, chatPointer)
 		}
 	}
-	if words := len(strings.Fields(chatPointer)); words > 260 {
+	if words := len(strings.Fields(chatPointer)); words > 280 {
 		t.Fatalf("always-on AO skill pointer grew to %d words; keep details in routed command guides:\n%s", words, chatPointer)
 	}
 	if strings.Contains(agent.lastLaunch.Prompt, "You are the human-facing orchestrator") {
@@ -9119,11 +9133,11 @@ func TestSpawn_TUICodexEffortIsResolvedAndPersisted(t *testing.T) {
 	}
 }
 
-// TestSpawn_TUIInheritedEffortIsValidated asserts a Pi, Prime Agent, or Open Interpreter TUI
+// TestSpawn_TUIInheritedEffortIsValidated asserts a Pi, Prime Agent, OMP, or Open Interpreter TUI
 // spawn validates an effort inherited from role settings: a level the model
 // advertises reaches the adapter, and a stale one is cleared before --thinking.
 func TestSpawn_TUIInheritedEffortIsValidated(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOpenInterpreter} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP, domain.HarnessOpenInterpreter} {
 		for _, tc := range []struct {
 			inherited string
 			efforts   []string
@@ -9157,6 +9171,48 @@ func TestSpawn_TUIInheritedEffortIsValidated(t *testing.T) {
 				t.Fatalf("harness %q inherited %q saved effort = %q, want %q", harness, tc.inherited, got, tc.want)
 			}
 		}
+	}
+}
+
+// TestSpawn_ChatOMPInheritedEffortIsCleared asserts that an OMP Chat spawn
+// clears an inherited effort that the selected model does not advertise.
+// When the model does advertise it, the effort is forwarded to the ACP driver's
+// session options (option id "thinking"). Chat clears only unsupported inherited
+// levels; it never silently fails the spawn.
+func TestSpawn_ChatOMPInheritedEffortIsCleared(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		efforts []string
+		want    string
+	}{
+		{name: "supported effort is forwarded", efforts: []string{"low", "high"}, want: "high"},
+		{name: "unsupported inherited effort is cleared", efforts: []string{"low"}},
+		{name: "no catalog listing clears inherited", efforts: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _, _ := newManager()
+			m.chat = &recordingLauncher{}
+			m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+				{ID: "openai/gpt-6.1-sol", IsDefault: true, Efforts: tc.efforts},
+			}}})
+			project := st.projects["mer"]
+			project.Config.Worker = domain.RoleOverride{
+				Harness:     domain.HarnessOMP,
+				AgentConfig: domain.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: "high"},
+			}
+			st.projects["mer"] = project
+
+			rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOMP,
+				RequestedMode: domain.SessionModeChat, Prompt: "do the work",
+			})
+			if err != nil {
+				t.Fatalf("OMP Chat spawn: %v", err)
+			}
+			if got := st.sessions[rec.ID].Metadata.Effort; got != tc.want {
+				t.Fatalf("OMP Chat inherited effort = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -12624,7 +12680,7 @@ func TestSend_PaneFallbackCannotPairLostPromptHookWithPriorTrustedAssistant(t *t
 	dataDir := t.TempDir()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	st, err := sqlite.Open(dataDir)
+	st, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -12767,7 +12823,7 @@ func TestActivitySignal_CASRetryPreservesCorrelatedPermissionPost(t *testing.T) 
 	dataDir := t.TempDir()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	baseStore, err := sqlite.Open(dataDir)
+	baseStore, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -12866,7 +12922,7 @@ func TestSend_PaneFallbackWinsAgainstStaleLifecycleProjection(t *testing.T) {
 	dataDir := t.TempDir()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	baseStore, err := sqlite.Open(dataDir)
+	baseStore, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -684,6 +684,39 @@ describe("open orchestrator on project click", () => {
 	});
 });
 
+describe("left sidebar v2 switch", () => {
+	it("still switches when localStorage.setItem throws", () => {
+		useUiStore.setState({ leftSidebarV2: false });
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("QuotaExceededError");
+		});
+		try {
+			expect(() => useUiStore.getState().setLeftSidebarV2(true)).not.toThrow();
+			expect(useUiStore.getState().leftSidebarV2).toBe(true);
+		} finally {
+			setItemSpy.mockRestore();
+			useUiStore.setState({ leftSidebarV2: false });
+		}
+	});
+});
+
+describe("folder drop request", () => {
+	it("marks a taken drop as handled and leaves the next one pending", () => {
+		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });
+		useUiStore.getState().requestCreateProjectFromPath("/dropped/first");
+		const first = useUiStore.getState().folderDropRequest;
+		expect(first).toEqual({ nonce: 1, path: "/dropped/first" });
+
+		useUiStore.getState().consumeFolderDropRequest(1);
+		expect(useUiStore.getState().folderDropHandledNonce).toBe(1);
+
+		useUiStore.getState().requestCreateProjectFromPath("/dropped/second");
+		expect(useUiStore.getState().folderDropRequest).toEqual({ nonce: 2, path: "/dropped/second" });
+		expect(useUiStore.getState().folderDropHandledNonce).toBe(1);
+		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });
+	});
+});
+
 describe("terminalCopyOnSelect flag", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
