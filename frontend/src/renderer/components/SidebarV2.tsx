@@ -2797,7 +2797,7 @@ function OrchestratorsSection({
 						<TooltipContent>{t("shell.orchestratorsOptions")}</TooltipContent>
 					</Tooltip>
 					<DropdownMenuContent align="end" className="min-w-56" data-orchestrators-menu="">
-						{/* One row per choice, segments side by side, as in the Sessions ⋯ menu. */}
+						{/* Each choice is a label over a segmented track, as in the Sessions ⋯ menu. */}
 						<DropdownMenuSegmentedRow data-orchestrators-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 							{(["compact", "detailed"] as const).map((value) => (
 								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
@@ -3530,8 +3530,8 @@ function SessionsViewMenu({
 				<DropdownMenuItem onSelect={onNewFolder}>{t("shell.newFolder")}</DropdownMenuItem>
 				<DropdownMenuItem onSelect={onNewProject}>{t("shell.newProject")}</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				{/* View choices are one row each, segments side by side, and keep the
-				    menu open, so the list can be tried both ways without reopening it. */}
+				{/* Each view choice is a label over a segmented track, and choosing keeps
+				    the menu open, so the list can be tried both ways without reopening it. */}
 				<DropdownMenuSegmentedRow data-sessions-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 					{(["compact", "detailed"] as const).map((value) => (
 						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
