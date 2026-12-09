@@ -8,7 +8,7 @@ import { APP_LOCALES, type AppLocale } from "../i18n/locales";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
 import { captureRendererEvent } from "./telemetry";
-import { useUiStore, type ChatSendKeyMode } from "../stores/ui-store";
+import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../stores/ui-store";
 import type { ThemePreference, ThemeStyle } from "./theme";
 import { THEMES } from "./theme-palettes";
 import type { TerminalClickMode } from "./terminal-mouse";
@@ -115,6 +115,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "session-interface", section: "general", label: "settings.sessionInterface.label", keywords: ["chat or terminal", "default view"] },
 	{ id: "default-editor", section: "general", label: "settings.defaultEditor.label", keywords: ["preferred editor", "ide", "vscode"] },
 	{ id: "chat-send-key", section: "general", label: "settings.chatSendKey.label", keywords: ["enter to send", "newline", "submit"] },
+	{ id: "chat-follow-up", section: "general", label: "settings.chatFollowUp.label", keywords: ["steer", "queue", "follow up", "mid-turn", "running turn"] },
 	{ id: "version-refresh", section: "general", label: "settings.versionRefresh.label", keywords: ["auto upgrade sessions"] },
 	{ id: "session-retention", section: "general", label: "settings.sessionRetention.label", keywords: ["retention", "cleanup", "purge"] },
 	{ id: "terminal-shell", section: "general", label: "settings.terminalShell.label", keywords: ["zsh", "bash", "fish", "powershell", "shell path"] },
@@ -162,6 +163,7 @@ export type PalettePreferences = {
 	locale: AppLocale;
 	terminalClickMode: TerminalClickMode;
 	chatSendKeyMode: ChatSendKeyMode;
+	chatFollowUpMode: ChatFollowUpMode;
 	toggles: Partial<Record<ToggleId, boolean>>;
 };
 
@@ -214,6 +216,11 @@ const CHOICES: Record<string, { options: (t: TFunction) => Choice[]; current: (p
 		options: (t) => [{ value: "enter", label: t("settings.chatSendKey.enter") }, { value: "mod-enter", label: t("settings.chatSendKey.modEnter") }],
 		current: (prefs) => prefs.chatSendKeyMode,
 		apply: (value) => useUiStore.getState().setChatSendKeyMode(value as ChatSendKeyMode),
+	},
+	"chat-follow-up": {
+		options: (t) => [{ value: "queue", label: t("settings.chatFollowUp.queue") }, { value: "steer", label: t("settings.chatFollowUp.steer") }],
+		current: (prefs) => prefs.chatFollowUpMode,
+		apply: (value) => useUiStore.getState().setChatFollowUpMode(value as ChatFollowUpMode),
 	},
 };
 

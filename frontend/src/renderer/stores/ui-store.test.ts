@@ -506,6 +506,28 @@ describe("chat send key preference", () => {
 	});
 });
 
+describe("chat follow-up mode preference", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ chatFollowUpMode: "queue" });
+	});
+
+	it("defaults to queue, including for an invalid saved value", async () => {
+		expect((await bootStore()).getState().chatFollowUpMode).toBe("queue");
+		vi.resetModules();
+		window.localStorage.setItem("ao.chatFollowUpMode", "invalid");
+		expect((await bootStore()).getState().chatFollowUpMode).toBe("queue");
+	});
+
+	it.each(["queue", "steer"] as const)("persists %s across a renderer restart", async (mode) => {
+		useUiStore.getState().setChatFollowUpMode(mode);
+		expect(useUiStore.getState().chatFollowUpMode).toBe(mode);
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe(mode);
+		expect((await bootStore()).getState().chatFollowUpMode).toBe(mode);
+	});
+});
+
 describe("bot chat style preference", () => {
 	beforeEach(() => {
 		window.localStorage.clear();

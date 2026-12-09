@@ -34,6 +34,7 @@ export type { Theme, ThemePreference, ThemeStyle } from "../lib/theme";
 export { readStoredThemePreference, readStoredThemeStyle, resolveTheme } from "../lib/theme";
 
 export type ChatSendKeyMode = "enter" | "mod-enter";
+export type ChatFollowUpMode = "queue" | "steer";
 /**
  * How a bot's chat is drawn: its replies in bubbles, or the full chat with every step.
  * A view of the same conversation; switching it never changes the session.
@@ -375,6 +376,7 @@ export type UiState = {
 	terminalSelectHintShown: boolean;
 	/** Chat only: plain Enter sends by default; mod-enter reserves it for newlines. */
 	chatSendKeyMode: ChatSendKeyMode;
+	chatFollowUpMode: ChatFollowUpMode;
 	/** Each bot's chat style by bot id; a bot not here opens in Bubbles. */
 	botChatStyles: Record<string, BotChatStyle>;
 	navigationGestures: boolean;
@@ -473,6 +475,7 @@ export type UiState = {
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
 	markTerminalSelectHintShown: () => void;
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
+	setChatFollowUpMode: (mode: ChatFollowUpMode) => void;
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
@@ -607,6 +610,7 @@ const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
 const chatSendKeyModeStorageKey = "ao.chatSendKeyMode";
+const chatFollowUpModeStorageKey = "ao.chatFollowUpMode";
 const botChatStylesStorageKey = "ao.botChatStyles";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
@@ -660,6 +664,10 @@ function initialProjectAvatars() {
 
 function initialChatSendKeyMode(): ChatSendKeyMode {
 	return getLocalStorage()?.getItem(chatSendKeyModeStorageKey) === "mod-enter" ? "mod-enter" : "enter";
+}
+
+function initialChatFollowUpMode(): ChatFollowUpMode {
+	return getLocalStorage()?.getItem(chatFollowUpModeStorageKey) === "steer" ? "steer" : "queue";
 }
 
 /** The bots set to the full chat; anything unreadable or unknown reads as Bubbles. */
@@ -828,6 +836,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	terminalClickMode: initialTerminalClickMode(),
 	terminalSelectHintShown: getLocalStorage()?.getItem(terminalSelectHintShownStorageKey) === "true",
 	chatSendKeyMode: initialChatSendKeyMode(),
+	chatFollowUpMode: initialChatFollowUpMode(),
 	botChatStyles: initialBotChatStyles(),
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
@@ -1043,6 +1052,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setChatSendKeyMode: (chatSendKeyMode) => {
 		getLocalStorage()?.setItem(chatSendKeyModeStorageKey, chatSendKeyMode);
 		set({ chatSendKeyMode });
+	},
+	setChatFollowUpMode: (chatFollowUpMode) => {
+		getLocalStorage()?.setItem(chatFollowUpModeStorageKey, chatFollowUpMode);
+		set({ chatFollowUpMode });
 	},
 	setBotChatStyle: (botId, style) => {
 		// Only the full chat is kept: Bubbles is what a bot not in the list opens in.
