@@ -166,6 +166,8 @@ export interface ConversationTurn {
 	 */
 	rolledBack?: boolean;
 	providerTurnId?: string;
+	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
+	switchTo?: string;
 	/** Failed source whose durable prompt created this retry attempt. */
 	retryOfTurnId?: string;
 	/** A retry attempt exists, even if that child is outside the active branch. */
@@ -401,6 +403,8 @@ export interface CommandDetail {
 	textTruncated?: boolean;
 	command?: string;
 	rawCommand?: string;
+	/** Full web-search query stored by Codex (the activity summary caps it at 120 chars). */
+	query?: string;
 	cwd?: string;
 	output?: string;
 	/**
@@ -458,6 +462,7 @@ export interface CommandDetail {
 	 * child's, never its report or a sign it is working again.
 	 */
 	nestedChild?: boolean;
+	sentToChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
@@ -583,6 +588,19 @@ export interface RenderRef {
 	heights?: Array<[number, number]>;
 }
 
+/** An agent-posted photo or video (`media_post` / `ao media`), shown inline in its turn. */
+export interface MediaRef {
+	id: string;
+	kind: "image" | "video";
+	mimeType: string;
+	title: string;
+	caption?: string;
+	filename?: string;
+	bytes: number;
+	/** Daemon-relative route, `/api/v1/sessions/{id}/media/{mediaId}`. */
+	path: string;
+}
+
 /** An HTML session artifact the agent reported with `ao report --artifact`, named (not framed) in its turn. */
 export interface ArtifactRef {
 	/** Relative to the session's artifact directory, slash-separated. */
@@ -630,6 +648,7 @@ export interface SystemEventDetail {
 		| "context.boundary"
 		| "provider_switch"
 		| "render"
+		| "media"
 		| "artifact"
 		| "workspace.setup"
 		| "workspace.script.run"
@@ -670,6 +689,8 @@ export interface SystemEventDetail {
 	setupHint?: string;
 	/** render */
 	render?: RenderRef;
+	/** media */
+	media?: MediaRef;
 	/** artifact */
 	artifact?: ArtifactRef;
 	/** model.rerouted */

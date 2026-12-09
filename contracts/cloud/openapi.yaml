@@ -1920,6 +1920,67 @@ paths:
                 $ref: "#/components/schemas/ProjectEnvironment"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getBrowserSignins
+      tags: [Projects]
+      description: >-
+        Whether the caller has browser sign-ins saved in the project, with their
+        counts. Never returns cookie values.
+      responses:
+        "200":
+          description: The caller's saved browser sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putBrowserSignins
+      tags: [Projects]
+      description: >-
+        Replace the caller's browser sign-ins in the project. They are stored
+        encrypted and loaded into the agent browser of every session the caller
+        starts in the project, except sessions issue intake starts. The coding
+        agent in those sessions can read every cookie. Localhost cookies are
+        refused with 422 validation_error. The response lists the caller's live
+        sessions in the project, which load the new sign-ins when told to
+        refresh.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutBrowserSigninsInput"
+      responses:
+        "200":
+          description: The saved browser sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteBrowserSignins
+      tags: [Projects]
+      description: >-
+        Delete the caller's browser sign-ins in the project. The response lists
+        the caller's live sessions in the project, whose agent browsers clear
+        their cookies when told to refresh.
+      responses:
+        "200":
+          description: The sign-ins are deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -2705,6 +2766,28 @@ paths:
       responses:
         "204":
           description: The key is revoked.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ServiceKeyId"
+    put:
+      operationId: setServiceKeyComputers
+      tags: [Service Keys]
+      description: >-
+        Replaces the caller-owned key's computer selection. Only computers
+        linked to the caller with an Orchestrator fixed address may be selected.
+        An empty array removes computer access. Service keys cannot call this route.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetServiceKeyComputersInput"
+      responses:
+        "204":
+          description: The computer selection is saved.
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/chat-search:
@@ -10336,6 +10419,11 @@ components:
         revokedAt:
           type: [string, "null"]
           format: date-time
+        computerIds:
+          type: array
+          description: The selected computer IDs. Omission means no computers are selected.
+          items:
+            type: string
     ServiceKeyList:
       type: object
       additionalProperties: false
@@ -10345,6 +10433,33 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ServiceKey"
+        computers:
+          type: array
+          description: The caller's linked computers. Omission means this server does not support key computer access.
+          items:
+            $ref: "#/components/schemas/ServiceKeyComputer"
+    ServiceKeyComputer:
+      type: object
+      additionalProperties: false
+      required: [id, name, fixedAddress]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        fixedAddress:
+          type: boolean
+          description: Whether the computer has an Orchestrator fixed address.
+    SetServiceKeyComputersInput:
+      type: object
+      additionalProperties: false
+      required: [computerIds]
+      properties:
+        computerIds:
+          type: array
+          maxItems: 10
+          items:
+            type: string
     CreateServiceKeyInput:
       type: object
       additionalProperties: false
@@ -11336,6 +11451,64 @@ components:
           maxLength: 200
           pattern: '^[^,]*$'
           description: A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too.
+    BrowserSignins:
+      type: object
+      additionalProperties: false
+      required: [saved, sites, cookies]
+      properties:
+        saved:
+          type: boolean
+        sites:
+          type: integer
+        cookies:
+          type: integer
+        updatedAt:
+          type: string
+          format: date-time
+        sessions:
+          type: array
+          description: The caller's live sessions in the project, returned by PUT and DELETE.
+          items:
+            type: string
+    BrowserSigninCookie:
+      type: object
+      additionalProperties: false
+      required: [name, value, domain, path, secure, httpOnly, expires]
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+        domain:
+          type: string
+          description: A host, or a leading dot for the host and its subdomains. Never localhost.
+        path:
+          type: string
+        secure:
+          type: boolean
+        httpOnly:
+          type: boolean
+        sameSite:
+          type: string
+          enum: ["", Strict, Lax, None]
+        expires:
+          type: number
+          description: Unix seconds; 0 for a session cookie.
+    PutBrowserSigninsInput:
+      type: object
+      additionalProperties: false
+      required: [sites, cookies]
+      properties:
+        sites:
+          type: integer
+          minimum: 1
+          description: How many sites the cookies come from, for counts in logs and the UI.
+        cookies:
+          type: array
+          minItems: 1
+          maxItems: 20000
+          items:
+            $ref: "#/components/schemas/BrowserSigninCookie"
     ProjectEnvironment:
       type: object
       additionalProperties: false

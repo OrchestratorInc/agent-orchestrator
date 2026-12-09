@@ -222,6 +222,7 @@ import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-sh
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
+import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
@@ -258,6 +259,9 @@ import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
 import { createArtifactSnapshotStore, registerArtifactSnapshotIpc, registerArtifactSnapshotProtocol } from "./main/artifact-snapshots";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
+import { AoError } from "../../packages/shared/telemetry/ao-error";
+import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
+import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
 import { pruneCloudArtifactFolders, registerCloudArtifactIpc } from "./main/cloud-artifact-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
@@ -271,7 +275,14 @@ import { registerBrowserVaultIpc } from "./main/browser-vault-ipc";
 import { VaultStore } from "./main/browser-vault-store";
 import { vaultPlatformSupported } from "./main/browser-vault";
 import { createWindowComposition, type WindowComposition } from "./main/window-composition";
-import { captureWindowState, readWindowState, resolveRestoredWindowState, writeWindowState } from "./main/window-state";
+import {
+	captureWindowState,
+	readWindowState,
+	readWindowTranslucencyPreference,
+	resolveRestoredWindowState,
+	writeWindowState,
+	writeWindowTranslucencyPreference,
+} from "./main/window-state";
 import { AgentBrowserRuntime } from "./main/agent-browser-runtime";
 import { sameBrowserRuntimeIdentity, type BrowserRuntimeIdentity } from "./main/browser-runtime-identity";
 import { connectSupervisor, type SupervisorLinkHandle } from "./main/supervisor-link";
@@ -755,6 +766,9 @@ let rendererWindowBackground: string | null = null;
 // macOS window transparency: the shell paints translucent surfaces and the
 // native vibrancy material underneath blurs the desktop.
 let windowTranslucent = false;
+// Whether the active BaseWindow was constructed with `transparent: true`
+// (constructor-only in Electron). When false, the OS window is genuinely opaque.
+let mainWindowTransparent = false;
 // Interface v2 sits the shell 2px further from the window edges, native buttons
 // included (shared/window-chrome.ts). The renderer reports it per document.
 let macWindowEdgeExtra = 0;
@@ -770,13 +784,14 @@ const appliedNativeBackground = new WeakMap<BaseWindow, { vibrancy: string | nul
  */
 function syncNativeWindowBackground(force = false): void {
 	if (!windowComposition || !mainWindow || mainWindow.isDestroyed()) return;
-	const vibrancy = process.platform === "darwin" && windowTranslucent ? "under-window" : null;
-	const color = windowTranslucent
+	const activeTranslucent = process.platform === "darwin" && mainWindowTransparent && windowTranslucent;
+	const vibrancy = activeTranslucent ? "under-window" : null;
+	const color = activeTranslucent
 		? "#00000000"
 		: rendererWindowBackground ??
 			(nativeTheme.shouldUseDarkColors ? NATIVE_WINDOW_BACKGROUND_DARK : NATIVE_WINDOW_BACKGROUND_LIGHT);
 	const applied = appliedNativeBackground.get(mainWindow);
-	if (process.platform === "darwin" && (force || applied?.vibrancy !== vibrancy)) {
+	if (process.platform === "darwin" && mainWindowTransparent && (force || applied?.vibrancy !== vibrancy)) {
 		mainWindow.setVibrancy(vibrancy);
 	}
 	if (force || applied?.color !== color) mainWindow.setBackgroundColor(color);
@@ -826,6 +841,9 @@ protocol.registerSchemesAsPrivileged([
 	// Cached artifact previews, loaded by the cards' <img>s (main/artifact-snapshots.ts). Secure, so
 	// the app:// renderer may show them.
 	{ scheme: ARTIFACT_SNAPSHOT_SCHEME, privileges: { standard: true, secure: true } },
+	// User-opened local media files outside the session workspace (main/local-file.ts).
+	// Token-gated per open; corsEnabled + supportFetchAPI + stream enable PDF.js fetches and <video>/<audio> Range seeks.
+	{ scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true } },
 ]);
 
 // Only the app's single instance claims (or, for a loopback dev build,
@@ -1042,6 +1060,7 @@ function armSideStateBackstop(): void {
 	sideStateTimer = setInterval(() => {
 		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) sideLaunchRecovery.captureCloseInBackground();
 	}, SIDE_STATE_BACKSTOP_MS);
+	sideStateTimer.unref?.();
 }
 
 const sideLaunchRecovery = new SideLaunchRecovery({
@@ -1296,6 +1315,10 @@ async function createWindowInternal(): Promise<void> {
 		screen.getAllDisplays(),
 		{ minWidth: 960, minHeight: 640 },
 	);
+	const wantTransparentWindow =
+		process.platform === "darwin" && readWindowTranslucencyPreference(app.getPath("userData"));
+	mainWindowTransparent = wantTransparentWindow;
+	windowTranslucent = wantTransparentWindow;
 	const windowOptions: Electron.BaseWindowConstructorOptions = {
 		width: restoredWindowState?.bounds.width ?? 1320,
 		height: restoredWindowState?.bounds.height ?? 860,
@@ -1326,13 +1349,16 @@ async function createWindowInternal(): Promise<void> {
 					}
 				: {
 						titleBarStyle: "hiddenInset" as const,
-						// Window transparency: an opaque window keeps Chromium's compositor
-						// opaque, hiding the vibrancy view. Transparent windows still paint
-						// the theme colour via setBackgroundColor unless window transparency
-						// is enabled in Appearance.
-						transparent: true,
-						// Keep the window-transparency blur vivid when the window loses focus.
-						visualEffectState: "active" as const,
+						// Only construct a transparent/vibrant NSWindow when macOS window
+						// transparency is enabled; when disabled, an opaque BaseWindow lets
+						// Chromium composite without WindowServer alpha-blending overhead.
+						// `followWindow` drops live blur to a static fill when unfocused.
+						...(wantTransparentWindow
+							? {
+									transparent: true,
+									visualEffectState: "followWindow" as const,
+								}
+							: {}),
 						// Center on the shared header; zoom/resize synchronization follows below.
 						trafficLightPosition: { x: MAC_WINDOW_BUTTON_X, y: MAC_TRAFFIC_LIGHT_ROW_HEIGHT / 2 - MAC_WINDOW_BUTTON_RADIUS },
 					}),
@@ -1629,16 +1655,41 @@ async function createWindowInternal(): Promise<void> {
 		});
 	}
 
-	// Resizes fire per frame, so they only push what changed; show, restore,
-	// reload and zoom re-apply the native background in full.
+	// Resizes fire per frame, so debounce native chrome sync during a drag and
+	// flush immediately once a resize settles, skipping unchanged zoom factors;
+	// show, restore, reload and zoom re-apply the native background in full.
+	let lastSentZoomFactor: number | null = null;
+	let resizeChromeTimer: ReturnType<typeof setTimeout> | null = null;
 	const syncWindowChrome = (force = true) => {
+		if (resizeChromeTimer) {
+			clearTimeout(resizeChromeTimer);
+			resizeChromeTimer = null;
+		}
 		if (!mainWindow || shellWebContents.isDestroyed()) return;
 		syncNativeWindowBackground(force);
 		if (process.platform === "darwin") syncMacWindowButtons(mainWindow, shellWebContents, macWindowEdgeExtra);
-		shellWebContents.send("window:zoom", shellWebContents.getZoomFactor());
+		const zoom = shellWebContents.getZoomFactor();
+		if (force || zoom !== lastSentZoomFactor) {
+			lastSentZoomFactor = zoom;
+			shellWebContents.send("window:zoom", zoom);
+		}
 	};
-	// Resize/zoom and fullscreen exit can reset AppKit's button placement.
-	mainWindow.on("resize", () => syncWindowChrome(false));
+	const scheduleResizeChromeSync = () => {
+		if (resizeChromeTimer) clearTimeout(resizeChromeTimer);
+		resizeChromeTimer = setTimeout(() => {
+			resizeChromeTimer = null;
+			syncWindowChrome(false);
+		}, 120);
+	};
+	// Resize settle, zoom, and fullscreen exit can reset AppKit's button placement.
+	mainWindow.on("resize", scheduleResizeChromeSync);
+	mainWindow.on("resized", () => syncWindowChrome(false));
+	mainWindow.on("closed", () => {
+		if (resizeChromeTimer) {
+			clearTimeout(resizeChromeTimer);
+			resizeChromeTimer = null;
+		}
+	});
 	mainWindow.on("show", () => syncWindowChrome());
 	mainWindow.on("restore", () => syncWindowChrome());
 	shellWebContents.on("did-finish-load", () => syncWindowChrome());
@@ -1664,8 +1715,18 @@ async function createWindowInternal(): Promise<void> {
 	mainWindow.on("unmaximize", pushMaximized);
 	// Whether the person is using the app follows the window's focus and visibility.
 	const refreshAttention = () => desktopAttention?.refresh();
-	mainWindow.on("focus", refreshAttention);
-	mainWindow.on("blur", refreshAttention);
+	const pushFocused = () => {
+		if (!mainWindow || mainWindow.isDestroyed()) return;
+		getShellWebContents()?.send("window:focused", mainWindow.isFocused());
+	};
+	mainWindow.on("focus", () => {
+		refreshAttention();
+		pushFocused();
+	});
+	mainWindow.on("blur", () => {
+		refreshAttention();
+		pushFocused();
+	});
 	mainWindow.on("show", refreshAttention);
 	mainWindow.on("hide", refreshAttention);
 	mainWindow.on("minimize", refreshAttention);
@@ -1893,6 +1954,22 @@ const editorHandoff = createEditorHandoff({
 		fileIcon: async (filePath) => (await app.getFileIcon(filePath, { size: "normal" })).toDataURL(),
 	}),
 	logError: (message, error) => console.error(message, error),
+});
+
+const localFileService = createLocalFileService({
+	platform: process.platform,
+	homeDir: os.homedir(),
+	resolveWorkspace: resolveSessionWorkspaceForDesktop,
+	resolveArtifactDir: resolveSessionArtifactDirForDesktop,
+	openPath: async (filePath) => {
+		const error = await shell.openPath(filePath);
+		if (error) throw new AoError("LOCAL_FILE_OPEN_FAILED", error);
+	},
+	revealPath: async (filePath) => {
+		if (!(await stat(filePath).catch(() => undefined))) throw new AoError("LOCAL_FILE_NOT_FOUND", `${filePath} does not exist`);
+		shell.showItemInFolder(filePath);
+	},
+	realPath: (candidatePath) => realpath(candidatePath),
 });
 
 // How long to wait for the login shell to print its env before giving up. A
@@ -3610,6 +3687,14 @@ ipcMain.handle("editorHandoff:copyWorkspacePath", (event, sessionId: string) => 
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted editor handoff request.");
 	return editorHandoff.copyWorkspacePath(typeof sessionId === "string" ? sessionId : "");
 });
+ipcMain.handle("localFile:inspect", (event, input) => {
+	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
+	return localFileService.inspect(input && typeof input === "object" ? input : { sessionId: "", path: "" });
+});
+ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
+	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
+	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
+});
 ipcMain.handle("app:getVersion", () => app.getVersion());
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
@@ -3767,6 +3852,7 @@ ipcMain.handle("window:getZoomFactor", () => {
 });
 ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false);
 ipcMain.handle("window:isMaximized", () => mainWindow?.isMaximized() ?? false);
+ipcMain.handle("window:isFocused", () => mainWindow?.isFocused() ?? true);
 
 // Drive Electron's nativeTheme from the app's theme preference so embedded
 // preview WebContentsViews (which follow prefers-color-scheme) flip in step with
@@ -3808,10 +3894,17 @@ ipcMain.handle("theme:set-window-background", (_event, color: unknown) => {
 ipcMain.handle("theme:set-window-translucent", (_event, enabled: unknown) => {
 	// No early return when the value is unchanged: each new shell document asks
 	// again, and re-applying is cheap and recovers any native state that drifted.
-	if (process.platform !== "darwin" || typeof enabled !== "boolean") return;
-	if (!mainWindow || mainWindow.isDestroyed()) return;
+	if (process.platform !== "darwin" || typeof enabled !== "boolean") {
+		return { applied: true, requiresRestart: false };
+	}
+	const persisted = writeWindowTranslucencyPreference(app.getPath("userData"), enabled);
+	if (!mainWindow || mainWindow.isDestroyed()) {
+		return { applied: !enabled, requiresRestart: enabled && persisted };
+	}
 	windowTranslucent = enabled;
 	syncNativeWindowBackground(true);
+	const needsTransparentWindow = enabled && !mainWindowTransparent;
+	return { applied: !needsTransparentWindow, requiresRestart: needsTransparentWindow && persisted };
 });
 
 ipcMain.handle("theme:set-interface-v2", (_event, enabled: unknown) => {
@@ -5003,6 +5096,18 @@ registerCloudFolderPushIpc(ipcMain, {
 	},
 	chosenFolder: isChosenFolder,
 });
+registerCloudSigninsIpc(ipcMain, {
+	readCookies: (sourceId, profileIds, signal) => {
+		if (!browserProfileImporter) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser import is unavailable.");
+		return browserProfileImporter.readCookies(sourceId, profileIds, signal);
+	},
+	controlPlaneUrl: cloudControlPlaneUrl,
+	getToken: () => getCloudAccessToken(cloudDataDir()),
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
+});
 ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
 
@@ -5348,6 +5453,26 @@ app.whenReady().then(async () => {
 	app.on("browser-window-focus", () => recheckSavedSignIn(cloudDataDir()));
 	void refreshGitHubOwners();
 	const authority = new TelemetryPolicyAuthority({ dataDir: desktopDataDir, packagedDefault: app.isPackaged, platform: process.platform });
+	let telemetryRetryTimer: ReturnType<typeof setInterval> | null = null;
+	const syncTelemetryRetryTimer = (view: TelemetryPolicyView) => {
+		const retryable = telemetryPolicyRetryable(view);
+		if (retryable && !telemetryRetryTimer) {
+			telemetryRetryTimer = setInterval(() => {
+				if (!telemetryPolicyRetryable(policyController.snapshot())) {
+					if (telemetryRetryTimer) {
+						clearInterval(telemetryRetryTimer);
+						telemetryRetryTimer = null;
+					}
+					return;
+				}
+				void policyController.retryPendingCleanup();
+			}, 1_000);
+			telemetryRetryTimer.unref();
+		} else if (!retryable && telemetryRetryTimer) {
+			clearInterval(telemetryRetryTimer);
+			telemetryRetryTimer = null;
+		}
+	};
 	const policyController = new DesktopTelemetryController({
 		authority,
 		environmentAllowsEvents: rendererTelemetryEnabled(process.env, app.isPackaged),
@@ -5355,6 +5480,7 @@ app.whenReady().then(async () => {
 		clearTransportCache: () => clearMainSentryCache(app.getPath("userData")),
 		clearRendererQueues: clearRendererTelemetryQueues,
 		broadcast: (view) => {
+			syncTelemetryRetryTimer(view);
 			for (const shellContents of trustedShellWebContents.values()) if (!shellContents.isDestroyed()) shellContents.send(TELEMETRY_POLICY_CHANGED_CHANNEL, view);
 		},
 	});
@@ -5364,7 +5490,7 @@ app.whenReady().then(async () => {
 	// Handled main failures (including any held from before this point) go
 	// through the same consent check as renderer captures.
 	setMainErrorSink((capture) => { policyController.captureMain(capture); });
-	setInterval(() => { if (telemetryPolicyRetryable(policyController.snapshot())) void policyController.retryPendingCleanup(); }, 1_000).unref();
+	syncTelemetryRetryTimer(policyController.snapshot());
 	// Capture install provenance BEFORE relocation. moveToApplicationsFolder()
 	// relaunches from /Applications WITHOUT forwarding our --installed-via arg, and
 	// code past a successful move never runs in this instance, so a post-move-only
@@ -5443,6 +5569,13 @@ app.whenReady().then(async () => {
 		installDevRendererFraming(session.defaultSession, MAIN_WINDOW_VITE_DEV_SERVER_URL);
 	}
 	registerArtifactSnapshotProtocol({ protocol, store: artifactSnapshotStore });
+	registerLocalFileProtocol({
+		protocol,
+		store: localFileService,
+		allowedOrigins: !app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== "undefined" && MAIN_WINDOW_VITE_DEV_SERVER_URL
+			? [MAIN_WINDOW_VITE_DEV_SERVER_URL]
+			: [],
+	});
 	// Which account owns the cached Cloud previews from the last run, so a different or lost one clears them
 	// even if the app quit before it could.
 	// A sign-in hidden by a secure storage outage is not a lost one: leave the previews, and let the

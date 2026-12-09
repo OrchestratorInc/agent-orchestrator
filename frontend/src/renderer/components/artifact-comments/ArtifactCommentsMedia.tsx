@@ -338,7 +338,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 
 	const overlay = box ? (
 		<div
-			className={cn("absolute touch-none", onPick ? "cursor-crosshair" : "cursor-pointer")}
+			className={cn("absolute touch-none", onPick && "cursor-crosshair")}
+			data-pointer-control={!onPick && kind === "video" ? "" : undefined}
 			data-testid="artifact-comments-media-overlay"
 			onPointerCancel={() => setDrag(null)}
 			onPointerDown={(event) => {
@@ -562,7 +563,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 							aria-valuemin={0}
 							aria-valuenow={Math.round(time)}
 							aria-valuetext={formatArtifactCommentTime(time)}
-							className="relative h-1.5 min-w-0 flex-1 cursor-pointer rounded-full bg-muted focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-foreground"
+							className="relative h-1.5 min-w-0 flex-1 rounded-full bg-muted focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-foreground"
 							onKeyDown={(event) => {
 								if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 								event.preventDefault();
@@ -633,7 +634,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 								{PLAYBACK_SPEEDS.map((choice) => (
 									<OptionMenuItem active={choice === speed} key={choice} onSelect={() => setSpeed(choice)} radio>
 										<span className="flex-1 tabular-nums">{t("files.video.speedValue", { speed: choice })}</span>
-										<Check aria-hidden="true" className={cn("size-3 shrink-0", choice !== speed && "invisible")} />
+										<Check aria-hidden="true" className={cn("size-icon-xs shrink-0", choice !== speed && "invisible")} />
 									</OptionMenuItem>
 								))}
 							</OptionMenuContent>

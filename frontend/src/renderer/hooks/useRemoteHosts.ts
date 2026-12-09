@@ -26,6 +26,27 @@ function failureReasonOf(error: unknown): RemoteHost["failureReason"] {
 	return undefined;
 }
 
+function sameHost(a: RemoteHost, b: RemoteHost): boolean {
+	return a.hostId === b.hostId && a.label === b.label && a.url === b.url && a.status === b.status && a.failureReason === b.failureReason;
+}
+
+/**
+ * `next`, keeping each host and the list itself from `previous` where nothing
+ * changed. An offline machine is retried every few seconds and every attempt
+ * rebuilt the list, so the shell, the sidebar and every reader of its context
+ * re-rendered each time although the machine was still offline.
+ */
+export function keepUnchangedHosts(previous: RemoteHost[], next: RemoteHost[]): RemoteHost[] {
+	let changed = previous.length !== next.length;
+	const kept = next.map((host, index) => {
+		const before = previous[index];
+		if (before && sameHost(before, host)) return before;
+		changed = true;
+		return host;
+	});
+	return changed ? kept : previous;
+}
+
 export function retryDelayMs(attempt: number, random = Math.random()): number {
 	const ceiling = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** attempt);
 	return Math.round(ceiling / 2 + (ceiling / 2) * random);
@@ -100,8 +121,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		const current = () => enabledRef.current && accountRef.current === account && refreshGeneration.current === generation
 			&& latestAttempt.current.get(saved.hostId) === id;
 		const shouldAdopt = () => current() && savedHostUrls.current.get(saved.hostId) === saved.url;
-		const settle = (change: Partial<RemoteHost>) => setHosts((list) => list.map((host) =>
-			host.hostId === saved.hostId && host.url === saved.url ? { ...host, failureReason: undefined, ...change } : host));
+		const settle = (change: Partial<RemoteHost>) => setHosts((list) => keepUnchangedHosts(list, list.map((host) =>
+			host.hostId === saved.hostId && host.url === saved.url ? { ...host, failureReason: undefined, ...change } : host)));
 		try {
 			const connected = await connectHost(saved.url, saved.hostId, shouldAdopt);
 			if (!shouldAdopt()) {
@@ -144,14 +165,14 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		if (!current()) return;
 		savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
 		setListed(true);
-		setHosts((previous) => saved.map((host): RemoteHost => {
+		setHosts((previous) => keepUnchangedHosts(previous, saved.map((host): RemoteHost => {
 			const before = previous.find((entry) => entry.hostId === host.hostId && entry.url === host.url);
 			if (before?.status === "connected") return { ...host, status: "connected" };
 			if (quiet && before?.status === "offline") {
 				return { ...host, status: "offline", ...(before.failureReason ? { failureReason: before.failureReason } : {}) };
 			}
 			return { ...host, status: "connecting" };
-		}));
+		})));
 		await Promise.all(saved.map((host) => attempt(host, generation, accountId)));
 	}, [attempt, cloudBaseUrl, accountId]);
 

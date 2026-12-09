@@ -13,6 +13,9 @@ export const ARCHIVE_CLOUD_SESSION_CONFIRM = {
 	message: "You can always restore it from the Archive section later — its conversation and work are kept. Files attached to its messages are deleted.",
 } as const;
 
+/** The offering feature a control plane that lets an organization share its sessions lists (the desktop's SHARE_FEATURE). */
+export const SHARE_FEATURE = "share";
+
 /** The sheet's Archive subtitle for a cloud session: two lines at most, as the local one's. */
 export const ARCHIVE_CLOUD_SESSION_HINT = "Stops the agent. Keeps its work; deletes attached files.";
 
@@ -40,6 +43,11 @@ export type CloudSessionMenuState = {
 	 * these to a guest.
 	 */
 	shared?: boolean;
+	/**
+	 * This person may share it, as the desktop offers Share session: a session
+	 * of their own organization, where Cloud offers sharing, still running.
+	 */
+	canShare?: boolean;
 };
 
 /**
@@ -68,6 +76,7 @@ export function cloudSessionMenuGroups(state: CloudSessionMenuState): Conversati
 	];
 	const worker: ConversationMenuItem[] = [
 		...(state.shared ? [] : [item("pin")]),
+		...(state.canShare && !state.shared && !state.terminated ? [item("share")] : []),
 		...(state.pullRequest ? [{ ...item("pull_requests"), subtitle: `Pull request #${state.pullRequest.number}` }] : []),
 	];
 	// As a local chat's sheet: the switch sits with the session, above Archive.

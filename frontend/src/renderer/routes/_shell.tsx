@@ -8,9 +8,7 @@ import { CatchBoundary, createFileRoute, Outlet, useMatch, useNavigate, useParam
 import { isCancelledError, useQueryClient } from "@tanstack/react-query";
 import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus } from "@/components/app-icons";
-import { motion, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
-import { shellPanelTransition } from "@/lib/motion-spring";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
@@ -50,6 +48,8 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
+import { SidebarV2 } from "../components/SidebarV2";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -87,7 +87,8 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
-import { applyWindowTranslucency } from "../lib/window-translucency";
+import { applyPointerCursor } from "../lib/pointer-cursor";
+import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
 import { handleModifierLinkClick } from "../lib/external-link-policy";
 import { recordProjectOpened } from "../lib/project-history";
@@ -223,10 +224,9 @@ function useRoutedProjectIsCloud(): boolean {
 }
 
 function ShellLayoutWithSettings() {
-	const routedProjectIsCloud = useRoutedProjectIsCloud();
 	return (
-		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
-			<ShellLayout />
+		<SettingsProvider useRoutedProjectIsCloud={useRoutedProjectIsCloud}>
+			<MemoShellLayout />
 			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
 			<ExitFeedbackPrompt />
 			{/* Outside ShellLayout, so links it holds survive every route and the
@@ -416,11 +416,14 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
+	// Developer Mode's "Left sidebar v2" swaps the whole left sidebar; both take the same props.
+	const LeftSidebar = useLeftSidebarV2Enabled() ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
 	const newDesktopUi = useUiStore(newDesktopUiEnabled);
+	const pointerCursor = useUiStore((state) => state.pointerCursor);
 	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
 	// show, so the shell's frame changes in the same commit as the page inside it.
 	// The resolved location lands a commit later, which painted a session's tabs
@@ -498,7 +501,6 @@ function ShellLayout() {
 	const workspaceStartupBaselineRef = useRef(0);
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
 	const centerPaneRef = useRef<HTMLDivElement>(null);
-	const prefersReducedMotion = useReducedMotion();
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
@@ -514,14 +516,7 @@ function ShellLayout() {
 		limitHistory: Promise.resolve(),
 		devices: Promise.resolve(),
 	});
-	const isSidebarOpen = useUiStore(sidebarIsVisible);
 	const toggleSidebar = useUiStore((state) => state.toggleSidebar);
-	const sidebarHasLayout = useUiStore(sidebarOccupiesLayout);
-	// The drag strip above the sidebar must be exactly as wide as the sidebar.
-	// `--ao-sidebar-w` only reaches the strip if it already exists when the
-	// sidebar first applies its saved width, so measure the sidebar instead
-	// (see the effect after `isStartupLoading`).
-	const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	const requestCreateProjectFromPath = useUiStore((state) => state.requestCreateProjectFromPath);
@@ -804,27 +799,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [workspaceShown]);
-	// The startup loader renders no sidebar, so measure again once the shell
-	// mounts it. Otherwise the strip keeps the 240px default and its fill
-	// paints over the center panel's top-left corner beside a narrower sidebar.
-	useEffect(() => {
-		if (!isMac || !sidebarHasLayout || isStartupLoading) return;
-		let observer: ResizeObserver | undefined;
-		const frame = requestAnimationFrame(() => {
-			const el = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-			if (!el) return;
-			observer = new ResizeObserver(([entry]) => setSidebarWidthPx(entry.target.getBoundingClientRect().width));
-			observer.observe(el);
-		});
-		return () => {
-			cancelAnimationFrame(frame);
-			observer?.disconnect();
-		};
-	}, [sidebarHasLayout, isStartupLoading]);
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the row below the current one on screen.
-	const sidebarSessionOrder = useCallback(() => {
+	const sidebarSessionOrder = useCallback((includeHidden = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
 			workspaces: workspacesRef.current,
@@ -832,6 +810,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			projectOrder,
 			pinnedProjectIds,
 			sessionOrders,
+			includeHidden,
 		});
 	}, []);
 	const openNavSession = useCallback(
@@ -846,7 +825,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
 			const target = stepSessionNav(
-				sidebarSessionOrder(),
+				// An attention jump also reaches sessions inside a collapsed folder.
+				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
@@ -1282,11 +1262,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		void retryRemoteHostsNow();
 		void queryClient.invalidateQueries({ queryKey: ["remote-workspaces"] });
 	}, [queryClient, retryRemoteHostsNow]);
-	// A new handler on every shell render would rebuild the sidebar context and
-	// re-render every row button that reads it.
+	// Read the current visibility from the store inside the handler so toggling
+	// the sidebar never invalidates this callback or re-renders AppShell.
 	const handleSidebarOpenChange = useCallback((open: boolean) => {
-		if (open !== isSidebarOpen) toggleSidebar();
-	}, [isSidebarOpen, toggleSidebar]);
+		if (open !== sidebarIsVisible(useUiStore.getState())) toggleSidebar();
+	}, [toggleSidebar]);
 
 	const restartOrchestrator = useCallback(
 		async (projectId: string, mode?: "chat" | "tui", approvalMode?: "bypass-permissions") => {
@@ -1417,6 +1397,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// translucent plate over the native vibrancy blur (styles.css, "macOS window
 	// transparency").
 	const windowTranslucent = isMac && windowTranslucency;
+	const windowTranslucencyRestartRequired = useWindowTranslucencyRestartRequired();
+	const activeWindowTranslucent = windowTranslucent && !windowTranslucencyRestartRequired;
 
 	// Match the native window background to the sidebar fill, following both the
 	// mode and the color theme. Deferred a frame so data-theme and
@@ -1424,13 +1406,13 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// window paints no background, and the read forces a whole-document style
 	// recalc mid-switch, so it is skipped there.
 	useEffect(() => {
-		if (windowTranslucent) return;
+		if (activeWindowTranslucent) return;
 		const frame = requestAnimationFrame(() => {
 			const color = resolveCssColorToHex("--sidebar");
 			if (color) void aoBridge.theme?.setWindowBackground(color);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
@@ -1438,6 +1420,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(() => {
 		applyNewDesktopUi(newDesktopUi);
 	}, [newDesktopUi]);
+	useEffect(() => {
+		applyPointerCursor(pointerCursor);
+	}, [pointerCursor]);
 
 	useFollowSystemTheme();
 
@@ -1706,31 +1691,40 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(projectId: string) => void navigate({ to: "/projects/$projectId", params: { projectId } }),
 		[navigate],
 	);
+	// Keep context action identities permanent so workspace updates never push a
+	// new ShellContext value through every useShell() consumer in the app.
+	const stableCloneProject = useLatestCallback(cloneProject);
+	const stableCreateProject = useLatestCallback(createProject);
+	const stableInitializeProjectRepository = useLatestCallback(initializeProjectRepository);
+	const stableOpenRemoteProjectSettings = useLatestCallback((hostId: string, projectId: string) => openProjectSettings(projectId, hostId));
+	const stableRemoveProject = useLatestCallback(removeProject);
+	const stableRetryRemoteHosts = useLatestCallback(retryRemoteHosts);
+	const stableValidateImport = useLatestCallback(validateImport);
 	const shellContextValue = useMemo(
 		() => ({
 			daemonStatus,
 			workspaceStartupState,
-			cloneProject,
-			createProject,
-			initializeProjectRepository,
-			openRemoteProjectSettings: (hostId: string, projectId: string) => openProjectSettings(projectId, hostId),
+			cloneProject: stableCloneProject,
+			createProject: stableCreateProject,
+			initializeProjectRepository: stableInitializeProjectRepository,
+			openRemoteProjectSettings: stableOpenRemoteProjectSettings,
 			openProject,
 			remoteHosts,
-			removeProject,
-			retryRemoteHosts,
-			validateImport,
+			removeProject: stableRemoveProject,
+			retryRemoteHosts: stableRetryRemoteHosts,
+			validateImport: stableValidateImport,
 		}),
 		[
-			cloneProject,
-			createProject,
 			daemonStatus,
-			initializeProjectRepository,
-			openProjectSettings,
 			openProject,
 			remoteHosts,
-			removeProject,
-			retryRemoteHosts,
-			validateImport,
+			stableCloneProject,
+			stableCreateProject,
+			stableInitializeProjectRepository,
+			stableOpenRemoteProjectSettings,
+			stableRemoveProject,
+			stableRetryRemoteHosts,
+			stableValidateImport,
 			workspaceStartupState,
 		],
 	);
@@ -1773,7 +1767,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					>
 						<div className="relative isolate flex w-[min(420px,calc(100vw-48px))] flex-col items-center gap-3 rounded-welcome-panel border border-dashed border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] p-8 text-center shadow-[var(--shadow-import-modal)]">
 							<span className="grid size-11 place-items-center rounded-xl bg-[var(--color-bg-import-chip)] text-[var(--color-text-import-muted)]">
-								<FolderPlus className="size-5" aria-hidden="true" />
+								<FolderPlus className="size-icon-lg" aria-hidden="true" />
 							</span>
 							<p className="text-subtitle font-semibold text-[var(--color-text-import-title)]">
 								{t("createProject.dropToAdd")}
@@ -1827,50 +1821,39 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
             menu); paints the chrome the frameless window drops. Renders null on
             macOS/Linux. */}
 				<WindowTitlebar onBack={settingsPage?.close} />
-				{/* Controlled by the ui-store so TitlebarNav / Topbar toggles (which
-			    call the store directly) stay in sync. Direct dragging scopes its
-			    width override to the sidebar's layout consumers. */}
-				<SidebarProvider
-					className="min-h-0 flex-1 flex-col overflow-x-hidden"
-					keyboardShortcut={false}
+				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
+			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
+				<ShellSidebarFrame
+					isStartupLoading={isStartupLoading}
+					isFullScreen={isFullScreen}
+					trafficLightBand={trafficLightBand}
+					trafficLightDragActive={trafficLightDragActive}
+					sidebarDragStripRef={sidebarDragStripRef}
 					onOpenChange={handleSidebarOpenChange}
-					open={!isStartupLoading && isSidebarOpen}
-					style={
-						{
-							"--sidebar-width": "var(--size-sidebar-default)",
-							"--sidebar-width-icon": "var(--size-sidebar-icon)",
-						} as CSSProperties
+					sidebar={
+						<LeftSidebar
+							underTopbar={isMac || isWindows || isLinux}
+							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
+							onCloneProject={cloneProject}
+							onCreateProject={createProject}
+							onInitializeProject={initializeProjectRepository}
+							onRemoveProject={removeProject}
+							resizeAuxiliaryTargetRef={sidebarDragStripRef}
+							workspaceError={workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
+							workspaces={workspaces}
+							remoteHosts={remoteHosts}
+							onCreateRemoteProject={createRemoteProject}
+							onInitializeRemoteProject={initializeRemoteProject}
+							onOpenRemoteProject={openRemoteProjectFromSidebar}
+							onOpenRemoteOrchestrator={openRemoteOrchestratorFromSidebar}
+							onConfigureRemoteProject={configureRemoteProjectFromSidebar}
+							onRemoveRemoteProject={removeRemoteProjectFromSidebar}
+							onRetryRemoteHosts={retryRemoteHosts}
+							remoteWorkspaces={remoteWorkspaces}
+							remoteFailedHostIds={remoteFailedHostIds}
+						/>
 					}
-				>
-					<div
-						className="flex min-h-0 w-full flex-1 overflow-x-hidden"
-						data-testid="shell-content-row"
-					>
-						{/* macOS + Linux reserve a titlebar band for the fixed TitlebarNav
-			      cluster above a full-height sidebar; Windows hangs the sidebar
-			      below its custom titlebar. */}
-					<Sidebar
-						underTopbar={isMac || isWindows || isLinux}
-						topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
-						onCloneProject={cloneProject}
-						onCreateProject={createProject}
-						onInitializeProject={initializeProjectRepository}
-						onRemoveProject={removeProject}
-						resizeAuxiliaryTargetRef={sidebarDragStripRef}
-						workspaceError={workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
-						workspaces={workspaces}
-						remoteHosts={remoteHosts}
-						onCreateRemoteProject={createRemoteProject}
-						onInitializeRemoteProject={initializeRemoteProject}
-						onOpenRemoteProject={openRemoteProjectFromSidebar}
-						onOpenRemoteOrchestrator={openRemoteOrchestratorFromSidebar}
-						onConfigureRemoteProject={configureRemoteProjectFromSidebar}
-						onRemoveRemoteProject={removeRemoteProjectFromSidebar}
-						onRetryRemoteHosts={retryRemoteHosts}
-						remoteWorkspaces={remoteWorkspaces}
-						remoteFailedHostIds={remoteFailedHostIds}
-					/>
-					<main className={cn("flex min-w-0 flex-1 flex-col overflow-x-hidden", !sidebarHasLayout && "sidebar-hidden")}>
+					center={
 						<div className="relative min-h-0 flex-1 overflow-x-hidden" ref={centerPaneRef}>
 							{/* Board/session routes render inside the same inset box the welcome board and settings paint for themselves, so every screen sits within the app's outer boundary. */}
 							<ShellCenter
@@ -1891,61 +1874,21 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 								forward: () => router.history.forward(),
 							}} />
 						</div>
-						</main>
-					</div>
-					<DaemonFailureBanner status={daemonStatus} />
-					{/* On macOS, keep a window-drag strip over
-              the traffic-light band only. The fixed TitlebarNav renders after
-              this strip so its no-drag buttons remain clickable. */}
-					{trafficLightBand && isMac ? (
-						<div
-							aria-hidden="true"
-							data-slot="titlebar-drag-region"
-							className={cn(
-								// The strip itself only carries the drag region and its sizing; the
-								// opaque fills are the two child layers below. The shell root goes
-								// transparent while a live native browser page shows, so the fills
-								// must stay opaque rather than reveal the darker native window.
-								"fixed top-0 left-0 z-chrome transition-[height] duration-moderate ease-out motion-reduce:transition-none",
-								sidebarHasLayout ? "w-(--ao-sidebar-w,var(--size-sidebar-default))" : "w-titlebar-content-offset",
-								isFullScreen ? "pointer-events-none h-0" : sidebarHasLayout ? "h-traffic-light-clearance" : "h-mac-panel-header-bottom",
-							)}
-							ref={sidebarDragStripRef}
-							style={{
-								...(sidebarHasLayout && sidebarWidthPx ? { width: sidebarWidthPx } : null),
-								...(trafficLightDragActive ? ({ WebkitAppRegion: "drag" } as CSSProperties) : null),
-							}}
-						>
-							{/* Sidebar-colored top of the sidebar. Rides the sidebar's own spring,
-							    so the fake top and the real sidebar slide in and out together. */}
-							<motion.div
-								animate={{ x: sidebarHasLayout ? "0%" : "-100%" }}
-								className="pointer-events-none absolute inset-y-0 left-0 w-(--ao-sidebar-w,var(--size-sidebar-default)) bg-sidebar"
-								// Same measured width as the strip: the fill overflows the strip,
-								// so a var fallback wider than the sidebar would cover the panel.
-								style={sidebarWidthPx ? { width: sidebarWidthPx } : undefined}
-								initial={false}
-								transition={prefersReducedMotion ? { duration: 0 } : shellPanelTransition(newDesktopUi)}
-							/>
-						</div>
-					) : null}
-					{/* Fixed macOS titlebar cluster beside the traffic lights — rendered
-              once here so the toggle/history buttons never move when the
-              sidebar collapses or expands. History arrows stay visible but
-              locked on the empty start page. MUST come after the drag strip
-              (the page topbars or the welcome substitute) in the DOM: Electron
-              builds the window-drag region in document order (drag rects add,
-              no-drag rects subtract), so the cluster's no-drag holes only
-              survive if they're processed after the drag strips they overlap.
-              Rendered first, real clicks get swallowed by window-drag even
-              though DOM hit-testing looks correct. */}
-					<TitlebarNav
-						onBack={settingsPage?.close}
-						historyLocked={isHomeRoute}
-						isFullScreen={isFullScreen}
-						zoomFactor={windowZoomFactor}
-					/>
-				</SidebarProvider>
+					}
+					afterContent={
+						<>
+							<DaemonFailureBanner status={daemonStatus} />
+						</>
+					}
+					titlebarNav={
+						<TitlebarNav
+							onBack={settingsPage?.close}
+							historyLocked={isHomeRoute}
+							isFullScreen={isFullScreen}
+							zoomFactor={windowZoomFactor}
+						/>
+					}
+				/>
 				<OrchestratorReplacementDialog
 					pending={Boolean(replacementErrorProjectId && restartingProjectIds.has(replacementErrorProjectId))}
 					pendingCount={replacementErrorCount}
@@ -1970,8 +1913,111 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	);
 }
 
+// The shell takes no props. Without the memo, every render of its parent (which
+// reads the Cloud project and session lists to place the route) re-rendered the
+// whole app beneath it.
+const MemoShellLayout = memo(ShellLayout);
+
 /** Retries the last step of moves that failed after their session started elsewhere. */
 function UnfinishedMoves() {
 	useFinishUnfinishedMoves();
 	return null;
+}
+
+const SIDEBAR_PROVIDER_STYLE = {
+	"--sidebar-width": "var(--size-sidebar-default)",
+	"--sidebar-width-icon": "var(--size-sidebar-icon)",
+} as CSSProperties;
+
+/** Isolates sidebar open/collapsed subscriptions from the 1,900-line ShellLayout
+ *  so pressing ⌘B does not re-render ShellLayout, ShellCenter, or dialogs. */
+function ShellSidebarFrame({
+	isStartupLoading,
+	isFullScreen,
+	trafficLightBand,
+	trafficLightDragActive,
+	sidebarDragStripRef,
+	onOpenChange,
+	sidebar,
+	center,
+	afterContent,
+	titlebarNav,
+}: {
+	isStartupLoading: boolean;
+	isFullScreen: boolean;
+	trafficLightBand: boolean;
+	trafficLightDragActive: boolean;
+	sidebarDragStripRef: React.RefObject<HTMLDivElement | null>;
+	onOpenChange: (open: boolean) => void;
+	sidebar: React.ReactNode;
+	center: React.ReactNode;
+	afterContent: React.ReactNode;
+	titlebarNav: React.ReactNode;
+}) {
+	const isSidebarOpen = useUiStore(sidebarIsVisible);
+	const sidebarHasLayout = useUiStore(sidebarOccupiesLayout);
+	const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
+	useEffect(() => {
+		if (!isMac || !sidebarHasLayout || isStartupLoading) return;
+		let observer: ResizeObserver | undefined;
+		const frame = requestAnimationFrame(() => {
+			const el = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
+			if (!el) return;
+			observer = new ResizeObserver(([entry]) => {
+				const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+				setSidebarWidthPx((prev) => (prev === width ? prev : width));
+			});
+			observer.observe(el);
+		});
+		return () => {
+			cancelAnimationFrame(frame);
+			observer?.disconnect();
+		};
+	}, [sidebarHasLayout, isStartupLoading]);
+
+	return (
+		<SidebarProvider
+			className="min-h-0 flex-1 flex-col overflow-x-hidden"
+			keyboardShortcut={false}
+			onOpenChange={onOpenChange}
+			open={!isStartupLoading && isSidebarOpen}
+			style={SIDEBAR_PROVIDER_STYLE}
+		>
+			<div
+				className="flex min-h-0 w-full flex-1 overflow-x-hidden"
+				data-testid="shell-content-row"
+			>
+				{sidebar}
+				<main className={cn("flex min-w-0 flex-1 flex-col overflow-x-hidden", !sidebarHasLayout && "sidebar-hidden")}>
+					{center}
+				</main>
+			</div>
+			{afterContent}
+			{trafficLightBand && isMac ? (
+				<div
+					aria-hidden="true"
+					data-slot="titlebar-drag-region"
+					className={cn(
+						"fixed top-0 left-0 z-chrome",
+						sidebarHasLayout ? "w-(--ao-sidebar-w,var(--size-sidebar-default))" : "w-titlebar-content-offset",
+						isFullScreen ? "pointer-events-none h-0" : sidebarHasLayout ? "h-traffic-light-clearance" : "h-mac-panel-header-bottom",
+					)}
+					ref={sidebarDragStripRef}
+					style={{
+						...(sidebarHasLayout && sidebarWidthPx ? { width: sidebarWidthPx } : null),
+						...(trafficLightDragActive ? ({ WebkitAppRegion: "drag" } as CSSProperties) : null),
+					}}
+				>
+					<div
+						className="pointer-events-none absolute inset-y-0 left-0 w-(--ao-sidebar-w,var(--size-sidebar-default)) bg-sidebar"
+						style={{
+							...(sidebarWidthPx ? { width: sidebarWidthPx } : null),
+							transform: sidebarHasLayout ? "translate3d(0%, 0, 0)" : "translate3d(-100%, 0, 0)",
+						}}
+					/>
+				</div>
+			) : null}
+			{titlebarNav}
+		</SidebarProvider>
+	);
 }

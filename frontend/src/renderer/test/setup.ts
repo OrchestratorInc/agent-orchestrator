@@ -277,6 +277,8 @@ if (typeof window !== "undefined") {
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => true,
+			onFocused: () => () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -366,6 +368,10 @@ if (typeof window !== "undefined") {
 				: { id: "file-manager", name: "Finder", kind: "file_manager" },
 			openArtifactInBrowser: async () => undefined,
 			copyWorkspacePath: async () => undefined,
+		},
+		localFile: {
+			inspect: async () => { throw new Error("That file no longer exists."); },
+			openInDefaultApp: async () => ({ outcome: "opened" as const }),
 		},
 		telemetry: {
 			getBootstrap: async () => null,
@@ -650,6 +656,10 @@ if (typeof window !== "undefined") {
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "not available in tests" }),
 			previewFolderUpload: async () => ({ status: "ok", source: "import", leftOut: [] }),
+			prepareBrowserSignins: async () => ({ token: "test", sites: [], warnings: [] }),
+			sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+			discardBrowserSignins: async () => undefined,
+			clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

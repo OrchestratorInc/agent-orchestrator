@@ -90,6 +90,7 @@ import { Pressable } from "./ui/pressable";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Switch } from "./ui/switch";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { gitPreparationErrorText } from "@/lib/git-preparation-error";
 
 export type CreateProjectInput = {
 	path: string;
@@ -152,6 +153,7 @@ export function CreateProjectFlow({
 	children,
 	connected = true,
 	droppedPath,
+	onDroppedPathHandled,
 	embedded = false,
 	existingProjectNames = [],
 	existingProjectPaths = [],
@@ -167,6 +169,7 @@ export function CreateProjectFlow({
 	firstRunClone = false,
 	onFirstRunDismiss,
 	onFirstRunProgress,
+	onActiveChange,
 	onDismiss,
 	onOpenExistingProject,
 	onSelectHost,
@@ -181,6 +184,8 @@ export function CreateProjectFlow({
 	// listener). Mirrors openSignal but carries a path: skips straight to the
 	// mode picker with the native OS dialog step skipped.
 	droppedPath?: { path: string; nonce: number } | null;
+	/** Called once per drop this flow takes, so its owner can clear the request. */
+	onDroppedPathHandled?: (nonce: number) => void;
 	// When true, render the Workspace/Project chooser inline (start page) instead
 	// of behind a trigger + dialog. Folder validation + agent sheet stay modal.
 	embedded?: boolean;
@@ -197,6 +202,7 @@ export function CreateProjectFlow({
 	firstRunClone?: boolean;
 	onFirstRunDismiss?: (action: Exclude<FirstRunPromptAction, "clone">) => void;
 	onFirstRunProgress?: () => void;
+	onActiveChange?: (active: boolean) => void;
 	onDismiss?: () => void;
 	onOpenExistingProject?: (path: string) => void | Promise<void>;
 	onSelectHost?: (hostId?: string) => void;
@@ -259,6 +265,10 @@ export function CreateProjectFlow({
 	const projectImportOpen = projectImportStep !== null && projectValidation !== null;
 	const folderDialogOpen = folderPickerOpen && validationScan !== null;
 	const isBusy = isChoosingPath || isCreating || isInitializing || isPreparingGit || preparedClone.isCleaning;
+	const flowActive = activeView !== null || selectedPath !== null || childTransitioning || isBusy || cloudCreating || remoteBrowse !== null || repositorySetup !== null;
+	useEffect(() => {
+		onActiveChange?.(flowActive);
+	}, [flowActive, onActiveChange]);
 	// Refresh agent checks while the flow is open so the project starts on the
 	// best agent this machine (or host) has right now, not a stale snapshot.
 	const loadAgentDefaults = useProjectAgentDefaults(
@@ -512,10 +522,14 @@ export function CreateProjectFlow({
 
 	// A folder was dropped on the app window. Ignored while the flow already has
 	// UI on screen so an in-progress manual selection is never silently discarded.
-	const lastDropNonce = useRef(droppedPath?.nonce);
+	// A drop still pending at mount arrived while no flow was mounted (Settings
+	// replaces the sidebar body), so it opens now. The owner clears each request
+	// as it is taken, which keeps a later mount from replaying it.
+	const lastDropNonce = useRef<number | undefined>(undefined);
 	useEffect(() => {
 		if (!droppedPath || droppedPath.nonce === lastDropNonce.current) return;
 		lastDropNonce.current = droppedPath.nonce;
+		onDroppedPathHandled?.(droppedPath.nonce);
 		if (isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null) return;
 		startFlow(droppedPath.path);
 	}, [droppedPath]);
@@ -785,7 +799,7 @@ export function CreateProjectFlow({
 				setProjectApprovedActions(data.validation.root.requiredActions);
 				const failed = data.events.find((event) => event.state === "error");
 				if (failed) {
-					reportProjectError(projectPreparationFailureMessage(failed));
+					reportProjectError(gitPreparationErrorText(failed).message);
 					return;
 				}
 				if (!data.validation.isValid || data.validation.nextStep === "error") {
@@ -1141,6 +1155,8 @@ function importBlockingErrorLabel(code: string): string {
 	switch (code) {
 		case "INVALID_PATH":
 			return "Choose a folder Orchestrator can read.";
+		case "PATH_NOT_FOUND":
+			return "This folder no longer exists. It may have been moved, renamed or deleted. Choose it again.";
 		case "PATH_NOT_DIRECTORY":
 			return "Choose a folder, not a file.";
 		case "BARE_REPOSITORY":
@@ -1179,7 +1195,9 @@ function importNeedsRemoteSetup(actions: string[]): boolean {
 function defaultProjectGitHubRepository(repoPath: string): ProjectGitHubRepository {
 	return {
 		owner: "",
-		name: projectNameFromPath(repoPath) || "repository",
+		// A folder name with no character GitHub keeps (日本語, 🚀) would leave
+		// nothing to create, so start from a generic name the user can edit.
+		name: normalizeGitHubRepositoryName(projectNameFromPath(repoPath)) ? projectNameFromPath(repoPath) : "repository",
 		private: true,
 	};
 }
@@ -1195,8 +1213,20 @@ function githubRepositoryRemoteUrl(repository: ProjectGitHubRepository): string 
 	return `https://github.com/${owner}/${name}.git`;
 }
 
+/**
+ * The name GitHub would give a repository asked for as value: each run of
+ * characters it does not allow (spaces, commas, ...) becomes one "-", with no
+ * "-" or "." at either end. Sending the name already normalized keeps the
+ * origin URL the same as the repository gh creates.
+ */
 function normalizeGitHubRepositoryName(value: string): string {
-	return value.trim().replace(/\s+/g, "-").replace(/\.git$/i, "");
+	let name = value.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+/, "").slice(0, 100);
+	// GitHub refuses a name ending in ".git"; strip it and any "-"/"." left before it.
+	for (let previous = ""; previous !== name; ) {
+		previous = name;
+		name = name.replace(/\.git$/i, "").replace(/[-.]+$/, "");
+	}
+	return name;
 }
 
 function projectRequestedActionEvents(repoPath: string, actions: string[]): GitPreparationEvent[] {
@@ -1229,10 +1259,6 @@ function isValidProjectRemote(value: string): boolean {
 function persistSuggestedProjectRemoteUrl(remoteUrl: string) {
 	if (typeof window === "undefined") return;
 	window.localStorage.setItem(LAST_IMPORT_REMOTE_URL_KEY, remoteUrl.trim());
-}
-
-function projectPreparationFailureMessage(event: GitPreparationEvent): string {
-	return `${displayImportPath(event.repoPath)} failed while running ${gitActionLabel(event.action)}. Review the step below, then retry or go back.`;
 }
 
 function shouldScanCreateFailure(message: string): boolean {
@@ -1360,9 +1386,9 @@ function CloudSignInPanel({
 	return (
 		<div className={cn(onboardingPanelClass, "flex flex-col items-center gap-4 px-4 py-6 text-center")}>
 			<Button type="button" variant="secondary" size="icon" className="absolute left-3 top-3" aria-label={t("createProject.backToSource")} onClick={onBack}>
-				<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
+				<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 			</Button>
-			<Cloud className="size-6 text-foreground" aria-hidden="true" />
+			<Cloud className="size-icon-display text-foreground" aria-hidden="true" />
 			<p className="text-control leading-5 text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
 			<Button disabled={disabled} onClick={onSignIn} type="button" variant="primary">
 				{t("shell.signInToAOCloud")}
@@ -1775,7 +1801,7 @@ function PlacementTiles({ tile, hasRemoteHosts, onLocal, onCloud }: { tile: Plac
 		<>
 			{tile(
 				"local",
-				<Laptop className="size-6" aria-hidden="true" />,
+				<Laptop className="size-icon-display" aria-hidden="true" />,
 				// With remote machines connected, the machine picker lives behind this tile.
 				hasRemoteHosts ? t("createProject.placementMachines") : t("createProject.placementLocal"),
 				hasRemoteHosts ? t("createProject.placementMachinesDesc") : t("createProject.placementLocalDesc"),
@@ -1783,7 +1809,7 @@ function PlacementTiles({ tile, hasRemoteHosts, onLocal, onCloud }: { tile: Plac
 			)}
 			{tile(
 				"cloud",
-				<Cloud className="size-6" aria-hidden="true" />,
+				<Cloud className="size-icon-display" aria-hidden="true" />,
 				t(copy.title),
 				t(copy.hint),
 				() => choose("cloud"),
@@ -1905,7 +1931,7 @@ function ImportSourcePicker({
 			<span className="min-w-0">
 				<span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body font-medium text-foreground">
 					{label}
-					{badge ? <Badge variant="outline" className="h-4 px-1.5 text-2xs font-medium" data-testid="cloud-offer-badge">{badge}</Badge> : null}
+					{badge ? <Badge variant="outline" className="h-4 px-1.5 text-caption font-medium" data-testid="cloud-offer-badge">{badge}</Badge> : null}
 				</span>
 				<span className="mt-1 block text-pretty text-label leading-5 text-muted-foreground">{hint}</span>
 			</span>
@@ -1914,19 +1940,19 @@ function ImportSourcePicker({
 	const localSources: Array<{ source: ProjectSource; icon: ReactNode; label: string; description: string }> = [
 		{
 			source: "clone",
-			icon: <GitFork className="size-6" aria-hidden="true" />,
+			icon: <GitFork className="size-icon-display" aria-hidden="true" />,
 			label: t("createProject.cloneFromGit"),
 			description: t("createProject.cloneFromGitDesc"),
 		},
 		{
 			source: "local",
-			icon: <FolderClosed className="size-6" aria-hidden="true" />,
+			icon: <FolderClosed className="size-icon-display" aria-hidden="true" />,
 			label: t("createProject.openLocal"),
 			description: hostLabel ? t("remote.openExistingProjectDesc", { label: hostLabel }) : t("createProject.openLocalDesc"),
 		},
 		{
 			source: "workspace",
-			icon: <Folders className="size-6" aria-hidden="true" />,
+			icon: <Folders className="size-icon-display" aria-hidden="true" />,
 			label: t("createProject.addWorkspace"),
 			description: t("createProject.workspaceDesc"),
 		},
@@ -1944,7 +1970,7 @@ function ImportSourcePicker({
 		<div className={onboardingPanelClass}>
 			{showBack ? (
 				<Button type="button" variant="ghost" size="icon" className="absolute left-2.5 top-2.5" aria-label={t("createProject.backToPlacement")} disabled={disabled} onClick={backToPlacement}>
-					<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
+					<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 				</Button>
 			) : null}
 			{dialog ? (
@@ -1990,7 +2016,7 @@ function ImportSourcePicker({
 					<div className="grid grid-cols-2 gap-3 px-4 pb-4">
 						{localSources.map(({ source, icon, label, description }) => tile(source, icon, label, description, () => onSelect(source)))}
 						{onCreateStandaloneAgent
-							? tile("standalone", <MessageSquarePlus className="size-6" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
+							? tile("standalone", <MessageSquarePlus className="size-icon-display" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
 							: null}
 					</div>
 				</motion.div>
@@ -2060,6 +2086,8 @@ function ProjectImportDialog({
 	const githubNameInput = githubRepository?.name ?? "";
 	const githubName = normalizeGitHubRepositoryName(githubNameInput);
 	const githubNameWasNormalized = githubName !== "" && githubName !== githubNameInput.trim();
+	// Typed, but nothing GitHub accepts is left of it (only symbols, emoji or non-Latin letters).
+	const githubNameHasNoValidCharacters = githubName === "" && githubNameInput.trim() !== "";
 	const isPrivate = githubRepository?.private ?? true;
 	const visibilityLabel = isPrivate
 		? t("createProject.privateRepository", { defaultValue: "Private repository" })
@@ -2080,6 +2108,7 @@ function ProjectImportDialog({
 	const githubNameDescription = [
 		availability.state === "unavailable" ? "githubRepoNameError" : null,
 		githubNameWasNormalized ? "githubRepoNameNormalization" : null,
+		githubNameHasNoValidCharacters ? "githubRepoNameNoValidCharacters" : null,
 	].filter(Boolean).join(" ") || undefined;
 	useEffect(() => {
 		if (!open || !needsRemote || remote) return;
@@ -2142,7 +2171,7 @@ function ProjectImportDialog({
 				>
 					<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
 						<Button type="button" variant="secondary" size="icon" aria-label={t("createProject.backToSource")} disabled={disabled} onClick={onBack}>
-							<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
+							<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
@@ -2170,7 +2199,7 @@ function ProjectImportDialog({
 								ariaLabel={t("createProject.change")}
 								disabled={disabled}
 								id="projectImportFolder"
-								icon={<Folder className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
+								icon={<Folder className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 								onClick={onChangeFolder}
 							>
 								{displayImportPath(validation.root.repoPath)}
@@ -2223,7 +2252,7 @@ function ProjectImportDialog({
 														<SelectValue placeholder={t("createProject.githubOwner")}>
 															{customGitHubOwner ? (
 																<span className="flex items-center gap-2">
-															<GitHubIcon className="size-4" />
+															<GitHubIcon className="size-icon-md" />
 																	{t("createProject.otherGitHubOwner")}
 																</span>
 															) : selectedGitHubOwner ? (
@@ -2245,7 +2274,7 @@ function ProjectImportDialog({
 														))}
 														<SelectItem value="__custom__">
 															<span className="flex items-center gap-2">
-															<GitHubIcon className="size-4" />
+															<GitHubIcon className="size-icon-md" />
 																	{t("createProject.useDifferentGitHubOwner")}
 															</span>
 														</SelectItem>
@@ -2295,7 +2324,7 @@ function ProjectImportDialog({
 																aria-label={t("createProject.githubRepoChecking")}
 																role="status"
 															>
-																<LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
+																<LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" />
 															</motion.span>
 														) : null}
 													</AnimatePresence>
@@ -2316,6 +2345,11 @@ function ProjectImportDialog({
 														</motion.p>
 													) : null}
 												</AnimatePresence>
+												{githubNameHasNoValidCharacters ? (
+													<p id="githubRepoNameNoValidCharacters" className="text-label leading-5 text-destructive" role="alert">
+														{t("createProject.githubRepoNameNoValidCharacters")}
+													</p>
+												) : null}
 												{githubNameWasNormalized ? (
 													<p id="githubRepoNameNormalization" className="text-caption leading-4 text-muted-foreground">
 														{t("createProject.githubRepoWillCreate", { repo: githubName })}
@@ -2323,11 +2357,11 @@ function ProjectImportDialog({
 												) : null}
 											</div>
 											<div className="flex items-center justify-between gap-3 py-1">
-												<Label htmlFor="githubRepoPrivate" className="flex cursor-pointer items-center gap-2.5 min-w-0">
+												<Label htmlFor="githubRepoPrivate" className="flex items-center gap-2.5 min-w-0">
 													{isPrivate ? (
-														<Lock className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
+														<Lock className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 													) : (
-														<Globe className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
+														<Globe className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 													)}
 													<div className="min-w-0 space-y-0.5">
 														<span className="block text-label font-medium leading-4 text-[var(--color-text-import-title)]">
@@ -2371,13 +2405,26 @@ function ProjectImportDialog({
 									)}
 									{latestEvents.length > 0 ? (
 										<div className="space-y-1.5 rounded-md border border-border/70 bg-background/30 p-3" aria-live="polite">
-											{latestEvents.map((event) => (
-												<div key={`${event.repoPath}:${event.action}`} className="flex items-center gap-2 text-label">
-													{event.state === "success" ? <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-3.5 text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-3.5", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
+											{latestEvents.map((event) => {
+												const failure = event.state === "error" ? gitPreparationErrorText(event) : null;
+												return (
+												<div key={`${event.repoPath}:${event.action}`} className="space-y-1">
+												<div className="flex items-center gap-2 text-label">
+													{event.state === "success" ? <CheckCircle2 className="size-icon-sm text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-icon-sm text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-icon-sm", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
 													<span className="min-w-0 flex-1 truncate">{displayImportPath(event.repoPath)} · {gitActionLabel(event.action)}</span>
 													<span className="text-muted-foreground">{event.state === "success" ? t("createProject.projectSetupComplete", { defaultValue: "Done" }) : event.state === "error" ? t("createProject.projectSetupError", { defaultValue: "Needs attention" }) : event.state === "running" ? t("createProject.projectSetupInProgress", { defaultValue: "In progress" }) : t("createProject.projectSetupQueued", { defaultValue: "Queued" })}</span>
 												</div>
-											))}
+												{failure ? (
+													<div className="space-y-1 pl-5.5" role="alert">
+														<p className="text-pretty text-label leading-5 text-destructive">{failure.message}</p>
+														{failure.detail && failure.detail !== failure.message ? (
+															<p className="whitespace-pre-wrap break-words font-mono text-caption leading-4 text-muted-foreground [overflow-wrap:anywhere]">{failure.detail}</p>
+														) : null}
+													</div>
+												) : null}
+												</div>
+												);
+											})}
 										</div>
 									) : null}
 									{missingApprovals.length > 0 ? (
@@ -2484,7 +2531,7 @@ function CreateProjectFolderDialog({
 							disabled={disabled}
 							onClick={onBack}
 						>
-							<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
+							<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
@@ -2507,7 +2554,7 @@ function CreateProjectFolderDialog({
 								{!workspaceHasNoChildGitRepos ? <PathRow
 									action={t("createProject.change")}
 									disabled={disabled}
-									icon={<Folder className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
+									icon={<Folder className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 									onClick={onChooseFolder}
 								>
 									{displayImportPath(scan.path)}
@@ -2567,7 +2614,7 @@ function CreateProjectFolderDialog({
 								</Button>
 							) : hasScan && !workspaceValidationBlocked && failedRepos.length === 0 && (!error || isWorkspace) ? (
 								<Button type="button" variant="primary" disabled={disabled || !workspaceSetupReady} onClick={onContinue}>
-									{isPreparingGit ? <><CircleDashed className="size-4 animate-spin" aria-hidden="true" />{t("createProject.settingUp")}</> : t("createProject.cloneContinue")}
+									{isPreparingGit ? <><CircleDashed className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.settingUp")}</> : t("createProject.cloneContinue")}
 								</Button>
 							) : null}
 						</div>
@@ -2587,11 +2634,11 @@ function ImportRepoRow({ excluded = false, failed = false, onSetup, repo, setupE
 	return (
 		<div className={cn("flex shrink-0 items-center gap-2.5 py-1.5 pl-3", isPlainFolder ? "pr-1.5" : "pr-3")}>
 			<div className="flex size-4 shrink-0 items-center justify-center">
-				{failed ? <XCircle className="size-4 text-destructive" aria-hidden="true" /> : isPlainFolder ? <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" /> : repositoryAvatar ? <ImportRepositoryAvatar owner={repositoryAvatar.owner} url={repositoryAvatar.url} /> : <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
+				{failed ? <XCircle className="size-icon-md text-destructive" aria-hidden="true" /> : isPlainFolder ? <Folder className="size-icon-md text-[var(--color-text-import-muted)]" aria-hidden="true" /> : repositoryAvatar ? <ImportRepositoryAvatar owner={repositoryAvatar.owner} url={repositoryAvatar.url} /> : <Folder className="size-icon-md text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 			</div>
 			<div className="min-w-0 flex-1 truncate text-control font-semibold text-[var(--color-text-import-title)]">{repo.name}</div>
 			<div className="flex max-w-[220px] shrink-0 items-center gap-1 truncate text-right text-caption text-[var(--color-text-import-muted)]">
-				{needsSetup ? onSetup ? <Pressable aria-expanded={setupExpanded} className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300 hover:bg-orange-500/25" onClick={onSetup}>{setupExpanded ? "Hide setup" : `${workspaceSetupLabel(repo)} · Set up`}</Pressable> : <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : repositoryUrl ? <><GitBranch className="size-3.5 shrink-0" aria-hidden="true" /><AppLink className="truncate underline decoration-border underline-offset-2 hover:text-foreground" href={repositoryUrl} rel="noreferrer" target="_blank">{repo.branch}</AppLink></> : <><span className={cn("truncate", isPlainFolder && "rounded-sm bg-orange-500/15 px-2 py-0.5 text-orange-300")}>{isPlainFolder ? "Needs git init" : failed ? (repo.reason ?? t("createProject.repoCannotImport")) : repo.branch}</span></>}
+				{needsSetup ? onSetup ? <Pressable aria-expanded={setupExpanded} className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300 hover:bg-orange-500/25" onClick={onSetup}>{setupExpanded ? "Hide setup" : `${workspaceSetupLabel(repo)} · Set up`}</Pressable> : <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : repositoryUrl ? <><GitBranch className="size-icon-sm shrink-0" aria-hidden="true" /><AppLink className="truncate underline decoration-border underline-offset-2 hover:text-foreground" href={repositoryUrl} rel="noreferrer" target="_blank">{repo.branch}</AppLink></> : <><span className={cn("truncate", isPlainFolder && "rounded-sm bg-orange-500/15 px-2 py-0.5 text-orange-300")}>{isPlainFolder ? "Needs git init" : failed ? (repo.reason ?? t("createProject.repoCannotImport")) : repo.branch}</span></>}
 			</div>
 		</div>
 	);
