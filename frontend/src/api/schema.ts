@@ -12054,6 +12054,8 @@ export interface components {
             message: string;
             ok: boolean;
             sessionId: string;
+            /** @description Set when the session's agent was not running: "queued; waking the agent". The message is delivered once the agent is up. */
+            status?: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
         };

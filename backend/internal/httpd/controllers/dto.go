@@ -1621,7 +1621,12 @@ type SendSessionMessageResponse struct {
 	SessionID domain.SessionID `json:"sessionId"`
 	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
+	Status    string           `json:"status,omitempty" description:"Set when the session's agent was not running: \"queued; waking the agent\". The message is delivered once the agent is up."`
 }
+
+// MessageQueuedStatus is the send reply's status for a message that waits for
+// its agent to be woken.
+const MessageQueuedStatus = "queued; waking the agent"
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.

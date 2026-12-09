@@ -1708,6 +1708,15 @@ func (s *Service) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 	return toAPIError(s.manager.SendWithOptions(ctx, id, message, attachment, options))
 }
 
+// MessageQueued reports that a message just sent to id waits for its agent to
+// be woken: a chat session whose agent is not running.
+func (s *Service) MessageQueued(ctx context.Context, id domain.SessionID) bool {
+	queued, ok := s.manager.(interface {
+		ChatMessageQueued(context.Context, domain.SessionID) bool
+	})
+	return ok && queued.ChatMessageQueued(ctx, id)
+}
+
 // Rename updates the user-facing session display name.
 //
 // The project orchestrator is refused: the app labels it "Orchestrator" rather

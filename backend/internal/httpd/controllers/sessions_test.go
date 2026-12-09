@@ -76,6 +76,7 @@ type fakeSessionService struct {
 	delegationInput            sessionsvc.DelegateTaskInput
 	delegationErr              error
 	sendErr                    error
+	messageQueued              bool
 	preparedProject            domain.ProjectID
 	canceledPreparation        string
 	cleanupProjects            []domain.ProjectID
@@ -258,6 +259,10 @@ func (f *fakeManagedPreviewServer) Status(sessionID domain.SessionID) previewser
 		status.Logs = []string{}
 	}
 	return status
+}
+
+func (f *fakeSessionService) MessageQueued(context.Context, domain.SessionID) bool {
+	return f.messageQueued
 }
 
 func newFakeSessionService() *fakeSessionService {
@@ -5501,6 +5506,25 @@ func TestSessionsAPI_SendDuringAHandoffIsARetryableConflict(t *testing.T) {
 	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"hi"}`)
 	if status != http.StatusConflict || !strings.Contains(string(body), "CHAT_INTERFACE_TRANSITION") {
 		t.Fatalf("send = %d %s, want 409 CHAT_INTERFACE_TRANSITION", status, body)
+	}
+}
+
+// A message to a chat session whose agent is not running is queued while the
+// agent wakes; the reply says so instead of failing.
+func TestSessionsAPI_SendToASleepingAgentSaysItIsQueued(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"hi","senderSessionId":"agent-orchestrator-4"}`)
+	if status != http.StatusOK || strings.Contains(string(body), "queued") {
+		t.Fatalf("send to a running agent = %d %s, want 200 with no queued status", status, body)
+	}
+	if !svc.sentDeliveryOptions.WakeIfExited {
+		t.Fatal("a message someone sent does not ask to wake an exited agent")
+	}
+	svc.messageQueued = true
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"hi"}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"status":"queued; waking the agent"`) {
+		t.Fatalf("send to a sleeping agent = %d %s, want 200 queued; waking the agent", status, body)
 	}
 }
 
