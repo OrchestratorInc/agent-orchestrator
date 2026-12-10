@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, releaseAfterLanding, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
 
@@ -44,6 +44,22 @@ describe("nearsOlderHistory", () => {
 
 	it("waits for the list to measure", () => {
 		expect(nearsOlderHistory(0, 0)).toBe(false);
+	});
+});
+
+// A release held while a page landed is asked again once the stale window
+// ends, from where the list now is.
+describe("releaseAfterLanding", () => {
+	// It already counted the page's rows: still at the top, so it loads the next page.
+	it("keeps a release that reported the rows where it was", () => {
+		expect(releaseAfterLanding({ height: 57_330, offset: 40 }, 57_330)).toBe(40);
+	});
+	// From before the rows mounted: the list held its place a page below.
+	it("moves a release from before the rows mounted down by what they added", () => {
+		expect(releaseAfterLanding({ height: 12_566, offset: 40 }, 57_330)).toBe(40 + 44_764);
+	});
+	it("does not move a release up when the content shrank", () => {
+		expect(releaseAfterLanding({ height: 12_566, offset: 40 }, 12_000)).toBe(40);
 	});
 });
 

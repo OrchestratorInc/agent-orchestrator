@@ -69,6 +69,18 @@ export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event:
 	return event.offset < landing.offset + viewport || landing.heights.some((before) => Math.abs(event.height - before) <= 1);
 }
 
+/**
+ * Where a drag that let go before an older page's rows mounted is once that
+ * page's stale window ends, when no scroll event has come since: its offset,
+ * moved down by however much the content grew after the event, as the list
+ * holds its place below rows that mount above. An event that already counted
+ * the rows stays where it was, so a release at the top still loads the next
+ * page; one from before them is now a page below, and does not.
+ */
+export function releaseAfterLanding(event: { height: number; offset: number }, contentHeight: number): number {
+	return event.offset + Math.max(0, contentHeight - event.height);
+}
+
 /** Where a person's drag let go, and whether that was at the newest message. */
 export type Release = { offset: number; atEnd: boolean };
 

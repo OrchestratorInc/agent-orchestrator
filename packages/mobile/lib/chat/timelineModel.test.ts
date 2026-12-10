@@ -625,6 +625,16 @@ describe("steers split a turn", () => {
 			expect(third[1].turn).toMatchObject({ startedAt: at(3), completedAt: at(5) });
 		});
 
+		it("keeps each partly loaded turn's rows when queued messages interleaved two turns", () => {
+			const other = (item: ConversationItem): ConversationItem => ({ ...item, turnId: "t2" });
+			const base = chat("completed", [user("ua", 1, "go"), other(user("ub", 2, "next")), command("a1", 3), other(command("b1", 4)), reply("a2", 5, "A"), other(reply("b2", 6, "B"))]);
+			const value = { ...base, turns: [...base.turns, { ...base.turns[0], id: "t2", providerTurnId: "p2" }] };
+			const [page, joined] = load(value, [value.items.slice(2), value.items]);
+			expect(rows(page)).toEqual([["turn-t", ["a1", "a2"]], ["turn-t2", ["b1", "b2"]]]);
+			// Both turns' rows keep their keys and contents; each prompt gets a row of its own above them.
+			expect(rows(joined)).toEqual([["turn-t@ua", ["ua"]], ["turn-t", ["a1", "a2"]], ["turn-t2@ub", ["ub"]], ["turn-t2", ["b1", "b2"]]]);
+		});
+
 		it("keeps a run of items outside any turn keyed by the item it started at", () => {
 			const loose = (id: string, sequence: number): ConversationItem => ({ ...reply(id, sequence, id), turnId: undefined });
 			const value = chat("completed", [loose("x1", 1), loose("x2", 2), loose("x3", 3), user("u", 4, "go")]);

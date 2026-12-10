@@ -141,8 +141,11 @@ export function groupConversationByTurn(
 
 const NO_SEAMS: ReadonlySet<string> = new Set();
 
-/** Where older pages joined the loaded items, and the item that was first. */
-export type PageSeams = { first?: string; seams: ReadonlySet<string> };
+/**
+ * Where older pages joined the loaded items: the item that was first, and
+ * each turn's first loaded item (`heads`).
+ */
+export type PageSeams = { first?: string; heads?: ReadonlySet<string>; seams: ReadonlySet<string> };
 
 /**
  * The seams after the items change. When an older page lands, the item that
@@ -151,17 +154,37 @@ export type PageSeams = { first?: string; seams: ReadonlySet<string> };
  * Otherwise a page could join the oldest row, which renamed it (a loose run is
  * keyed by its first item) or moved its key onto the new rows (a turn whose
  * steer was still unloaded), and the list lost its place: Android showed a
- * blank screen until the next scroll. Seams whose item left the list (another
- * branch, a fresh first page) are dropped. The same object while nothing changed.
+ * blank screen until the next scroll. So is each turn's first loaded item
+ * that the page put earlier items of the same turn above: turns interleaved
+ * by queued messages can each be partly loaded, and the page's items would
+ * join the rows below. Seams whose item left the list (another branch, a
+ * fresh first page) are dropped. The same object while nothing changed.
  */
 export function nextPageSeams(previous: PageSeams, items: readonly ConversationItem[]): PageSeams {
 	const first = items[0]?.id;
-	if (first === previous.first) return previous;
+	const heads = turnHeads(items);
+	if (first === previous.first) return sameIds(heads, previous.heads) ? previous : { ...previous, heads };
 	const present = new Set(items.map((item) => item.id));
 	const seams = new Set([...previous.seams].filter((id) => present.has(id)));
 	if (previous.first !== undefined && present.has(previous.first)) seams.add(previous.first);
-	const same = seams.size === previous.seams.size && [...seams].every((id) => previous.seams.has(id));
-	return { first, seams: same ? previous.seams : seams };
+	for (const id of previous.heads ?? []) if (present.has(id) && !heads.has(id)) seams.add(id);
+	return { first, heads, seams: sameIds(seams, previous.seams) ? previous.seams : seams };
+}
+
+/** The first item of each turn among the items. */
+function turnHeads(items: readonly ConversationItem[]): ReadonlySet<string> {
+	const turns = new Set<string>();
+	const heads = new Set<string>();
+	for (const item of items) {
+		if (!item.turnId || turns.has(item.turnId)) continue;
+		turns.add(item.turnId);
+		heads.add(item.id);
+	}
+	return heads;
+}
+
+function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string> | undefined): boolean {
+	return right !== undefined && left.size === right.size && [...left].every((id) => right.has(id));
 }
 
 /**

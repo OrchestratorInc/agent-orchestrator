@@ -69,7 +69,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, type OlderLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
@@ -511,6 +511,20 @@ function Timeline({
 		olderLanding.current = undefined;
 		return true;
 	};
+	// A drag that let go at the top while a page was landing is held like any
+	// event from then, and no event may follow it (the list at rest). Once the
+	// stale window ends it is asked again, from where it now is.
+	const heldRelease = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(heldRelease.current), []);
+	const loadOlderAfterLanding = ({ contentOffset, contentSize }: NativeScrollEvent) => {
+		const landing = olderLanding.current;
+		if (!landing) return;
+		const release = { height: contentSize.height, offset: contentOffset.y };
+		clearTimeout(heldRelease.current);
+		heldRelease.current = setTimeout(() => {
+			if (!dragging.current) latestLoadOlderNear.current(releaseAfterLanding(release, contentHeight.current));
+		}, Math.max(0, landing.at + OLDER_LANDING_STALE_MS - Date.now()));
+	};
 	// A short page that does not fill the list has nothing to scroll; it loads
 	// once opened and as each page lands. A list that fills waits for a scroll:
 	// right after a page lands the offset read here is from before the list
@@ -943,7 +957,11 @@ function Timeline({
 		scrollOffset.current = event.nativeEvent.contentOffset.y;
 		// A drag at the very top scrolls nothing on Android, so no scroll event
 		// retries a page that failed; letting go there does.
-		if (readsLandedRows(event.nativeEvent) && released) loadOlderNear(scrollOffset.current);
+		const reads = readsLandedRows(event.nativeEvent);
+		if (released) {
+			if (reads) loadOlderNear(scrollOffset.current);
+			else loadOlderAfterLanding(event.nativeEvent);
+		}
 		// iOS reports the end of the list's own scrolls (the opening one, each
 		// follow) as momentum ending too. Only a drag decides whether to follow;
 		// one of ours that landed short of an end still moving goes again.

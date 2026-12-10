@@ -1,8 +1,24 @@
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-index 0fa5b419f5..5ad968f38e 100644
+index 0fa5b41..f77c1a3 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-@@ -59,6 +59,15 @@ export type CellMetricProps = {
+@@ -53,13 +53,38 @@ export type CellMetricProps = {
+   ...
+ };
+ 
++type ApproxLayout = {
++  version: number,
++  data: unknown,
++  getItem: unknown,
++  keyExtractor: unknown,
++  lengths: Array<number>,
++  offsets: Array<number>,
++  prefix: Array<number>,
++};
++
+ /**
+  * Provides an interface to query information about the metrics of a list and its cells.
+  */
  export default class ListMetricsAggregator {
    _averageCellLength = 0;
    _cellMetrics: Map<string, CellMetrics> = new Map();
@@ -10,28 +26,36 @@ index 0fa5b419f5..5ad968f38e 100644
 +  // up with, since when, and the cells measured where they are since then.
 +  _prependedPending: number = 0;
 +  _prependedAt: number = 0;
-+  // Whether any cell has laid out since: until then the rows are mounting.
++  // Whether any cell has laid out since, and when it first did: until then
++  // the rows are mounting.
 +  _prependedLaidOut: boolean = false;
++  _prependedLaidOutAt: number = 0;
 +  _measuredSincePrepend: Set<string> = new Set();
 +  // How far the rows measured before moved, until the list takes it.
 +  _shiftedBy: number = 0;
    _contentLength: ?number;
++  // Bumped whenever a cell's metrics or the average change: the estimates
++  // for cells not on screen (_approxLayout) are taken again after.
++  _metricsVersion: number = 0;
++  _approxLayout: ?ApproxLayout = null;
    _highestMeasuredCellIndex = 0;
    _measuredCellsLength = 0;
-@@ -85,6 +94,12 @@ export default class ListMetricsAggregator {
+   _measuredCellsCount = 0;
+@@ -85,6 +110,13 @@ export default class ListMetricsAggregator {
      layout: LayoutRectangle,
    }): boolean {
      this._invalidateIfOrientationChanged(orientation);
++    this._metricsVersion++;
 +    if (this._prependedPending > 0 && !this._prependedLaidOut) {
 +      this._prependedLaidOut = true;
-+      this._prependedAt = Date.now();
++      this._prependedLaidOutAt = Date.now();
 +    }
 +
 +    const shifted = this._catchUpWithPrepended(cellKey, cellIndex, layout);
  
      const next: CellMetrics = {
        index: cellIndex,
-@@ -113,8 +128,99 @@ export default class ListMetricsAggregator {
+@@ -113,8 +145,105 @@ export default class ListMetricsAggregator {
        return true;
      } else {
        curr.isMounted = true;
@@ -76,9 +100,11 @@ index 0fa5b419f5..5ad968f38e 100644
 +  }
 +
 +  _expirePrepended(): void {
++    const now = Date.now();
 +    if (
 +      this._prependedPending > 0 &&
-+      Date.now() - this._prependedAt >= (this._prependedLaidOut ? 500 : 3000)
++      (now - this._prependedAt >= 3000 ||
++        (this._prependedLaidOut && now - this._prependedLaidOutAt >= 500))
 +    ) {
 +      this._prependedPending = 0;
 +      this._measuredSincePrepend.clear();
@@ -112,6 +138,10 @@ index 0fa5b419f5..5ad968f38e 100644
 +      if (metrics.isMounted && !this._measuredSincePrepend.has(key)) {
 +        metrics.index += places;
 +        metrics.offset += distance;
++        this._highestMeasuredCellIndex = Math.max(
++          this._highestMeasuredCellIndex,
++          metrics.index,
++        );
 +      }
 +    }
 +    this._shiftedBy += distance;
@@ -131,7 +161,15 @@ index 0fa5b419f5..5ad968f38e 100644
    }
  
    /**
-@@ -162,47 +268,50 @@ export default class ListMetricsAggregator {
+@@ -124,6 +253,7 @@ export default class ListMetricsAggregator {
+     const curr = this._cellMetrics.get(cellKey);
+     if (curr) {
+       curr.isMounted = false;
++      this._metricsVersion++;
+     }
+   }
+ 
+@@ -162,47 +292,144 @@ export default class ListMetricsAggregator {
     * cells
     */
    getCellMetricsApprox(index: number, props: CellMetricProps): CellMetrics {
@@ -164,6 +202,17 @@ index 0fa5b419f5..5ad968f38e 100644
 -            highestMeasuredCellFrame.length +
 -            this._averageCellLength * (index - highestMeasuredCellIndex - 1);
 -        }
+-      }
+-
+-      if (offset == null) {
+-        offset = this._averageCellLength * index;
+-      }
+-
+-      const {data, getItemCount} = props;
+-      invariant(
+-        index >= 0 && index < getItemCount(data),
+-        'Tried to get frame for out of range index ' + index,
+-      );
 +    }
 +    // Where a cell not on screen is, counted from the nearest cell that is:
 +    // the lengths of the cells between, as last laid out or the average,
@@ -173,6 +222,18 @@ index 0fa5b419f5..5ad968f38e 100644
 +    // times the index ignored long rows above it. Either way the window
 +    // read cells to be where nothing stood for them, and left part of the
 +    // screen empty.
++    if (!props.getItemLayout) {
++      const layout = this._approxLayoutFor(props);
+       return {
+-        length: this._averageCellLength,
+-        offset,
++        length: layout.lengths[index],
++        offset: layout.offsets[index],
+         index,
+         isMounted: false,
+       };
+     }
++    // With exact layout, the nearest cell before is next to this one.
 +    const length = this.getCellLengthApprox(index, props);
 +    let offset;
 +    let between = 0;
@@ -181,10 +242,7 @@ index 0fa5b419f5..5ad968f38e 100644
 +      if (metrics && metrics.isMounted) {
 +        offset = metrics.offset + metrics.length + between;
 +        break;
-       }
--
--      if (offset == null) {
--        offset = this._averageCellLength * index;
++      }
 +      between += this.getCellLengthApprox(before, props);
 +    }
 +    if (offset == null) {
@@ -197,28 +255,100 @@ index 0fa5b419f5..5ad968f38e 100644
 +          break;
 +        }
 +        between += this.getCellLengthApprox(after, props);
-       }
--
--      const {data, getItemCount} = props;
--      invariant(
--        index >= 0 && index < getItemCount(data),
--        'Tried to get frame for out of range index ' + index,
--      );
--      return {
--        length: this._averageCellLength,
--        offset,
--        index,
--        isMounted: false,
--      };
-     }
++      }
++    }
 +    if (offset == null) {
 +      offset = frame != null ? frame.offset : this._averageCellLength * index;
 +    }
 +    return {length, offset, index, isMounted: false};
++  }
++
++  /**
++   * How long the cells from `first` to `last` are, as a spacer stands for
++   * them: each as last laid out, or the average, summed. With exact layout,
++   * from where the first starts to where the last ends.
++   */
++  getCellsLengthApprox(
++    first: number,
++    last: number,
++    props: CellMetricProps,
++  ): number {
++    if (props.getItemLayout) {
++      const firstMetrics = this.getCellMetricsApprox(first, props);
++      const lastMetrics = this.getCellMetricsApprox(last, props);
++      return lastMetrics.offset + lastMetrics.length - firstMetrics.offset;
++    }
++    const {prefix} = this._approxLayoutFor(props);
++    return prefix[last + 1] - prefix[first];
++  }
++
++  // Every cell's length and offset as estimated for cells not on screen, in
++  // one pass, kept until the metrics or the data change: the window search
++  // asks for many cells' places per scroll, and summing from the nearest
++  // mounted cell for each walked the same cells again and again.
++  _approxLayoutFor(props: CellMetricProps): ApproxLayout {
++    const {data, getItem, getItemCount} = props;
++    const keyExtractor = props.keyExtractor ?? defaultKeyExtractor;
++    const cached = this._approxLayout;
++    if (
++      cached != null &&
++      cached.version === this._metricsVersion &&
++      cached.data === data &&
++      cached.getItem === getItem &&
++      cached.keyExtractor === keyExtractor
++    ) {
++      return cached;
++    }
++    const count = getItemCount(data);
++    const lengths: Array<number> = new Array(count);
++    const offsets: Array<number> = new Array(count);
++    const prefix: Array<number> = new Array(count + 1);
++    prefix[0] = 0;
++    let firstMounted = -1;
++    let end: ?number = null;
++    for (let ii = 0; ii < count; ii++) {
++      const frame = this._cellMetrics.get(keyExtractor(getItem(data, ii), ii));
++      const length = frame ? frame.length : this._averageCellLength;
++      lengths[ii] = length;
++      prefix[ii + 1] = prefix[ii] + length;
++      if (frame && frame.index === ii && frame.isMounted) {
++        // Only a mounted cell's offset is where it is now.
++        offsets[ii] = frame.offset;
++        end = frame.offset + length;
++        if (firstMounted < 0) {
++          firstMounted = ii;
++        }
++      } else if (end != null) {
++        // After a mounted cell: the lengths of the cells between.
++        offsets[ii] = end;
++        end += length;
++      } else {
++        // Before any: its own frame, or the average times the index, until
++        // a mounted cell below places it.
++        offsets[ii] =
++          frame && frame.index === ii
++            ? frame.offset
++            : this._averageCellLength * ii;
++      }
++    }
++    for (let ii = firstMounted - 1; ii >= 0; ii--) {
++      offsets[ii] = offsets[ii + 1] - lengths[ii];
++    }
++    const layout = {
++      version: this._metricsVersion,
++      data,
++      getItem,
++      keyExtractor,
++      lengths,
++      offsets,
++      prefix,
++    };
++    this._approxLayout = layout;
++    return layout;
    }
  
    /**
-@@ -232,6 +341,24 @@ export default class ListMetricsAggregator {
+@@ -232,6 +459,24 @@ export default class ListMetricsAggregator {
      return null;
    }
  
@@ -243,8 +373,16 @@ index 0fa5b419f5..5ad968f38e 100644
    /**
     * Gets an approximate offset to an item at a given index. Supports
     * fractional indices.
+@@ -305,6 +550,7 @@ export default class ListMetricsAggregator {
+   _invalidateIfOrientationChanged(orientation: ListOrientation): void {
+     if (orientation.rtl !== this._orientation.rtl) {
+       this._cellMetrics.clear();
++      this._metricsVersion++;
+     }
+ 
+     if (orientation.horizontal !== this._orientation.horizontal) {
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
-index 2264507c3a..f1a0a652d5 100644
+index 2264507..f1a0a65 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
 @@ -53,6 +53,14 @@ export function elementsThatOverlapOffsets(
@@ -263,7 +401,7 @@ index 2264507c3a..f1a0a652d5 100644
  
    return result;
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
-index df53cc7ddb..78e92bd78d 100644
+index df53cc7..2793c32 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 @@ -83,6 +83,21 @@ type ViewabilityHelperCallbackTuple = {
@@ -465,7 +603,7 @@ index df53cc7ddb..78e92bd78d 100644
      const {data, extraData, getItemLayout} = this.props;
      if (data !== prevProps.data || extraData !== prevProps.extraData) {
        // clear the viewableIndices cache to also trigger
-@@ -1227,7 +1314,16 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1227,7 +1314,17 @@ class VirtualizedList extends StateSafePureComponent<
    _hasMore = false;
    _hasWarned: {[string]: boolean} = {};
    _headerLength = 0;
@@ -476,13 +614,14 @@ index df53cc7ddb..78e92bd78d 100644
 +  _contentLengthsDifferSince: ?number = null;
 +  // The offset known when the content last stopped matching the last event.
 +  _contentLengthsDifferAt: number = 0;
++  _contentLengthsDifferFor: number = 0;
 +  _pendingScrollUpdate: ?PendingScrollUpdate = null;
 +  _pendingScrollUpdateTimeoutID: ?TimeoutID = null;
 +  _holdRecheckTimeoutID: ?TimeoutID = null;
    _indicesToKeys: Map<number, string> = new Map();
    _lastFocusedCellKey: ?string = null;
    _nestedChildLists: ChildListCollection<VirtualizedList> =
-@@ -1317,15 +1413,34 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1317,15 +1414,34 @@ class VirtualizedList extends StateSafePureComponent<
      cellKey: string,
      cellIndex: number,
    ): void => {
@@ -517,7 +656,7 @@ index df53cc7ddb..78e92bd78d 100644
      }
  
      this._triggerRemeasureForChildListsInCell(cellKey);
-@@ -1333,6 +1448,131 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1333,6 +1449,128 @@ class VirtualizedList extends StateSafePureComponent<
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
    };
  
@@ -595,13 +734,10 @@ index df53cc7ddb..78e92bd78d 100644
 +  // cell's metrics put it to where its last one's end, it mixed metrics from
 +  // before rows above changed size with metrics from after: the cells after
 +  // it landed away from where their metrics say, and the window, read from
-+  // those metrics, left part of the screen empty.
++  // those metrics, left part of the screen empty. With exact layout
++  // (getItemLayout) both ends are exact, and the offsets are what it takes.
 +  _spacerSize(first: number, last: number): number {
-+    let size = 0;
-+    for (let ii = first; ii <= last; ii++) {
-+      size += this._listMetrics.getCellLengthApprox(ii, this.props);
-+    }
-+    return size;
++    return this._listMetrics.getCellsLengthApprox(first, last, this.props);
 +  }
 +
 +  // Estimates move as cells measure (the average length changes), but a
@@ -649,7 +785,7 @@ index df53cc7ddb..78e92bd78d 100644
    _onCellFocusCapture = (cellKey: string) => {
      this._lastFocusedCellKey = cellKey;
      if (ReactNativeFeatureFlags.deferFlatListFocusChangeRenderUpdate()) {
-@@ -1435,6 +1675,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1435,6 +1673,7 @@ class VirtualizedList extends StateSafePureComponent<
  
    _onLayoutHeader = (e: LayoutChangeEvent) => {
      this._headerLength = this._selectLength(e.nativeEvent.layout);
@@ -657,7 +793,7 @@ index df53cc7ddb..78e92bd78d 100644
    };
  
    // $FlowFixMe[missing-local-annot]
-@@ -1613,11 +1854,53 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1613,11 +1852,58 @@ class VirtualizedList extends StateSafePureComponent<
      }
    }
  
@@ -668,17 +804,22 @@ index df53cc7ddb..78e92bd78d 100644
 +  // taken from it covered other rows, and the rows on screen unmounted. The
 +  // last event's content size tells: it differs from the content's until the
 +  // event after the change. Not held past half a second, should none come.
++  // Each new content size starts the half second again, from the offset
++  // then: a second resize before any event moves the offset again.
 +  _noteContentLengths() {
++    const contentLength = this._listMetrics.getContentLength();
 +    const differ =
 +      this._lastScrollContentLength > 0 &&
-+      Math.abs(
-+        this._lastScrollContentLength - this._listMetrics.getContentLength(),
-+      ) > 1;
++      Math.abs(this._lastScrollContentLength - contentLength) > 1;
 +    if (!differ) {
 +      this._contentLengthsDifferSince = null;
-+    } else if (this._contentLengthsDifferSince == null) {
++    } else if (
++      this._contentLengthsDifferSince == null ||
++      Math.abs(contentLength - this._contentLengthsDifferFor) > 1
++    ) {
 +      this._contentLengthsDifferSince = Date.now();
 +      this._contentLengthsDifferAt = this._scrollMetrics.offset;
++      this._contentLengthsDifferFor = contentLength;
 +      this._recheckWindowAfterHold();
 +    }
 +  }
@@ -711,7 +852,7 @@ index df53cc7ddb..78e92bd78d 100644
  
      this._maybeScrollToInitialScrollIndex(width, height);
  
-@@ -1734,6 +2017,15 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1734,6 +2020,15 @@ class VirtualizedList extends StateSafePureComponent<
        this._hasWarned.perf = true;
      }
  
@@ -727,7 +868,7 @@ index df53cc7ddb..78e92bd78d 100644
      // For invalid negative values (w/ RTL), set this to 1.
      const zoomScale = e.nativeEvent.zoomScale < 0 ? 1 : e.nativeEvent.zoomScale;
      this._scrollMetrics = {
-@@ -1745,11 +2037,9 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1745,11 +2040,9 @@ class VirtualizedList extends StateSafePureComponent<
        visibleLength,
        zoomScale,
      };
@@ -742,7 +883,7 @@ index df53cc7ddb..78e92bd78d 100644
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
      if (!this.props) {
        return;
-@@ -1762,6 +2052,82 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1762,6 +2055,82 @@ class VirtualizedList extends StateSafePureComponent<
      this._scheduleCellsToRenderUpdate();
    };
  
@@ -825,7 +966,7 @@ index df53cc7ddb..78e92bd78d 100644
    _offsetFromScrollEvent(e: ScrollEvent): number {
      const {contentOffset, contentSize, layoutMeasurement} = e.nativeEvent;
      const {horizontal, rtl} = this._orientation();
-@@ -1899,6 +2265,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1899,6 +2268,7 @@ class VirtualizedList extends StateSafePureComponent<
        childList._onMomentumScrollEnd(e);
      });
      this._scrollMetrics.velocity = 0;
@@ -833,7 +974,7 @@ index df53cc7ddb..78e92bd78d 100644
      this._computeBlankness();
      this.props.onMomentumScrollEnd && this.props.onMomentumScrollEnd(e);
    };
-@@ -1907,6 +2274,14 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1907,6 +2277,14 @@ class VirtualizedList extends StateSafePureComponent<
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
  
      this.setState<'cellsAroundViewport' | 'renderMask'>((state, props) => {

@@ -738,6 +738,9 @@ describe("earlier history", () => {
 		expect(source).toContain("if (!opened || !snapshot.hasMoreBefore || loadingOlder || olderAskedAt.current === snapshot.oldestSequence) return;");
 		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined;");
 		// Android sends no scroll events for a drag at the very top.
-		expect(source).toContain("if (readsLandedRows(event.nativeEvent) && released) loadOlderNear(scrollOffset.current);");
+		expect(source).toContain("if (reads) loadOlderNear(scrollOffset.current);");
+		// One let go while a page landed is asked again once the stale window ends.
+		expect(source).toContain("else loadOlderAfterLanding(event.nativeEvent);");
+		expect(source).toContain("if (!dragging.current) latestLoadOlderNear.current(releaseAfterLanding(release, contentHeight.current));");
 	});
 });
