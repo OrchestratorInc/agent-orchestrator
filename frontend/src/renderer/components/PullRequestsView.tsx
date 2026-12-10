@@ -146,6 +146,12 @@ function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; com
 		].filter((label): label is string => label !== undefined)
 		: [];
 	const number = t("pr.others.short", { number: pr.number });
+	const stateLabel: Record<PRState, string> = {
+		open: t("pullRequests.tab.open"),
+		draft: t("pullRequests.tab.draft"),
+		merged: t("pullRequests.tab.merged"),
+		closed: t("pullRequests.tab.closed"),
+	};
 	return (
 		<Pressable
 			className={cn(
@@ -158,6 +164,7 @@ function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; com
 			onClick={onOpen}
 		>
 			<Icon aria-hidden="true" className={cn("mt-0.5 size-icon-md shrink-0", state.className)} />
+			<span className="sr-only" data-pull-request-state-label="">{stateLabel[pr.state]}</span>
 			<span className="flex min-w-0 items-baseline gap-1.5">
 				<span className="truncate text-control text-foreground">{row.title}</span>
 				{!compact && row.projectName && row.projectName !== row.title ? <span className="shrink-0 truncate text-caption text-muted-foreground" data-pull-request-project="">{row.projectName}</span> : null}

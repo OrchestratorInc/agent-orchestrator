@@ -88,6 +88,8 @@ describe("PullRequestsList", () => {
 		queries.workspace = query({ data: [{ ...workspaces[0], sessions: [{ id: "s1", title: "Build it", prs: [openPR] } as WorkspaceSession, { id: "s2", title: "Ship it", prs: [merged] } as WorkspaceSession] }] });
 		render(<PullRequestsList />);
 		expect(screen.getByRole("tab", { name: /^All/ })).toHaveTextContent("2");
+		const states = screen.getAllByTestId("pull-request-list-row").map((row) => row.querySelector("[data-pull-request-state-label]")?.textContent);
+		expect(states.sort()).toEqual(["Merged", "Open"]);
 		expect(screen.getByText("Build it")).toBeInTheDocument();
 		expect(screen.getByText("Ship it")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("tab", { name: /Merged/ }));
