@@ -52,6 +52,17 @@ function decodeOffer(url: string) {
 	return JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
 }
 
+/** The one-time code the QR on screen carries. */
+function shownToken(): string {
+	return decodeOffer(screen.getByTestId("pairing-qr").getAttribute("data-qr-value") ?? "").token;
+}
+
+/** Each code request makes a new code, so a swapped QR can be told from the old one. */
+function codesInTurn() {
+	let made = 0;
+	mocks.code.mockImplementation(async () => ({ code: `code-${++made}`, expiresAt: Date.now() + 600_000 }));
+}
+
 function renderMenu(onOpenDevicesPage = vi.fn(), rail = false) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
@@ -250,16 +261,19 @@ describe("FooterDevicesMenu", () => {
 	});
 
 	it("swaps the code when a revoke removes devices, without calling it a pairing", async () => {
+		codesInTurn();
 		mocks.devices.mockResolvedValue([ipad]);
 		const user = userEvent.setup();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
-		const fetched = mocks.code.mock.calls.length;
+		const first = shownToken();
 
 		mocks.devices.mockResolvedValue([]);
-		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 4000 });
+		// The QR itself now carries a new code, not just another request made.
+		await waitFor(() => expect(shownToken()).not.toBe(first), { timeout: 4000 });
+		expect(shownToken()).toMatch(/^code-\d+$/);
 		expect(screen.queryByText(/was added\./)).toBeNull();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 	}, 10_000);
@@ -301,16 +315,19 @@ describe("FooterDevicesMenu", () => {
 	}, 10_000);
 
 	it("swaps the code when a revoke rotates the password and no device was paired", async () => {
+		codesInTurn();
 		mocks.devices.mockResolvedValue([]);
 		const user = userEvent.setup();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
-		const fetched = mocks.code.mock.calls.length;
+		const first = shownToken();
 
 		mocks.status.mockResolvedValue({ ...onStatus, password: "rotated" });
-		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 8000 });
+		await waitFor(() => expect(shownToken()).not.toBe(first), { timeout: 8000 });
+		expect(shownToken()).toMatch(/^code-\d+$/);
+		expect(screen.queryByText(/was added\./)).toBeNull();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 	}, 15_000);
 
@@ -644,7 +661,8 @@ describe("FooterDevicesMenu", () => {
 		const user = userEvent.setup();
 		const { client } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: /^Devices/ }));
-		expect(await screen.findByTestId("devices-connect")).toBeInTheDocument();
+		// The first read has landed (Connect alone shows while it is still pending).
+		expect(await screen.findByText(cached.length > 0 ? "iPhone 17 Pro" : "Your agents, on your phone")).toBeInTheDocument();
 
 		mocks.devices.mockRejectedValue(new Error("boom"));
 		await act(() => client.invalidateQueries({ queryKey: mobileDevicesQueryKey }));

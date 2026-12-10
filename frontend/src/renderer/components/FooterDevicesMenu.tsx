@@ -555,6 +555,8 @@ export function FooterDevicesMenu({
 	})();
 	if (codeValue !== null) qrSeen.current = true;
 	const label = t("devices.title");
+	// The warning badge is hidden from screen readers; the button says it instead.
+	const triggerDescriptionId = `${menuId}-awake`;
 	// The latest read failed, whether or not an older list is still cached.
 	const listReadFailed = devices.isError;
 	const listError =
@@ -606,6 +608,7 @@ export function FooterDevicesMenu({
 						{rail ? (
 							<Pressable
 								aria-label={anyLive ? `${label}, ${t("devices.connected")}` : label}
+								aria-describedby={attention ? triggerDescriptionId : undefined}
 								className={cn(FOOTER_RAIL_BUTTON_CLASS, "relative")}
 								data-ao-target="mobile-pair"
 								data-telemetry-id="sidebar.devices"
@@ -631,6 +634,7 @@ export function FooterDevicesMenu({
 						) : (
 						<Button
 							aria-label={anyLive ? `${label}, ${t("devices.connected")}` : label}
+								aria-describedby={attention ? triggerDescriptionId : undefined}
 							className="relative [&_svg]:size-icon-md"
 							data-ao-target="mobile-pair"
 							data-telemetry-id="sidebar.devices"
@@ -657,6 +661,7 @@ export function FooterDevicesMenu({
 				</TooltipTrigger>
 				<TooltipContent side={rail ? "right" : "top"}>{label}</TooltipContent>
 			</Tooltip>
+			{attention ? <span className="sr-only" id={triggerDescriptionId}>{t("devices.awakeAttention")}</span> : null}
 			{/* Keeps its icons: the device kinds and the QR mark name these rows faster than words. */}
 			<DropdownMenuContent align="end" className="menu-keeps-icons w-64 max-h-(--radix-dropdown-menu-content-available-height)! overflow-y-auto!" collisionPadding={8} data-footer-devices-menu={menuId} side={rail ? "right" : "top"} sideOffset={8}>
 				{pairedName !== null ? (

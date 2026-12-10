@@ -1742,6 +1742,7 @@
 	"mobile.devices.undoRemoveAria": "Undo removing {{name}}",
 	"mobile.devices.unnamed": "Unnamed device",
 	"devices.title": "Devices",
+	"devices.awakeAttention": "Stay Awake needs attention.",
 	"devices.connected": "Connected",
 	"devices.lastSeen": "Last seen {{time}}",
 	"devices.connect": "Connect a device",

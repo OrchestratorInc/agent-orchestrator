@@ -1746,6 +1746,7 @@
 	"mobile.devices.undoRemoveAria": "Entfernen von {{name}} rückgängig machen",
 	"mobile.devices.unnamed": "Unbenanntes Gerät",
 	"devices.title": "Geräte",
+	"devices.awakeAttention": "Stay Awake braucht Aufmerksamkeit.",
 	"devices.connected": "Verbunden",
 	"devices.lastSeen": "Zuletzt gesehen {{time}}",
 	"devices.connect": "Gerät verbinden",

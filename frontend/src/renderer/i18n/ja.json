@@ -1746,6 +1746,7 @@
 	"mobile.devices.undoRemoveAria": "{{name}} の削除を元に戻す",
 	"mobile.devices.unnamed": "名前未設定のデバイス",
 	"devices.title": "デバイス",
+	"devices.awakeAttention": "Stay Awake を確認してください。",
 	"devices.connected": "接続中",
 	"devices.lastSeen": "最終確認 {{time}}",
 	"devices.connect": "デバイスを接続",

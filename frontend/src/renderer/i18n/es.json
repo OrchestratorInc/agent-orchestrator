@@ -1780,6 +1780,7 @@
 	"mobile.devices.undoRemoveAria": "Deshacer la eliminación de {{name}}",
 	"mobile.devices.unnamed": "Dispositivo sin nombre",
 	"devices.title": "Dispositivos",
+	"devices.awakeAttention": "Stay Awake necesita atención.",
 	"devices.connected": "Conectado",
 	"devices.lastSeen": "Visto por última vez {{time}}",
 	"devices.connect": "Conectar un dispositivo",

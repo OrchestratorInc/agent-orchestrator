@@ -1746,6 +1746,7 @@
 	"mobile.devices.undoRemoveAria": "撤销移除 {{name}}",
 	"mobile.devices.unnamed": "未命名设备",
 	"devices.title": "设备",
+	"devices.awakeAttention": "Stay Awake 需要处理。",
 	"devices.connected": "已连接",
 	"devices.lastSeen": "上次在线 {{time}}",
 	"devices.connect": "连接设备",
