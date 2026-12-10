@@ -9,6 +9,7 @@ import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
@@ -26,6 +27,9 @@ import type { WorkspaceSession } from "../types/workspace";
 export const CLOUD_TRANSCRIPT_FEATURE = "session.transcriptImport";
 
 export const MOVE_STEPS: MoveStep[] = ["stop", "export", "import", "complete"];
+
+/** The daemon's refusal when origin turns down the Git credentials of the machine it runs on. */
+const MOVE_ORIGIN_AUTH = "MOVE_ORIGIN_AUTH";
 
 // Stand-ins until the move is seeded (useSessionMove): no move runs then.
 const NO_CLOUD_REQUEST: NonNullable<MoveDeps["cloudRequest"]> = Object.freeze({});
@@ -71,6 +75,16 @@ export function useSessionMove(session: WorkspaceSession) {
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
+	// The daemon words a refused-credentials error for the machine it runs on
+	// ("this computer's Git credentials"). On a remote host that machine is the
+	// host, so the text names it: the preview's refusal and a failed push alike.
+	const hostLabel = sourceHost === LOCAL_HOST ? undefined : labelForHost(sourceHost) ?? sourceHost;
+	const sourceErrorText = (code: string | undefined, message: string): string =>
+		code === MOVE_ORIGIN_AUTH && hostLabel ? t("move.originAuthOnHost", { host: hostLabel }) : message;
+	const nameSourceHost = (error: MoveError): MoveError => {
+		const text = sourceErrorText(error.code, error.message);
+		return text === error.message ? error : new MoveError(text, error.step, error.code, error.rolledBack, error.pushed, error.followUp, error.mayBePushed);
+	};
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
 	const [error, setError] = useState<MoveError | Error>();
@@ -234,7 +248,7 @@ export function useSessionMove(session: WorkspaceSession) {
 							: !isCloudHarnessConnected(connections.data, harness)
 								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
 								: preview.error
-									? preview.error.message
+									? sourceErrorText(apiErrorCode(preview.error.cause), preview.error.message)
 									: onCloudDefault
 										? t("move.onDefaultBranch", { branch })
 										: newProject?.kind === "token" && !defaultBranch
@@ -315,7 +329,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, projectId: createdProject.current, accountId: userId }
 					: undefined,
 			);
-			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
+			setError(failure instanceof MoveError ? nameSourceHost(failure) : failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 			return undefined;
 		} finally {
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) });
