@@ -20,7 +20,7 @@ import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, HarnessTimestam
 
 /** Install, update and login each own one row. While a job or login runs,
 	* the row that started it shows progress instead. */
-export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, signedIn, loginPanel, savedKeys, agentOptions, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onCloudUpdate, onCloudReset, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onTerminalState, onViewSessions }: {
+export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, signedIn, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onCloudUpdate, onCloudReset, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onTerminalState, onViewSessions }: {
 	details: HarnessDetails;
 	hostId?: string;
 	/** AO Cloud's side of this harness, when AO Cloud runs it: a second line of the installation row. */
@@ -32,8 +32,6 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 	loginPanel?: ReactNode;
 	/** Keys AO saved for this harness while it is not installed, so they can still be removed. */
 	savedKeys?: ReactNode;
-	/** Settings only this agent has, shown below its sign-in. */
-	agentOptions?: ReactNode;
 	copied: boolean;
 	/** The update failure a notice shortcut opened this page for, when no job here describes it. */
 	updateError?: string;
@@ -191,7 +189,6 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 			onTerminalState={onTerminalState}
 		/> : null}
 
-		{agentOptions}
 		{details.rowError ? <p role="alert" className="text-xs text-error">{details.rowError}</p> : null}
 		{details.installWarning ? <p role="status" className="text-xs text-settings-label">{details.installWarning}</p> : null}
 		{details.jobFailed && !authBusy ? <div><Button type="button" size="sm" variant="secondary" disabled={details.busy} onClick={onVerify}>{t("settings.harness.verifyAgain")}</Button></div> : null}

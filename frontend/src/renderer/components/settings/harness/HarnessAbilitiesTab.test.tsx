@@ -2,26 +2,26 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useUiStore } from "../../stores/ui-store";
+import { useUiStore } from "../../../stores/ui-store";
 
 const apiMocks = vi.hoisted(() => ({ get: vi.fn() }));
 const bridgeMocks = vi.hoisted(() => ({ openExternal: vi.fn() }));
 
-vi.mock("../../lib/api-client", () => ({
+vi.mock("../../../lib/api-client", () => ({
 	apiClient: { GET: apiMocks.get },
 	apiErrorMessage: (error: unknown, fallback = "Request failed") =>
 		typeof error === "object" && error && "message" in error ? String((error as { message: unknown }).message) : fallback,
 }));
 
-vi.mock("../../lib/bridge", () => ({ aoBridge: { app: bridgeMocks } }));
+vi.mock("../../../lib/bridge", () => ({ aoBridge: { app: bridgeMocks } }));
 
 const settingsMocks = vi.hoisted(() => ({ update: vi.fn() }));
 
-vi.mock("../../hooks/useSettings", () => ({
+vi.mock("../../../hooks/useSettings", () => ({
 	useUpdateClaudeInChrome: () => ({ update: settingsMocks.update, saving: false, error: undefined }),
 }));
 
-import { ClaudeInChromeSection } from "./ClaudeInChromeSection";
+import { HarnessAbilitiesTab } from "./HarnessAbilitiesTab";
 
 type Status = Record<string, unknown>;
 
@@ -43,7 +43,7 @@ function renderSection() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={client}>
-			<ClaudeInChromeSection />
+			<HarnessAbilitiesTab />
 		</QueryClientProvider>,
 	);
 }
@@ -55,7 +55,7 @@ beforeEach(() => {
 	useUiStore.setState({ settingsModal: null });
 });
 
-describe("Settings › Claude in Chrome", () => {
+describe("Claude Code › Abilities", () => {
 	it("says what Follow gives a chat, and links to the extension and each overriding project", async () => {
 		daemon({ ...base, progress: { open: 2, restarting: 0, restarted: 2 }, overrides: [{ projectId: "landing", name: "AO landing", on: true }] });
 		renderSection();

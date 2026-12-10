@@ -46,8 +46,6 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	browserprofiles: "browserProfiles",
 	"computer-use": "computerUse",
 	computeruse: "computerUse",
-	"claude-in-chrome": "claudeInChrome",
-	claudeinchrome: "claudeInChrome",
 	diagnostics: "diagnostics",
 	updates: "updates",
 	help: "help",

@@ -1,22 +1,20 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { components } from "../../../api/schema";
-import { apiClient, apiErrorMessage } from "../../lib/api-client";
-import { apiErrorException } from "../../lib/api-error-exception";
-import { aoBridge } from "../../lib/bridge";
-import { usesPreviewWorkspaceData } from "../../lib/preview-mode";
-import { type ClaudeInChromeMode, useUpdateClaudeInChrome } from "../../hooks/useSettings";
-import { useUiStore } from "../../stores/ui-store";
+import type { components } from "../../../../api/schema";
+import { apiClient, apiErrorMessage } from "../../../lib/api-client";
+import { apiErrorException } from "../../../lib/api-error-exception";
+import { aoBridge } from "../../../lib/bridge";
+import { usesPreviewWorkspaceData } from "../../../lib/preview-mode";
+import { type ClaudeInChromeMode, useUpdateClaudeInChrome } from "../../../hooks/useSettings";
+import { useUiStore } from "../../../stores/ui-store";
 import { Loader2 } from "@/components/app-icons";
-import { Button } from "../ui/button";
-import { HarnessStateText } from "./harness/harness-ui";
-import { SettingsOptionMenu } from "./SettingsOptionMenu";
-import { SettingsRow } from "./SettingsRow";
-import { SettingsSection } from "./SettingsSection";
+import { Button } from "../../ui/button";
+import { SettingsOptionMenu } from "../SettingsOptionMenu";
+import { HarnessDetailGroup, HarnessDetailRow, HarnessStateText } from "./harness-ui";
 
 type ClaudeInChromeStatus = components["schemas"]["ControllersClaudeInChromeStatusResponse"];
 
-export const claudeInChromeStatusQueryKey = ["settings", "claude-in-chrome"] as const;
+const claudeInChromeStatusQueryKey = ["settings", "claude-in-chrome"] as const;
 
 /** Where Claude's own page for Claude in Chrome sends people to install it. */
 const EXTENSION_URL = "https://claude.ai/chrome";
@@ -38,11 +36,12 @@ async function fetchStatus(): Promise<ClaudeInChromeStatus> {
 }
 
 /**
- * Settings › Claude in Chrome: whether Claude Code chats get Claude in Chrome,
- * what that gives them now, whether Claude's sign-in can use it, and the
- * projects that decide for themselves.
+ * Claude Code › Abilities: what Claude Code chats can do beyond the chat.
+ * Today that is Claude in Chrome: whether chats get it, what that gives them
+ * now, whether Claude's sign-in can use it, and the projects that decide for
+ * themselves.
  */
-export function ClaudeInChromeSection({ titleHidden }: { titleHidden?: boolean }) {
+export function HarnessAbilitiesTab() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
@@ -55,16 +54,18 @@ export function ClaudeInChromeSection({ titleHidden }: { titleHidden?: boolean }
 	const { update, saving, error } = useUpdateClaudeInChrome(() => void queryClient.invalidateQueries({ queryKey: claudeInChromeStatusQueryKey }));
 	const data = status.data;
 	const label = t("settings.claudeInChrome.use.label");
+	const loadError = status.error ? apiErrorMessage(status.error) : undefined;
 
-	return <>
-		<SettingsSection title={t("settings.claudeInChrome.title")} sectionId="claudeInChrome" titleHidden={titleHidden} description={t("settings.claudeInChrome.description")} grouped>
-			<SettingsRow
+	return <div className="flex min-w-0 flex-col gap-5">
+		<HarnessDetailGroup title={t("settings.claudeInChrome.title")}>
+			<HarnessDetailRow
 				label={label}
-				description={<>
-					<span className="block">{t("settings.claudeInChrome.use.description")}</span>
+				description={t("settings.claudeInChrome.description")}
+				secondary={data || error || loadError ? <span className="flex w-full flex-col gap-1">
 					{data ? <ClaudeInChromeState status={data} /> : null}
-					{error ? <span role="alert" className="mt-1 block text-error">{error}</span> : null}
-				</>}
+					{error ? <span role="alert" className="text-xs leading-4 text-error">{error}</span> : null}
+					{loadError ? <span role="alert" className="text-xs leading-4 text-error">{loadError}</span> : null}
+				</span> : undefined}
 			>
 				<SettingsOptionMenu<ClaudeInChromeMode>
 					aria-label={label}
@@ -78,34 +79,31 @@ export function ClaudeInChromeSection({ titleHidden }: { titleHidden?: boolean }
 					disabled={!data || saving}
 					triggerClassName="h-8 w-fit"
 				/>
-			</SettingsRow>
-			<SettingsRow label={t("settings.claudeInChrome.signIn.label")} description={t("settings.claudeInChrome.signIn.description")}>
+			</HarnessDetailRow>
+			<HarnessDetailRow label={t("settings.claudeInChrome.signIn.label")} description={t("settings.claudeInChrome.signIn.description")}>
 				{data ? <SignInState signIn={data.signIn} /> : null}
-			</SettingsRow>
-			<SettingsRow label={t("settings.claudeInChrome.extension.label")} description={t("settings.claudeInChrome.extension.description")}>
+			</HarnessDetailRow>
+			<HarnessDetailRow label={t("settings.claudeInChrome.extension.label")} description={t("settings.claudeInChrome.extension.description")}>
 				<Button type="button" variant="secondary" size="sm" onClick={() => void aoBridge.app.openExternal(EXTENSION_URL)}>
 					{t("settings.claudeInChrome.extension.get")}
 				</Button>
-			</SettingsRow>
-			{status.error ? <p role="alert" className="settings-row-bar text-xs text-error">{apiErrorMessage(status.error)}</p> : null}
-		</SettingsSection>
+			</HarnessDetailRow>
+		</HarnessDetailGroup>
 		{data && data.overrides.length > 0 ? (
-			<SettingsSection title={t("settings.claudeInChrome.overrides.title")} sectionId="claudeInChromeOverrides" description={t("settings.claudeInChrome.overrides.description")} grouped>
+			<HarnessDetailGroup title={t("settings.claudeInChrome.overrides.title")}>
+				<p className="px-3 py-2.5 text-xs leading-4 text-settings-muted">{t("settings.claudeInChrome.overrides.description")}</p>
 				{data.overrides.map((override) => (
-					<SettingsRow key={override.projectId} label={override.name}>
-						<span className="flex items-center gap-3">
-							<HarnessStateText tone={override.on ? "ok" : "off"}>{override.on ? t("settings.claudeInChrome.on") : t("settings.claudeInChrome.off")}</HarnessStateText>
-							<Button type="button" variant="quiet" size="sm" onClick={() => openProjectSettings(override.projectId, { section: "environment" })}>
-								{t("settings.claudeInChrome.overrides.edit")}
-							</Button>
-						</span>
-					</SettingsRow>
+					<HarnessDetailRow key={override.projectId} label={override.name}>
+						<HarnessStateText tone={override.on ? "ok" : "off"}>{override.on ? t("settings.claudeInChrome.on") : t("settings.claudeInChrome.off")}</HarnessStateText>
+						<Button type="button" variant="quiet" size="sm" onClick={() => openProjectSettings(override.projectId, { section: "environment" })}>
+							{t("settings.claudeInChrome.overrides.edit")}
+						</Button>
+					</HarnessDetailRow>
 				))}
-			</SettingsSection>
+			</HarnessDetailGroup>
 		) : null}
-	</>;
+	</div>;
 }
-
 
 /** What the current choice gives a chat, then how far open chats are in taking it. */
 function ClaudeInChromeState({ status }: { status: ClaudeInChromeStatus }) {
@@ -114,7 +112,7 @@ function ClaudeInChromeState({ status }: { status: ClaudeInChromeStatus }) {
 		? t(status.claudeSetting ? "settings.claudeInChrome.state.followOn" : "settings.claudeInChrome.state.followOff")
 		: t(status.mode === "on" ? "settings.claudeInChrome.state.on" : "settings.claudeInChrome.state.off");
 	const { restarting, restarted } = status.progress;
-	return <span role="status" className="mt-1.5 flex flex-col gap-1">
+	return <span role="status" className="flex flex-col gap-1">
 		<HarnessStateText tone={status.enabled ? "ok" : "off"}>{state}</HarnessStateText>
 		{restarting > 0 ? (
 			<span className="inline-flex items-center gap-2 text-xs text-settings-muted">

@@ -147,7 +147,6 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "browser-import", section: "browserProfiles", label: "settings.browserImport.rowLabel", keywords: ["import", "firefox", "safari", "cookies"] },
 	{ id: "downloads", section: "browserProfiles", label: "settings.downloads", keywords: ["download history"] },
 	{ id: "computer-use", section: "computerUse", label: "settings.computerUse", keywords: [] },
-	{ id: "claude-in-chrome", section: "claudeInChrome", label: "settings.claudeInChrome.title", keywords: ["chrome", "browser", "extension"] },
 	{ id: "updates", section: "updates", label: "settings.updates", keywords: [] },
 	{ id: "auto-updates", section: "updates", label: "settings.updates.automatic", keywords: ["auto update"] },
 	{ id: "updates-channel", section: "updates", label: "settings.updates.channel", keywords: ["nightly", "beta", "stable", "release channel"] },
@@ -334,8 +333,6 @@ function sectionLeadId(section: GlobalSettingsSection): string {
 			return "browser";
 		case "computerUse":
 			return "computer-use";
-		case "claudeInChrome":
-			return "claude-in-chrome";
 		default:
 			return section;
 	}

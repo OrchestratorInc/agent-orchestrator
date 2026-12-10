@@ -63,7 +63,6 @@ export type GlobalSettingsSection =
 	| "shortcuts"
 	| "browserProfiles"
 	| "computerUse"
-	| "claudeInChrome"
 	| "diagnostics"
 	| "updates"
 	| "help";
