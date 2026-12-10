@@ -7,6 +7,7 @@ import { useLendHosts } from "../../hooks/useLendHosts";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
+import { computerUseRemoteQueryKey, fetchComputerUseRemote } from "../../lib/computer-use-remote";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
@@ -14,16 +15,7 @@ import { SettingsSection } from "./SettingsSection";
 
 type Kind = "browser" | "screen";
 type Device = components["schemas"]["ComputerUseRemoteDevice"];
-type RemoteSettings = components["schemas"]["ComputerUseRemoteSettings"];
 type Row = { key: string; label: string; on: boolean; host?: RemoteHostView; devices: Device[] };
-
-const remoteQueryKey = ["computer-use", "remote"] as const;
-
-async function fetchRemote(): Promise<RemoteSettings> {
-	const { data, error } = await apiClient.GET("/api/v1/computer-use/remote");
-	if (error || !data) throw apiErrorException(error);
-	return data;
-}
 
 const shortTime = (at: string) => new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
@@ -31,11 +23,11 @@ export function OtherComputersSection({ kind, titleHidden }: { kind: Kind; title
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const { hosts, reload } = useLendHosts();
-	const remote = useQuery({ queryKey: remoteQueryKey, queryFn: fetchRemote, enabled: kind === "screen", retry: false });
+	const remote = useQuery({ queryKey: computerUseRemoteQueryKey, queryFn: fetchComputerUseRemote, enabled: kind === "screen", retry: false });
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	useEffect(
-		() => (kind === "screen" ? aoBridge.remotes.onLendChanged(() => void queryClient.invalidateQueries({ queryKey: remoteQueryKey })) : undefined),
+		() => (kind === "screen" ? aoBridge.remotes.onLendChanged(() => void queryClient.invalidateQueries({ queryKey: computerUseRemoteQueryKey })) : undefined),
 		[kind, queryClient],
 	);
 
@@ -62,7 +54,7 @@ export function OtherComputersSection({ kind, titleHidden }: { kind: Kind; title
 					body: { on },
 				});
 				if (apiError || !data) throw apiErrorException(apiError);
-				queryClient.setQueryData(remoteQueryKey, data);
+				queryClient.setQueryData(computerUseRemoteQueryKey, data);
 			}
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
