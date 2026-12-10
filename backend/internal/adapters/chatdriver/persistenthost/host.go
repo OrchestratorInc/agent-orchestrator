@@ -266,7 +266,13 @@ func acquireHostLock(dataDir, sessionID string) (func(), error) {
 		_ = os.Remove(path)
 		return nil, err
 	}
-	return func() { _ = os.Remove(path) }, nil
+	return func() {
+		owner, err := os.ReadFile(path) //nolint:gosec // AO-owned path derived from validated session id.
+		if err == nil && strings.TrimSpace(string(owner)) != strconv.Itoa(os.Getpid()) {
+			return // Another host took over the session after its directory was deleted.
+		}
+		_ = os.Remove(path)
+	}, nil
 }
 
 func readDescriptorOnce(dataDir, sessionID string) (Descriptor, error) {
@@ -749,12 +755,18 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
-	defer func() { _ = os.Remove(path) }()
+	published, _ := statDescriptor(path)
+	defer func() {
+		if current, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil && current.Token != token {
+			return
+		}
+		_ = os.Remove(path)
+	}()
 
 	h := &host{
 		ctx: ctx, listener: listener, child: child, stdin: stdin, token: token,
 		detached: make([][]byte, 0, 64), pendingRequests: make(map[string]*pendingRequest),
-		shutdown: make(chan struct{}),
+		activeTurns: make(map[string]struct{}), shutdown: make(chan struct{}),
 	}
 	if cfg.Protocol == ProtocolACP {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
@@ -767,9 +779,10 @@ func Run(ctx context.Context, cfg Config) error {
 	h.cond = sync.NewCond(&h.mu)
 	providerDone := make(chan error, 1)
 	go func() { providerDone <- h.forwardProvider(stdout) }()
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	go h.watchOwnership(watchCtx, path, published, guardInterval, detachedIdleTTL)
 	if h.acp != nil {
-		watchCtx, stopWatch := context.WithCancel(ctx)
-		defer stopWatch()
 		go h.watchPromptStall(watchCtx)
 	}
 	acceptDone := make(chan error, 1)
@@ -867,6 +880,7 @@ type host struct {
 	pendingRequests  map[string]*pendingRequest
 	pendingOrder     []string
 	maxRequestID     int64
+	activeTurns      map[string]struct{}
 	shutdown         chan struct{}
 	shutdownOnce     sync.Once
 	quickStop        atomic.Bool // set before shutdown closes; see ShutdownQuick
@@ -910,7 +924,7 @@ func (h *host) handle(conn net.Conn) {
 		if request.QuickStop {
 			h.quickStop.Store(true)
 		}
-		h.shutdownOnce.Do(func() { close(h.shutdown) })
+		h.requestShutdown()
 		return
 	}
 	if request.Action != "attach" {
@@ -971,7 +985,7 @@ func (h *host) handle(conn net.Conn) {
 				providerFrame = relayed.provider
 				clientFrame = relayed.client
 				if relayErr != nil {
-					h.shutdownOnce.Do(func() { close(h.shutdown) })
+					h.requestShutdown()
 					h.mu.Unlock()
 					h.detach(conn)
 					return
@@ -1115,6 +1129,8 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 					h.mu.Unlock()
 					return relayErr
 				}
+			} else {
+				h.trackTurnLocked(frame)
 			}
 			if len(frame) == 0 {
 				h.mu.Unlock()

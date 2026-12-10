@@ -248,7 +248,7 @@ jobs:
         run: go test -race -count=1 -timeout=10m -run '^TestCue' ./internal/service/shellterm
 
       - name: Test Windows Chat host launch and provider cleanup
-        run: go test -race -count=1 -run '^(TestHostExecutable|TestCommandConfigRoundTrip|TestCommandConfigRejectsIncompleteLaunch|TestWindowsProviderJobReapsGrandchild|TestWindowsHostDescriptorReadAndRemovalDoNotBlockEachOther|TestWindowsHostDescriptorReadsPastMaxPath|TestExtendedLengthPathMatchesOS)$' ./internal/adapters/chatdriver/persistenthost/
+        run: go test -race -count=1 -run '^(TestHostExecutable|TestCommandConfigRoundTrip|TestCommandConfigRejectsIncompleteLaunch|TestWindowsProviderJobReapsGrandchild|TestWindowsHostDescriptorReadAndRemovalDoNotBlockEachOther|TestWindowsHostDescriptorReadsPastMaxPath|TestExtendedLengthPathMatchesOS|TestRunStopsWhenItLosesItsOwner|TestDetachedIdleTTL)$' ./internal/adapters/chatdriver/persistenthost/
 
       - name: Test Windows Chat hibernate and native resume
         run: go test -race -count=1 -run '^(TestPersistentClaudeACPHibernateAndNativeResume|TestCodexHibernateStopsAppServerAndNativeResumesThread)$' ./internal/adapters/chatdriver/acp/ ./internal/adapters/chatdriver/codexappserver/
