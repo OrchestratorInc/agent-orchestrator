@@ -283,8 +283,23 @@ export function FooterDevicesMenu({
 		});
 	})();
 	const label = t("devices.title");
+	// The latest read failed, whether or not an older list is still cached.
+	const listReadFailed = devices.isError && (devices.data === undefined || devices.errorUpdatedAt > devices.dataUpdatedAt);
 	const listError =
 		(devices.error as { code?: string } | null)?.code === "DEVICE_REGISTRY_UNAVAILABLE" ? t("mobile.devices.registryUnavailable") : t("devices.loadFailed");
+	// The row is not live, and focus may sit on Connect when a read fails, so the
+	// failure is also said to screen readers.
+	const listErrorRow = (
+		<>
+			<span className="sr-only" role="status">
+				{listError}
+			</span>
+			<DropdownMenuItem data-devices-error="" onSelect={onOpenDevicesPage}>
+				<TriangleAlert aria-hidden="true" className="text-error" />
+				<span className="min-w-0 flex-1 whitespace-normal">{listError}</span>
+			</DropdownMenuItem>
+		</>
+	);
 
 	// Each swap of what the menu shows (Connect, Back, the paired note, a retry
 	// row coming or going) can unmount the focused row, and the open menu does
@@ -301,7 +316,7 @@ export function FooterDevicesMenu({
 					`pair:${loadFailed || codeFailed}:${codeValue !== null}`
 				: devices.data === undefined
 					? `loading:${devices.isError}`
-					: `list:${roster}`;
+					: `list:${roster}:${listReadFailed}`;
 	useEffect(() => {
 		const menu = document.querySelector<HTMLElement>(`[data-footer-devices-menu="${menuId}"]`);
 		if (!menu || menu.contains(document.activeElement)) return;
@@ -444,19 +459,11 @@ export function FooterDevicesMenu({
 							{t("devices.back")}
 						</DropdownMenuItem>
 					</>
-				) : devices.data === undefined && devices.isError ? (
+				) : listReadFailed && listed.length === 0 ? (
 					// A failed read is not "nothing paired": say so, and offer the full page.
 					// Connect and Stay Awake stay under it, so neither depends on the list.
-					// The row is not live, and focus may sit on Connect, so the failure is
-					// also said to screen readers.
 					<>
-						<span className="sr-only" role="status">
-							{listError}
-						</span>
-						<DropdownMenuItem data-devices-error="" onSelect={onOpenDevicesPage}>
-							<TriangleAlert aria-hidden="true" className="text-error" />
-							<span className="min-w-0 flex-1 whitespace-normal">{listError}</span>
-						</DropdownMenuItem>
+						{listErrorRow}
 						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
 					</>
 				) : devices.data === undefined ? (
@@ -485,6 +492,8 @@ export function FooterDevicesMenu({
 					</>
 				) : (
 					<>
+						{/* The last read failed: the rows shown are from before it. */}
+						{listReadFailed ? listErrorRow : null}
 						{listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenDevicesPage} t={t} />)}
 						<ConnectRow label={t("devices.connectAnother")} onSelect={startPairing} stay={stay} />
 					</>

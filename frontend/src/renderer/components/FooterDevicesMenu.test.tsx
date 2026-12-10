@@ -340,6 +340,27 @@ describe("FooterDevicesMenu", () => {
 		expect(onOpenConnectPage).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["an empty list", [] as unknown[]],
+		["paired devices", [iphone]],
+	])("says a failed refresh over %s instead of showing it as current", async (_label, cached) => {
+		mocks.devices.mockResolvedValue(cached);
+		const user = userEvent.setup();
+		const { client } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: /^Devices/ }));
+		expect(await screen.findByTestId("devices-connect")).toBeInTheDocument();
+
+		mocks.devices.mockRejectedValue(new Error("boom"));
+		await act(() => client.invalidateQueries({ queryKey: mobileDevicesQueryKey }));
+		expect(await screen.findByRole("menuitem", { name: "Couldn't load your devices" })).toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
+		// The empty state is not claimed; cached rows stay under the error.
+		expect(document.querySelector("img[data-devices-empty]")).toBeNull();
+		if (cached.length > 0) expect(screen.getByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.getByTestId("devices-connect")).toBeInTheDocument();
+		expect(screen.getByTestId("awake-menu-item")).toBeInTheDocument();
+	});
+
 	it("says the list could not be read instead of showing the empty state", async () => {
 		mocks.devices.mockRejectedValue(new Error("boom"));
 		const user = userEvent.setup();
