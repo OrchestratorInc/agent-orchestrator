@@ -6734,7 +6734,54 @@ describe("SessionInspector Cloud reviews", () => {
     expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitemradio", { name: /^Cursor/ })).not.toBeInTheDocument();
   });
-  it("installs a missing cloud reviewer harness before selecting it", async () => {
+  it("selects Agy as a Cloud reviewer and reads the saved selection back", async () => {
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "claude-code",
+      availableReviewerHarnesses: ["claude-code", "agy"], reviews: [], runs: [],
+    });
+    cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({
+      harnesses: [{ harness: "claude-code", status: "ready" }, { harness: "agy", status: "ready" }],
+    });
+    cloudCpMock.updateSessionPreferences.mockResolvedValue({
+      session: { harness: "claude-code", reviewerHarness: "agy" },
+    });
+    const cloudSession = session([], { cloud: { orgId: "org-1" } });
+    const view = renderWithQuery(<SessionInspector session={cloudSession} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await openReviewerMenu("Agent");
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^AGY$/ }));
+    await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("org-1", "sess-1", { reviewerHarness: "agy" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: AGY"));
+    view.unmount();
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "agy",
+      availableReviewerHarnesses: ["claude-code", "agy"], reviews: [], runs: [],
+    });
+    renderWithQuery(<SessionInspector session={{ ...cloudSession, reviewerHarness: "agy" }} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: AGY"));
+    await openReviewerMenu("Agent");
+    expect(await screen.findByRole("menuitemradio", { name: /^AGY$/ })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("does not offer an Agy reviewer without an available owner credential", async () => {
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "claude-code",
+      availableReviewerHarnesses: ["claude-code"], reviews: [], runs: [],
+    });
+    cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({
+      harnesses: [{ harness: "claude-code", status: "ready" }, { harness: "agy", status: "ready" }],
+    });
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await openReviewerMenu("Agent");
+    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: /^AGY/ })).not.toBeInTheDocument();
+    expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
+  });
+
+  it.each([{ harness: "cursor", label: "Cursor" }, { harness: "agy", label: "AGY" }])(
+    "installs a missing $harness Cloud reviewer before selecting it", async ({ harness, label }) => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
@@ -6749,7 +6796,7 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.getSessionReviewState.mockResolvedValue({
       sessionId: "sess-1",
       reviewerHarness: "claude-code",
-      availableReviewerHarnesses: ["claude-code", "cursor"],
+      availableReviewerHarnesses: ["claude-code", harness],
       reviews: [],
       runs: [],
     });
@@ -6757,16 +6804,16 @@ describe("SessionInspector Cloud reviews", () => {
       harnesses: [
         { harness: "claude-code", status: "ready" },
         { harness: "codex", status: "ready" },
-        { harness: "cursor", status: "missing" },
+        { harness, status: "missing" },
       ],
     });
     cloudCpMock.installSessionReviewerHarness.mockResolvedValue({
-      harness: "cursor",
+      harness,
       status: "ready",
       version: "2026.08.11",
     });
     cloudCpMock.updateSessionPreferences.mockResolvedValue({
-      session: { harness: "claude-code", reviewerHarness: "cursor" },
+      session: { harness: "claude-code", reviewerHarness: harness },
     });
 
     renderWithQuery(
@@ -6776,17 +6823,17 @@ describe("SessionInspector Cloud reviews", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
     await openReviewerMenu("Agent");
     // Only signed-in agents are offered; one not on the runtime yet says so.
-    expect(await screen.findByRole("menuitemradio", { name: /^Cursor/ })).toHaveTextContent("Needs install");
+    expect(await screen.findByRole("menuitemradio", { name: new RegExp(`^${label}`) })).toHaveTextContent("Needs install");
     expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
     await userEvent.click(
       await screen.findByRole("menuitemradio", {
-        name: /^Cursor/,
+        name: new RegExp(`^${label}`),
       }),
     );
 
     // The pill's accessible name carries the agent, not only the label.
     expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName(
-      "Select reviewer agent: Cursor",
+      `Select reviewer agent: ${label}`,
     );
     const install = await screen.findByRole("button", { name: "Install" });
     expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
@@ -6796,7 +6843,7 @@ describe("SessionInspector Cloud reviews", () => {
       expect(cloudCpMock.installSessionReviewerHarness).toHaveBeenCalledWith(
         "org-1",
         "sess-1",
-        "cursor",
+        harness,
       ),
     );
     await waitFor(() =>
@@ -6804,7 +6851,7 @@ describe("SessionInspector Cloud reviews", () => {
         "org-1",
         "sess-1",
         {
-          reviewerHarness: "cursor",
+          reviewerHarness: harness,
         },
       ),
     );
