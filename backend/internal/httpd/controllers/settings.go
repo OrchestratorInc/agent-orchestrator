@@ -37,6 +37,8 @@ type SettingsService interface {
 // disagree with the others.
 type SettingsController struct {
 	Svc SettingsService
+	// ClaudeInChrome reports the Claude in Chrome page; nil answers 501.
+	ClaudeInChrome ClaudeInChromeStatusSource
 }
 
 // Register mounts the settings routes.
@@ -49,6 +51,7 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/bots-experience", c.setBotsExperience)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
+	r.Get("/settings/claude-in-chrome", c.getClaudeInChrome)
 	r.Patch("/settings/claude-in-chrome", c.setClaudeInChrome)
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
@@ -230,6 +233,38 @@ func (c *SettingsController) setClaudeInChrome(w http.ResponseWriter, r *http.Re
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// ClaudeInChromeStatusSource reports what the Claude in Chrome settings page
+// shows.
+type ClaudeInChromeStatusSource interface {
+	ClaudeInChromeStatus(ctx context.Context) (domain.ClaudeInChromeStatus, error)
+}
+
+func (c *SettingsController) getClaudeInChrome(w http.ResponseWriter, r *http.Request) {
+	if c.ClaudeInChrome == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/settings/claude-in-chrome")
+		return
+	}
+	status, err := c.ClaudeInChrome.ClaudeInChromeStatus(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	overrides := make([]ClaudeInChromeOverrideDTO, 0, len(status.Overrides))
+	for _, override := range status.Overrides {
+		overrides = append(overrides, ClaudeInChromeOverrideDTO{ProjectID: override.ProjectID, Name: override.Name, On: override.On})
+	}
+	envelope.WriteJSON(w, http.StatusOK, ClaudeInChromeStatusResponse{
+		Mode:          claudeInChromeModeToWire(status.Mode),
+		ClaudeSetting: status.ClaudeSetting,
+		Enabled:       status.Enabled,
+		SignIn:        string(status.SignIn),
+		Progress: ClaudeInChromeProgressDTO{
+			Open: status.Progress.Open, Restarting: status.Progress.Restarting, Restarted: status.Progress.Restarted,
+		},
+		Overrides: overrides,
+	})
 }
 
 func claudeInChromeModeFromWire(mode string) (domain.ClaudeInChromeMode, bool) {

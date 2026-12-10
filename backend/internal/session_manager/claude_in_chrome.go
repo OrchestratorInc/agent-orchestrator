@@ -41,6 +41,8 @@ type claudeInChromeState struct {
 	last    domain.ClaudeInChromeMode
 	chats   map[domain.SessionID]claudeChatLaunch
 	pending map[domain.SessionID]struct{}
+	// restarted counts the chats restarted since the choice last changed.
+	restarted int
 }
 
 // SetClaudeInChrome supplies the app's Claude in Chrome choice and whether a
@@ -134,6 +136,7 @@ func (m *Manager) RefreshClaudeInChrome(ctx context.Context) {
 	}
 	m.claudeInChrome.last = mode
 	if modeChanged {
+		m.claudeInChrome.restarted = 0
 		logged := string(mode)
 		if mode == domain.ClaudeInChromeFollow {
 			logged = "follow"
@@ -245,7 +248,24 @@ func (m *Manager) restartClaudeChat(ctx context.Context, id domain.SessionID) {
 		return
 	}
 	m.logger.Info("restarting chat in the background to apply Claude in Chrome", "session", id)
+	m.claudeInChrome.mu.Lock()
+	m.claudeInChrome.restarted++
+	m.claudeInChrome.mu.Unlock()
 	m.doneClaudeChatRestart(id)
+}
+
+// ClaudeInChromeProgress reports how far open Claude Code chats are in taking
+// the current Claude in Chrome choice, as of the last check.
+func (m *Manager) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
+	m.claudeInChrome.mu.Lock()
+	defer m.claudeInChrome.mu.Unlock()
+	open := len(m.claudeInChrome.chats)
+	for id := range m.claudeInChrome.pending {
+		if _, known := m.claudeInChrome.chats[id]; !known {
+			open++
+		}
+	}
+	return domain.ClaudeInChromeProgress{Open: open, Restarting: len(m.claudeInChrome.pending), Restarted: m.claudeInChrome.restarted}
 }
 
 func (m *Manager) doneClaudeChatRestart(id domain.SessionID) {

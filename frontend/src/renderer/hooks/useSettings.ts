@@ -319,7 +319,7 @@ export function useUpdateCanvas() {
 export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];
 
 /** Saves Claude in Chrome for Claude Code; the daemon restarts open Claude chats in the background. */
-export function useUpdateClaudeInChrome() {
+export function useUpdateClaudeInChrome(onSettled?: () => void) {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (mode: ClaudeInChromeMode) => {
@@ -330,7 +330,10 @@ export function useUpdateClaudeInChrome() {
 			return data;
 		},
 		// The daemon may have saved the mode even when its reply failed.
-		onSettled: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+		onSettled: () => {
+			onSettled?.();
+			return queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+		},
 	});
 
 	return {

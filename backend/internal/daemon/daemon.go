@@ -945,10 +945,15 @@ func Run(buildVersion string) (retErr error) {
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
 	// Claude in Chrome applies to every Claude Code launch; a change restarts
 	// open Claude chats in the background.
-	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
+	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
 		claudecodeagent.New().ApplyClaudeInChrome(env, mode)
 		return claudecodeagent.ClaudeInChromeEnabled(env, workDir)
-	})
+	}
+	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, claudeInChromeEnabled)
+	chromeStatus := claudeInChromeStatus{
+		mode: settingsSvc.ClaudeInChromeMode, enabled: claudeInChromeEnabled,
+		progress: sessMgr.ClaudeInChromeProgress, projects: store.ListProjects, signIn: claudeSignIn,
+	}
 	// Record the choice before any change can be saved, so the first change
 	// is compared with it. Restarts wait for boot reconciliation.
 	sessMgr.RefreshClaudeInChrome(ctx)
@@ -1574,6 +1579,7 @@ func Run(buildVersion string) (retErr error) {
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
 		ConversationSearch: store,
 		Settings:           settingsSvc,
+		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
 		Activity:           hookActivity,

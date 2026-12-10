@@ -258,6 +258,9 @@ func TestRefreshClaudeInChromeRestartsOpenClaudeChatsOnChange(t *testing.T) {
 	if !slices.Equal(relauncher.calls, []domain.SessionID{"late", "mer-1", "plain"}) {
 		t.Fatalf("restarts after On = %v, want late, mer-1 and plain", relauncher.calls)
 	}
+	if got := mgr.ClaudeInChromeProgress(); got.Restarted != 3 || got.Restarting != 0 || got.Open < 3 {
+		t.Fatalf("progress after On = %+v, want 3 restarted and none waiting", got)
+	}
 
 	// A chat that launched again is judged by that launch: mer-1 woke after
 	// its project stopped turning Claude in Chrome on.

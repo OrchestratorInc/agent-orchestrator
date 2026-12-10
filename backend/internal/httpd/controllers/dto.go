@@ -5064,6 +5064,34 @@ type UpdateClaudeInChromeRequest struct {
 	Mode string `json:"mode" required:"true" enum:"follow,on,off"`
 }
 
+// ClaudeInChromeStatusResponse is the Claude in Chrome settings page.
+type ClaudeInChromeStatusResponse struct {
+	Mode          string `json:"mode" enum:"follow,on,off" description:"The app's choice: follow Claude's own setting, or turn it on or off for every Claude Code launch."`
+	ClaudeSetting bool   `json:"claudeSetting" description:"Whether Claude's own setting (its Enabled by default, or CLAUDE_CODE_ENABLE_CFC in the daemon's environment) turns Claude in Chrome on."`
+	Enabled       bool   `json:"enabled" description:"Whether a Claude Code chat in a project that sets nothing gets Claude in Chrome under the current choice."`
+	SignIn        string `json:"signIn" enum:"claude,api_key,cloud_provider,none,unknown" description:"How Claude Code is signed in. Claude in Chrome needs a Claude plan (claude)."`
+	// Progress is how far open Claude Code chats are in taking the current choice.
+	Progress ClaudeInChromeProgressDTO `json:"progress"`
+	// Overrides are projects whose environment sets CLAUDE_CODE_ENABLE_CFC, which wins for their chats.
+	Overrides []ClaudeInChromeOverrideDTO `json:"overrides"`
+}
+
+// ClaudeInChromeProgressDTO counts open Claude Code chats by how far they are
+// in taking the current Claude in Chrome choice.
+type ClaudeInChromeProgressDTO struct {
+	Open       int `json:"open" description:"Open Claude Code chats as of the last check."`
+	Restarting int `json:"restarting" description:"Chats still to restart in the background, such as one in the middle of a reply."`
+	Restarted  int `json:"restarted" description:"Chats restarted since the choice last changed."`
+}
+
+// ClaudeInChromeOverrideDTO is a project whose environment decides Claude in
+// Chrome for its own chats.
+type ClaudeInChromeOverrideDTO struct {
+	ProjectID string `json:"projectId"`
+	Name      string `json:"name"`
+	On        bool   `json:"on"`
+}
+
 // UpdateCanvasRequest switches the design canvas.
 type UpdateCanvasRequest struct {
 	Enabled *bool `json:"enabled"`
