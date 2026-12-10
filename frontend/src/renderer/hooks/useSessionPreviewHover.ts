@@ -49,8 +49,6 @@ function setActivePreviewRow(row: HTMLElement | undefined) {
 	syncPreviewLit();
 }
 
-// A preview opened by keyboard focus while the pointer rests on another nav row,
-// including a folder header that is not a session row, must not light its row.
 function isPointerOverOtherNavRow(row: Element): boolean {
 	if (hoveredRow) return hoveredRow !== row;
 	if (!lastPointer || typeof document === "undefined") return false;
@@ -63,9 +61,6 @@ function isOtherNavRow(relatedTarget: EventTarget | null, currentRow: Element): 
 	return Boolean(navRow && !currentRow.contains(navRow));
 }
 
-// Dims or relights the preview's row from whatever is under the pointer, so any
-// nav row (a folder header too, reached across a gap or by scrolling) counts.
-// Writes the DOM only when the answer changes.
 function syncLitFromTarget(target: EventTarget | null) {
 	if (!activePreviewRow) return;
 	const over = isOtherNavRow(target, activePreviewRow);
@@ -217,8 +212,6 @@ function listenForScroll() {
 			const under = document.elementFromPoint(lastPointer.x, lastPointer.y);
 			// Only the scrolled list decides; a pointer resting on the card stays put.
 			if (!under || !scroller.contains(under)) return;
-			// Lighting follows the row under the pointer even while aiming at the
-			// card; only opening another row's preview waits for the aim to end.
 			syncLitFromTarget(under);
 			if (aim) return;
 			const row = under.closest("[data-session-preview-row]") ?? undefined;
