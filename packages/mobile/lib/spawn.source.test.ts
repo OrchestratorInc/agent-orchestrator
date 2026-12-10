@@ -160,7 +160,7 @@ describe("spawn effort", () => {
 	// Claude Code's catalog names no default, so the default model would hide
 	// effort; a stand-in offers its levels, and picking one pins it.
 	it("offers effort on the default model and pins the stand-in when a level is picked", () => {
-		expect(spawn).toContain("const effortModel = aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));");
+		expect(spawn).toContain("const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));");
 		expect(spawn).toContain("if (!runningModel && effortModel) {");
 	});
 
@@ -168,7 +168,7 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
+		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
 	});
 });
 
