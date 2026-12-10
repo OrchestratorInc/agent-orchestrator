@@ -3471,7 +3471,8 @@ export interface paths {
         get?: never;
         put?: never;
         /** @description Records uploaded versions and deletions for the worker's own session
-         *     in one transaction and appends an artifact.changed event. Each
+         *     in one transaction and appends an artifact.changed event, marked
+         *     agent: true with the paths new to the session as added. Each
          *     version must exist with the given size and SHA-256
          *     (artifact_version_missing or artifact_version_mismatch otherwise).
          *     Requires `worker:connect`.
@@ -3498,8 +3499,9 @@ export interface paths {
          *     registered. A path with no committed file registers nothing and is
          *     absent from the result, so the caller asks again once the worker's sync
          *     has committed it. Registering a file again changes nothing; a newly
-         *     registered file appends an artifact.changed event and moves its
-         *     updatedAt. Requires `worker:connect`.
+         *     registered file appends an artifact.changed event (agent: true, the
+         *     newly registered paths as added) and moves its updatedAt. Requires
+         *     `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
         delete?: never;

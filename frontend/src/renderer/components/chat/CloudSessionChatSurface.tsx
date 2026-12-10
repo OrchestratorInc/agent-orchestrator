@@ -44,6 +44,8 @@ import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRI
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
+import { readArtifactRef } from "../../lib/render-frame";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
@@ -1203,6 +1205,25 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
 }
 
+/**
+ * Records on a turn the artifacts its agent created or edited, from the
+ * session's artifact.changed events the agent's own sync appended, as local
+ * Chat's turn.artifacts: they become the turn's artifact cards.
+ */
+function addTurnArtifacts(turn: ConversationTurn, payload: unknown) {
+	const change = payload as { agent?: unknown; changed?: unknown; added?: unknown };
+	if (change.agent !== true || !Array.isArray(change.changed)) return;
+	const added = new Set(Array.isArray(change.added) ? change.added.filter((path): path is string => typeof path === "string") : []);
+	const artifacts = turn.artifacts ?? [];
+	for (const path of change.changed) {
+		if (typeof path !== "string" || path === "") continue;
+		const status = added.has(path) ? "added" : "modified";
+		const known = artifacts.find((artifact) => artifact.path === path);
+		if (!known) artifacts.push({ path, status });
+	}
+	if (artifacts.length > 0) turn.artifacts = artifacts;
+}
+
 /** A question the agent asked in its turn, as the user_input activity local Chat answers in its dock. */
 export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | undefined): ConversationActivity | undefined {
 	const payload = eventPayload(event) as Record<string, unknown>;
@@ -1226,6 +1247,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	const approvals = new Map<string, ConversationActivity>();
 	const inputs = new Map<string, ConversationActivity>();
 	const retries = new Map<ConversationActivity, number>();
+	let liveTurn: string | undefined;
 	const activities = new Map<string, ConversationActivity>();
 	const turnPatches = new Map<string, (DiffFile & { patch: string })[]>();
 	const steerableTurns = new Set<string>();
@@ -1329,7 +1351,13 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const epoch = eventPayload(event).epoch;
 			if (typeof epoch === "number") currentEpoch = epoch;
 		}
+		if (event.type === CLOUD_ARTIFACT_CHANGED_EVENT) {
+			const turn = liveTurn ? turns.get(liveTurn) : undefined;
+			if (turn?.state === "running") addTurnArtifacts(turn, eventPayload(event));
+			continue;
+		}
 		if (turnID && event.type === "chat.turn_started") {
+			liveTurn = turnID;
 			const turn = turns.get(turnID)!;
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
@@ -1503,6 +1531,20 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// The worker's one turn notice: the approval mode it ran in place of
 			// one the turn's model does not offer. Only its words are kept, so a
 			// worker row can never name a page or artifact this desktop would open.
+			// A page the worker reported, drawn as local Chat's reported artifact row.
+			if (value.kind === "system" && detail.event === "artifact") {
+				const key = `${turnID}:${value.id}`;
+				const artifact = readArtifactRef(detail as SystemEventDetail);
+				if (!artifact || activities.has(key)) continue;
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+					activityKind: "system", status: "completed", summary: artifact.name,
+					detail: { event: "artifact", artifact: { ...artifact, url: "" } }, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				items.push(activity);
+				continue;
+			}
 			if (value.kind === "system" && detail.event === "provider.failure" && typeof value.summary === "string") {
 				const key = `${turnID}:${value.id}`;
 				const previous = activities.get(key);

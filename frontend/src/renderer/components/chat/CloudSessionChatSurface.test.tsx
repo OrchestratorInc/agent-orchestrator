@@ -4561,3 +4561,34 @@ describe("toSnapshot turns waiting for their agent", () => {
 		expect(pending(toSnapshot({ ...session, runtimeConnected: true }, rewoken, undefined, { partial: true }))).toEqual(["turn-2"]);
 	});
 });
+
+describe("toSnapshot artifacts", () => {
+	const base = (sequence: number, type: string, payload: Record<string, unknown>) => ({ sessionId: session.id, sequence, type, payload, createdAt: session.updatedAt });
+
+	it("gives a turn the artifacts its agent created or edited, as local Chat's turn artifacts", () => {
+		const events = [
+			base(1, "chat.user_message", { text: "Write it up", turnId: "turn-1" }),
+			base(2, "chat.turn_started", { turnId: "turn-1" }),
+			base(3, "artifact.changed", { agent: true, changed: ["report.md", "site/index.html"], added: ["report.md"], deleted: [] }),
+			base(4, "artifact.changed", { agent: true, changed: ["report.md"], added: [], deleted: [] }),
+			// A person's own edit is not the turn's.
+			base(5, "artifact.changed", { changed: ["mine.md"], deleted: [] }),
+			base(6, "chat.turn_completed", { turnId: "turn-1" }),
+			// Nor is a sync after the turn ended.
+			base(7, "artifact.changed", { agent: true, changed: ["late.md"], added: ["late.md"], deleted: [] }),
+		] as CloudCpClientEvent[];
+		expect(toSnapshot(session, events).turns.find((turn) => turn.id === "turn-1")?.artifacts).toEqual([
+			{ path: "report.md", status: "added" },
+			{ path: "site/index.html", status: "modified" },
+		]);
+	});
+
+	it("draws a page the worker reported as local Chat's reported artifact row", () => {
+		const page = (sequence: number, path: string) => base(sequence, "chat.activity", { turnId: "turn-1", activity: {
+			id: `artifact:${path}`, kind: "system", status: "completed", summary: "index.html", detail: { event: "artifact", artifact: { path, name: "index.html" } },
+		} });
+		const events = [base(1, "chat.turn_started", { turnId: "turn-1" }), page(2, "site/index.html"), page(3, "site/index.html"), page(4, "../escape.html")] as CloudCpClientEvent[];
+		const rows = toSnapshot(session, events).items.filter((item) => item.kind === "activity" && item.detail?.event === "artifact");
+		expect(rows).toEqual([expect.objectContaining({ activityKind: "system", summary: "index.html", detail: { event: "artifact", artifact: { path: "site/index.html", name: "index.html", url: "" } } })]);
+	});
+});
