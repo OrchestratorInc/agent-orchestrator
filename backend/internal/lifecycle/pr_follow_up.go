@@ -204,6 +204,33 @@ func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
 	return plan, ok
 }
 
+// othersWaitOn reports another open PR stacked on the PR at url, or
+// declaring that it waits on it.
+func othersWaitOn(url string, parents map[string]domain.PullRequest, deps map[string]prDeps) bool {
+	for _, parent := range parents {
+		if parent.URL == url {
+			return true
+		}
+	}
+	for _, d := range deps {
+		for _, dep := range d.open {
+			if dep.URL == url {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// dependencyNumbers names the PRs a PR waits on: "#9550", "#1, #2".
+func dependencyNumbers(deps []domain.PRDependency) string {
+	names := make([]string, len(deps))
+	for i, dep := range deps {
+		names[i] = fmt.Sprintf("#%d", dep.Number)
+	}
+	return strings.Join(names, ", ")
+}
+
 // conflictSkip is why a pass left alone a conflicting PR whose agent is
 // stopped.
 type conflictSkip struct {
@@ -269,12 +296,13 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 				skips[pr.URL] = conflictSkip{session: rec.ID, head: pr.HeadSHA, reason: reason}
 			}
 		}
-		// A PR waiting on another to merge has only its merge conflict
-		// followed up meanwhile: that one is its own to fix now, and PRs
-		// stacked on it wait for it. Its CI and review threads wait for the
-		// dependency. Once one it waited on merges, its agent is told once to
-		// rebase. That news reaches an idle agent held for a person's answer
-		// too, like the base-fixed notice below.
+		// A PR waiting on another to merge is not followed up meanwhile,
+		// except for a merge conflict with its own base while another PR waits
+		// on it (stacked on it, or depending on it): that one blocks them now.
+		// Otherwise the rebase its agent is told to do once one it waited on
+		// merges clears the conflict too, one rebase instead of two. That news
+		// reaches an idle agent held for a person's answer too, like the
+		// base-fixed notice below.
 		waits := deps[pr.URL]
 		news, err := m.dependencyNews(ctx, pr, waits)
 		if err != nil {
@@ -284,6 +312,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			conflicts = append(conflicts, news...)
 		}
 		waiting := len(waits.open) > 0
+		holdConflict := waiting && !othersWaitOn(pr.URL, parents, deps)
 		// Failing CI its base branch fails too is not the PR's to fix: no
 		// follow-ups. One recorded earlier that the base passes again is told
 		// once, to rebase onto it.
@@ -326,7 +355,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if baseFixed != nil {
 			pending = append(pending, baseFixed.key)
 		}
-		conflict, open, err := m.prOpenWork(ctx, rec, pr, waiting || inherited.Check != "" || baseFixed != nil, settling.Number != 0, pending...)
+		conflict, open, err := m.prOpenWork(ctx, rec, pr, waiting || inherited.Check != "" || baseFixed != nil, settling.Number != 0 || holdConflict, pending...)
 		if err != nil {
 			return err
 		}
@@ -366,6 +395,8 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			skip("automatic CI fixing is off for it")
 		case settling.Number != 0:
 			skip(fmt.Sprintf("it is stacked on #%d, which is still moving (%s)", settling.Number, settling.Reason))
+		case holdConflict:
+			skip("it waits on " + dependencyNumbers(waits.open) + " to merge and no other PR waits on it; the rebase after that merge clears it")
 		case m.followUpsRanOut(mergeConflictKey(pr.URL), pr.HeadSHA):
 			skip("AO stopped following it up on this head; a person has to look")
 		}

@@ -1788,7 +1788,7 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 		// needs a person's approval: that, not the draft's own state, is why
 		// it sits there.
 		{"a pr waiting on another to merge", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
-			p.Draft, p.UnresolvedThreads = true, true
+			p.Draft, p.UnresolvedThreads, p.Mergeability = true, true, contract.MergeBlocked
 			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, URL: "pr/11855", Session: "immybot-459", Blocker: "needs your approval"}}
 		}), "Waiting on #11855 (immybot-459), which needs your approval"},
 		// immybot-462's #11873 conflicts with #11484's branch while #11484's CI
@@ -1805,7 +1805,15 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 			p.FollowUpDueAt, p.FollowUpStartsAgent = now, true
 			p.WaitingOn = []contract.KanbanDependency{{Number: 9550, URL: "pr/9550"}}
 		}), "Agent restarts within a minute"},
+		// immybot-467's #11960 conflicts with master while it waits on
+		// #11855, and nothing waits on it: the rebase after #11855 merges
+		// clears both at once.
+		{"a waiting pr with a conflict left for later", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
+			p.Mergeability = contract.MergeConflicting
+			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, URL: "pr/11855", Session: "immybot-459", Blocker: "needs your approval"}}
+		}), "Merge conflicts; rebase after #11855 merges"},
 		{"a pr waiting on two, one untracked", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
+			p.Mergeability = contract.MergeBlocked
 			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, Session: "immybot-459", Blocker: "fails CI"}, {Number: 11800}}
 		}), "Waiting on #11855 (immybot-459), which fails CI; #11800 to merge"},
 		{"an agent waiting on its person", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityWaitingInput }), conflicting, "Waiting on your answer to the agent"},

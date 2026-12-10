@@ -1,7 +1,9 @@
 package lifecycle
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -92,27 +94,63 @@ func TestSweepPRFollowUpsLeavesAPRWaitingOnAnotherAlone(t *testing.T) {
 	}
 }
 
-// A merge conflict with its own base is the waiting PR's to fix now: other
-// PRs may be stacked on it, and the dependency merging will not clear it.
-// #10011 sat conflicting for a day with its agent stopped because its body
-// said "Depends on #9550". Its failing CI still waits for the dependency.
-func TestSweepPRFollowUpsRaisesAWaitingPRsConflictButNotItsCI(t *testing.T) {
-	f, store := depFixture(t)
-	store.bodies[draftURL] = "Depends on #11855."
-	draft := f.st.prs["immybot-467"][0]
-	draft.CI = domain.CIFailing
-	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
-	f.st.sessions["immybot-467"] = withActivity(f.st.sessions["immybot-467"], domain.ActivityExited)
-	f.sweep(t)
-	if !reflect.DeepEqual(f.calls, []domain.SessionID{"immybot-467"}) {
-		t.Fatalf("resumes = %v, want the stopped agent started for its conflict", f.calls)
-	}
-	f.sweep(t)
-	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "merge conflicts") || strings.Contains(f.msg.msgs[0], "CI is failing") {
-		t.Fatalf("msgs = %q, want the conflict alone", f.msg.msgs)
-	}
-	if plan, _ := f.m.FollowUpPlan(draftURL); len(plan.WaitingOn) != 1 {
-		t.Fatalf("plan = %+v, want it still waiting on #11855", plan)
+// A waiting PR's conflict with its own base is raised, and its stopped agent
+// started, only when another PR waits on it: stacked on it, or declaring it
+// depends on it. #10011 waits on #9550 and #10012 is stacked on it, so it sat
+// conflicting for a day with its agent stopped. One nobody waits on
+// (immybot-467's #11960) rebases once, when its dependency merges. Its
+// failing CI waits for the dependency either way.
+func TestSweepPRFollowUpsRaisesAWaitingPRsConflictOnlyWhenAnotherWaitsOnIt(t *testing.T) {
+	const otherURL = "https://github.com/immense/immybot/pull/11970"
+	for name, tc := range map[string]struct {
+		other  *domain.PullRequest
+		body   string
+		raised bool
+	}{
+		"blocks nobody":            {raised: false},
+		"another depends on it":    {other: &domain.PullRequest{URL: otherURL, SessionID: "immybot-470", Number: 11970, HeadSHA: "other-1", TargetBranch: "master", Mergeability: domain.MergeMergeable, CI: domain.CIPassing}, body: "Depends on #11960.", raised: true},
+		"another is stacked on it": {other: &domain.PullRequest{URL: otherURL, SessionID: "immybot-470", Number: 11970, HeadSHA: "other-1", TargetBranch: "feat/retrieval", Mergeability: domain.MergeMergeable, CI: domain.CIPassing}, raised: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			f, store := depFixture(t)
+			store.bodies[draftURL] = "Depends on #11855."
+			draft := f.st.prs["immybot-467"][0]
+			draft.CI, draft.SourceBranch = domain.CIFailing, "feat/retrieval"
+			f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+			f.st.sessions["immybot-467"] = withActivity(f.st.sessions["immybot-467"], domain.ActivityExited)
+			if tc.other != nil {
+				f.st.sessions["immybot-470"] = withActivity(working("immybot-470"), domain.ActivityIdle)
+				f.st.prs["immybot-470"] = []domain.PullRequest{*tc.other}
+				if tc.body != "" {
+					store.bodies[otherURL] = tc.body
+				}
+			}
+			f.sweep(t)
+			f.sweep(t)
+			if plan, _ := f.m.FollowUpPlan(draftURL); len(plan.WaitingOn) != 1 {
+				t.Fatalf("plan = %+v, want it still waiting on #11855", plan)
+			}
+			if !tc.raised {
+				if len(f.calls) != 0 || len(f.msg.msgs) != 0 {
+					t.Fatalf("resumes = %v, msgs = %q; want the conflict left to the rebase after #11855 merges", f.calls, f.msg.msgs)
+				}
+				if got := strings.Count(logs.String(), "skips a conflicting PR"); got != 1 || !strings.Contains(logs.String(), "no other PR waits on it") {
+					t.Fatalf("%d skip lines, want one saying nothing waits on it:\n%s", got, logs.String())
+				}
+				return
+			}
+			if !reflect.DeepEqual(f.calls, []domain.SessionID{"immybot-467"}) {
+				t.Fatalf("resumes = %v, want the stopped agent started for its conflict", f.calls)
+			}
+			if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "merge conflicts on PR #11960") || strings.Contains(f.msg.msgs[0], "CI is failing") {
+				t.Fatalf("msgs = %q, want the conflict alone", f.msg.msgs)
+			}
+		})
 	}
 }
 
