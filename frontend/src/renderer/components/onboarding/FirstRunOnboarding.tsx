@@ -269,7 +269,7 @@ export function FirstRunOnboarding() {
 		<OnboardingFlow
 			runKind={runKind.current}
 			onPersonMoved={() => setPersonMoved(true)}
-			onFinish={({ skipped = false } = {}) => {
+			onFinish={({ skipped = false, imported = false } = {}) => {
 				completeOnboardingRun(skipped ? "skipped_setup" : "finished");
 				setOpen(false);
 				markSeen();
@@ -286,13 +286,21 @@ export function FirstRunOnboarding() {
 					replay: runKind.current === "replay",
 					// Project lookups still loading (a sign-in during setup): not in the test.
 					hasProject: projectCount > 0 || !ready,
+					// The import added projects: no Add Project over them.
+					imported: imported && projectCount > 0,
 				});
 			}}
 		/>
 	);
 }
 
-function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void; onPersonMoved?: () => void }) {
+type FinishOptions = {
+	skipped?: boolean;
+	/** An earlier-chats import ran from the defaults page. */
+	imported?: boolean;
+};
+
+function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: OnboardingRunKind; onFinish: (options?: FinishOptions) => void; onPersonMoved?: () => void }) {
 	const { t } = useTranslation();
 	// Settings open over the app (a harness's installers, from Your tools).
 	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global");
@@ -319,6 +327,8 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 	// the flow: the flow's focus trap lets go while it is open.
 	const [importOpen, setImportOpen] = useState(false);
 	const [importing, setImporting] = useState(false);
+	// Whether an import ran, so the landing doesn't ask for a project after it.
+	const importRan = useRef(false);
 	// The window's width, for the copy column / stage split (stage from 900px).
 	const rowRef = useRef<HTMLDivElement>(null);
 	const [rowWidth, setRowWidth] = useState(0);
@@ -362,7 +372,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 		});
 		for (const candidate of passed) skipOnboardingStep(FUNNEL_STEP[candidate], "already_done");
 		if (next) setStep(next);
-		else onFinish();
+		else onFinish({ imported: importRan.current });
 	};
 	// The nearest earlier page with something to do, if any: Back's target.
 	const previousStep = STEPS.slice(0, index).reverse().find((candidate) => !skips(candidate));
@@ -554,7 +564,10 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 							cancelLabel={t("sessionImport.cancel")}
 							onCancel={() => setImportOpen(false)}
 							onImported={() => setImportOpen(false)}
-							onImporting={setImporting}
+							onImporting={(busy) => {
+								setImporting(busy);
+								if (!busy) importRan.current = true;
+							}}
 						/>
 					</DialogContent>
 				</Dialog>
@@ -1507,7 +1520,7 @@ function importableFromFolder(chat: ImportCandidate): boolean {
  * offered for import beside the defaults: the agents' logos, how many chats
  * were found, and Import, which opens the folder picker. Not shown at all
  * unless the scan has found chats that can be imported. */
-function ImportChatsRow({ onImport }: { onImport: () => void }) {
+export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	const { t, i18n } = useTranslation();
 	const importable = useImportableAgents(true);
 	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000, enabled: importable.length > 0 });
@@ -1570,7 +1583,7 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 	// One agent for the orchestrator and the workers; projects can split them later.
 	const chosenAgent = choices.workerAgent ?? choices.orchestratorAgent;
 	const agent = chosenAgent && ranked.includes(chosenAgent) ? chosenAgent : ranked.includes(ranking.workerAgent) ? ranking.workerAgent : ranked[0];
-	const finish = () => {
+	const save = () =>
 		saveProjectDefaults({
 			...choices,
 			// Nothing ready yet (still checking): new projects rank their own.
@@ -1579,6 +1592,8 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 			reviewerAgent: choices.review ? reviewer : undefined,
 			assignedIssues: intakeAvailable && choices.assignedIssues,
 		});
+	const finish = () => {
+		save();
 		onNext();
 	};
 	const row = (id: string, key: "archiveOnMerge" | "review" | "fixChecks" | "fixReviewComments" | "assignedIssues", icon: ReactNode, label: string, detail: string) => (
@@ -1608,7 +1623,12 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 				{row("onboarding-archive-on-merge", "archiveOnMerge", <Archive className={iconClass} />, t("firstRun.defaultsArchive"), t("firstRun.defaultsArchiveDetail"))}
 				{intakeAvailable ? row("onboarding-assigned-issues", "assignedIssues", <CircleDot className={iconClass} />, t("firstRun.defaultsIssues"), t("firstRun.defaultsIssuesDetail")) : null}
 			</ul>
-			<ImportChatsRow onImport={onImport} />
+			{/* The projects an import adds start with the choices above, so they
+			    are saved before the picker opens. */}
+			<ImportChatsRow onImport={() => {
+				save();
+				onImport();
+			}} />
 			<StepAction>
 				<NextButton onClick={finish}>{t("firstRun.continue")}</NextButton>
 			</StepAction>

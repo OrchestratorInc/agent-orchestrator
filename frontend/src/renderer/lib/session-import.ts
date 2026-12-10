@@ -8,6 +8,7 @@ import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } fr
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "./api-client";
 import { apiErrorException } from "./api-error-exception";
+import { chosenProjectConfig, readProjectDefaults } from "./project-defaults";
 import { captureRendererEvent } from "./telemetry";
 
 export type ImportCandidate = components["schemas"]["SessionImportCandidate"];
@@ -116,8 +117,11 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 	const results: ImportResult[] = [];
 	let threw = true;
 	try {
+		// Onboarding's import sits under its defaults page, whose choices are
+		// saved before the picker opens: its projects start with them.
+		const config = source === "onboarding" && folders.length ? chosenProjectConfig(readProjectDefaults()) : {};
 		for (const path of folders) {
-			const added = await apiClient.POST("/api/v1/projects", { body: { path } });
+			const added = await apiClient.POST("/api/v1/projects", { body: { path, ...(Object.keys(config).length ? { config } : {}) } });
 			if (added.error && apiErrorCode(added.error) !== "PATH_ALREADY_REGISTERED") throw apiErrorException(added.error);
 		}
 		if (folders.length) {

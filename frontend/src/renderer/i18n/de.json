@@ -804,7 +804,7 @@
 	"firstRun.importFound_one": "{{count}} Chat von {{agents}} auf diesem Computer gefunden.",
 	"firstRun.importFound_other": "{{count}} Chats von {{agents}} auf diesem Computer gefunden.",
 	"firstRun.importAgentCount_one": "{{count}} Agent",
-	"firstRun.importAgentCount_other": "{{count}} Agenten",
+	"firstRun.importAgentCount_other": "{{count}} Agents",
 	"firstRun.importChoose": "Ordner auswählen",
 	"firstRun.chooseRepo": "Repository auswählen",
 	"firstRun.searchRepos": "Repositories durchsuchen oder URL einfügen",
