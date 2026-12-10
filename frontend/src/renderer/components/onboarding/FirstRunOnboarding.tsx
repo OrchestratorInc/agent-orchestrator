@@ -104,19 +104,26 @@ import { EASE_OUT, MOTION_S } from "@/lib/motion";
 // (FirstTaskFunnel only measures whether it does).
 const STEPS = ["tools", "defaults", "signin"] as const;
 type Step = (typeof STEPS)[number];
-// Where a step stored by the earlier seven-page flow resumes.
+// Where a step stored by an earlier flow resumes. Sign in came second there,
+// before Tools, so a run stored on it resumes on Tools: resuming on Sign in,
+// now last, would finish setup without Tools or the defaults.
 const LEGACY_STEPS: Record<string, Step> = {
 	welcome: "tools",
+	signin: "tools",
 	github: "tools",
 	agents: "tools",
 	orchestrator: "tools",
 	start: "tools",
 	project: "tools",
+	tools: "tools",
+	defaults: "defaults",
 };
 /** Each page's step in the onboarding funnel (onboarding-steps.ts). */
 const FUNNEL_STEP: Record<Step, OnboardingStep> = { signin: "sign_in", tools: "tools", defaults: "work_defaults" };
 // Resume on the same page after a relaunch mid-setup (per-viewer convenience).
-const STEP_STORAGE_KEY = "ao.firstRun.step";
+// A new key for this page order; the earlier flows' key is read through LEGACY_STEPS.
+const STEP_STORAGE_KEY = "ao.firstRun.page";
+const LEGACY_STEP_STORAGE_KEY = "ao.firstRun.step";
 /** Longest the Tools page's view waits for its checks before reporting what it knows. */
 const TOOLS_VIEW_WAIT_MS = 3_000;
 // Always listed so a machine with no agents still has something to install.
@@ -137,7 +144,8 @@ function readStoredStep(): Step {
 	try {
 		const stored = window.localStorage.getItem(STEP_STORAGE_KEY);
 		if (STEPS.includes(stored as Step)) return stored as Step;
-		return (stored && LEGACY_STEPS[stored]) || STEPS[0];
+		const legacy = window.localStorage.getItem(LEGACY_STEP_STORAGE_KEY);
+		return (legacy && LEGACY_STEPS[legacy]) || STEPS[0];
 	} catch {
 		return STEPS[0];
 	}
@@ -145,7 +153,7 @@ function readStoredStep(): Step {
 
 function hasStoredStep(): boolean {
 	try {
-		return window.localStorage.getItem(STEP_STORAGE_KEY) !== null;
+		return window.localStorage.getItem(STEP_STORAGE_KEY) !== null || window.localStorage.getItem(LEGACY_STEP_STORAGE_KEY) !== null;
 	} catch {
 		return false;
 	}
@@ -155,6 +163,7 @@ function storeStep(step: Step | null) {
 	try {
 		if (step) window.localStorage.setItem(STEP_STORAGE_KEY, step);
 		else window.localStorage.removeItem(STEP_STORAGE_KEY);
+		window.localStorage.removeItem(LEGACY_STEP_STORAGE_KEY);
 	} catch {
 		// Resuming is a convenience; the flow still works without storage.
 	}
@@ -910,11 +919,13 @@ function OnboardingScene({
 	const tasks = useExampleTasks();
 	const project = t("firstRun.projectPlaceholder");
 	// The defaults page plays the orchestrator chat: the request, then the
-	// workers it starts. The other pages show the board with the work sorted.
+	// board with the workers it started all going. The other pages show the
+	// board with the work sorted.
 	const story = step === "defaults";
-	const stage: WorkStage = story ? "none" : "sorted";
+	const requesting = story && STORY_FOCUS[point] === "chat";
+	const stage: WorkStage = requesting ? "none" : story ? "working" : "sorted";
 	const picking = step === "tools";
-	const page: ScenePage = story ? "chat" : picking ? "new" : "board";
+	const page: ScenePage = requesting ? "chat" : picking ? "new" : "board";
 	const cards = exampleCards(tasks, stage);
 	// While the chat plays, the board (fading out behind it) keeps the sorted
 	// work instead of flashing empty.
