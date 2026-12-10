@@ -1542,7 +1542,9 @@ export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	const { t, i18n } = useTranslation();
 	const importable = useImportableAgents(true);
 	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000, enabled: importable.length > 0 });
-	const chats = (preview.data?.candidates ?? []).filter(importableFromFolder);
+	// Only agents that can import now (installed, signed in), as the picker
+	// suggests folders from: a signed-out agent's chats aren't offered.
+	const chats = (preview.data?.candidates ?? []).filter((chat) => importableFromFolder(chat) && importable.includes(chat.harness as AgentId));
 	// The agents with the most chats first, so the marks shown are the ones
 	// the person uses most.
 	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
@@ -1642,7 +1644,9 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 				{intakeAvailable ? row("onboarding-assigned-issues", "assignedIssues", <CircleDot className={iconClass} />, t("firstRun.defaultsIssues"), t("firstRun.defaultsIssuesDetail")) : null}
 			</ul>
 			{/* The projects an import adds start with the choices above, so they
-			    are saved before the picker opens. */}
+			    are saved before the picker opens. They take the choices as they
+			    are then: a switch changed after the import applies to projects
+			    added later, like any project setting, not to the imported ones. */}
 			<ImportChatsRow onImport={() => {
 				save();
 				onImport();

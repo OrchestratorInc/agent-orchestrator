@@ -149,6 +149,22 @@ describe("ImportChatsRow", () => {
 		expect(onImport).toHaveBeenCalledOnce();
 	});
 
+	it("leaves out chats of an agent that can't import now", async () => {
+		// Codex is signed out: its chats are in the scan, but the picker won't suggest them.
+		mocks.importable = ["claude-code"];
+		mocks.scan = () => Promise.resolve({ candidates: [chat("a", "claude-code"), chat("b", "codex"), chat("c", "codex")] });
+		renderRow();
+		expect(await screen.findByTestId("onboarding-import-chats")).toHaveTextContent("1 chat · Claude Code");
+	});
+
+	it("is not shown when only an agent that can't import has chats", async () => {
+		mocks.importable = ["claude-code"];
+		mocks.scan = () => Promise.resolve({ candidates: [chat("b", "codex")] });
+		const { container } = renderRow();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(container).toBeEmptyDOMElement();
+	});
+
 	it("counts the agents past two", async () => {
 		mocks.importable = ["claude-code", "codex", "opencode"];
 		mocks.scan = () => Promise.resolve({ candidates: [chat("a", "claude-code"), chat("b", "codex"), chat("c", "opencode")] });

@@ -16,6 +16,8 @@ export type ImportResult = components["schemas"]["SessionImportResult"];
 export type AgentBlock = "not_installed" | "signed_out";
 
 export const MAX_IMPORT = 500;
+/** Longest onboarding's import waits for the project list once it is done. */
+const ONBOARDING_REFRESH_WAIT_MS = 5_000;
 
 export const sessionImportPreviewQuery = queryOptions({
 	queryKey: ["session-import-preview"],
@@ -163,7 +165,8 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 		const refreshed = queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 		// Onboarding decides where to land, and the first-task funnel takes its
 		// list of known projects, from the project list: it has the new projects
-		// before onboarding's picker closes.
-		if (source === "onboarding") await refreshed;
+		// before onboarding's picker closes. Not for long: the picker can't be
+		// left while it waits, so a slow daemon doesn't hold it.
+		if (source === "onboarding") await Promise.race([refreshed, new Promise((resolve) => setTimeout(resolve, ONBOARDING_REFRESH_WAIT_MS))]);
 	}
 }

@@ -64,4 +64,21 @@ describe("importChats", () => {
 		await importChats(home, "home_folders", [], ["/repos/two"]);
 		expect(settle).toHaveLength(2);
 	});
+
+	it("stops waiting for the project list after five seconds", async () => {
+		vi.useFakeTimers();
+		try {
+			const client = new QueryClient();
+			vi.spyOn(client, "invalidateQueries").mockImplementation(() => new Promise<void>(() => undefined));
+			let finished = false;
+			const run = importChats(client, "onboarding", [], ["/repos/one"]).then(() => { finished = true; });
+			await vi.advanceTimersByTimeAsync(4_900);
+			expect(finished).toBe(false);
+			await vi.advanceTimersByTimeAsync(200);
+			await run;
+			expect(finished).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
