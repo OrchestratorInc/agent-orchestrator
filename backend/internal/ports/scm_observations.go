@@ -109,9 +109,6 @@ const (
 	// SCMTriggerSessionRefresh is an early refresh after a local command that
 	// probably changed the PR (gh pr merge, git push).
 	SCMTriggerSessionRefresh = "session_refresh"
-	// SCMTriggerTerminalReconcile is the pass that finds PRs that left the
-	// open list (merged or closed).
-	SCMTriggerTerminalReconcile = "terminal_reconcile"
 )
 
 // SCMChanged marks which semantic state buckets changed in the successful poll.

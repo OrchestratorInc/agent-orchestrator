@@ -50,10 +50,11 @@ func (p *Provider) ParseRepository(remote string) (ports.SCMRepo, bool) {
 	return repo, ok
 }
 
-// RepoPRListGuard checks GitHub's cheap open-PR-list ETag guard.
+// RepoPRListGuard checks a cheap ETag guard over the most recently updated PR.
+// It covers every state so a merge or close moves it, as ListPRsByRepo does.
 func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag string) (ports.SCMGuardResult, error) {
 	q := url.Values{}
-	q.Set("state", "open")
+	q.Set("state", "all")
 	q.Set("sort", "updated")
 	q.Set("direction", "desc")
 	q.Set("per_page", "1")
@@ -64,41 +65,92 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 	return ports.SCMGuardResult{ETag: firstNonEmptyHeader(resp.ETag, etag), NotModified: resp.NotModified}, nil
 }
 
-// ListPRsByRepo lists open pull requests in the repository, optionally only
-// those updated at or after updatedAfter (zero = full listing). The REST pulls
-// endpoint has no server-side update filter, so it pages newest-updated first
-// and stops at the first PR updated before updatedAfter. A PR whose updated_at
-// is missing or unparseable is kept, since it cannot be placed before the cursor.
-// The cutoff is never sent as a query parameter: a query string that changed
-// every poll gave each page a new key in the client's response cache.
+const (
+	prListPageSize = 100
+	// prListIncrementalPageSize is the first page of an incremental listing,
+	// which usually holds only a few PRs past the cursor.
+	prListIncrementalPageSize = 20
+)
+
+const prListQuery = `query($owner:String!,$name:String!,$states:[PullRequestState!],$first:Int!,$after:String){
+repository(owner:$owner,name:$name){ nameWithOwner
+  pullRequests(states:$states,first:$first,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){
+    nodes{
+      id number url state isDraft title headRefName headRefOid baseRefName baseRefOid createdAt updatedAt
+      author{ login avatarUrl }
+      headRepository{ nameWithOwner }
+    }
+    pageInfo{ hasNextPage endCursor }
+  }
+} }`
+
+// ListPRsByRepo lists the repository's pull requests, newest-updated first. A
+// zero updatedAfter lists every open PR. Otherwise it lists PRs of any state
+// updated at or after updatedAfter, so a merged or closed PR is listed when it
+// changes state, and it stops at the first PR updated before that. A PR whose
+// updatedAt is missing or unparseable is kept, since it cannot be placed before
+// the cursor. GraphQL because each PR in the REST listing is about 25 KB.
 func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, updatedAfter time.Time) ([]ports.SCMPRObservation, error) {
-	const perPage = 100
+	vars := map[string]any{"owner": repo.Owner, "name": repo.Name}
+	if updatedAfter.IsZero() {
+		vars["states"], vars["first"] = []string{"OPEN"}, prListPageSize
+	} else {
+		vars["first"] = prListIncrementalPageSize
+	}
 	out := []ports.SCMPRObservation{}
-	for page := 1; ; page++ {
-		q := url.Values{}
-		q.Set("state", "open")
-		q.Set("sort", "updated")
-		q.Set("direction", "desc")
-		q.Set("per_page", strconv.Itoa(perPage))
-		q.Set("page", strconv.Itoa(page))
-		resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "pulls"), q, nil)
+	for {
+		data, err := p.client.doGraphQL(ctx, prListQuery, vars)
 		if err != nil {
 			return nil, err
 		}
-		var pulls []restListPull
-		if err := json.Unmarshal(resp.Body, &pulls); err != nil {
-			return nil, errors.Errorf("github scm: decode open PR list: %w", err)
+		repository, _ := data["repository"].(map[string]any)
+		pulls, _ := repository["pullRequests"].(map[string]any)
+		if pulls == nil {
+			return nil, errors.Errorf("%w: repository %s not in PR list response", ErrNotFound, repoFullName(repo))
 		}
-		for _, pull := range pulls {
-			pr := restListPullToSCM(pull)
+		for _, node := range nodes(pulls["nodes"]) {
+			pr := listPullToSCM(node, str(repository["nameWithOwner"]))
 			if !pr.UpdatedAtProvider.IsZero() && pr.UpdatedAtProvider.Before(updatedAfter) {
 				return out, nil
 			}
 			out = append(out, pr)
 		}
-		if len(pulls) < perPage {
+		if !pageInfoHasMore(pulls) {
 			return out, nil
 		}
+		cursor := pageInfoEndCursor(pulls)
+		if cursor == "" {
+			return nil, errors.Errorf("github scm: PR list page for %s missing end cursor", repoFullName(repo))
+		}
+		vars["after"], vars["first"] = cursor, prListPageSize
+	}
+}
+
+func listPullToSCM(pr map[string]any, baseRepo string) ports.SCMPRObservation {
+	state := str(pr["state"])
+	draft, merged, closed := boolv(pr["isDraft"]), state == "MERGED", state == "CLOSED"
+	headRepo, _ := pr["headRepository"].(map[string]any)
+	return ports.SCMPRObservation{
+		ProviderID:        str(pr["id"]),
+		URL:               str(pr["url"]),
+		Number:            int(num(pr["number"])),
+		State:             normalizePRState(draft, merged, closed),
+		Draft:             draft,
+		Merged:            merged,
+		Closed:            closed,
+		SourceBranch:      str(pr["headRefName"]),
+		HeadRepo:          str(headRepo["nameWithOwner"]),
+		BaseRepo:          baseRepo,
+		TargetBranch:      str(pr["baseRefName"]),
+		HeadSHA:           str(pr["headRefOid"]),
+		Title:             str(pr["title"]),
+		Author:            authorLogin(pr["author"]),
+		AuthorAvatarURL:   authorAvatarURL(pr["author"]),
+		BaseSHA:           str(pr["baseRefOid"]),
+		ProviderState:     state,
+		HTMLURL:           str(pr["url"]),
+		CreatedAtProvider: parseGitHubTime(str(pr["createdAt"])),
+		UpdatedAtProvider: parseGitHubTime(str(pr["updatedAt"])),
 	}
 }
 
