@@ -957,7 +957,7 @@ func isUnreachableHostError(err error) bool {
 
 // checkGitLabToken probes one GitLab instance described by probe, using the
 // already-selected token and its source.
-func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe, token, source string, allowlistConfigured bool) doctorCheck {
+func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe, token, source string, downgradeDefaultAuthRejection bool) doctorCheck {
 	name, restBase := probe.name, probe.restBase
 	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -986,7 +986,7 @@ func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe
 	}()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		if probe.host == "" && allowlistConfigured {
+		if probe.host == "" && downgradeDefaultAuthRejection {
 			return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
 		}
 		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
