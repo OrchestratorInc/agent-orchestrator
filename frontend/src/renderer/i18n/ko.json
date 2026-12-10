@@ -1349,6 +1349,7 @@
 	"canvas.aria": "디자인 캔버스",
 	"canvas.empty.title": "아직 캔버스가 비어 있습니다",
 	"canvas.empty.body": "에이전트에게 디자인을 요청하세요. 그리는 동안 프레임이 여기에 나타납니다.",
+	"canvas.pendingFrame": "프레임 그리는 중…",
 	"canvas.zoomIn": "확대",
 	"canvas.zoomOut": "축소",
 	"canvas.zoomMenu": "확대/축소",

@@ -1345,6 +1345,7 @@
 	"canvas.aria": "Design canvas",
 	"canvas.empty.title": "Nothing on the canvas yet",
 	"canvas.empty.body": "Ask the agent to design something. Frames appear here as it draws.",
+	"canvas.pendingFrame": "Drawing frame…",
 	"canvas.zoomIn": "Zoom in",
 	"canvas.zoomOut": "Zoom out",
 	"canvas.zoomMenu": "Zoom",

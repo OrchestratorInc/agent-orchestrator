@@ -1389,6 +1389,7 @@
 	"canvas.aria": "Холст дизайна",
 	"canvas.empty.title": "На холсте пока ничего нет",
 	"canvas.empty.body": "Попросите агента что-нибудь нарисовать. Фреймы появятся здесь по мере работы.",
+	"canvas.pendingFrame": "Рисуется фрейм…",
 	"canvas.zoomIn": "Увеличить",
 	"canvas.zoomOut": "Уменьшить",
 	"canvas.zoomMenu": "Масштаб",
