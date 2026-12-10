@@ -63,7 +63,7 @@ func TestAutoWorkerRequiresOneHumanDecision(t *testing.T) {
 			sessions.sessions[parent.ID] = parent
 			chat := &workerApprovalChat{fakeConversationService: &fakeConversationService{snapshot: chatsvc.Snapshot{
 				Controller: ports.ChatControllerBusy,
-				SessionID: parent.ID, Harness: parent.Harness, Conversation: domain.ConversationRecord{ID: "conv", SessionID: parent.ID, ProjectID: parent.ProjectID, Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}},
+				SessionID:  parent.ID, Harness: parent.Harness, Conversation: domain.ConversationRecord{ID: "conv", SessionID: parent.ID, ProjectID: parent.ProjectID, Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}},
 			}}}
 			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{
 				Sessions: sessions, Conversations: chat, Projects: previewProjectManager{}, Settings: workerApprovalSettings{}, Approvals: gate, Access: registry,
