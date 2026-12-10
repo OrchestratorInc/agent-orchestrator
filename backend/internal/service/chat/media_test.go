@@ -28,6 +28,8 @@ type mediaDetail struct {
 		Filename string `json:"filename"`
 		Bytes    int64  `json:"bytes"`
 		Path     string `json:"path"`
+		Width    int    `json:"width"`
+		Height   int    `json:"height"`
 	} `json:"media"`
 }
 
@@ -125,6 +127,14 @@ func TestPublishMediaPhotoAndVideoOnRunningTurn(t *testing.T) {
 	}
 	if second.Media.ID != photoRes.MediaID || second.Media.Title != "screenshot.png" {
 		t.Errorf("second media detail = %+v", second)
+	}
+	// A photo records its pixel size so the thread can hold its box while it
+	// loads; a video records none.
+	if second.Media.Width != 1 || second.Media.Height != 1 {
+		t.Errorf("photo size = %dx%d, want 1x1", second.Media.Width, second.Media.Height)
+	}
+	if first.Media.Width != 0 || first.Media.Height != 0 {
+		t.Errorf("video size = %dx%d, want none", first.Media.Width, first.Media.Height)
 	}
 }
 
