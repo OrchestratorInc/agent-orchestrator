@@ -645,7 +645,7 @@ func (c *Controller) SteerOrSend(
 		if held, err := c.queueHeld(ctx); err != nil {
 			return SteerOrSendResult{}, err
 		} else if held {
-			turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+			turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 			return SteerOrSendResult{Turn: turn}, err
 		}
 	}
@@ -675,7 +675,7 @@ func (c *Controller) SteerOrSend(
 		}
 		override = &combined
 	}
-	turn, err := c.sendLocked(ctx, msg, false, override, queuedBatchIDs(batch))
+	turn, err := c.sendLocked(ctx, msg, false, override, queuedBatchIDs(batch), queuedClientIDs(batch))
 	if err != nil {
 		if len(batch) > 0 {
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,

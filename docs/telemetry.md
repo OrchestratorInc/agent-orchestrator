@@ -981,7 +981,7 @@ comment text.
 | --- | --- | --- |
 | `ao.pr_feedback.delivered` | AO writes a CI failure, review comment, changes requested or merge conflict message to a worker (or queues it in a Chat session) | `feedback_kind`, `harness`, `mode`, `trigger`, `event_to_delivered_ms`, `event_to_observed_ms`, `observed_to_sent_ms`, `held_ms`, `hold_reason`, `clock_skew_suspect`, `session_telemetry_id`, and for project sessions `project_telemetry_id` |
 | `ao.pr_feedback.picked_up` | A Chat session's agent accepts the turn (or the steer) carrying one of those messages | `feedback_kind`, `harness`, `pickup_ms`, `session_telemetry_id`, and for project sessions `project_telemetry_id` |
-| `ao.scm_polls.summarized` | When a poll completes at least 6 hours after the window began. No poll, no summary: a window that spans a pause is reported, longer than 6 hours, by the next poll | `window_ms`, `tick_ms`, `polls`, `slow_polls` (polls that took longer than `tick_ms`), `p50_ms`, `p95_ms`, `max_ms` for the polls, and for each kind of provider request made in the window `<stage>_requests`, `<stage>_errors`, `<stage>_p95_ms`, `<stage>_max_ms` |
+| `ao.scm_polls.summarized` | When a poll completes at least 6 hours after the window began. No poll, no summary: a window that spans a pause is reported, longer than 6 hours, by the next poll | `window_ms`, `tick_ms`, `polls`, `slow_polls` (polls that took at least `tick_ms`), `p50_ms`, `p95_ms`, `max_ms` for the polls, and for each kind of provider request made in the window `<stage>_requests`, `<stage>_errors`, `<stage>_p95_ms`, `<stage>_max_ms` |
 | `ao.scm_providers.rate_limited` | A provider rate-limits AO and AO pauses its polling | `provider` (`github` or `gitlab`), `cooldown_ms` |
 
 - `feedback_kind` is `ci_failed`, `review_comment`, `changes_requested` or
@@ -1003,8 +1003,9 @@ comment text.
 - `pickup_ms` runs from AO handing the message to the Chat session until the
   agent's provider accepted the turn or steer carrying it (its send call
   returned). It includes any time queued behind a running turn and the
-  provider's own accept time. Terminal sessions have no such signal and do
-  not send this event.
+  provider's own accept time. ACP harnesses report no separate acceptance, so
+  for them it ends when AO starts the turn locally. Terminal sessions have no
+  such signal and do not send this event.
 - `<stage>` is one of a fixed set of internal request kinds, such as
   `fetch_pull_requests` or `fetch_review_threads`
   (`backend/internal/telemetrymeta/scm.go`). Percentiles come from at most the

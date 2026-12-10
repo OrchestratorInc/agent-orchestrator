@@ -306,6 +306,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		}
 		return nil
 	}()
+	// Whether every nudge condition was read, kept before a needs-input session
+	// discards the policy error: an unread condition must not prune its hold.
+	builtAll := buildErr == nil && ciPolicyErr == nil
 	if needsInput {
 		ciPolicyErr = nil
 	} else if buildErr != nil {
@@ -359,7 +362,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// nudges now holds every condition this observation shows. A hold whose
 	// condition is gone ended its episode; a later one must start its own. A
 	// failed read leaves the set incomplete, so nothing is pruned then.
-	if buildErr == nil && ciPolicyErr == nil && blockedCheckErr == nil {
+	if builtAll && blockedCheckErr == nil {
 		// A conflict ends only when mergeability definitively clears it, not
 		// while GitHub is still computing it (UNKNOWN).
 		keep := ""
