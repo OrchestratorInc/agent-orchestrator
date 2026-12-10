@@ -3,8 +3,8 @@ import { create } from "zustand";
 /**
  * Projects whose sessions someone has already tried moving between this
  * computer and Orchestrator Cloud, on this device. Until a project is marked,
- * the Quick Details "where it runs" menu wears a blue dot to invite the first
- * try. Opening that menu or opening a move from anywhere marks the project.
+ * the Quick Details "where it runs" menu wears a notification badge to
+ * invite the first try. Opening that menu or opening a move from anywhere marks the project.
  */
 const storageKey = "ao.cloudTriedProjects";
 

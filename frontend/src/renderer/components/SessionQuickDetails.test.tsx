@@ -174,22 +174,22 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(useUiStore.getState().moveSessionTarget?.id).toBe(session.id);
 	});
 
-	it("invites a first Cloud try with a blue dot until the menu is opened on that project", () => {
+	it("invites a first Cloud try with a notification badge until the menu is opened on that project", () => {
 		moves.toCloud.available = true;
 		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
 		const row = screen.getByTestId("quick-details-move-row");
-		expect(row.querySelector("[data-cloud-invite-dot]")).not.toBeNull();
+		expect(row.querySelector("[data-cloud-invite-badge]")).not.toBeNull();
 
 		fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
-		expect(row.querySelector("[data-cloud-invite-dot]")).toBeNull();
+		expect(row.querySelector("[data-cloud-invite-badge]")).toBeNull();
 		expect(useCloudTriedStore.getState().tried["proj-1"]).toBe(true);
 		expect(JSON.parse(window.localStorage.getItem("ao.cloudTriedProjects") ?? "[]")).toEqual(["proj-1"]);
 	});
 
-	it("shows no blue dot on a Cloud session or once a move was opened on the project", () => {
+	it("shows no invite badge on a Cloud session or once a move was opened on the project", () => {
 		moves.toHere.available = true;
 		const cloud = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ cloud: { orgId: "org-1" } })} subagentsAvailable />);
-		expect(screen.getByTestId("quick-details-move-row").querySelector("[data-cloud-invite-dot]")).toBeNull();
+		expect(screen.getByTestId("quick-details-move-row").querySelector("[data-cloud-invite-badge]")).toBeNull();
 		cloud.unmount();
 
 		moves.toCloud.available = true;
@@ -197,7 +197,7 @@ describe("SessionQuickDetailsPanel", () => {
 		useUiStore.getState().openMoveSession(makeSession({ id: "sess-2" }));
 		useUiStore.setState({ moveSessionTarget: null });
 		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
-		expect(screen.getByTestId("quick-details-move-row").querySelector("[data-cloud-invite-dot]")).toBeNull();
+		expect(screen.getByTestId("quick-details-move-row").querySelector("[data-cloud-invite-badge]")).toBeNull();
 
 		resetCloudTried();
 		markCloudTried("proj-2");
