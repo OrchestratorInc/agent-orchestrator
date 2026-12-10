@@ -82,6 +82,7 @@ import {
 } from "../types/workspace";
 import {
 	getSessionRowIndicator,
+	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -684,8 +685,8 @@ export function SessionStatusDot({ session, indicator }: {
 	// A working agent shows the spinner even when its PR has a state to flag:
 	// the agent may be on another PR, and the hover card has the PR detail.
 	// The marker returns once the agent stops.
-	const working = indicator === "working";
-	const marker = working ? null : indicator;
+	const working = isSessionRowWorkingIndicator(indicator);
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	// Filled until the user has opened the session since it last changed.
 	const unread = useSessionUnread(session);
 	const previous = useRef(marker);
@@ -711,7 +712,11 @@ export function SessionStatusDot({ session, indicator }: {
 					popped={popped}
 				/>
 			) : working ? (
-				<SessionActivityGlyph data-session-spinner="" data-session-status={session.status} state="working" />
+				<SessionActivityGlyph
+					data-session-spinner=""
+					data-session-status={session.status}
+					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
+				/>
 			) : (
 				<SessionActivityGlyph
 					data-session-idle={stopped ? "stopped" : "idle"}
@@ -1835,7 +1840,7 @@ const ProjectItem = memo(function ProjectItem({
 		() => visibleSessions.map((session) => getSessionRowIndicator(session)),
 		[visibleSessions],
 	);
-	const projectWorking = !projectNeedsInput && sessionIndicators.includes("working");
+	const projectWorking = !projectNeedsInput && sessionIndicators.some(isSessionRowWorkingIndicator);
 	const projectHasUnread = useSessionReadStore((state) => {
 		if (projectNeedsInput || projectWorking) return false;
 		return visibleSessions.some(
@@ -2288,7 +2293,6 @@ const ProjectItem = memo(function ProjectItem({
 										// Same 32px row, gap, and icon size as Search/Automations and the
 										// Projects header so icons and labels share one left edge.
 										SIDEBAR_ROW_CLASS,
-										!workspace.hostId && "cursor-grab active:cursor-grabbing",
 										projectActionsPaddingClass,
 										"transition-none",
 										"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:font-semibold",
@@ -2377,7 +2381,7 @@ const ProjectItem = memo(function ProjectItem({
 										name: nameWithHost,
 									})}
 									aria-expanded={expanded}
-									className="absolute inset-y-0 left-0 z-10 w-9 cursor-pointer bg-transparent group-data-[collapsible=icon]:hidden"
+									className="absolute inset-y-0 left-0 z-10 w-9 bg-transparent group-data-[collapsible=icon]:hidden"
 									data-project-folder=""
 									tabIndex={-1}
 									onClick={onFolderClick}
@@ -2694,9 +2698,9 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 });
 
 /** Masked title shimmer for working sidebar rows, animated on the compositor. */
-const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title }: { title: string }) {
+const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title, validating = false }: { title: string; validating?: boolean }) {
 	return (
-		<span aria-hidden="true" className="sidebar-working-shimmer">
+		<span aria-hidden="true" className={cn("sidebar-working-shimmer", validating && "sidebar-working-shimmer--validating")}>
 			<span>
 				<span>
 					<span className="session-title-track">{title}</span>
@@ -3192,7 +3196,7 @@ const SessionRow = memo(function SessionRow({
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
-	const working = indicator === "working";
+	const working = isSessionRowWorkingIndicator(indicator);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3201,7 +3205,7 @@ const SessionRow = memo(function SessionRow({
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
 	const shimmer = working && !active;
-	const marker = working ? null : indicator;
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
@@ -3381,7 +3385,6 @@ const SessionRow = memo(function SessionRow({
 						!isDragging &&
 							!session.cloud?.shared &&
 							"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
-						dragHandle && "cursor-grab active:cursor-grabbing",
 						isDragging && "!cursor-grabbing",
 					)}
 					onPointerDown={dragHandle?.onPointerDown}
@@ -3446,7 +3449,7 @@ const SessionRow = memo(function SessionRow({
 							}}
 						>
 							<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-							{shimmer ? <SidebarWorkingShimmer title={session.title} /> : null}
+							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
 						</span>
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 						{cloud ? <CloudMark /> : null}

@@ -842,32 +842,30 @@ func TestNestedThreadDoesNotReplaceRootActiveTurn(t *testing.T) {
 // Resume must not quietly become a fresh thread: that would present unrelated
 // history as continuous.
 func TestResumeFailureDoesNotFallBackToStart(t *testing.T) {
-	d, srv := newTestDriver(t)
-	srv.mu.Lock()
-	delete(srv.responses, "thread/resume")
-	srv.mu.Unlock()
-
-	// Answer thread/resume with an error instead.
-	go func() {
-		f := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
-		srv.push(`{"id":` + string(*f.ID) + `,"error":{"code":-32602,"message":"unknown thread"}}`)
-	}()
-
-	_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
-		SessionID:              "ao-1",
-		ProviderConversationID: "thread-gone",
-		WorkspacePath:          "/tmp/ws",
-	})
-	if !errors.Is(err, ports.ErrChatResumeFailed) {
-		t.Fatalf("err = %v, want ErrChatResumeFailed", err)
-	}
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	for _, f := range srv.seen {
-		if f.Method == "thread/start" {
-			t.Fatal("driver fell back to thread/start after a failed resume")
-		}
+	const threadID = "019b1234-5678-7000-8000-000000000001"
+	for _, tc := range []struct {
+		name, message string
+		code          int
+		want          error
+	}{
+		{"unknown thread", "unknown thread", -32602, ports.ErrChatResumeFailed},
+		{"active writer", "thread " + threadID + " already has an active writer", -32600, ports.ErrSessionOpenElsewhere},
+		{"other invalid request", "invalid thread id", -32600, ports.ErrChatResumeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.replyError("thread/resume", tc.code, tc.message)
+			_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+				SessionID: "ao-1", ProviderConversationID: threadID, WorkspacePath: t.TempDir(),
+				FreshIfMissing: true,
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("resume = %v, want %v", err, tc.want)
+			}
+			if srv.sentMethod("thread/start") {
+				t.Fatal("driver fell back to thread/start after a failed resume")
+			}
+		})
 	}
 }
 

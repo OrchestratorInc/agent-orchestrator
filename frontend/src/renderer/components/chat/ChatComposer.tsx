@@ -678,6 +678,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [isComposing, setIsComposing] = useState(false);
 	const chatSendKeyMode = useUiStore((state) => state.chatSendKeyMode);
 	const enterSends = chatSendKeyMode === "enter";
+	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
 	const [dragging, setDragging] = useState(false);
 	// The code says why, for telemetry; the message is what the composer shows.
 	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
@@ -1258,7 +1259,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// the accepted draft without reaching the agent. Queue those drafts instead.
 	const canSteerDraft =
 		Boolean(canSteer && onSteer) && !savingQueuedEdit && contextReferences.length === 0;
-	const steersDraft = enterSends && modifierHeld && canSteerDraft;
+	const defaultSteers = chatFollowUpMode === "steer" && canSteerDraft;
+	const steersDraft = canSteerDraft && (enterSends && modifierHeld ? !defaultSteers : defaultSteers);
 	const showsSteer = steersDraft && !durableDelivery && !queuedEditRecovery;
 	const sendActionLabel = translateDraft(durableDelivery && !submitting
 		? durableDelivery.state === "accepted"
@@ -1290,11 +1292,33 @@ export const ChatComposer = memo(function ChatComposer({
 		!hasDraft &&
 		!savingQueuedEdit &&
 		Boolean(queuedDock);
+	const modEnterHint = isMacPlatform() ? "⌘Enter" : "Ctrl+Enter";
 	const sendKeyHint = enterSends ? "Enter" : "Cmd/Ctrl+Enter";
 	const newlineHint = enterSends ? "Shift+Enter for newline" : "Enter for newline";
-	const sendHint = showsSteer && !menuOpen
+	const primaryActionHint = menuOpen
+		? "insert"
+		: savingQueuedEdit
+			? "save edit"
+			: showsSteer
+				? "steer"
+				: willQueue
+					? "queue"
+					: "send";
+	const alternateHint = !menuOpen && !savingQueuedEdit && canSteerDraft && enterSends
+		? `; ${modEnterHint} to ${defaultSteers ? "queue" : "steer"}`
+		: "";
+	const sendHint = showsSteer && !menuOpen && enterSends && modifierHeld
 		? "Steer into running turn"
-		: `${sendKeyHint} to ${menuOpen ? "insert" : savingQueuedEdit ? "save edit" : willQueue ? "queue" : "send"}; ${newlineHint}`;
+		: !showsSteer && !menuOpen && enterSends && modifierHeld && defaultSteers
+			? "Queue for next turn"
+			: `${sendKeyHint} to ${primaryActionHint}${alternateHint}; ${newlineHint}`;
+	const runningPlaceholder = queuePlaceholder ?? (
+		canSteerDraft
+			? defaultSteers
+				? (enterSends ? `Steer the agent, or ${modEnterHint} to queue` : "Next message you send will steer the agent")
+				: (enterSends ? `Queue a follow-up, or ${modEnterHint} to steer` : "Next message you send will be queued")
+			: "Next message you send will be queued"
+	);
 	const persistedText = persistedDraft?.composer.text;
 	const draftSeedId = draftSeed?.id ?? (draftScopeKey ? `session:${draftScopeKey}` : undefined);
 	const draftSeedText = draftSeed?.text ?? persistedText;
@@ -2068,7 +2092,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (typingLocked) return Promise.resolve();
 		// `/model` typed out with the menu dismissed still opens the model menu. With no
 		// usable menu it stays in the box: sent, the agent would only print its usage.
-		if (offersModelCommand && !forceSteer && textRef.current.trim() === `/${MODEL_COMMAND}`) {
+		if (offersModelCommand && textRef.current.trim() === `/${MODEL_COMMAND}`) {
 			if (!modelMenuUsable()) return Promise.resolve();
 			// The editor's programmatic clear publishes no change, so the composer
 			// state and the saved draft are cleared here, or /model would come back.
@@ -2693,11 +2717,11 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 				return true;
 			}
-			const wantsSteer = enterSends && (event.metaKey || event.ctrlKey) && canSteerDraft;
+			const wantsSteer = canSteerDraft && (enterSends && (event.metaKey || event.ctrlKey) ? !defaultSteers : defaultSteers);
 			void submit(undefined, wantsSteer, "keyboard");
 			return true;
 		},
-		[canSteerDraft, canSteerNext, enterSends, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
+		[canSteerDraft, canSteerNext, defaultSteers, enterSends, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
 	);
 
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -3251,7 +3275,7 @@ export const ChatComposer = memo(function ChatComposer({
 						disabledPlaceholder ?? (disabled
 							? "The controller is not connected"
 							: nextMessageQueues
-								? (queuePlaceholder ?? "Next message you send will be queued")
+								? runningPlaceholder
 								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
 					menuOpen={menuOpen}
@@ -3448,9 +3472,16 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
-						{showSteerButton && canSteerDraft && (hasText || staged) ? (
-							<Button type="button" variant="ghost" size="sm" disabled={!sendActionEnabled} onClick={() => void submit(undefined, true, "button")} aria-label="Steer into running turn">
-								Steer
+						{showSteerButton && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								disabled={!sendActionEnabled}
+								onClick={() => void submit(undefined, !defaultSteers, "button")}
+								aria-label={defaultSteers ? "Queue for next turn" : "Steer into running turn"}
+							>
+								{defaultSteers ? "Queue" : "Steer"}
 							</Button>
 						) : null}
 						{canDictate ? (
