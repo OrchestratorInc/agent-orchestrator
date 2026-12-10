@@ -172,7 +172,7 @@ const DEFINITIVE_SEND_REJECTIONS = new Set<string>(SEND_REJECTION_CODES);
 const SEND_CONCEAL_MS = 3000;
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
-const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
+export const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
 
 // The artifact list and Browse all load on demand (the + menu starts loading
 // them as it opens), so a chat that never picks an artifact never loads them.
@@ -186,7 +186,7 @@ function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 	return isV && event.shiftKey && (event.metaKey || event.ctrlKey);
 }
 
-function pastedTextFileName(text: string, taken: string[]): string {
+export function pastedTextFileName(text: string, taken: string[]): string {
 	const firstLine = text.split("\n").find((line) => line.trim()) ?? "";
 	const base = firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim() || "pasted-text";
 	for (let index = 1; ; index++) {

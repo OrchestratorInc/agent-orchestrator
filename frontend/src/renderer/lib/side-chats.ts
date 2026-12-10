@@ -3,8 +3,9 @@ import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 
 /**
- * Side chats are for local desktop chat sessions whose harness the daemon
- * supports. This keeps existing sides accessible; creation and AO slash
+ * Side chats are for this computer's chat sessions whose harness the daemon
+ * supports, and for Cloud chat sessions whose control plane offers them to
+ * this person. This keeps existing sides accessible; creation and AO slash
  * commands also require the live resume capability.
  */
 export function useSideChatsAvailable(session: WorkspaceSession | undefined, hostId?: string): boolean {
@@ -13,7 +14,7 @@ export function useSideChatsAvailable(session: WorkspaceSession | undefined, hos
 		session &&
 			!hostId &&
 			session.mode === "chat" &&
-			!session.cloud &&
+			(!session.cloud || session.cloud.sideChats?.available === true) &&
 			!session.isTerminated,
 	);
 }

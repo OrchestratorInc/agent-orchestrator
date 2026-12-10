@@ -59,7 +59,15 @@ import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/useCloudAgentSwitch";
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
-import { ChatWorkspace } from "./ChatWorkspace";
+import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
+import { createPortal } from "react-dom";
+import { useIndependentSideChats } from "./IndependentSideChats";
+import { useAttachSelectionToSide } from "./sideChatSelection";
+import type { SideChatSendRequest } from "./sideChatBackend";
+import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
+import { cloudAttachmentIdOf, cloudSideChatBackend } from "../../lib/cloud-side-chats";
+import type { OutgoingAttachment } from "../../lib/attachment-uploads";
+import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { AdaptiveStreamPacingContext } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
@@ -1789,8 +1797,13 @@ export function CloudSessionChatSurface({
 	onOpenReviewerChat,
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
+	sideChatContainer,
+	onSideChatsChange,
 }: {
 	session: WorkspaceSession;
+	/** Where the inspector's Side chat tab shows this session's side chats. */
+	sideChatContainer?: HTMLDivElement | null;
+	onSideChatsChange?: (state: SideChatsState) => void;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -2193,6 +2206,7 @@ export function CloudSessionChatSurface({
 	// A guest's grant is per session, so their chat box opens only once the
 	// server has said which role this session gives them.
 	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
+	const [sideWork, setSideWork] = useState(false);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
@@ -2588,11 +2602,11 @@ export function CloudSessionChatSurface({
 	const queuedTurnCount = snapshot.turns.filter((turn) => turn.state === "queued").length;
 	useEffect(() => {
 		onConversationWorkChange?.({
-			controllerBusy: snapshot.controller.state === "busy",
-			hasRunningTurn: Boolean(activeTurn),
+			controllerBusy: snapshot.controller.state === "busy" || sideWork,
+			hasRunningTurn: Boolean(activeTurn) || sideWork,
 			queuedTurnCount,
 		});
-	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state]);
+	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state, sideWork]);
 	const interrupt = useMutation({
 		mutationFn: async () => {
 			if (!cloud || !workerTurn) return;
@@ -2817,6 +2831,69 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
+	// Side chats: a person's own conversations with a second copy of the agent,
+	// run in this session's sandbox and kept by the control plane.
+	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
+	const sideSnapshotRef = useRef(snapshot);
+	sideSnapshotRef.current = snapshot;
+	const btwExtras = useRef(new Map<string, { attachmentIds: string[]; fileReferences: ChatFileReference[] }>());
+	const sideBackend = useMemo(() => cloud ? cloudSideChatBackend({
+		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage,
+		toMessage: (request: SideChatSendRequest) => {
+			const extra = btwExtras.current.get(request.clientMessageId);
+			const excerpts = (request.references ?? []) as ChatDraftExcerptReference[];
+			const fileReferences = extra?.fileReferences ?? [];
+			const attachmentIds = [...(request.resources ?? []).flatMap((resource) => cloudAttachmentIdOf(resource.uri) ?? []), ...(extra?.attachmentIds ?? [])];
+			const numbered = excerpts.some((ref) => ref.snapshot?.referenceFormat === "numbered-v1") || fileReferences.some((ref) => ref.referenceFormat === "numbered-v1");
+			const body = request.text;
+			const agentText = numbered
+				? body + formatNumberedAnnotations(excerpts, fileReferences)
+				: formatCapturedFileReferences(body, fileReferences) + (excerpts.length ? cloudExcerptText(excerpts, sideSnapshotRef.current) : "");
+			const content = cloudAnnotationContent(excerpts, fileReferences);
+			return {
+				text: body === "" ? agentText.replace(/^\s+/, "") : agentText,
+				...(content.length ? { displayText: body, content } : {}),
+				...(attachmentIds.length ? { attachmentIds } : {}),
+			};
+		},
+	}) : undefined, [client, cloud?.orgId]);
+	// A side composer's files go to the session's attachments, as the main composer's do.
+	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
+		if (!attachmentSource || !cloudAttachments) throw new Error(appI18n.t("sideChat.sideChatIsUnavailable"));
+		return Promise.all(items.map(async (item) => {
+			const name = item.name || "attachment";
+			const size = item.file && !item.data ? item.file.size : Math.floor(item.data.length * 3 / 4);
+			if (size > cloudAttachments.maxBytes) throw new Error(`${name} is larger than a Cloud chat file may be.`);
+			const file = item.file && !item.data ? { name, bytes: new Uint8Array(await item.file.arrayBuffer()) } : { name, data: item.data };
+			return cloudAttachmentReference(await uploadCloudAttachment(attachmentSource.baseUrl, attachmentSource.orgId, attachmentSource.sessionId, file));
+		}));
+	}, [attachmentSource, cloudAttachments]);
+	const sideUiSessionId = sessionUiKey(session.id);
+	const openSideInspector = useCallback(() => {
+		const ui = useUiStore.getState();
+		ui.setInspectorView(sideUiSessionId, "sideChat");
+		ui.setInspectorOpen(sideUiSessionId, true);
+	}, [sideUiSessionId]);
+	const sideComposerOptions = useMemo(() => ({ filePaths: filesQuery.data?.paths, onFileQuery: setFileQuery, pasteAsFiles: true }), [filesQuery.data?.paths]);
+	const sideChats = useIndependentSideChats(
+		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
+		(annotation) => {
+			onSelectChat?.();
+			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
+		},
+		() => useUiStore.getState().setInspectorOpen(sideUiSessionId, false),
+		Boolean(sideEnabled && sideBackend),
+		undefined,
+		sideBackend,
+		sideComposerOptions,
+	);
+	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
+	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
+	useEffect(() => {
+		if (sideChatsPresent !== undefined) onSideChatsChange?.({ present: sideChatsPresent, creating: sideChats.pending });
+	}, [onSideChatsChange, sideChats.pending, sideChatsPresent]);
+	useEffect(() => setSideWork(sideChats.sides.some((side) => side.hasWork)), [sideChats.sides]);
+	const attachToSide = useAttachSelectionToSide(sideUiSessionId, session.id, sideChats, openSideInspector);
 	// The row a mention opens at: the message, or the steer its event asked for.
 	const mentionFocusItemId = useMemo(() => {
 		if (!mentionFocus || mentionFocus.sequence === undefined) return undefined;
@@ -3047,8 +3124,11 @@ export function CloudSessionChatSurface({
 		{/* Replies pace their reveal to how the stream arrives (a poll at a time while it is down). */}
 		<AdaptiveStreamPacingContext.Provider value>
 		{accountSwitch.dialog}
+		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
 		<ChatWorkspace
 			snapshot={snapshot}
+			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
+			skills={sideEnabled && sideBackend ? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }] : undefined}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
 			// session says nothing of its messages, so it opens as one that has some.
 			// A new orchestrator (openedNew) has none, so it opens as the new chat it
@@ -3189,7 +3269,21 @@ export function CloudSessionChatSurface({
 			messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES}
 			onStageAttachments={stageAttachments}
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
-			onSend={(text, _attachments, clientMessageId, excerpts, fileReferences, displayText, mentions) => {
+			onSend={async (text, _attachments, clientMessageId, excerpts, fileReferences, displayText, mentions) => {
+				// /btw opens a side chat and asks it there; the main chat keeps its place.
+				const btw = sideEnabled && sideBackend && !mentions?.length ? /^\/btw(?:\s+|$)/i.exec(displayText ?? text) : null;
+				if (btw) {
+					const { displayText: shown, attachmentIds } = cloudMessageAttachments(text, displayText, []);
+					const question = shown.slice(btw[0].length).trim();
+					openSideInspector();
+					const handoffId = clientMessageId ?? crypto.randomUUID();
+					const side = await sideChats.create(undefined, true, handoffId);
+					if (question || excerpts?.length || attachmentIds.length || fileReferences?.length) {
+						btwExtras.current.set(handoffId, { attachmentIds, fileReferences: fileReferences ?? [] });
+						await sideChats.send(side.id, question, [], excerpts, true, handoffId);
+					}
+					return SENT_OUTSIDE_TRANSCRIPT;
+				}
 				// Staged cloud files travel as the message's attachment ids, and the
 				// worker writes the real paths: no reference reaches the agent or the
 				// transcript. New attachments share one numbered reference section;
