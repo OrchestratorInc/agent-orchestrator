@@ -377,7 +377,7 @@ Cmd+K, the board's archive, the keyboard shortcuts list (Cmd+/), and the cloud N
 
 ### Toasts
 
-- Every app toast goes through `showGlobalToast` and renders in the one deck (`components/ui/toast-stack.tsx`) in the centre panel's top-right corner. Do not build another toast surface, placement or stack.
+- Every app toast goes through `showGlobalToast` and renders in the one deck (`components/ui/toast-stack.tsx`) in the centre panel's bottom-right corner: the newest card at the bottom, older ones peeking above and fanning out upward. Do not build another toast surface, placement or stack.
 - The newest card is in front, with up to two older ones as edges behind it. Pointing at the deck peeks them a little further, a click fans every card out, and leaving folds them back. Closed, a swipe clears the deck; open, a swipe or × clears one card. A deck that is pointed at or open, or a hidden window, holds every timer.
 - A card is one row: a 36px tile, the title (13px, medium) over at most two lines of help (11px, muted), then one action and the ×. The tile is the session's agent with the sidebar's marker for the event, or the tone's mark alone. A notification card opens its session when pressed; it has no Open button.
 - A card is a transient overlay, so it takes the menus' surface: the popover fill (lifted in translucent dark), their 5% edge and shadow, and the overlay radius, with the tile at that radius less the card's 8px padding. Its buttons keep the control radius.

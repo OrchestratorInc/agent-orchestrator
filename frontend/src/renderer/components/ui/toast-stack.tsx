@@ -35,20 +35,23 @@ export type ToastItem = {
 	onDismiss: () => void;
 };
 
-// The deck: the newest card in front, two more peeking below it, a little
+// The deck: the newest card in front, two more peeking above it, a little
 // further while the pointer rests on it.
 const PEEK_PX = 7;
 const HOVER_PEEK_PX = 11;
 const PEEK_SCALE = 0.05;
 const MAX_PEEKING = 2;
 const GAP_PX = 6;
+// The deck's distance from the panel's bottom and right edges, and from what is above it.
+const INSET_PX = 12;
 
 /**
- * Every toast in one deck in the top-right corner of the center panel, under
- * the page's top bar (and under the agent update notice while it shows). At
- * rest only the newest card reads, with the next two as edges behind it.
+ * Every toast in one deck in the bottom-right corner of the center panel. At
+ * rest only the newest card reads, with the next two as edges above it.
  * - Pointing at the deck lets those edges peek out a little further.
- * - Clicking it fans every card out downward; leaving it folds them back.
+ * - Clicking it fans every card out upward, newest at the bottom; leaving it
+ *   folds them back. A list taller than the panel (below the page's top bar
+ *   and the agent update notice) scrolls, starting at the newest.
  * - Closed, the deck is one thing: a swipe to the right (two fingers or a
  *   drag) clears every card. Open, a swipe or × clears just that card.
  * Anything being read (pointed at or open) does not time out.
@@ -78,33 +81,45 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	// Closed, the deck swipes away as one; open, each card swipes on its own.
 	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false });
 
-	if (ordered.length === 0) return null;
 	const area = panel ?? { left: 0, top: 0, right: document.documentElement.clientWidth, bottom: document.documentElement.clientHeight, radius: "0px", topInset: 0 };
-
-	// Below the agent update notice when it shares the corner.
-	const top = notice ? Math.max(0, Math.round(notice.bottom - area.top) + 8 - 12) : area.topInset;
-
+	// The deck grows up from the bottom corner, so the top bar, or the agent
+	// update notice when it shows, is where it has to stop.
+	const topClear = notice ? Math.round(notice.bottom - area.top) + 8 : area.topInset + INSET_PX;
+	const peek = hovered ? HOVER_PEEK_PX : PEEK_PX;
+	const peeking = Math.min(ordered.length - 1, MAX_PEEKING);
+	const frontHeight = ordered.length ? (heights[ordered[0].id] ?? 48) : 0;
+	// Cards are placed from the deck's top: closed, the front card sits at the
+	// bottom with the edges above it; open, the newest is at the bottom and
+	// each older card stacks above.
 	let offset = 0;
-	const placed = ordered.map((item, index) => {
-		const height = heights[item.id] ?? 48;
-		const y = open ? offset : Math.min(index, MAX_PEEKING) * (hovered ? HOVER_PEEK_PX : PEEK_PX);
-		offset += height + GAP_PX;
-		return { item, index, y };
+	const ends = ordered.map((item) => {
+		offset += (heights[item.id] ?? 48) + GAP_PX;
+		return offset - GAP_PX;
 	});
-	const frontHeight = heights[ordered[0].id] ?? 48;
-	const fullHeight = open ? offset - GAP_PX : frontHeight + Math.min(ordered.length - 1, MAX_PEEKING) * (hovered ? HOVER_PEEK_PX : PEEK_PX);
-	// Open, the deck stops at the panel's bottom inset and scrolls the rest.
-	const roomBelow = Math.max(frontHeight, area.bottom - area.top - top - 24);
-	const scrolls = open && fullHeight > roomBelow;
-	const deckHeight = scrolls ? roomBelow : fullHeight;
+	const fullHeight = open ? offset - GAP_PX : frontHeight + peeking * peek;
+	const placed = ordered.map((item, index) => ({
+		item,
+		index,
+		y: open ? fullHeight - ends[index] : (peeking - Math.min(index, MAX_PEEKING)) * peek,
+	}));
+	const room = Math.max(frontHeight, area.bottom - area.top - INSET_PX - topClear);
+	const scrolls = open && fullHeight > room;
+	const deckHeight = scrolls ? room : fullHeight;
+	// An open list that scrolls starts at its newest card, at the bottom.
+	useLayoutEffect(() => {
+		const deck = deckRef.current;
+		if (scrolls && deck) deck.scrollTop = deck.scrollHeight;
+	}, [scrolls]);
+
+	if (ordered.length === 0) return null;
 
 	return (
 		<div className="pointer-events-none fixed isolate z-[calc(var(--z-overlay)+1)] overflow-hidden"
 			style={{ left: area.left, top: area.top, width: area.right - area.left, height: area.bottom - area.top, borderRadius: area.radius }}>
 			<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
 				data-browser-native-overlay="true"
-				className={cn("toast-stack pointer-events-auto absolute top-3 right-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none", scrolls && "overflow-y-auto overscroll-contain")}
-				style={{ WebkitAppRegion: "no-drag", translate: `0 ${top}px`, height: deckHeight } as CSSProperties}
+				className={cn("toast-stack pointer-events-auto absolute right-3 bottom-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none", scrolls && "overflow-y-auto overscroll-contain")}
+				style={{ WebkitAppRegion: "no-drag", height: deckHeight } as CSSProperties}
 				onPointerEnter={() => setHovered(true)}
 				onPointerLeave={() => {
 					setHovered(false);
@@ -132,10 +147,12 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 					// Only the front card can be reached closed, so the keyboard fans the
 					// deck out here; it shows only while focused.
 					<button type="button" aria-expanded={open} data-toast-expand="" onClick={() => setExpanded((value) => !value)}
-						className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-full focus-visible:mt-1 focus-visible:right-0 focus-visible:z-50 focus-visible:rounded-(--radius-control) focus-visible:bg-popover focus-visible:px-2 focus-visible:py-1 focus-visible:text-label focus-visible:text-foreground focus-visible:shadow-(--shadow-popover)">
+						className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:bottom-full focus-visible:mb-1 focus-visible:right-0 focus-visible:z-50 focus-visible:rounded-(--radius-control) focus-visible:bg-popover focus-visible:px-2 focus-visible:py-1 focus-visible:text-label focus-visible:text-foreground focus-visible:shadow-(--shadow-popover)">
 						{expandLabel}
 					</button>
 				) : null}
+				{/* Gives an open list that scrolls its full height at once, while the cards are still moving. */}
+				{scrolls ? <div aria-hidden="true" style={{ height: fullHeight }} /> : null}
 				{placed.map(({ item, index, y }) => {
 					const behind = !open && index > 0;
 					const hidden = !open && index > MAX_PEEKING;
