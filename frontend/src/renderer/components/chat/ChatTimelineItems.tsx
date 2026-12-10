@@ -2994,13 +2994,15 @@ function cachedRead(read: (activity: ConversationActivity) => FileRead | undefin
  * A finished command that printed one file and nothing else (`cat`, `cat -n`, `nl -ba`,
  * `head`, `sed -n 'A,Bp'`), as that file. Anything with a pipe, a redirect, a
  * second command or a cut output keeps the command card: its output is not the file.
+ * A page's head-and-tail cut (outputBytes) reads the file from content when the row has it.
  */
 const commandFileRead = cachedRead((activity) => {
 	const detail = activity.detail;
 	if (activity.status !== "completed" || typeof detail?.output !== "string") return undefined;
 	// Only an exit the harness reported as clean: one that reports none may have
 	// failed, and its error message must not read as the file.
-	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputMayBePartial || detail.outputBytes !== undefined || detail.terminalInput) return undefined;
+	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputMayBePartial || detail.terminalInput) return undefined;
+	const output = detail.outputBytes === undefined ? detail.output : toolContentText(detail.content);
 	const command = ranCommand(detail);
 	if (!command) return undefined;
 	if (/[|;&<>$`\n]/.test(command)) return undefined;
@@ -3032,7 +3034,7 @@ const commandFileRead = cachedRead((activity) => {
 		const end = range[2] === undefined ? start : Number(range[2]);
 		expected = end >= start ? end - start + 1 : 1;
 	} else return undefined;
-	let lines = readFileLines(detail.output, { numbered, start });
+	let lines = readFileLines(output, { numbered, start });
 	if (!lines) return undefined;
 	// Numbered output is the file only when every row carries the next number. `nl -ba`
 	// restarts at a `\:\:` section delimiter (and drops that line), so a gap or a restart
@@ -3041,7 +3043,7 @@ const commandFileRead = cachedRead((activity) => {
 	// A harness trims the blank lines an output starts and ends with, so a range that
 	// came back short may have lost its first lines, and counting from its start would
 	// number every line after them wrong. Without all its lines, it shows unnumbered.
-	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(detail.output);
+	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(output);
 	if (!lines) return undefined;
 	return { path: file, label: fileCardPath(file, { cwd: detail.cwd }), file: lines };
 });
@@ -3050,8 +3052,8 @@ const commandFileRead = cachedRead((activity) => {
 const toolFileRead = cachedRead((activity) => {
 	const detail = activity.detail;
 	if (activity.status !== "completed" || !detail || detail.error || detail.success === false) return undefined;
-	// A cut output (a remote page's head and tail, or more than Orchestrator stores) is not the whole file.
-	if (detail.outputTruncated || detail.outputBytes !== undefined) return undefined;
+	// More than Orchestrator stores is not the whole file; a page's head-and-tail cut reads content below.
+	if (detail.outputTruncated) return undefined;
 	const claudeRead = detail.providerToolName === "Read";
 	// Another ACP agent names no tool; its read says so by kind.
 	const agentRead = !detail.providerToolName && detail.toolKind === "read";
@@ -3067,7 +3069,7 @@ const toolFileRead = cachedRead((activity) => {
 	if (!path) return undefined;
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
-	let raw = typeof detail.output === "string" && detail.output ? detail.output : normalizeToolCode(toolContentText(detail.content));
+	let raw = typeof detail.output === "string" && detail.output && detail.outputBytes === undefined ? detail.output : normalizeToolCode(toolContentText(detail.content));
 	// Claude Code appends its own notes to a read, on unnumbered lines after the file's;
 	// they are not the file. A reminder on a numbered line is the file's own text and stays.
 	if (claudeRead) raw = raw.replace(/^[ \t]*<system-reminder>[\s\S]*?<\/system-reminder>/gm, "");

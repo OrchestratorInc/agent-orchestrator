@@ -487,9 +487,13 @@ func (a *API) Register(root chi.Router) {
 					// streams, and the agent browser its stream socket: both stay open
 					// as long as the page does. A file upload streams to disk for as
 					// long as its bytes keep coming; the handler ends one that stalls.
+					// A served file streams for as long as its player keeps reading.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/preview/app/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/agent-browser/*" ||
 						pattern == "/api/v1/attachment-uploads" ||
+						pattern == "/api/v1/sessions/{sessionId}/preview/files/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/preview/artifacts/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/artifact-files/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/hub/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/open" {
 						next.ServeHTTP(w, req)
