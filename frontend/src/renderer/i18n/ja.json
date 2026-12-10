@@ -1757,7 +1757,7 @@
 	"devices.back": "デバイスに戻る",
 	"devices.waiting": "スマートフォンを待っています…",
 	"devices.preparing": "準備中…",
-	"devices.paired": "{{name}} がコードをスキャンしました。電話で完了してください。",
+	"devices.paired": "{{name}} を追加しました。",
 	"devices.loadFailed": "デバイスを読み込めませんでした",
 	"devices.codeFailed": "ペアリングコードを作成できませんでした",
 	"devices.openSettings": "設定で開く",

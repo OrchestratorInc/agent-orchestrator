@@ -1791,7 +1791,7 @@
 	"devices.back": "Voltar aos dispositivos",
 	"devices.waiting": "Aguardando seu celular…",
 	"devices.preparing": "Preparando…",
-	"devices.paired": "{{name}} escaneou o código. Conclua no celular.",
+	"devices.paired": "{{name}} foi adicionado.",
 	"devices.loadFailed": "Não foi possível carregar seus dispositivos",
 	"devices.codeFailed": "Não foi possível criar o código de pareamento",
 	"devices.openSettings": "Abrir nas Configurações",

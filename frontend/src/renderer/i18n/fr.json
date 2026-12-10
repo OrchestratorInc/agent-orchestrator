@@ -1791,7 +1791,7 @@
 	"devices.back": "Retour aux appareils",
 	"devices.waiting": "En attente de votre téléphone…",
 	"devices.preparing": "Préparation…",
-	"devices.paired": "{{name}} a scanné le code. Terminez sur le téléphone.",
+	"devices.paired": "{{name}} a été ajouté.",
 	"devices.loadFailed": "Impossible de charger vos appareils",
 	"devices.codeFailed": "Impossible de créer le code d'association",
 	"devices.openSettings": "Ouvrir dans les Réglages",

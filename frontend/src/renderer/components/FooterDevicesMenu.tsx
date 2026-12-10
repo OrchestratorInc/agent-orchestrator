@@ -363,35 +363,62 @@ export function FooterDevicesMenu({
 		return () => clearTimeout(timer);
 	}, [pairedName]);
 
+	// The open read's deadline, and whether it ran out (twice) with no rows to show.
+	const openDeadline = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const [listStalled, setListStalled] = useState(false);
+	const clearOpenDeadline = () => {
+		if (openDeadline.current !== null) clearTimeout(openDeadline.current);
+		openDeadline.current = null;
+	};
+	// Any list read that answers ends the wait, whoever started it.
+	useEffect(() => {
+		if (devices.dataUpdatedAt === 0) return;
+		setListStalled(false);
+		setOpenReading(false);
+	}, [devices.dataUpdatedAt]);
+	const hasRows = () =>
+		(queryClient.getQueryData<MobileDevice[]>(mobileDevicesQueryKey) ?? []).some((device) => device.kind !== "account");
+	// The list as it is now, for an opened menu or its Try again. With nothing
+	// cached, a refetch joins a read already in flight, which may have stalled:
+	// cancel it first so this is a new request (with a list cached, the refetch
+	// replaces the running read itself, and cached rows stay up meanwhile). With
+	// no rows to show (nothing cached, or a cached empty list) a read that has
+	// not answered by the deadline is started over `replacements` more times,
+	// then the menu offers Try again.
+	const readRoster = (replacements: number) => {
+		const id = ++openRead.current;
+		clearOpenDeadline();
+		setListStalled(false);
+		setOpenReading(true);
+		let answered = false;
+		void (async () => {
+			if (queryClient.getQueryData(mobileDevicesQueryKey) === undefined) {
+				await queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey });
+			}
+			await devices.refetch();
+		})().finally(() => {
+			answered = true;
+			if (openRead.current !== id) return;
+			clearOpenDeadline();
+			setOpenReading(false);
+		});
+		openDeadline.current = setTimeout(() => {
+			openDeadline.current = null;
+			if (answered || openRead.current !== id || hasRows()) return;
+			if (replacements > 0) readRoster(replacements - 1);
+			else setListStalled(true);
+		}, OPEN_READ_DEADLINE_MS);
+	};
+
 	const onOpenChange = (next: boolean) => {
 		setOpen(next);
 		// The idle refresh is a minute apart; an opened menu shows the list as it is now.
 		// Until that read answers, a cached empty list is not taken as "nothing
 		// paired": a phone may have paired elsewhere since.
-		if (next) {
-			const id = ++openRead.current;
-			setOpenReading(true);
-			// With nothing cached, a refetch joins a read already in flight, which
-			// may have stalled: cancel it first so this read is a new request. A
-			// read that has not answered by the deadline is replaced once the same
-			// way. Cached rows are never cancelled away: with a list, the refetch
-			// replaces the running read itself and the rows stay up meanwhile.
-			const readRoster = async () => {
-				if (queryClient.getQueryData(mobileDevicesQueryKey) === undefined) {
-					await queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey });
-				}
-				await devices.refetch();
-			};
-			const deadline = setTimeout(() => {
-				if (openRead.current === id && queryClient.getQueryData(mobileDevicesQueryKey) === undefined) void readRoster();
-			}, OPEN_READ_DEADLINE_MS);
-			void readRoster().finally(() => {
-				if (openRead.current !== id) return;
-				if (queryClient.getQueryData(mobileDevicesQueryKey) !== undefined) clearTimeout(deadline);
-				setOpenReading(false);
-			});
-		}
+		if (next) readRoster(1);
 		if (!next) {
+			openRead.current++;
+			clearOpenDeadline();
 			setView("list");
 			setPairedName(null);
 		}
@@ -418,6 +445,12 @@ export function FooterDevicesMenu({
 
 	const startPairing = (event: Event) => {
 		event.preventDefault();
+		// Connect's baseline read owns the list from here: the open read's
+		// deadline must not cancel it.
+		openRead.current++;
+		clearOpenDeadline();
+		setOpenReading(false);
+		setListStalled(false);
 		// The status is read again before anything is decided from it. With the
 		// connection off, the handoff above opens the Connect mobile page, which
 		// explains what it needs and offers to turn the connection on.
@@ -498,7 +531,7 @@ export function FooterDevicesMenu({
 				? // The code arriving drops Open in Settings, and a failure swaps in a retry row.
 					`pair:${loadFailed || codeFailed}:${codeValue !== null}`
 				: listLoading
-					? `loading:${devices.isError}`
+					? `loading:${devices.isError}:${listStalled}`
 					: `list:${roster}:${listReadFailed}`;
 	useEffect(() => {
 		const menu = document.querySelector<HTMLElement>(`[data-footer-devices-menu="${menuId}"]`);
@@ -657,6 +690,26 @@ export function FooterDevicesMenu({
 					// Connect and Stay Awake stay under it, so neither depends on the list.
 					<>
 						{listErrorRow}
+						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
+					</>
+				) : listLoading && listStalled ? (
+					// The read never answered: say so and offer a read that replaces it.
+					<>
+						<span className="sr-only" role="status">
+							{t("devices.loadFailed")}
+						</span>
+						<DropdownMenuItem
+							data-testid="devices-list-reload"
+							onSelect={(event) => {
+								event.preventDefault();
+								readRoster(0);
+							}}
+						>
+							<RotateCw aria-hidden="true" />
+							<span className="min-w-0 flex-1 whitespace-normal">
+								{t("devices.loadFailed")} · {t("devices.retry")}
+							</span>
+						</DropdownMenuItem>
 						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
 					</>
 				) : listLoading ? (

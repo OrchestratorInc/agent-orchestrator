@@ -1757,7 +1757,7 @@
 	"devices.back": "返回设备",
 	"devices.waiting": "正在等待你的手机…",
 	"devices.preparing": "正在准备…",
-	"devices.paired": "{{name}} 已扫描代码。请在手机上完成。",
+	"devices.paired": "已添加 {{name}}。",
 	"devices.loadFailed": "无法加载你的设备",
 	"devices.codeFailed": "无法创建配对码",
 	"devices.openSettings": "在设置中打开",

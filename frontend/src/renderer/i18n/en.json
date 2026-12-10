@@ -1753,7 +1753,7 @@
 	"devices.back": "Back to devices",
 	"devices.waiting": "Waiting for your phone…",
 	"devices.preparing": "Preparing…",
-	"devices.paired": "{{name}} scanned the code. Finish on the phone.",
+	"devices.paired": "{{name}} was added.",
 	"devices.loadFailed": "Couldn't load your devices",
 	"devices.codeFailed": "Couldn't create a pairing code",
 	"devices.openSettings": "Open in Settings",

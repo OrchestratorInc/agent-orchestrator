@@ -1753,7 +1753,7 @@
 	"devices.back": "Cihazlara dön",
 	"devices.waiting": "Telefonun bekleniyor…",
 	"devices.preparing": "Hazırlanıyor…",
-	"devices.paired": "{{name}} kodu taradı. Telefonda tamamlayın.",
+	"devices.paired": "{{name}} eklendi.",
 	"devices.loadFailed": "Cihazların yüklenemedi",
 	"devices.codeFailed": "Eşleştirme kodu oluşturulamadı",
 	"devices.openSettings": "Ayarlarda aç",
