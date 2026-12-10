@@ -2304,7 +2304,8 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("dialog", { name: "Set up project" })).toBeInTheDocument();
 		expect(window.ao!.app.chooseDirectory).toHaveBeenCalledWith("Choose a project repository");
 		const dialog = screen.getByRole("dialog", { name: "Set up project" });
-		expect(dialog).toHaveClass("left-1/2", "top-1/2", "-translate-x-1/2", "-translate-y-1/2");
+		expect(dialog).toHaveAttribute("data-dialog-surface", "frame");
+		expect(dialog).toHaveClass("left-[50%]", "top-[50%]", "translate-x-[-50%]", "translate-y-[-50%]");
 		await user.click(screen.getByRole("button", { name: "Create and start" }));
 
 		await waitFor(() =>
@@ -2684,7 +2685,7 @@ describe("Sidebar", () => {
 		expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Import as project" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Go Back" }));
+		await user.click(screen.getByRole("button", { name: "Back" }));
 		expect(screen.getByRole("dialog", { name: "New project" })).toBeInTheDocument();
 		expect(onCreateProject).not.toHaveBeenCalled();
 	});

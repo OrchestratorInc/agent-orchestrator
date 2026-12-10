@@ -6,9 +6,10 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"sync"
 
@@ -23,14 +24,14 @@ var _ ports.Attacher = (*Runtime)(nil)
 func (r *Runtime) Attach(ctx context.Context, handle ports.RuntimeHandle, rows, cols uint16) (ports.Stream, error) {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return nil, fmt.Errorf("conpty: resolve session %q for attach: %w", handle.ID, err)
+		return nil, errors.Errorf("conpty: resolve session %q for attach: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return nil, fmt.Errorf("conpty: session %q not found", handle.ID)
+		return nil, errors.Errorf("conpty: session %q not found", handle.ID)
 	}
 	conn, err := dialHost(sess.addr, dialTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("conpty: dial host for %q: %w", handle.ID, err)
+		return nil, errors.Errorf("conpty: dial host for %q: %w", handle.ID, err)
 	}
 
 	pipe := newBytePipe()

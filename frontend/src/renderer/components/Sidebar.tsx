@@ -2293,7 +2293,6 @@ const ProjectItem = memo(function ProjectItem({
 										// Same 32px row, gap, and icon size as Search/Automations and the
 										// Projects header so icons and labels share one left edge.
 										SIDEBAR_ROW_CLASS,
-										!workspace.hostId && "cursor-grab active:cursor-grabbing",
 										projectActionsPaddingClass,
 										"transition-none",
 										"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:font-semibold",
@@ -3386,7 +3385,6 @@ const SessionRow = memo(function SessionRow({
 						!isDragging &&
 							!session.cloud?.shared &&
 							"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
-						dragHandle && "cursor-grab active:cursor-grabbing",
 						isDragging && "!cursor-grabbing",
 					)}
 					onPointerDown={dragHandle?.onPointerDown}

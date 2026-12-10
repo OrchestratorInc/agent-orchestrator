@@ -1,16 +1,18 @@
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download, FilePlus, Maximize2 } from "@/components/app-icons";
 import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { mediaFileName } from "../../lib/render-frame";
+import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import type { MediaRef } from "../../types/conversation";
 import { VideoPlayer } from "../VideoPlayer";
 import { Button, type ButtonProps } from "../ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Pressable } from "../ui/pressable";
+import { Skeleton } from "../ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { copyChatImage } from "./chat-image-actions";
@@ -55,6 +57,24 @@ async function saveMediaAsArtifact(media: MediaRef): Promise<string> {
 	return data.name;
 }
 
+/** Matches the photo's `max-h-96` cap. */
+const PHOTO_MAX_HEIGHT_PX = 384;
+
+/**
+ * The box a photo of a known pixel size is drawn in: its own width, narrowed so
+ * it is no taller than the cap, and never wider than the thread. Set before
+ * the file loads, so the photo arrives in the space it already holds.
+ */
+function photoBoxStyle(media: MediaRef): React.CSSProperties | undefined {
+	const { width, height } = media;
+	if (!width || !height) return undefined;
+	return {
+		// Kept fractional: rounding would give a very tall, thin photo no width at all.
+		width: Math.min(width, (width * PHOTO_MAX_HEIGHT_PX) / height),
+		aspectRatio: `${width} / ${height}`,
+	};
+}
+
 /**
  * An agent-posted photo or video (`media_post` / `ao media`) shown inline in
  * the chat thread. Photos open full-size in the lightbox on click and support
@@ -75,7 +95,17 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	const [savingArtifact, setSavingArtifact] = useState(false);
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const [attempt, setAttempt] = useState(0);
+	const [loadedKey, setLoadedKey] = useState<string | null>(null);
+	const imageRef = useRef<HTMLImageElement>(null);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	// A photo is loading until its own element reports it, per source and retry.
+	const loadKey = `${attempt}:${src ?? ""}`;
+	const loaded = loadedKey === loadKey;
+	// A photo already in memory may finish before React attaches onLoad.
+	useLayoutEffect(() => {
+		const image = imageRef.current;
+		if (image?.complete && image.naturalWidth > 0) setLoadedKey(loadKey);
+	}, [loadKey]);
 
 	if (remote && !src) {
 		return (
@@ -141,16 +171,16 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	}
 
 	const actionBar = (
-		<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-0.5 rounded-md border border-border/60 bg-background/85 p-0.5 opacity-0 shadow-xs backdrop-blur-xs transition-opacity duration-fast group-hover/media:opacity-100 group-focus-within/media:opacity-100 motion-reduce:transition-none">
-			<MediaAction label={t("chat.media.save")} disabled={saving} onClick={save}>
+		<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-fast group-hover/media:opacity-100 group-focus-within/media:opacity-100 motion-reduce:transition-none">
+			<MediaAction variant="media" label={t("chat.media.save")} disabled={saving} onClick={save}>
 				<Download aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
 			{!remote ? (
-				<MediaAction label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
+				<MediaAction variant="media" label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
 					<FilePlus aria-hidden="true" className="size-icon-sm" />
 				</MediaAction>
 			) : null}
-			<MediaAction label={t("chat.media.expand")} onClick={() => setExpanded(true)}>
+			<MediaAction variant="media" label={t("chat.media.expand")} onClick={() => setExpanded(true)}>
 				<Maximize2 aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
 		</div>
@@ -178,25 +208,41 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 		</ContextMenu>
 	);
 
+	const photoBox = photoBoxStyle(media);
+
 	return (
-		<figure className="my-1 min-w-0 max-w-full" data-inline-media={media.kind}>
+		<figure className="my-1 min-w-0 max-w-full" data-inline-media={media.kind} aria-busy={media.kind === "image" && !loaded ? true : undefined}>
 			{media.kind === "image" ? (
 				<div className="group/media relative inline-block max-w-full align-top">
 					{wrapPhotoMenu(
 						<Pressable
 							onClick={() => setExpanded(true)}
 							aria-label={media.title ? t("chat.image.open", { name: media.title }) : t("chat.image.openUnnamed")}
-							className="block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-background transition-opacity duration-normal hover:opacity-95 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+							className="relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-background transition-opacity duration-normal hover:opacity-95 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
 						>
+							{/*
+							 * Loaded eagerly: the thread already mounts only the turns near the
+							 * view, and a lazy photo has no box until it loads, so Chromium
+							 * could leave it unrequested behind its 0x0 clip.
+							 */}
 							<img
 								key={attempt}
+								ref={imageRef}
 								crossOrigin={mediaCrossOrigin(src)}
 								src={src}
 								alt={media.title}
-								loading="lazy"
+								decoding="async"
+								onLoad={() => setLoadedKey(loadKey)}
 								onError={() => setFailedSrc(src)}
-								className="block h-auto max-h-96 max-w-full object-contain"
+								style={photoBox}
+								className={cn(
+									"block max-w-full object-contain",
+									photoBox ? "h-auto" : loaded ? "h-auto max-h-96" : "aspect-video w-80",
+								)}
 							/>
+							{loaded ? null : (
+								<Skeleton aria-hidden="true" data-media-loading="" className="absolute inset-0 rounded-none motion-reduce:animate-none" />
+							)}
 						</Pressable>,
 					)}
 					{actionBar}
@@ -229,6 +275,8 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					src={src}
 					name={media.title}
 					details={details}
+					onSaveAsArtifact={remote || media.kind !== "image" ? undefined : saveArtifact}
+					artifactBusy={savingArtifact}
 					wrapMedia={media.kind === "image" ? wrapPhotoMenu : undefined}
 				/>
 			) : null}
