@@ -1,9 +1,11 @@
 package lifecycle
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -1084,5 +1086,33 @@ func TestSweepPRFollowUpsLeavesAnAgentWaitingOnAPersonsAnswer(t *testing.T) {
 	f.sweep(t)
 	if len(f.msg.msgs) != 1 {
 		t.Fatalf("msgs = %v, want the follow-up once the hold ended", f.msg.msgs)
+	}
+}
+
+// A conflicting PR whose agent is stopped and that the sweep leaves alone says
+// why, once per head: daemon.log said nothing at all about #10011.
+func TestSweepPRFollowUpsLogsWhyItLeavesAStoppedAgentsConflict(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	f := idleWithDeliveredThread(t)
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	f.st.comments = nil
+	pr := openPR("head-1")
+	pr.Mergeability = domain.MergeConflicting
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.st.prPolicies = map[string]bool{"pr1": false}
+	f.sweep(t)
+	f.sweep(t)
+	if got := strings.Count(logs.String(), "skips a conflicting PR"); got != 1 || !strings.Contains(logs.String(), "automatic CI fixing is off") {
+		t.Fatalf("%d skip lines, want one naming auto-fix:\n%s", got, logs.String())
+	}
+	pr.HeadSHA = "head-2"
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.sweep(t)
+	if got := strings.Count(logs.String(), "skips a conflicting PR"); got != 2 || len(f.calls) != 0 {
+		t.Fatalf("%d skip lines, resumes %v; want one more for the new head and no start", got, f.calls)
 	}
 }

@@ -175,15 +175,17 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	}
 	parents := stackParents(all)
 	m.recordStackParents(parents)
+	skips := map[string]conflictSkip{}
 	for _, rec := range recs {
 		listed, ok := listedBy[rec.ID]
 		if !ok {
 			continue
 		}
-		if err := m.followUpSession(ctx, rec, listed, all, deps, parents, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume); err != nil {
+		if err := m.followUpSession(ctx, rec, listed, all, deps, parents, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, skips, resume); err != nil {
 			errs = append(errs, errors.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
 	}
+	m.logConflictSkips(skips)
 	planDependencies(plans, deps)
 	m.followUpPlans.Lock()
 	m.followUpPlans.byPR = plans
@@ -202,7 +204,29 @@ func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
 	return plan, ok
 }
 
-func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, deps map[string]prDeps, parents map[string]domain.PullRequest, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
+// conflictSkip is why a pass left alone a conflicting PR whose agent is
+// stopped.
+type conflictSkip struct {
+	session      domain.SessionID
+	head, reason string
+}
+
+// logConflictSkips logs each conflicting PR whose stopped agent the sweep
+// leaves alone, once per head and reason, so daemon.log says why nothing
+// happens to it.
+func (m *Manager) logConflictSkips(skips map[string]conflictSkip) {
+	m.conflictSkips.Lock()
+	defer m.conflictSkips.Unlock()
+	for url, skip := range skips {
+		if m.conflictSkips.byPR[url] != skip {
+			slog.Default().Info("lifecycle: PR follow-up skips a conflicting PR whose agent is stopped",
+				"session", skip.session, "pr", url, "head", skip.head, "reason", skip.reason)
+		}
+	}
+	m.conflictSkips.byPR = skips
+}
+
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed, all []domain.PullRequest, deps map[string]prDeps, parents map[string]domain.PullRequest, heldForPerson bool, plans map[string]domain.FollowUpPlan, skips map[string]conflictSkip, resume func(context.Context, domain.SessionID) error) error {
 	// A working agent, and one waiting on its person (asking on screen, or
 	// in a question or stuck report it has not moved past), is left alone,
 	// and so is a session whose move to AO Cloud is still pending (a person's
@@ -240,10 +264,17 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if err := m.loadPRNudges(ctx, pr.URL); err != nil {
 			return err
 		}
-		// A PR waiting on another to merge is not followed up meanwhile; once
-		// one it waited on merges, its agent is told once to rebase. That news
-		// reaches an idle agent held for a person's answer too, like the
-		// base-fixed notice below.
+		skip := func(reason string) {
+			if rec.Activity.State == domain.ActivityExited && pr.Mergeability == domain.MergeConflicting {
+				skips[pr.URL] = conflictSkip{session: rec.ID, head: pr.HeadSHA, reason: reason}
+			}
+		}
+		// A PR waiting on another to merge has only its merge conflict
+		// followed up meanwhile: that one is its own to fix now, and PRs
+		// stacked on it wait for it. Its CI and review threads wait for the
+		// dependency. Once one it waited on merges, its agent is told once to
+		// rebase. That news reaches an idle agent held for a person's answer
+		// too, like the base-fixed notice below.
 		waits := deps[pr.URL]
 		news, err := m.dependencyNews(ctx, pr, waits)
 		if err != nil {
@@ -252,15 +283,13 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if !leftAlone || heldForPerson && rec.Activity.State == domain.ActivityIdle {
 			conflicts = append(conflicts, news...)
 		}
-		if len(waits.open) > 0 {
-			continue
-		}
+		waiting := len(waits.open) > 0
 		// Failing CI its base branch fails too is not the PR's to fix: no
 		// follow-ups. One recorded earlier that the base passes again is told
 		// once, to rebase onto it.
 		var inherited domain.BaseFailure
 		var baseFixed *conflictToRaise
-		if pr.CI == domain.CIFailing {
+		if pr.CI == domain.CIFailing && !waiting {
 			verdict, failure := m.judgeAgainstBase(ctx, pr, all)
 			m.logBaseVerdict(pr, verdict, failure)
 			switch verdict {
@@ -297,11 +326,25 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if baseFixed != nil {
 			pending = append(pending, baseFixed.key)
 		}
-		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil, settling.Number != 0, pending...)
+		conflict, open, err := m.prOpenWork(ctx, rec, pr, waiting || inherited.Check != "" || baseFixed != nil, settling.Number != 0, pending...)
 		if err != nil {
 			return err
 		}
+		if waiting {
+			kept := open[:0]
+			for _, item := range open {
+				if item.key == mergeConflictKey(pr.URL) {
+					kept = append(kept, item)
+				}
+			}
+			open = kept
+		}
 		if leftAlone {
+			if heldForPerson {
+				skip("its session waits on a person's answer")
+			} else {
+				skip("its move to AO Cloud is pending")
+			}
 			// The one-time notice that its base passes again still reaches an
 			// idle agent held for a person's answer: it is news, not a
 			// reminder, and may be what it waits on (immybot-430 was stuck on
@@ -316,8 +359,15 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			plan.BaseFailure.FixPR = m.fixingPR(ctx, all, pr, inherited)
 		}
 		dueNow := conflict != nil || baseFixed != nil || len(news) > 0
-		if conflict != nil {
+		switch {
+		case conflict != nil:
 			conflicts = append(conflicts, *conflict)
+		case !pr.AutoInjectCI:
+			skip("automatic CI fixing is off for it")
+		case settling.Number != 0:
+			skip(fmt.Sprintf("it is stacked on #%d, which is still moving (%s)", settling.Number, settling.Reason))
+		case m.followUpsRanOut(mergeConflictKey(pr.URL), pr.HeadSHA):
+			skip("AO stopped following it up on this head; a person has to look")
 		}
 		if baseFixed != nil {
 			conflicts = append(conflicts, *baseFixed)
@@ -325,6 +375,9 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		for _, item := range open {
 			if !item.actionable() {
 				continue
+			}
+			if item.key == mergeConflictKey(pr.URL) && !item.due(now) {
+				skip("its agent was told already; the reminder is due at " + item.since.Add(followUpAfter).UTC().Format(time.RFC3339))
 			}
 			plan.Reminders = max(plan.Reminders, item.count)
 			if item.due(now) {
