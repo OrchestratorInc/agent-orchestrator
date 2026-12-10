@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { type InfiniteData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Frame as FrameIcon, MessageSquarePlus, Minus, MousePointer2, Plus } from "@/components/app-icons";
 import { Button } from "./ui/button";
@@ -34,6 +34,7 @@ import {
 	cycleFrame,
 	fitCamera,
 	MAX_CANVAS_ZOOM,
+	nextCanvasFramePlace,
 	type Point,
 	type Rect,
 	steppedCanvasZoom,
@@ -41,12 +42,116 @@ import {
 	zoomAt,
 	zoomTo,
 } from "../lib/canvas-camera";
+import { conversationQueryKey } from "../hooks/useConversation";
+import { mcpToolArguments, mcpToolName } from "../lib/mcp-tool";
+import type { ConversationSnapshot } from "../types/conversation";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 
 const EMPTY_FRAMES: CanvasFrame[] = [];
 const EMPTY_COMMENTS: CanvasComment[] = [];
+const EMPTY_PENDING_FRAMES: PendingCanvasFrame[] = [];
+const EMPTY_EDITING_IDS: ReadonlySet<string> = new Set();
+const DEFAULT_PENDING_WIDTH = 720;
+const DEFAULT_PENDING_HEIGHT = 520;
+
+type PendingCanvasFrame = {
+	id: string;
+	title: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+};
+
+function usePendingCanvasDraws(
+	sessionId: string,
+	hostId: string | undefined,
+	frames: readonly CanvasFrame[],
+): { pendingFrames: PendingCanvasFrame[]; editingFrameIds: ReadonlySet<string> } {
+	const queryClient = useQueryClient();
+	const key = useMemo(() => conversationQueryKey(sessionId, hostId), [hostId, sessionId]);
+	const data = useSyncExternalStore(
+		useCallback((onChange) => queryClient.getQueryCache().subscribe(onChange), [queryClient]),
+		() => queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key),
+	);
+
+	return useMemo(() => {
+		const pages = data?.pages;
+		if (!pages || pages.length === 0) {
+			return { pendingFrames: EMPTY_PENDING_FRAMES, editingFrameIds: EMPTY_EDITING_IDS };
+		}
+		const framesById = new Map(frames.map((frame) => [frame.id, frame]));
+		const placed: Rect[] = frames.map((frame) => ({ x: frame.x, y: frame.y, width: frame.width, height: frame.height }));
+		const lastFrame = frames[frames.length - 1];
+		const defaultWidth = lastFrame?.width ?? DEFAULT_PENDING_WIDTH;
+		const defaultHeight = lastFrame?.height ?? DEFAULT_PENDING_HEIGHT;
+
+		const pendingFrames: PendingCanvasFrame[] = [];
+		const editingFrameIds = new Set<string>();
+
+		for (const page of pages) {
+			for (const item of page.items) {
+				if (item.kind !== "activity" || item.activityKind !== "mcp_tool") continue;
+				if (item.status !== "running" && item.status !== "pending") continue;
+				const { server, tool } = mcpToolName(item);
+				if (server !== "ao") continue;
+				const rawArgs = mcpToolArguments(item);
+				const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? (rawArgs as Record<string, unknown>) : {};
+				// A frame written after this call started is this call's write,
+				// already on the board: no skeleton for it, so nothing jumps.
+				const startedAt = Date.parse(item.createdAt);
+				const landed = (frame: CanvasFrame) => Number.isFinite(startedAt) && Date.parse(frame.updatedAt) >= startedAt;
+
+				if (tool === "canvas_edit_frame") {
+					const target = typeof args.id === "string" ? framesById.get(args.id) : undefined;
+					if (target && !landed(target)) editingFrameIds.add(target.id);
+					continue;
+				}
+				if (tool !== "canvas_put_frames") continue;
+
+				const rawFrames = Array.isArray(args.frames) ? args.frames : [];
+				if (rawFrames.length > 0) {
+					for (let i = 0; i < rawFrames.length; i += 1) {
+						const raw = rawFrames[i];
+						const spec = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+						const target = typeof spec.id === "string" ? framesById.get(spec.id) : undefined;
+						if (target) {
+							if (!landed(target) && (typeof spec.html === "string" || args.truncated === true)) editingFrameIds.add(target.id);
+							continue;
+						}
+						const specTitle = typeof spec.title === "string" ? spec.title.trim() : "";
+						if (specTitle && frames.some((frame) => frame.title === specTitle && landed(frame))) continue;
+						const width = typeof spec.width === "number" && spec.width >= 32 ? spec.width : defaultWidth;
+						const height = typeof spec.height === "number" && spec.height >= 32 ? spec.height : defaultHeight;
+						// The canvas places a new frame itself and ignores the agent's x and y.
+						const { x, y } = nextCanvasFramePlace(placed, width, height);
+						const title = specTitle || "Drawing frame…";
+						pendingFrames.push({ id: `pending:${item.id}:${i}`, title, x, y, width, height });
+						placed.push({ x, y, width, height });
+					}
+				} else if (!frames.some(landed)) {
+					const auto = nextCanvasFramePlace(placed, defaultWidth, defaultHeight);
+					pendingFrames.push({
+						id: `pending:${item.id}`,
+						title: "Drawing frame…",
+						x: auto.x,
+						y: auto.y,
+						width: defaultWidth,
+						height: defaultHeight,
+					});
+					placed.push({ x: auto.x, y: auto.y, width: defaultWidth, height: defaultHeight });
+				}
+			}
+		}
+
+		return {
+			pendingFrames: pendingFrames.length > 0 ? pendingFrames : EMPTY_PENDING_FRAMES,
+			editingFrameIds: editingFrameIds.size > 0 ? editingFrameIds : EMPTY_EDITING_IDS,
+		};
+	}, [data, frames]);
+}
 /** How long a frame's page has to answer what is under a point. */
 /** How long after the last design change it is saved into the frame. */
 const DESIGN_SAVE_MS = 450;
@@ -128,6 +233,7 @@ function frameAtPoint(clientX: number, clientY: number): { id: string | null; ti
  */
 export const SessionCanvasView = memo(function SessionCanvasView({
 	sessionId,
+	hostId,
 	canvas,
 	onOpenArtifacts,
 }: {
@@ -140,6 +246,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const queryClient = useQueryClient();
 	const frames = canvas?.frames ?? EMPTY_FRAMES;
 	const comments = canvas?.comments ?? EMPTY_COMMENTS;
+	const { pendingFrames, editingFrameIds } = usePendingCanvasDraws(sessionId, hostId, frames);
+	const layoutRects = useMemo<readonly Rect[]>(() => (pendingFrames.length > 0 ? [...frames, ...pendingFrames] : frames), [frames, pendingFrames]);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const worldRef = useRef<HTMLDivElement>(null);
 	const zoomLabelRef = useRef<HTMLSpanElement>(null);
@@ -150,6 +258,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const framesRef = useRef(frames);
 	framesRef.current = frames;
+	const layoutRectsRef = useRef(layoutRects);
+	layoutRectsRef.current = layoutRects;
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [selectedMark, setSelectedMark] = useState<ElementMark | null>(null);
 	const [hoverMark, setHoverMark] = useState<ElementMark | null>(null);
@@ -228,7 +338,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		return { x: (size?.width ?? 0) / 2, y: (size?.height ?? 0) / 2 };
 	}, [viewportSize]);
 
-	const fitTo = useCallback((rects: readonly CanvasFrame[], maxZoom: number, animate: boolean) => {
+	const fitTo = useCallback((rects: readonly Rect[], maxZoom: number, animate: boolean) => {
 		const bounds = boundsOf(rects);
 		const size = viewportSize();
 		if (!bounds || !size) return;
@@ -240,7 +350,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		followRef.current = true;
 		// Remember follow mode even when the view already fits and nothing moves.
 		viewMemory.set(sessionId, { camera: cameraRef.current, follow: true });
-		fitTo(framesRef.current, 1, animate);
+		fitTo(layoutRectsRef.current, 1, animate);
 	}, [fitTo, sessionId]);
 	const zoomToFrame = useCallback((frameId: string | null) => {
 		const frame = framesRef.current.find((entry) => entry.id === frameId);
@@ -264,18 +374,18 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	// The first paint shows the remembered view, or fits the frames.
 	useLayoutEffect(() => {
 		apply(cameraRef.current);
-		if (followRef.current) fitTo(framesRef.current, 1, false);
+		if (followRef.current) fitTo(layoutRectsRef.current, 1, false);
 	}, [apply, fitTo]);
 
 	// Follow the agent: while the user has not moved the view, a frame added,
 	// moved or resized brings the whole canvas back into sight.
-	const layoutKey = frames.map((frame) => `${frame.id}:${frame.x},${frame.y},${frame.width},${frame.height}`).join("|");
+	const layoutKey = layoutRects.map((rect, index) => `${index}:${rect.x},${rect.y},${rect.width},${rect.height}`).join("|");
 	const lastLayoutKey = useRef(layoutKey);
 	useEffect(() => {
 		if (lastLayoutKey.current === layoutKey) return;
 		const hadFrames = lastLayoutKey.current !== "";
 		lastLayoutKey.current = layoutKey;
-		if (followRef.current) fitTo(framesRef.current, 1, hadFrames);
+		if (followRef.current) fitTo(layoutRectsRef.current, 1, hadFrames);
 	}, [fitTo, layoutKey]);
 
 	// A frame that is gone cannot stay selected or hold a mark or a draft; a
@@ -880,6 +990,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					<div ref={worldRef} className="absolute left-0 top-0 origin-top-left" style={{ "--canvas-zoom": "1" } as CSSProperties}>
 						{frames.map((frame) => (
 							<CanvasFrameView
+								editing={editingFrameIds.has(frame.id)}
 								frame={frame}
 								key={frame.id}
 								onComment={commentAtMenuPoint}
@@ -891,6 +1002,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								titleRoom={selectedId === frame.id && !selectedMark && !draft}
 								sessionId={sessionId}
 							/>
+						))}
+						{pendingFrames.map((pending) => (
+							<PendingCanvasFrameView frame={pending} key={pending.id} />
 						))}
 						{hoverShown ? <ElementOutline frame={frameById.get(hoverShown.frameId)} mark={hoverShown} /> : null}
 						{selectedMark ? (
@@ -934,7 +1048,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 						) : null}
 					</div>
 
-					{canvas && frames.length === 0 ? (
+					{canvas && frames.length === 0 && pendingFrames.length === 0 ? (
 						<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
 							<FrameIcon className="size-icon-display text-muted-foreground" aria-hidden="true" />
 							<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
@@ -1045,6 +1159,24 @@ function sameMark(mark: ElementMark | null, frameId: string, element: PickedElem
 
 const counterScale: CSSProperties = { transform: "scale(calc(1 / var(--canvas-zoom)))" };
 
+const PendingCanvasFrameView = memo(function PendingCanvasFrameView({ frame }: { frame: PendingCanvasFrame }) {
+	return (
+		<div
+			className="pointer-events-none absolute"
+			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, "--frame-w": `${frame.width}px` } as CSSProperties}
+		>
+			<div
+				className="absolute bottom-full left-0 origin-bottom-left truncate pb-1 text-caption leading-none text-(--color-brand-logo-text)"
+				data-canvas-overlay=""
+				style={{ ...counterScale, maxWidth: "calc(var(--frame-w) * var(--canvas-zoom))" }}
+			>
+				{frame.title}
+			</div>
+			<div className="canvas-frame-skeleton absolute inset-0 overflow-hidden [box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]" />
+		</div>
+	);
+});
+
 /**
  * One frame: its name above it at a constant screen size, as in Figma, and
  * its page, drawn in this page (CanvasFrameDocument). Hovering or selecting a
@@ -1054,6 +1186,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId,
 	frame,
 	selected,
+	editing,
 	quiet,
 	onSelect,
 	onZoomTo,
@@ -1064,6 +1197,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId: string;
 	frame: CanvasFrame;
 	selected: boolean;
+	editing: boolean;
 	/** The revision is the canvas's own design save, already shown live: keep the page, no reload or flash. */
 	quiet: boolean;
 	/** The frame's Comment chip shares the title's line, so the title stops short of it. */
@@ -1084,7 +1218,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 		return () => clearTimeout(timer);
 	}, [frame.revision, quiet]);
 
-	const highlighted = selected || writing;
+	const highlighted = selected || writing || editing;
 
 	return (
 		<ContextMenu>
@@ -1113,7 +1247,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 								: "[box-shadow:0_0_0_calc(1px/var(--canvas-zoom))_var(--color-border)] group-hover/frame:[box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]",
 						)}
 					>
-						<CanvasFrameDocument frame={frame} quiet={quiet} sessionId={sessionId} />
+						<CanvasFrameDocument editing={editing} frame={frame} quiet={quiet} sessionId={sessionId} />
 					</div>
 					{selected ? (
 						<div className="pointer-events-none absolute left-1/2 top-full flex justify-center" data-canvas-overlay="" style={{ transform: "translateX(-50%)" }}>
@@ -1147,9 +1281,10 @@ const CanvasFrameView = memo(function CanvasFrameView({
  * edits never flash it blank. A revision from the canvas's own design save is
  * already on screen (previewed in place), so it is not redrawn.
  */
-function CanvasFrameDocument({ sessionId, frame, quiet }: { sessionId: string; frame: CanvasFrame; quiet: boolean }) {
+function CanvasFrameDocument({ sessionId, frame, editing, quiet }: { sessionId: string; frame: CanvasFrame; editing: boolean; quiet: boolean }) {
 	const hostRef = useRef<HTMLDivElement>(null);
 	const drawn = useRef(false);
+	const [ready, setReady] = useState(false);
 	const { data: html } = useQuery({
 		queryKey: ["session-canvas-frame-source", sessionId, frame.id, frame.revision],
 		queryFn: () => readCanvasFrameSource(sessionId, frame.id),
@@ -1162,9 +1297,24 @@ function CanvasFrameDocument({ sessionId, frame, quiet }: { sessionId: string; f
 		const host = hostRef.current;
 		if (!host || html === undefined || (quiet && drawn.current)) return;
 		drawn.current = true;
-		void renderFrameDocument(host, html, baseUrl);
+		let cancelled = false;
+		void renderFrameDocument(host, html, baseUrl).then((rendered) => {
+			if (!cancelled && rendered) setReady(true);
+		});
+		return () => {
+			cancelled = true;
+		};
 	}, [baseUrl, html, quiet]);
-	return <div ref={hostRef} aria-label={frame.title} className="pointer-events-none absolute inset-0" data-canvas-frame-host="" role="img" />;
+	return (
+		<>
+			<div ref={hostRef} aria-label={frame.title} className="pointer-events-none absolute inset-0" data-canvas-frame-host="" role="img" />
+			{!ready ? (
+				<div aria-hidden="true" className="canvas-frame-skeleton pointer-events-none absolute inset-0" />
+			) : editing ? (
+				<div aria-hidden="true" className="canvas-frame-skeleton canvas-frame-skeleton--overlay pointer-events-none absolute inset-0" />
+			) : null}
+		</>
+	);
 }
 
 /** The selection's Comment action, a chip like its size and tag labels. */
