@@ -1748,7 +1748,7 @@
 	"devices.emptyTitle": "Your agents, on your phone",
 	"devices.emptyBody": "Follow their work, answer questions and approve changes from anywhere.",
 	"devices.scanTitle": "Scan with your phone",
-	"devices.scanBody": "Open Orchestrator on your phone, tap Scan pairing code and point the camera at this code.",
+	"devices.scanBody": "Open Orchestrator on your phone, tap Connect (or Scan pairing code) and point the camera at this code.",
 	"devices.back": "Back to devices",
 	"devices.waiting": "Waiting for your phone…",
 	"devices.preparing": "Preparing…",

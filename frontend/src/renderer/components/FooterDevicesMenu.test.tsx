@@ -126,7 +126,7 @@ describe("FooterDevicesMenu", () => {
 		// The status is said to screen readers; on screen the code has how to scan it under it.
 		expect(screen.getByText("Waiting for your phone…")).toHaveClass("sr-only");
 		expect(screen.getByText("Scan with your phone")).toBeInTheDocument();
-		expect(screen.getByText(/tap Scan pairing code and point the camera at this code/)).toBeInTheDocument();
+		expect(screen.getByText(/tap Connect \(or Scan pairing code\) and point the camera at this code/)).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 
 		mocks.devices.mockResolvedValue([iphone]);

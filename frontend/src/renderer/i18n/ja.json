@@ -1752,7 +1752,7 @@
 	"devices.emptyTitle": "エージェントをスマートフォンで",
 	"devices.emptyBody": "どこからでも作業を確認し、質問に答え、変更を承認できます。",
 	"devices.scanTitle": "スマートフォンでスキャン",
-	"devices.scanBody": "スマートフォンで Orchestrator を開き、「Scan pairing code」をタップしてこのコードにカメラを向けてください。",
+	"devices.scanBody": "スマートフォンで Orchestrator を開き、「Connect」（または「Scan pairing code」）をタップしてこのコードにカメラを向けてください。",
 	"devices.back": "デバイスに戻る",
 	"devices.waiting": "スマートフォンを待っています…",
 	"devices.preparing": "準備中…",
