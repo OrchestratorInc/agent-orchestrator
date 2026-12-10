@@ -64,6 +64,7 @@ describe("FooterDevicesMenu", () => {
 		mocks.code.mockResolvedValue({ code: "one-time", expiresAt: Date.now() + 600_000 });
 	});
 	afterEach(() => {
+		vi.useRealTimers();
 		vi.clearAllMocks();
 	});
 
@@ -242,14 +243,19 @@ describe("FooterDevicesMenu", () => {
 
 	it("takes the code down at its deadline, not at the next 30-second check", async () => {
 		mocks.devices.mockResolvedValue([]);
-		mocks.code.mockResolvedValueOnce({ code: "short", expiresAt: Date.now() + 400 }).mockRejectedValue(new Error("no code"));
-		const user = userEvent.setup();
+		// The clock is controlled, so how long rendering takes cannot expire the code early.
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const deadline = Date.now() + 10_000;
+		mocks.code.mockResolvedValueOnce({ code: "short", expiresAt: deadline }).mockRejectedValue(new Error("no code"));
+		const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
-		// Its refresh fails, so the expired code is taken down and Generate offered.
-		expect(await screen.findByTestId("devices-code-retry", {}, { timeout: 2000 })).toBeInTheDocument();
+		// Jump to the deadline, well before the 30-second check. Its refresh fails, so
+		// the expired code is taken down and Generate offered.
+		await act(() => vi.advanceTimersByTimeAsync(Math.max(0, deadline - Date.now())));
+		expect(await screen.findByTestId("devices-code-retry")).toBeInTheDocument();
 		expect(screen.queryByTestId("pairing-qr")).toBeNull();
 	});
 
