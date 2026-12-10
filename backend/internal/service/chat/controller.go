@@ -245,17 +245,19 @@ type Controller struct {
 	backgroundCommandOrder []string
 	// backgroundRuns hands out run tokens: never reused, so a log read for an
 	// evicted entry can't land in a later entry for the same task ID.
-	backgroundRuns         uint64
-	store                  Store
-	continuationReader     SnapshotReader
-	activity               ActivityRecorder
-	log                    *slog.Logger
-	newID                  IDFactory
-	now                    Clock
-	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
-	recheckAccount         func(domain.SessionID, domain.AgentHarness)
-	prChanged              func(domain.SessionID)
-	prCreated              func(domain.SessionID, []string)
+	backgroundRuns     uint64
+	store              Store
+	continuationReader SnapshotReader
+	activity           ActivityRecorder
+	log                *slog.Logger
+	newID              IDFactory
+	now                Clock
+	onAccountChanged   func(domain.SessionID, string, domain.AgentHarness)
+	recheckAccount     func(domain.SessionID, domain.AgentHarness)
+	prChanged          func(domain.SessionID)
+	prCreated          func(domain.SessionID, []string)
+	// turnsDispatched is Options.TurnsDispatched; set after construction.
+	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// queuedSwitch asks for the switch the message at the head of the queue waits
 	// for. It returns at once; the switch drains the queue again when it is done.
@@ -1882,6 +1884,9 @@ func (c *Controller) sendLocked(
 	}
 	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers)
 	dispatched = err == nil
+	if dispatched {
+		c.reportDispatched(msg.ClientMessageID)
+	}
 	return turn, err
 }
 
@@ -2613,7 +2618,20 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
 		return err
 	}
+	ids := make([]string, 0, len(batch))
+	for _, q := range batch {
+		ids = append(ids, q.ClientMessageID)
+	}
+	c.reportDispatched(ids...)
 	return nil
+}
+
+// reportDispatched tells Options.TurnsDispatched which client messages just
+// reached the agent.
+func (c *Controller) reportDispatched(clientMessageIDs ...string) {
+	if c.turnsDispatched != nil {
+		c.turnsDispatched(c.sessionID, clientMessageIDs)
+	}
 }
 
 // queuedSwitchInterrupted is why a message sent to another agent failed when the
