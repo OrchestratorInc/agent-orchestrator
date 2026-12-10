@@ -196,6 +196,9 @@ type Config struct {
 	// BranchStates refreshes sessions' local commit and push facts on this
 	// tick. Nil skips it.
 	BranchStates BranchStateReconciler
+	// Telemetry receives aggregated poll and provider request durations and
+	// rate-limit cooldowns. Nil reports nothing.
+	Telemetry ports.EventSink
 }
 
 // BranchStateReconciler reads every live session's branch facts from git.
@@ -310,6 +313,10 @@ type Observer struct {
 	trigger chan struct{}
 	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
 	lifecycleTimeout time.Duration
+	// telemetry receives the aggregated poll stats and rate-limit events (see
+	// telemetry.go). Nil reports nothing.
+	telemetry ports.EventSink
+	stats     scmStats
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
@@ -327,6 +334,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		Cache:                    newCache(cfg.CacheMax),
 		rateLimitUntil:           map[string]time.Time{},
 		branchStates:             cfg.BranchStates,
+		telemetry:                cfg.Telemetry,
 		lifecycleTimeout:         DefaultLifecycleTimeout,
 		forcedReviews:            map[string]bool{},
 		pendingLifecycle:         map[string]bool{},
@@ -972,6 +980,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	defer func() {
 		completedAt := time.Now()
 		duration := completedAt.Sub(pollStarted)
+		o.recordPoll(pollStarted, completedAt)
 		attrs := []any{
 			"stage", "poll",
 			"started_at", pollStarted.UTC(),
@@ -1651,6 +1660,7 @@ func trackedPRsForSession(sess domain.SessionRecord, prs []domain.PullRequest) [
 func (o *Observer) logProviderRequest(stage, repository string, startedAt time.Time, err error) {
 	completedAt := time.Now()
 	duration := completedAt.Sub(startedAt)
+	o.recordProviderRequest(stage, duration, err != nil && !errors.Is(err, context.Canceled))
 	attrs := []any{
 		"stage", stage,
 		"repository", repository,
@@ -3127,8 +3137,12 @@ func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d tim
 		o.rateLimitUntil = map[string]time.Time{}
 	}
 	until := now.Add(d)
-	if existing, ok := o.rateLimitUntil[providerKey]; ok && existing.After(until) {
+	existing, ok := o.rateLimitUntil[providerKey]
+	if ok && existing.After(until) {
 		return
 	}
 	o.rateLimitUntil[providerKey] = until
+	if !ok || !existing.After(now) {
+		o.reportRateLimited(providerKey, d)
+	}
 }
