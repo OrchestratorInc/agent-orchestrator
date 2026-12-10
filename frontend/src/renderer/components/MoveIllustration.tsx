@@ -100,6 +100,8 @@ export function MoveIllustration({ title, project, seed, avatarUrl, working, sta
 								duration: plays ? OPEN_S : 0,
 								ease: SETTLE,
 								opacity: { duration: plays ? FADE_S : 0, ease: "linear" },
+								// It slides up as the session slides down, on the session's timing.
+								layout: { duration: plays ? MOVE_S : 0, ease: SETTLE },
 							}}
 						>
 							<ProjectRow active={moved} avatarUrl={avatarUrl} cloud project={project} seed={seed} />
@@ -127,7 +129,8 @@ function ProjectRow({ project, seed, avatarUrl, active, cloud = false }: {
 				active ? "text-foreground" : "text-muted-foreground",
 			)}
 		>
-			<ProjectIcon avatarUrl={avatarUrl} className="size-4 shrink-0" expanded name={project} seed={seed} />
+			{/* Closed, as the sidebar draws a project row's icon (a folder with avatars off). */}
+			<ProjectIcon avatarUrl={avatarUrl} className="size-4 shrink-0" expanded={false} name={project} seed={seed} />
 			<span className="min-w-0 truncate">{project}</span>
 			{cloud ? <CloudMark className="translate-y-px" /> : null}
 		</div>
