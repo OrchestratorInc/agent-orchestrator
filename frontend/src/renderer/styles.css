@@ -8942,6 +8942,13 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .c
 	background-clip: padding-box;
 }
 
+/* Notices carry border-border, which the chat-block edge rule further down
+ * would turn to 6% at the same specificity; the strip's edge wins here, in
+ * the notice's tone when it has one. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-surface .chat-composer-floating-stack [data-composer-notice] {
+	border-color: var(--composer-float-edge);
+}
+
 /* A notice now sits inside the composer's corners, so the composer keeps them. */
 html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has([data-composer-notice]) + .cursor-chat-composer {
 	border-top-left-radius: var(--radius-chat-composer);
