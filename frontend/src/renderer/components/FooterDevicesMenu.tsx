@@ -165,13 +165,19 @@ export function FooterDevicesMenu({
 	// Each attempt's baseline read; a newer attempt or leaving the code drops it.
 	const baselineAttempt = useRef(0);
 	const [baselineReady, setBaselineReady] = useState(false);
+	// The signal of the baseline's request while it runs. A newer read that
+	// replaces it aborts this signal, so an unaborted one is still the attempt's.
+	const baselineRequest = useRef<AbortSignal | null>(null);
+	// Ends the current attempt. Its request is cancelled too while it is still the
+	// running one, so a stalled request cannot hold a reopened menu on loading.
+	const dropBaseline = () => {
+		baselineAttempt.current++;
+		const request = baselineRequest.current;
+		baselineRequest.current = null;
+		if (request && !request.aborted) void queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey });
+	};
 	// An unmounted menu (Settings opened, the sidebar swapped) drops its baseline read.
-	useEffect(
-		() => () => {
-			baselineAttempt.current++;
-		},
-		[],
-	);
+	useEffect(() => () => dropBaseline(), []); // eslint-disable-line react-hooks/exhaustive-deps -- unmount only; it reads refs
 	// The attempt's baseline read failed. A later poll can succeed and clear the
 	// query's error without giving a baseline, so this holds the failure and its
 	// Try again until a read for an attempt succeeds, through any retry that is
@@ -197,8 +203,7 @@ export function FooterDevicesMenu({
 		// is dropped (its read cancelled, which aborts the request) and fails.
 		setTimeout(() => {
 			if (baselineAttempt.current !== attempt || known.current !== null) return;
-			baselineAttempt.current++;
-			void queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey });
+			dropBaseline();
 			setBaselineReading(false);
 			setBaselineFailed(true);
 		}, BASELINE_DEADLINE_MS);
@@ -225,7 +230,12 @@ export function FooterDevicesMenu({
 					queryKey: mobileDevicesQueryKey,
 					queryFn: async ({ signal }) => {
 						readSignal = signal;
-						return (fetched = await fetchDevices({ signal }));
+						if (baselineAttempt.current === attempt) baselineRequest.current = signal;
+						try {
+							return (fetched = await fetchDevices({ signal }));
+						} finally {
+							if (baselineRequest.current === signal) baselineRequest.current = null;
+						}
 					},
 					staleTime: 0,
 				});
@@ -253,7 +263,7 @@ export function FooterDevicesMenu({
 	};
 	useEffect(() => {
 		if (!pairing) {
-			baselineAttempt.current++;
+			dropBaseline();
 			known.current = null;
 			setBaselineReady(false);
 			setBaselineFailed(false);

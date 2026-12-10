@@ -672,6 +672,25 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.queryByTestId("devices-list-retry")).toBeNull();
 	});
 
+	it("cancels a stalled read at Connect when Back leaves the code", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await screen.findByText("Your agents, on your phone");
+		let request: AbortSignal | undefined;
+		mocks.devices.mockImplementation(({ signal }: { signal?: AbortSignal } = {}) => {
+			request = signal;
+			return new Promise(() => {});
+		});
+		await user.click(screen.getByTestId("devices-connect"));
+		await waitFor(() => expect(request).toBeDefined());
+		expect(request?.aborted).toBe(false);
+		await user.click(screen.getByRole("menuitem", { name: "Back to devices" }));
+		// Left behind, it would hold a reopened menu on its stalled read.
+		await waitFor(() => expect(request?.aborted).toBe(true));
+	});
+
 	it("takes the baseline from a read started for Connect, not a cache write while it runs", async () => {
 		// The iPhone paired before Connect but the cached list is empty. A revoke
 		// elsewhere cancels the baseline read and patches the cache while the read
