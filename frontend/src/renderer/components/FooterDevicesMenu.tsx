@@ -5,6 +5,7 @@ import type { TFunction } from "i18next";
 import { Check, ChevronLeft, Laptop, Loader2, QrCode, RotateCw, Settings, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
 import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
+import { markApiError } from "../lib/reported-errors";
 import { cn } from "../lib/utils";
 import { AwakeMenuIconItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { NavRowHighlight } from "./NavRowHighlight";
@@ -43,10 +44,15 @@ const OPEN_READ_DEADLINE_MS = 10_000;
 
 // The menu's own reads give up after this long, so a stalled request ends in an
 // error (and Try again) instead of holding the menu, or Settings joining the same
-// query, on a request that never answers.
+// query, on a request that never answers. Hitting the deadline is an expected
+// outcome the menu shows, not a crash, so its TimeoutError is kept out of error
+// reports the way expected API errors are.
 const REQUEST_DEADLINE_MS = 15_000;
 function withDeadline(signal: AbortSignal): AbortSignal {
-	return typeof AbortSignal.any === "function" ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_DEADLINE_MS)]) : signal;
+	if (typeof AbortSignal.any !== "function") return signal;
+	const deadline = AbortSignal.timeout(REQUEST_DEADLINE_MS);
+	deadline.addEventListener("abort", () => markApiError(deadline.reason), { once: true });
+	return AbortSignal.any([signal, deadline]);
 }
 
 type View = "list" | "pair";
