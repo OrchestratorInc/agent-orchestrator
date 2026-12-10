@@ -1228,7 +1228,7 @@ func TestSpawnCommand_RejectsInvalidKind(t *testing.T) {
 	// spawn validates the required --name before --kind, so omitting it would
 	// trip the "--name is required" error instead of the kind error.
 	_, _, err := executeCLI(t, Deps{}, "spawn", "--project", "demo", "--name", "orch", "--kind", "orchestartor")
-	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), `--kind must be "worker" or "orchestrator"`) {
+	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), `--kind must be "worker", "orchestrator" or "subagent"`) {
 		t.Fatalf("err=%v exit=%d, want --kind validation error", err, ExitCode(err))
 	}
 }

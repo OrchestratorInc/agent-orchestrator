@@ -258,6 +258,22 @@ SELECT EXISTS (
           WHERE (t.handled_by_session_id = s.id OR c.session_id = s.id OR c.current_session_id = s.id)
             AND t.state IN ('queued', 'running')
       )
+      AND NOT EXISTS (
+          SELECT 1 FROM sessions child
+          WHERE child.parent_session_id = s.id AND child.kind = 'subagent' AND child.is_terminated = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM reports r
+                WHERE r.session_id = child.id AND r.delivery_state NOT IN ('pending', 'claimed')
+                  AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
+                      SELECT m.turn_id FROM conversations c
+                      JOIN conversation_messages m ON m.conversation_id = c.id AND m.branch_id = c.active_branch_id
+                      JOIN conversation_turns t ON t.id = m.turn_id
+                      WHERE c.session_id = child.id
+                        AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
+                      ORDER BY m.sequence DESC LIMIT 1
+                  ))
+            )
+      )
       AND (
           (s.session_mode = 'chat' AND COALESCE((
               SELECT t.state FROM conversations c

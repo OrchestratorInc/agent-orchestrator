@@ -524,6 +524,7 @@ type Manager struct {
 	runBackground     func(func())
 	backgroundWorkers sync.WaitGroup
 	asyncChatSpawnsMu sync.Mutex
+	subagentMu        sync.Mutex
 	asyncChatSpawns   map[domain.SessionID]*asyncChatSpawnRun
 	// provisionObserver hears provision-state writes (SetProvisionObserver).
 	provisionObserver ProvisionObserver
@@ -1166,6 +1167,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	defer func() {
 		resultErr = RelabelSpawnTimeout(resultErr, requestCtx, budget)
 	}()
+	if cfg.Kind == domain.KindSubagent {
+		return m.spawnSubagent(ctx, cfg)
+	}
 	if isBot, err := m.isBotSpawn(ctx, &cfg); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	} else if isBot {
@@ -1264,6 +1268,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			}
 			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
 				cfg.AgentConfig.Permissions = parentPermission
+			}
+		}
+		if !sameProject || !isOrchestrator {
+			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config); err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
 		}
 	}
@@ -3523,6 +3532,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	if !ok {
 		return KillResult{}, nil // already gone: benign race
 	}
+	if err := m.EndSubagents(ctx, id); err != nil {
+		return KillResult{}, errors.Errorf("kill %s: end subagents: %w", id, err)
+	}
 	if m.isBotSession(rec) {
 		return m.killBot(ctx, rec)
 	}
@@ -4514,6 +4526,9 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 	if m.isBotSession(rec) {
 		return m.resumeBotRecord(ctx, operation, rec, forceFresh, requireNativeHistory, reservedGeneration)
 	}
+	if rec.BorrowsWorkspace() {
+		return m.resumeSubagent(ctx, operation, rec, requireNativeHistory, false, reservedGeneration)
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
@@ -5191,6 +5206,13 @@ func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) e
 	}
 	if m.isBotSession(rec) {
 		return m.reconcileBot(ctx, rec)
+	}
+	if rec.BorrowsWorkspace() {
+		if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady {
+			return nil
+		}
+		_, err := m.resumeSubagent(ctx, "reconcile", rec, false, false, "")
+		return err
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
@@ -7597,6 +7619,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if err != nil {
 		return "", err
 	}
+	if kind == domain.KindSubagent {
+		return m.subagentSystemPrompt(ctx, project, projectID, sessionID)
+	}
 	// The first-run chat's agent answers questions and may add a first
 	// project; it gets the onboarding guide instead of the worker role and none
 	// of the artifact or computer-use guidance.
@@ -7604,6 +7629,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
+		Chat:       chat,
 		Onboarding: onboarding,
 		Project:    promptProjectContext(projectID, project),
 	}

@@ -19,7 +19,8 @@ ao spawn [flags]
 |---|---|---|
 | `--branch string` | Branch for the session worktree | `orchestrator/<session-id>/root` |
 | `--claim-pr string` | Claim an existing PR. For review-only work, add `--no-takeover --review` | - |
-| `--kind string` | Session role: `worker` or `orchestrator` | `worker` |
+| `--kind string` | Session role: `worker`, `orchestrator`, or `subagent` (a helper that works in this session's folder; see below) | `worker` |
+| `--isolation string` | With `--kind subagent`: `shared` (this session's folder) or `worktree` (its own checkout at this session's commit, without uncommitted changes) | `shared` |
 | `--harness string` | Agent harness to use (see list below) | Project `worker.agent`; required if the project has none |
 | `--issue string` | Issue id to associate with the session | - |
 | `--model string` | Agent model override for this session only; overrides project/role config | - |
@@ -81,3 +82,14 @@ ao spawn --standalone --agent claude-code --output artifact --name "q3-report" \
 ao spawn --project my-gitlab-app --issue 42 --tracker-provider gitlab \
   --name "fix-issue-42" --prompt "Fix GitLab issue 42."
 ```
+
+## Subagents
+
+```bash
+ao spawn --kind subagent --agent codex --name "review-auth" \
+  --prompt "Review the uncommitted changes in auth/ for security bugs. Reply with a list of findings."
+```
+
+Run it inside a session. The subagent can be any agent with Chat support. It works in this session's folder, sees uncommitted changes, and does not appear in the sidebar: the user follows it in this session's Subagents tab. Its final message arrives in this session on its own, so finish other work and end your turn instead of waiting. It is held to this session's permission mode, ends with this session, and can start subagents of its own up to 3 deep.
+
+Only `--agent`, `--model`, `--effort`, `--permission`, `--name`, `--prompt` and `--isolation` apply. Follow up with `ao send --session <id> --message "<text>"`.

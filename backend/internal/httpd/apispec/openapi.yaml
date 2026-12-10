@@ -11025,15 +11025,16 @@ paths:
           - "null"
           - boolean
       - description: Session kind filter. worker keeps every session that is not an
-          orchestrator.
+          orchestrator. Subagents are listed only with subagent.
         in: query
         name: kind
         schema:
           description: Session kind filter. worker keeps every session that is not
-            an orchestrator.
+            an orchestrator. Subagents are listed only with subagent.
           enum:
           - worker
           - orchestrator
+          - subagent
           type: string
       - description: Page size. When set, sessions are ordered pinned first, then
           most recently updated, and nextCursor resumes the list. When omitted, every
@@ -36565,12 +36566,18 @@ components:
           - open-interpreter
           - tau
           type: string
+        isolation:
+          enum:
+          - shared
+          - worktree
+          type: string
         issueId:
           type: string
         kind:
           enum:
           - worker
           - orchestrator
+          - subagent
           type: string
         mode:
           enum:

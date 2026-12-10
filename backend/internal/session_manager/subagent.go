@@ -1,0 +1,609 @@
+package sessionmanager
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+const (
+	maxSubagentDepth      = 3
+	maxWorkingPerParent   = 6
+	maxWorkingPerTree     = 12
+	maxSubagentNameLength = 60
+)
+
+var (
+	// ErrSubagentInvalid reports a subagent spawn the daemon refuses.
+	ErrSubagentInvalid = errors.New("cannot start a subagent")
+	// ErrSubagentLimit reports a subagent past the depth or count limit.
+	ErrSubagentLimit = errors.New("subagent limit reached")
+)
+
+type subagentLaunch struct {
+	cfg          ports.SpawnConfig
+	project      domain.ProjectRecord
+	record       domain.SessionRecord
+	systemPrompt string
+}
+
+func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
+	fail := func(err error) (domain.SessionRecord, int, int, error) {
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+	}
+	if m.chat == nil {
+		return fail(errors.Errorf("%w: chat mode is not available in this build", ports.ErrChatUnsupported))
+	}
+	if strings.TrimSpace(cfg.Prompt) == "" {
+		return fail(errors.Errorf("%w: it needs a task", ErrSubagentInvalid))
+	}
+	if cfg.RequestedMode == domain.SessionModeTUI || cfg.Fork != nil || cfg.Transfer != nil || cfg.TaskPreparation != "" || cfg.AutomationRunID != nil {
+		return fail(errors.Errorf("%w: it is always a new chat", ErrSubagentInvalid))
+	}
+	if cfg.ClientRequestID != "" {
+		existing, found, err := m.store.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
+		if err != nil {
+			return fail(err)
+		}
+		if found {
+			rec, err := replayClientRequest(existing, cfg.ClientRequestHash)
+			return rec, 0, 0, err
+		}
+	}
+	parent, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
+	if err != nil {
+		return fail(errors.Errorf("load parent session %s: %w", cfg.ParentSessionID, err))
+	}
+	switch {
+	case !found || parent.IsTerminated:
+		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
+	case m.isBotSession(parent):
+		return fail(errors.Errorf("%w: a bot's sessions do not start subagents", ErrSubagentInvalid))
+	}
+	if _, err := m.sessionWorkspace(ctx, parent); err != nil {
+		return fail(err)
+	}
+	project, err := m.loadProject(ctx, parent.ProjectID)
+	if err != nil {
+		return fail(err)
+	}
+	cfg.ProjectID, cfg.RequestedMode = parent.ProjectID, domain.SessionModeChat
+	settings, err := m.parentSettings(ctx, parent)
+	if err != nil {
+		return fail(err)
+	}
+	if settings.PlanMode {
+		return fail(errors.Errorf("%w: this session is in plan mode", ErrSubagentInvalid))
+	}
+	if cfg.Harness == "" {
+		cfg.Harness = parent.Harness
+	}
+	if cfg.Harness == parent.Harness {
+		if cfg.AgentConfig.Model == "" {
+			cfg.AgentConfig.Model = settings.Model
+			if !cfg.EffortOverride && cfg.AgentConfig.Effort == "" {
+				cfg.AgentConfig.Effort = settings.ReasoningEffort
+			}
+		}
+		if cfg.AgentAccountID == "" && m.agentAccounts != nil {
+			if cfg.AgentAccountID, err = m.agentAccounts.SessionAccountID(ctx, parent.ID, parent.Harness); err != nil {
+				return fail(err)
+			}
+		}
+	}
+	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
+	if err != nil {
+		return fail(err)
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			releaseHarness()
+		}
+	}()
+	if _, ok := m.agents.Agent(cfg.Harness); !ok {
+		return fail(errors.Errorf("%w: %q", ErrUnknownHarness, cfg.Harness))
+	}
+	if err := validateSpawnModel(cfg.Harness, cfg.AgentConfig.Model); err != nil {
+		return fail(errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error()))
+	}
+	cfg.AgentConfig.Permissions, err = clampPermission(
+		cfg.Harness, cfg.AgentConfig.Permissions, "",
+		m.childPermissionCeiling(settings.ApprovalMode, cfg.Harness, project.Config), m.chatPermissionModes(ctx, cfg.Harness))
+	if err != nil {
+		return fail(err)
+	}
+	if cfg.AgentConfig, err = m.resolveAgentConfig(ctx, cfg, project.Config); err != nil {
+		return fail(err)
+	}
+	cfg.AgentConfigResolved = true
+	env, err := m.chatPreflightEnv(cfg, project.Config.Env)
+	if err != nil {
+		return fail(err)
+	}
+	if err := m.preflightChat(ctx, cfg.Harness, cfg.AgentConfig.Permissions, env); err != nil {
+		return fail(agentlaunch.RedactError(err, project.Config.Env))
+	}
+	if strings.TrimSpace(cfg.DisplayName) == "" {
+		cfg.DisplayName = subagentName(cfg.Prompt)
+	}
+
+	seed := m.seedRecord(cfg, project.Config, m.clock())
+	seed.ParentSessionID = parent.ID
+	seed.ProvisionState = domain.SessionProvisionProvisioning
+	seed.Metadata.Permissions = cfg.AgentConfig.Permissions
+	seed.Metadata.Model, seed.Metadata.Effort = cfg.AgentConfig.Model, cfg.AgentConfig.Effort
+	seed.AutoReviewEnabled, seed.AutoInjectReview, seed.AutoInjectCI, seed.TerminateOnPRMerge = false, false, false, false
+	rec, fresh, err := m.createSubagent(ctx, seed)
+	if err != nil {
+		return fail(err)
+	}
+	if !fresh {
+		replay, err := replayClientRequest(rec, cfg.ClientRequestHash)
+		return replay, 0, 0, err
+	}
+	id := rec.ID
+	rollback := func(stage, err error) (domain.SessionRecord, int, int, error) {
+		m.rollbackSpawnSeedRowAfterFailure(ctx, id)
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, stage, err)
+	}
+	if m.agentAccounts != nil {
+		if err := m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID); err != nil {
+			return rollback(ErrSpawnAgentAccount, err)
+		}
+	}
+	systemPrompt, err := m.buildSystemPrompt(ctx, domain.KindSubagent, cfg.ProjectID, id, "", true)
+	if err != nil {
+		return rollback(ErrSpawnPrompt, err)
+	}
+	m.markFreshSessionStatusReady(id)
+	if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt); err != nil {
+		return rollback(ErrSpawnDeliverPrompt, err)
+	}
+	if rec, err = m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, ""); err != nil {
+		return rollback(ErrSpawnCreate, err)
+	}
+	if cfg.ClientRequestID != "" {
+		if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
+			return rollback(ErrSpawnCommit, err)
+		}
+	}
+	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
+	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, project.Config.PostCreate))
+	bg = carrySpawnTrace(ctx, bg)
+	done, _ := m.registerBotStart(id, cancel)
+	handedOff = true
+	launch := subagentLaunch{cfg: cfg, project: project, record: rec, systemPrompt: systemPrompt}
+	m.runInBackground(func() {
+		defer func() {
+			releaseHarness()
+			cancel()
+			done()
+		}()
+		if err := m.startSubagent(bg, launch); err != nil {
+			m.failAsyncChatSpawn(bg, id, agentlaunch.RedactError(err, project.Config.Env))
+		}
+	})
+	return rec, len(cfg.Prompt), len(systemPrompt), nil
+}
+
+func subagentName(prompt string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
+	if utf8.RuneCountInString(line) <= maxSubagentNameLength {
+		return line
+	}
+	return strings.TrimSpace(string([]rune(line)[:maxSubagentNameLength-1])) + "…"
+}
+
+// createSubagent checks the limits and creates the row as one step, so parallel starts cannot pass them together.
+func (m *Manager) createSubagent(ctx context.Context, seed domain.SessionRecord) (domain.SessionRecord, bool, error) {
+	m.subagentMu.Lock()
+	defer m.subagentMu.Unlock()
+	recs, err := m.familyRecords(ctx, seed.ProjectID)
+	if err != nil {
+		return domain.SessionRecord{}, false, err
+	}
+	byID := make(map[domain.SessionID]domain.SessionRecord, len(recs))
+	for _, rec := range recs {
+		byID[rec.ID] = rec
+	}
+	if depth := subagentDepth(byID, seed); depth > maxSubagentDepth {
+		return domain.SessionRecord{}, false, errors.Errorf("%w: subagents nest at most %d deep; do this work yourself", ErrSubagentLimit, maxSubagentDepth)
+	}
+	root := subagentRoot(byID, seed)
+	siblings, tree := 0, 0
+	for _, rec := range recs {
+		if rec.Kind != domain.KindSubagent || !subagentWorking(rec) {
+			continue
+		}
+		if rec.ParentSessionID == seed.ParentSessionID {
+			siblings++
+		}
+		if subagentRoot(byID, rec) == root {
+			tree++
+		}
+	}
+	if siblings >= maxWorkingPerParent || tree >= maxWorkingPerTree {
+		return domain.SessionRecord{}, false, errors.Errorf("%w: %d of your subagents are working (at most %d, and %d in one tree); wait for one to finish", ErrSubagentLimit, siblings, maxWorkingPerParent, maxWorkingPerTree)
+	}
+	if seed.ClientRequestID != "" {
+		return m.store.CreateClientRequestSession(ctx, seed)
+	}
+	rec, err := m.store.CreateSession(ctx, seed)
+	return rec, true, err
+}
+
+func (m *Manager) familyRecords(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
+	if project == "" {
+		return m.store.ListAllSessions(ctx)
+	}
+	return m.store.ListSessions(ctx, project)
+}
+
+func subagentWorking(rec domain.SessionRecord) bool {
+	if rec.IsTerminated {
+		return false
+	}
+	if state := rec.ProvisionState.WithDefault(); state != domain.SessionProvisionReady {
+		return state.IsProvisioning()
+	}
+	return rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited
+}
+
+func subagentDepth(byID map[domain.SessionID]domain.SessionRecord, rec domain.SessionRecord) int {
+	depth := 0
+	for seen := 0; seen <= len(byID); seen++ {
+		if rec.Kind == domain.KindSubagent {
+			depth++
+		}
+		parent, ok := byID[rec.ParentSessionID]
+		if !ok {
+			break
+		}
+		rec = parent
+	}
+	return depth
+}
+
+func subagentRoot(byID map[domain.SessionID]domain.SessionRecord, rec domain.SessionRecord) domain.SessionID {
+	for seen := 0; seen <= len(byID) && rec.Kind == domain.KindSubagent; seen++ {
+		parent, ok := byID[rec.ParentSessionID]
+		if !ok {
+			return rec.ParentSessionID
+		}
+		rec = parent
+	}
+	return rec.ID
+}
+
+// sessionWorkspace is the folder rec works in: its own, or for a subagent that has none the nearest ancestor's.
+func (m *Manager) sessionWorkspace(ctx context.Context, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
+	for depth := 0; rec.BorrowsWorkspace(); depth++ {
+		parent, found, err := m.store.GetSession(ctx, rec.ParentSessionID)
+		if err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
+		if !found || parent.IsTerminated || depth > maxSubagentDepth {
+			return ports.WorkspaceInfo{}, errors.Errorf("%w: the session it works for has ended", ErrSubagentInvalid)
+		}
+		rec = parent
+	}
+	ws := workspaceInfo(rec)
+	if missing, err := workspacePathMissing(ws.Path); ws.Path == "" || err != nil || missing {
+		return ports.WorkspaceInfo{}, errors.Errorf("%w: session %s has no folder to work in", ErrSubagentInvalid, rec.ID)
+	}
+	return ws, nil
+}
+
+func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
+	id := in.record.ID
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
+	}
+	ws, err := m.sessionWorkspace(ctx, in.record)
+	if err != nil {
+		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
+	}
+	releaseCodex, err := m.acquireCodexControllerAdmission(ctx, in.cfg.Harness)
+	if err != nil {
+		return wrapSpawnStage(id, ErrChatController, err)
+	}
+	defer releaseCodex()
+	env, err := m.runtimeEnvForHarness(id, in.record.ProjectID, "", in.project.Config.Env, in.cfg.Harness)
+	if err != nil {
+		return wrapSpawnStage(id, ErrChatController, err)
+	}
+	systemPromptFile, err := m.prepareSystemPromptFile(id, in.cfg.Harness, in.systemPrompt)
+	if err != nil {
+		return wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
+	}
+	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
+		m.augmentAgentRuntimeEnv(agent, env)
+		if err := m.prepareBorrowedWorkspace(ctx, agent, in, ws.Path, systemPromptFile, env); err != nil {
+			return wrapSpawnStage(id, ErrSpawnPrepare, err)
+		}
+	}
+	owner := in.record
+	owner.ID = ws.SessionID
+	directories, err := m.restoredWorkspaceProjectDirectories(ctx, owner, in.project, ws.Path)
+	if err != nil {
+		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
+	}
+	var commitErr error
+	_, err = m.chat.StartChat(ctx, ChatStart{
+		SessionID:               id,
+		ProjectID:               in.record.ProjectID,
+		Kind:                    domain.KindSubagent,
+		Harness:                 in.cfg.Harness,
+		DataDir:                 m.dataDir,
+		WorkspacePath:           ws.Path,
+		Env:                     env,
+		Model:                   in.cfg.AgentConfig.Model,
+		Effort:                  in.cfg.AgentConfig.Effort,
+		Permissions:             in.cfg.AgentConfig.Permissions,
+		SystemPrompt:            in.systemPrompt,
+		AdditionalDirectories:   directories,
+		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.record.ProjectID, ws.Path, env),
+		ExpectedControllerOwner: in.record.ControllerOwner(),
+		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
+			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.project.Config.Env, expected)
+			if prepareErr != nil {
+				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
+			}
+			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
+				m.augmentAgentRuntimeEnv(agent, launchEnv)
+			}
+			in.record = prepared
+			return launchEnv, nil
+		},
+		ControllerReady: func(started ChatStarted) (ChatControllerCommit, error) {
+			metadata := in.record.Metadata
+			metadata.Prompt = in.cfg.Prompt
+			metadata.ProviderConversationID = started.ProviderConversationID
+			metadata.ControllerGeneration = started.ControllerGeneration
+			conversation, err := m.markChatControllerSpawned(
+				ctx, id, metadata, started.Conversation, started.ProviderBoundary,
+				started.CommitProviderHistory, nil, started.LiveReconnect)
+			commitErr = err
+			return ChatControllerCommit{
+				Conversation: conversation,
+				ControllerOwner: chatControllerOwner(
+					in.record, in.cfg.Harness, started.ProviderConversationID, started.ControllerGeneration),
+			}, err
+		},
+	})
+	if commitErr != nil {
+		return wrapSpawnStage(id, ErrSpawnCommit, commitErr)
+	}
+	if err != nil {
+		return wrapSpawnStage(id, ErrChatController, err)
+	}
+	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
+		return wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
+	}
+	_, err = m.setProvisionState(ctx, id, domain.SessionProvisionReady, "")
+	return err
+}
+
+// prepareBorrowedWorkspace installs the agent's hooks in a folder another session owns, so a failure removes nothing.
+func (m *Manager) prepareBorrowedWorkspace(ctx context.Context, agent ports.Agent, in subagentLaunch, folder, systemPromptFile string, env map[string]string) error {
+	hooks := ports.WorkspaceHookConfig{
+		SessionID: string(in.record.ID), WorkspacePath: folder, DataDir: m.dataDir, Env: env, Config: in.cfg.AgentConfig,
+	}
+	// Cursor keeps one instructions file per folder, which would replace the owner's; its Chat driver passes them itself.
+	if in.cfg.Harness != domain.HarnessCursor {
+		hooks.SystemPrompt, hooks.SystemPromptFile = in.systemPrompt, systemPromptFile
+	}
+	if err := agent.GetAgentHooks(ctx, hooks); err != nil {
+		return errors.Errorf("install hooks: %w", err)
+	}
+	if launcher, ok := agent.(preLauncher); ok {
+		if err := launcher.PreLaunch(ctx, ports.LaunchConfig{
+			DataDir: m.dataDir, SessionID: string(in.record.ID), WorkspacePath: folder,
+			Config: in.cfg.AgentConfig, Permissions: in.cfg.AgentConfig.Permissions, Env: env,
+		}); err != nil {
+			return errors.Errorf("pre-launch: %w", err)
+		}
+	}
+	m.syncSkills(ctx, agent, in.record.ID, folder, env)
+	return nil
+}
+
+func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec domain.SessionRecord, requireNativeHistory, reconnectOnly bool, generation string, awake ...domain.AwakeAgentTarget) (RestoreResult, error) {
+	if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+	}
+	ws, err := m.sessionWorkspace(ctx, rec)
+	if err != nil {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
+	}
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err != nil {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
+	}
+	ws.Branch = ""
+	return m.resumeChatController(ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly,
+		generation, domain.SessionInterfaceTransitionHistoryStrict, awake...)
+}
+
+func (m *Manager) checkSubagentHealth(ctx context.Context, rec domain.SessionRecord) error {
+	if m.chat == nil {
+		return ports.ErrChatUnsupported
+	}
+	if m.chat.HasLiveChatController(rec.ID) {
+		return nil
+	}
+	_, err := m.resumeSubagent(ctx, "check session", rec, false, true, "")
+	if errors.Is(err, ports.ErrChatHostNotRunning) || errors.Is(err, ErrSubagentInvalid) || errors.Is(err, ErrIncompleteHandle) {
+		return m.recordAgentExited(ctx, rec)
+	}
+	return err
+}
+
+// EndSubagents terminates the subagents id started, deepest first.
+func (m *Manager) EndSubagents(ctx context.Context, id domain.SessionID) error {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil || !found {
+		return err
+	}
+	recs, err := m.familyRecords(ctx, rec.ProjectID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, child := range recs {
+		if child.Kind == domain.KindSubagent && child.ParentSessionID == id && !child.IsTerminated {
+			_, err := m.Kill(ctx, child.ID)
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecord) (domain.ConversationSettings, error) {
+	settings := domain.ConversationSettings{
+		Model: parent.Metadata.Model, ReasoningEffort: parent.Metadata.Effort, ApprovalMode: parent.Metadata.Permissions,
+	}
+	if store, ok := m.store.(conversationSettingsStore); ok && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeChat {
+		conversation, err := store.ConversationForSession(ctx, parent.ID)
+		if err != nil && !errors.Is(err, domain.ErrNoConversation) {
+			return domain.ConversationSettings{}, errors.Errorf("load parent conversation %s: %w", parent.ID, err)
+		}
+		if saved := conversation.Settings; err == nil {
+			settings.PlanMode = saved.PlanMode
+			if saved.Model != "" {
+				settings.Model, settings.ReasoningEffort = saved.Model, saved.ReasoningEffort
+			}
+			if saved.ApprovalMode != "" {
+				settings.ApprovalMode = saved.ApprovalMode
+			}
+		}
+	}
+	if settings.ApprovalMode == "" {
+		settings.ApprovalMode = ports.PermissionModeAuto
+	}
+	settings.ApprovalMode = domain.PortablePermissionMode(parent.Harness, settings.ApprovalMode)
+	return settings, nil
+}
+
+// clampToParent keeps a session started from another session no looser than it. Empty leaves the usual default.
+func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harness domain.AgentHarness, project domain.ProjectConfig) (domain.PermissionMode, error) {
+	requested := cfg.AgentConfig.Permissions
+	parent, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
+	if err != nil || !found {
+		return requested, err
+	}
+	settings, err := m.parentSettings(ctx, parent)
+	if err != nil {
+		return "", err
+	}
+	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind}, project).Permissions
+	mode, err := clampPermission(harness, requested, usual, m.childPermissionCeiling(settings.ApprovalMode, harness, project), nil)
+	if err != nil || mode == usual {
+		return requested, err
+	}
+	return mode, nil
+}
+
+// childPermissionCeiling is the stricter of the parent's mode and the project's own setting.
+func (m *Manager) childPermissionCeiling(parent domain.PermissionMode, harness domain.AgentHarness, project domain.ProjectConfig) domain.PermissionMode {
+	setting := project.AgentConfig.Permissions
+	if role := roleOverride(domain.KindWorker, project).AgentConfig.Permissions; role != "" {
+		setting = role
+	}
+	if setting = domain.PortablePermissionMode(harness, setting); setting != "" && permissionRank(setting) < permissionRank(parent) {
+		return setting
+	}
+	return parent
+}
+
+func permissionRank(mode domain.PermissionMode) int {
+	return slices.Index(ports.PermissionModesStrictestFirst, mode)
+}
+
+func (m *Manager) chatPermissionModes(ctx context.Context, harness domain.AgentHarness) []domain.PermissionMode {
+	lister, ok := m.chat.(chatPermissionModeLister)
+	if !ok {
+		return nil
+	}
+	modes, err := lister.PermissionModes(ctx, harness)
+	if err != nil {
+		return nil
+	}
+	return modes
+}
+
+// clampPermission picks a child's mode: the one requested, else preferred, else the loosest supported, never looser than ceiling.
+func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling domain.PermissionMode, supported []domain.PermissionMode) (domain.PermissionMode, error) {
+	within := func(mode domain.PermissionMode) bool {
+		return permissionRank(domain.PortablePermissionMode(harness, mode)) <= permissionRank(ceiling)
+	}
+	if requested != "" {
+		if !within(requested) {
+			return "", errors.Errorf("%w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling)
+		}
+		return requested, nil
+	}
+	if len(supported) == 0 {
+		supported = ports.PermissionModesStrictestFirst
+	}
+	if preferred != "" && within(preferred) {
+		return preferred, nil
+	}
+	for i := len(supported) - 1; i >= 0; i-- {
+		if within(supported[i]) {
+			return supported[i], nil
+		}
+	}
+	return "", errors.Errorf("%w: %s has no permission mode as strict as %q", ErrSpawnPermissionExceedsPolicy, harness, ceiling)
+}
+
+func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID) (string, error) {
+	canStart, err := m.canStartSubagents(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	sections := []string{subagentPrompt(canStart), "## Git\n\n" + worktreeRule}
+	rules, err := buildProjectRules(projectRulesConfig{
+		ProjectPath: project.Path, Rules: project.Config.AgentRules,
+		RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile",
+	})
+	if err != nil {
+		return "", err
+	}
+	if rules = strings.TrimSpace(rules); rules != "" {
+		sections = append(sections, "## Project Rules\n"+rules)
+	}
+	if projectID != "" {
+		workspace, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)
+		if err != nil {
+			return "", err
+		}
+		sections = append(sections, workspace)
+	}
+	sections = append(sections, m.skillIndexPrompt(ctx, id, true), timeZonePrompt(userTimeZone(ctx, m.dataDir)))
+	sections = slices.DeleteFunc(sections, func(section string) bool { return strings.TrimSpace(section) == "" })
+	return strings.Join(sections, "\n\n"), nil
+}
+
+func (m *Manager) canStartSubagents(ctx context.Context, id domain.SessionID) (bool, error) {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil || !found {
+		return false, err
+	}
+	recs, err := m.familyRecords(ctx, rec.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	byID := make(map[domain.SessionID]domain.SessionRecord, len(recs))
+	for _, rec := range recs {
+		byID[rec.ID] = rec
+	}
+	return subagentDepth(byID, rec) < maxSubagentDepth, nil
+}

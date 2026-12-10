@@ -21,6 +21,9 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	if m.isBotSession(rec) {
 		return m.checkBotSessionHealth(ctx, rec)
 	}
+	if rec.BorrowsWorkspace() {
+		return m.checkSubagentHealth(ctx, rec)
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return err

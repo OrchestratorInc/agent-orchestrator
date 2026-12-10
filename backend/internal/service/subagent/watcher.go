@@ -1,0 +1,337 @@
+// Package subagent reports each subagent's result to the session that started it.
+package subagent
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+)
+
+const (
+	settleDelay = 2 * time.Second
+	recheck     = 5 * time.Second
+	// backgroundWait bounds how long background work such as a dev server holds a result back.
+	backgroundWait = 10 * time.Minute
+)
+
+// Store is what the watcher reads.
+type Store interface {
+	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	SubagentOutcome(context.Context, domain.SessionID) (domain.SubagentOutcome, bool, error)
+	PendingInteractions(context.Context, domain.SessionID) ([]domain.PendingInteraction, error)
+	AwaitsSubagents(context.Context, domain.SessionID) (bool, error)
+	AbandonSubagentReports(context.Context, domain.SessionID) error
+	AbandonReportsFrom(context.Context, domain.SessionID, domain.ReportState) error
+}
+
+// Chat reads and stops a subagent's turn.
+type Chat interface {
+	ChatSettled(context.Context, domain.SessionID) (bool, error)
+	Interrupt(context.Context, domain.SessionID) error
+}
+
+// Sessions ends subagents.
+type Sessions interface {
+	EndSubagents(context.Context, domain.SessionID) error
+}
+
+// Reports files a subagent's report.
+type Reports interface {
+	FileForSubagent(context.Context, domain.SessionRecord, report.SubagentReport) error
+}
+
+// Watcher follows subagents and files a report when one settles, asks or fails.
+type Watcher struct {
+	store    Store
+	chat     Chat
+	sessions Sessions
+	reports  Reports
+	log      *slog.Logger
+	now      func() time.Time
+
+	mu sync.Mutex
+	// due holds when to look at a session next.
+	due map[domain.SessionID]time.Time
+	// other holds sessions known not to be subagents.
+	other map[domain.SessionID]bool
+	// stopped holds subagents stopped along with their parent, which want no report of it.
+	stopped map[domain.SessionID]bool
+	wake    chan struct{}
+}
+
+// Deps configures a Watcher.
+type Deps struct {
+	Store    Store
+	Chat     Chat
+	Sessions Sessions
+	Reports  Reports
+	Logger   *slog.Logger
+	Now      func() time.Time
+}
+
+// New builds an idle Watcher.
+func New(d Deps) *Watcher {
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return &Watcher{
+		store: d.Store, chat: d.Chat, sessions: d.Sessions, reports: d.Reports, log: d.Logger, now: d.Now,
+		due: map[domain.SessionID]time.Time{}, other: map[domain.SessionID]bool{},
+		stopped: map[domain.SessionID]bool{}, wake: make(chan struct{}, 1),
+	}
+}
+
+// Observe takes one change event. It does not block.
+func (w *Watcher) Observe(e cdc.Event) {
+	if e.Type != cdc.EventSessionUpdated && e.Type != cdc.EventSessionCreated {
+		return
+	}
+	var payload struct {
+		IsTerminated bool `json:"isTerminated"`
+	}
+	if err := json.Unmarshal(e.Payload, &payload); err != nil {
+		return
+	}
+	id := domain.SessionID(e.SessionID)
+	w.mu.Lock()
+	skip := id == "" || (w.other[id] && !payload.IsTerminated)
+	w.mu.Unlock()
+	if !skip {
+		w.look(id, 0)
+	}
+}
+
+func (w *Watcher) look(id domain.SessionID, after time.Duration) {
+	at := w.now().Add(after)
+	w.mu.Lock()
+	if due, ok := w.due[id]; !ok || at.Before(due) {
+		w.due[id] = at
+	}
+	w.mu.Unlock()
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Start follows subagents until ctx ends.
+func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.resume(ctx)
+		for {
+			timer := time.NewTimer(w.RunDue(ctx))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-w.wake:
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
+	}()
+	return done
+}
+
+func (w *Watcher) resume(ctx context.Context) {
+	sessions, err := w.store.ListAllSessions(ctx)
+	if err != nil {
+		w.log.Warn("subagents: list sessions", "error", err)
+		return
+	}
+	for _, session := range sessions {
+		if session.Kind == domain.KindSubagent && !session.IsTerminated {
+			w.look(session.ID, recheck)
+		}
+	}
+}
+
+// RunDue looks at every session that is due and returns the wait until the next one.
+func (w *Watcher) RunDue(ctx context.Context) time.Duration {
+	for {
+		w.mu.Lock()
+		now, next := w.now(), time.Hour
+		var id domain.SessionID
+		for candidate, at := range w.due {
+			if wait := at.Sub(now); wait <= 0 {
+				id = candidate
+				break
+			} else if wait < next {
+				next = wait
+			}
+		}
+		delete(w.due, id)
+		w.mu.Unlock()
+		if id == "" || ctx.Err() != nil {
+			return next
+		}
+		again, err := w.check(ctx, id)
+		if err != nil && ctx.Err() == nil {
+			w.log.Warn("subagents: check session", "session", id, "error", err)
+			again = recheck
+		}
+		if again > 0 {
+			w.look(id, again)
+		}
+	}
+}
+
+func (w *Watcher) check(ctx context.Context, id domain.SessionID) (time.Duration, error) {
+	rec, found, err := w.store.GetSession(ctx, id)
+	if err != nil || !found {
+		return 0, err
+	}
+	if rec.IsTerminated {
+		w.lookAtParent(rec)
+		return 0, errors.Join(w.store.AbandonSubagentReports(ctx, id), w.sessions.EndSubagents(ctx, id))
+	}
+	if rec.Kind != domain.KindSubagent {
+		w.mu.Lock()
+		w.other[id] = true
+		w.mu.Unlock()
+		return 0, nil
+	}
+	w.lookAtParent(rec)
+	return w.checkSubagent(ctx, rec)
+}
+
+// lookAtParent has a parent that is a subagent itself checked again: it may have waited for this one.
+func (w *Watcher) lookAtParent(rec domain.SessionRecord) {
+	w.mu.Lock()
+	skip := rec.Kind != domain.KindSubagent || w.other[rec.ParentSessionID]
+	w.mu.Unlock()
+	if !skip {
+		w.look(rec.ParentSessionID, time.Second)
+	}
+}
+
+func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (time.Duration, error) {
+	switch {
+	case rec.ProvisionState == domain.SessionProvisionFailed:
+		return 0, w.file(ctx, rec, "start:"+string(rec.ID), domain.ReportStuck, "It could not start: "+rec.ProvisionError)
+	case rec.ProvisionState.IsProvisioning() || rec.Activity.State == domain.ActivityActive:
+		return 0, nil
+	case rec.Activity.State == domain.ActivityWaitingInput || rec.Activity.State == domain.ActivityBlocked:
+		return 0, w.fileQuestions(ctx, rec)
+	}
+	if err := w.store.AbandonReportsFrom(ctx, rec.ID, domain.ReportNeedsInput); err != nil {
+		return 0, err
+	}
+	idle := w.now().Sub(rec.Activity.LastActivityAt)
+	if idle < settleDelay {
+		return settleDelay - idle, nil
+	}
+	outcome, found, err := w.store.SubagentOutcome(ctx, rec.ID)
+	if err != nil || !found {
+		return 0, err
+	}
+	if !outcome.State.Terminal() {
+		return recheck, nil
+	}
+	if outcome.State != domain.TurnStateInterrupted {
+		if waits, err := w.store.AwaitsSubagents(ctx, rec.ID); err != nil || waits {
+			return recheck, err
+		}
+		if settled, err := w.chat.ChatSettled(ctx, rec.ID); err != nil || (!settled && idle < backgroundWait) {
+			return recheck, err
+		}
+	}
+	state, note := result(rec.ID, outcome)
+	return 0, w.file(ctx, rec, outcome.TurnID, state, note)
+}
+
+func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) error {
+	pending, err := w.store.PendingInteractions(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	for _, item := range pending {
+		note := "It asks: " + item.Summary + "\nRead the question with pending_list and sessionId " + string(rec.ID) +
+			". Answer it with pending_respond when the answer follows from the task or from what the user said; otherwise ask the user."
+		if item.Kind == domain.ActivityKindApproval {
+			note = "It waits for approval: " + item.Summary + "\nThe user sees the request in this chat's Subagents tab."
+		}
+		if err := w.file(ctx, rec, "ask:"+item.ID, domain.ReportNeedsInput, note); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *Watcher) file(ctx context.Context, rec domain.SessionRecord, id string, state domain.ReportState, note string) error {
+	w.mu.Lock()
+	silent := w.stopped[rec.ID]
+	delete(w.stopped, rec.ID)
+	w.mu.Unlock()
+	return w.reports.FileForSubagent(ctx, rec, report.SubagentReport{
+		ID: "subagent:" + id, State: state, Note: clip(note, rec.ID), Silent: silent,
+	})
+}
+
+func result(id domain.SessionID, outcome domain.SubagentOutcome) (domain.ReportState, string) {
+	switch outcome.State {
+	case domain.TurnStateInterrupted:
+		return domain.ReportStuck, "It was stopped before it finished."
+	case domain.TurnStateFailed:
+		return domain.ReportStuck, strings.TrimSpace("It ended without a result. " + outcome.ErrorMessage)
+	}
+	if outcome.FinalMessage == "" {
+		return domain.ReportDone, "It finished without a message. Read its work with session_read and sessionId " + string(id) + "."
+	}
+	return domain.ReportDone, outcome.FinalMessage
+}
+
+func clip(note string, id domain.SessionID) string {
+	if note = strings.TrimSpace(note); utf8.RuneCountInString(note) <= domain.MaxReportNoteCharacters {
+		return note
+	}
+	rest := "\n\n[Cut. Read the rest with session_read and sessionId " + string(id) + ".]"
+	return strings.TrimSpace(string([]rune(note)[:domain.MaxReportNoteCharacters-utf8.RuneCountInString(rest)])) + rest
+}
+
+// StopTree stops the turns of every subagent below id, deepest first. A
+// session stopped this way is not woken by them afterwards.
+func (w *Watcher) StopTree(ctx context.Context, id domain.SessionID) error {
+	sessions, err := w.store.ListAllSessions(ctx)
+	if err != nil {
+		return err
+	}
+	children := map[domain.SessionID][]domain.SessionID{}
+	for _, session := range sessions {
+		if session.Kind == domain.KindSubagent && !session.IsTerminated {
+			children[session.ParentSessionID] = append(children[session.ParentSessionID], session.ID)
+		}
+	}
+	return w.stopBelow(ctx, id, children)
+}
+
+func (w *Watcher) stopBelow(ctx context.Context, id domain.SessionID, children map[domain.SessionID][]domain.SessionID) error {
+	var errs []error
+	for _, child := range children[id] {
+		errs = append(errs, w.stopBelow(ctx, child, children))
+		w.mu.Lock()
+		w.stopped[child] = true
+		w.mu.Unlock()
+		if err := w.chat.Interrupt(ctx, child); err != nil {
+			w.mu.Lock()
+			delete(w.stopped, child)
+			w.mu.Unlock()
+		}
+	}
+	return errors.Join(append(errs, w.store.AbandonSubagentReports(ctx, id))...)
+}

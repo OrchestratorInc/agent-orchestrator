@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
@@ -392,6 +393,30 @@ func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[stri
 		return nil, err
 	}
 	return projectInstructionsPayload(projectID, updated.Project.Config), nil
+}
+
+func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any, error) {
+	body := map[string]any{"parentSessionId": callerSession(), "kind": string(domain.KindSubagent)}
+	for name, field := range map[string]string{
+		"task": "prompt", "agent": "harness", "model": "model", "effort": "effort", "isolation": "isolation", "requestId": "clientRequestId",
+	} {
+		if value := stringArg(args, name); value != "" {
+			body[field] = value
+		}
+	}
+	if title := stringArg(args, "title"); title != "" {
+		body["displayName"], body["displayNameExplicit"] = title, true
+	}
+	var response struct {
+		Session map[string]any `json:"session"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodPost, "sessions", body, &response); err != nil {
+		return nil, err
+	}
+	out := keep(response.Session, "id", "harness", "model")
+	out["title"], out["status"] = response.Session["displayName"], "starting"
+	out["next"] = "You will be woken with its result. Do not wait or poll. Finish other work and end your turn."
+	return out, nil
 }
 
 func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {

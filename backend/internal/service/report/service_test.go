@@ -26,6 +26,9 @@ func (f *fakeStore) CreateReport(_ context.Context, r domain.ReportRecord) (doma
 	f.created = r
 	return r, nil
 }
+func (f *fakeStore) GetReport(_ context.Context, id string) (domain.ReportRecord, bool, error) {
+	return f.created, f.created.ID == id, nil
+}
 func (f *fakeStore) ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error) {
 	return append([]domain.ReportRecord(nil), f.reports...), nil
 }

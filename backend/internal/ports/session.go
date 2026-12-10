@@ -121,6 +121,9 @@ type SpawnConfig struct {
 	// the desktop's New Task dialog is open. It is a hint: an absent or expired
 	// token falls back to ordinary workspace creation.
 	TaskPreparation domain.TaskPreparationToken
+	// IsolateSubagent gives a subagent its own worktree instead of its
+	// parent's folder.
+	IsolateSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
 	// Transfer, when set, continues a session moved from another machine

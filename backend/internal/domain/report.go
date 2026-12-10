@@ -47,6 +47,8 @@ func deliveryID(message, prefix string) (string, bool) {
 const (
 	// MaxReportTextCharacters is the hard limit for free-form messages and structured notes.
 	MaxReportTextCharacters = 1000
+	// MaxReportNoteCharacters is what a stored note holds: a subagent's result, which AO writes itself.
+	MaxReportNoteCharacters = 4000
 	// ReportBatchFallback is the fixed informational-report fallback deadline.
 	ReportBatchFallback = time.Hour
 	// ReportSettlementWindow is the upper bound a done report waits for other
@@ -56,6 +58,8 @@ const (
 	// newest done report or worker stop, so completions within seconds of each
 	// other still land in one batch.
 	ReportEarlyFlushDebounce = 15 * time.Second
+	// SubagentFlushDebounce is the same for subagents' results, which AO files once each has settled.
+	SubagentFlushDebounce = 2 * time.Second
 )
 
 // ReportState is an optional worker-originated coordination claim.
@@ -143,6 +147,23 @@ type ReportRecord struct {
 	LastError          string
 	DeliveryBatchID    string
 	TargetSessionID    SessionID
+	// FromSubagent is resolved at delivery time and not persisted.
+	FromSubagent bool
+}
+
+// SubagentOutcome is a subagent's newest turn and the last thing it said in it.
+type SubagentOutcome struct {
+	TurnID       string
+	State        TurnState
+	ErrorMessage string
+	FinalMessage string
+}
+
+// PendingInteraction is an approval or a question a chat waits on.
+type PendingInteraction struct {
+	ID      string
+	Kind    ActivityKind
+	Summary string
 }
 
 // ReportLane is the queue a report waits in.
@@ -161,10 +182,10 @@ var ErrInvalidReport = errors.New("invalid report")
 
 // Validate checks content, ownership, output, and delivery-state invariants.
 func (r ReportRecord) Validate() error {
-	if r.ID == "" || r.SessionID == "" || r.ProjectID == "" || r.CreatedAt.IsZero() || r.AvailableAt.IsZero() || r.RepeatCount < 1 {
+	if r.ID == "" || r.SessionID == "" || (r.ProjectID == "" && r.TargetSessionID == "") || r.CreatedAt.IsZero() || r.AvailableAt.IsZero() || r.RepeatCount < 1 {
 		return ErrInvalidReport
 	}
-	if err := ValidateReportContent(r.State, r.Note, r.Message, r.Outputs); err != nil {
+	if err := validateReportContent(r.State, r.Note, r.Message, r.Outputs, MaxReportNoteCharacters); err != nil {
 		return err
 	}
 	if r.State == ReportDone {
@@ -202,6 +223,10 @@ func (r ReportRecord) Validate() error {
 
 // ValidateReportContent checks the authoritative report payload contract.
 func ValidateReportContent(state ReportState, note, message string, outputs []ReportOutput) error {
+	return validateReportContent(state, note, message, outputs, MaxReportTextCharacters)
+}
+
+func validateReportContent(state ReportState, note, message string, outputs []ReportOutput, maxNote int) error {
 	if message != "" {
 		if state != "" || note != "" || len(outputs) != 0 || strings.TrimSpace(message) == "" || utf8.RuneCountInString(message) > MaxReportTextCharacters {
 			return ErrInvalidReport
@@ -212,7 +237,7 @@ func ValidateReportContent(state ReportState, note, message string, outputs []Re
 		if note != "" || len(outputs) == 0 {
 			return ErrInvalidReport
 		}
-	} else if !state.Valid() || strings.TrimSpace(note) == "" || utf8.RuneCountInString(note) > MaxReportTextCharacters {
+	} else if !state.Valid() || strings.TrimSpace(note) == "" || utf8.RuneCountInString(note) > maxNote {
 		return ErrInvalidReport
 	}
 	for _, output := range outputs {

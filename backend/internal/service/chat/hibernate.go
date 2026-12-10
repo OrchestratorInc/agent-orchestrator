@@ -898,3 +898,41 @@ func (s *Service) stoppedForUpdate(id domain.SessionID) bool {
 	defer s.wakeMu.Unlock()
 	return s.updateStops[id]
 }
+
+// ChatSettled reports that a chat has no turn running or queued, waits on no
+// answer, and as far as its agent can tell has no background work left.
+func (s *Service) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.store.NextQueuedTurn(ctx, conversation.ID); !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return false, err
+	}
+	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID); err != nil || len(running) > 0 {
+		return false, err
+	}
+	if pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID); err != nil || pending {
+		return false, err
+	}
+	controller, err := s.Controller(id)
+	if errors.Is(err, ErrNoController) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	controller.mu.Lock()
+	busy := controller.pendingTurnID != "" || controller.dispatchingTurnID != "" || controller.compactionPending
+	controller.mu.Unlock()
+	if busy {
+		return false, nil
+	}
+	hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
+	if !ok {
+		return true, nil
+	}
+	release := controller.beginOperation()
+	defer release()
+	return hibernator.CanHibernate(ctx)
+}

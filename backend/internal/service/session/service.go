@@ -596,13 +596,26 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		sess, err := s.toSession(ctx, rec)
 		return sess, 0, 0, err
 	}
-	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
+	if cfg.Kind == domain.KindSubagent {
+		parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
+		if err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+		if !found {
+			return domain.Session{}, 0, 0, apierr.Invalid("SUBAGENT_PARENT_REQUIRED", "A subagent is started from a running session", nil)
+		}
+		cfg.ProjectID, cfg.Async = parent.ProjectID, true
+		if cfg.Harness == "" {
+			cfg.Harness = parent.Harness
+		}
+	}
+	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
 	}
 	// A bot's home session is the one project-less non-worker, and only the
 	// daemon names a bot: no API input sets BotID.
 	botHome := cfg.Kind == domain.KindBot && cfg.BotID != ""
-	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && !botHome {
+	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent && !botHome {
 		return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil)
 	}
 	if cfg.Kind == domain.KindOrchestrator {
@@ -2066,7 +2079,7 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 }
 
 func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
-	if rec.IsTaskPreparation {
+	if rec.IsTaskPreparation || (rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
 		return false
 	}
 	if filter.Active != nil && rec.IsTerminated == *filter.Active {
@@ -2342,6 +2355,10 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
 		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrSubagentLimit):
+		return apierr.Conflict("SUBAGENT_LIMIT", subagentErrorText(err), nil)
+	case errors.Is(err, sessionmanager.ErrSubagentInvalid):
+		return apierr.Invalid("SUBAGENT_INVALID", subagentErrorText(err), nil)
 	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
 		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
@@ -2511,6 +2528,10 @@ func projectNotARepoError(err error) error {
 // is present. Known inner sentinels (branch state, agent binary, chat
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
+func subagentErrorText(err error) string {
+	return strings.TrimPrefix(err.Error(), "spawn: ")
+}
+
 func toSpawnAPIError(err error) error {
 	if err == nil {
 		return nil

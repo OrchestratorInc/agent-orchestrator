@@ -122,7 +122,7 @@ func (s *Store) ListPendingReportsOfDoneProjects(ctx context.Context) ([]domain.
 // ClaimPendingReportBatch atomically claims every pending report in a lane.
 // A due, attention, or piggyback trigger therefore includes earlier batch work.
 func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportLane, token string, at time.Time) ([]domain.ReportRecord, error) {
-	if lane.ProjectID == "" || token == "" || at.IsZero() {
+	if (lane.ProjectID == "" && lane.Target == "") || token == "" || at.IsZero() {
 		return nil, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
@@ -158,7 +158,7 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportL
 
 // AcknowledgeReportBatch completes only the project batch holding token.
 func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time) (int, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+	if token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
@@ -175,7 +175,7 @@ func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.Pro
 // ReleaseReportBatch returns the matching project batch to pending without
 // moving any report's original deadline later.
 func (s *Store) ReleaseReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, lastError string) (int, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+	if token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
@@ -193,7 +193,7 @@ func (s *Store) ReleaseReportBatch(ctx context.Context, projectID domain.Project
 // next interruption. Unlike failure release, this intentionally moves its
 // delivery availability later.
 func (s *Store) DeferReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, lastError string) (int, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+	if token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
@@ -209,7 +209,7 @@ func (s *Store) DeferReportBatch(ctx context.Context, projectID domain.ProjectID
 
 // FailReportBatch marks the matching project batch permanently failed after reaching the attempt limit.
 func (s *Store) FailReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, lastError string) (int, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+	if token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
@@ -227,7 +227,7 @@ func (s *Store) FailReportBatch(ctx context.Context, projectID domain.ProjectID,
 // attempt and either defers the batch or fails it at the durable attempt limit.
 // The returned count includes only reports transitioned to failed.
 func (s *Store) RetryUnacknowledgedReportBatch(ctx context.Context, projectID domain.ProjectID, token string, retryAt time.Time, limit int, lastError string) (int, error) {
-	if projectID == "" || token == "" || retryAt.IsZero() || limit <= 0 {
+	if token == "" || retryAt.IsZero() || limit <= 0 {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
@@ -395,4 +395,58 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
 		DeliveryBatchID: r.DeliveryBatchID, TargetSessionID: domain.SessionID(r.TargetSessionID),
 	}
+}
+
+// AbandonSubagentReports drops what subagents had for a session that was stopped or has ended.
+func (s *Store) AbandonSubagentReports(ctx context.Context, target domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.AbandonSubagentReports(ctx, string(target)); err != nil {
+		return errors.Errorf("abandon subagent reports for %s: %w", target, err)
+	}
+	return nil
+}
+
+// AbandonReportsFrom drops a session's undelivered reports in state.
+func (s *Store) AbandonReportsFrom(ctx context.Context, id domain.SessionID, state domain.ReportState) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.AbandonReportsFrom(ctx, gen.AbandonReportsFromParams{SessionID: string(id), State: string(state)}); err != nil {
+		return errors.Errorf("abandon reports from %s: %w", id, err)
+	}
+	return nil
+}
+
+// AwaitsSubagents reports whether a session has a subagent still at work, or a result on its way to it.
+func (s *Store) AwaitsSubagents(ctx context.Context, id domain.SessionID) (bool, error) {
+	awaits, err := s.qr.AwaitsSubagents(ctx, &id)
+	if err != nil {
+		return false, errors.Errorf("read subagents of %s: %w", id, err)
+	}
+	return awaits.Bool, nil
+}
+
+// SubagentOutcome reads a subagent's newest turn.
+func (s *Store) SubagentOutcome(ctx context.Context, id domain.SessionID) (domain.SubagentOutcome, bool, error) {
+	row, err := s.qr.SubagentOutcome(ctx, &id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.SubagentOutcome{}, false, nil
+	}
+	if err != nil {
+		return domain.SubagentOutcome{}, false, errors.Errorf("read outcome of %s: %w", id, err)
+	}
+	return domain.SubagentOutcome{TurnID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage, FinalMessage: row.FinalMessage}, true, nil
+}
+
+// PendingInteractions lists the approvals and questions a chat waits on.
+func (s *Store) PendingInteractions(ctx context.Context, id domain.SessionID) ([]domain.PendingInteraction, error) {
+	rows, err := s.qr.ListPendingInteractions(ctx, &id)
+	if err != nil {
+		return nil, errors.Errorf("list pending interactions of %s: %w", id, err)
+	}
+	out := make([]domain.PendingInteraction, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.PendingInteraction{ID: row.ID, Kind: row.Kind, Summary: row.Summary})
+	}
+	return out, nil
 }

@@ -1,11 +1,13 @@
 package report
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -338,8 +340,19 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, lane domain.ReportLane, 
 			settled = report.CreatedAt
 		}
 	}
+	// A subagent's result waits only for its siblings.
+	fromSubagents := 0
 	for _, rec := range recs {
-		if rec.Kind != domain.KindWorker || rec.IsTaskPreparation || (lane.Target != "" && rec.ParentSessionID != lane.Target) {
+		if reporters[rec.ID] && rec.Kind == domain.KindSubagent {
+			fromSubagents++
+		}
+	}
+	subagentsOnly := fromSubagents == len(reporters)
+	for _, rec := range recs {
+		if rec.IsTaskPreparation || (rec.Kind != domain.KindWorker || subagentsOnly) && rec.Kind != domain.KindSubagent {
+			continue
+		}
+		if rec.ParentSessionID != lane.Target && (lane.Target != "" || rec.Kind == domain.KindSubagent) {
 			continue
 		}
 		if !rec.IsTerminated && (rec.Activity.State == domain.ActivityActive || rec.ProvisionState.IsProvisioning()) {
@@ -348,9 +361,17 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, lane domain.ReportLane, 
 			}
 			continue
 		}
-		if rec.Activity.LastActivityAt.After(settled) {
-			settled = rec.Activity.LastActivityAt
+		stopped := rec.Activity.LastActivityAt
+		if subagentsOnly && !reporters[rec.ID] {
+			// One that just stopped is about to report too.
+			stopped = stopped.Add(2 * domain.SubagentFlushDebounce)
 		}
+		if stopped.After(settled) {
+			settled = stopped
+		}
+	}
+	if subagentsOnly {
+		return settled.Add(domain.SubagentFlushDebounce), true, nil
 	}
 	return settled.Add(domain.ReportEarlyFlushDebounce), true, nil
 }
@@ -364,7 +385,8 @@ func (c *Coordinator) deliverLane(ctx context.Context, lane domain.ReportLane) e
 	if err != nil {
 		return c.release(ctx, batch, err)
 	}
-	if !ok {
+	// A subagent's result is its parent's business: it waits for the parent, not the orchestrator.
+	if !ok || (lane.Target != "" && target.ID != lane.Target && batch.fromSubagent()) {
 		return c.awaitRecipient(ctx, lane, batch)
 	}
 	return c.deliverTo(ctx, lane, batch, target)
@@ -379,7 +401,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	// Terminal orchestrators queue typed input during a turn, and a Ctrl-C
 	// there cancels the running turn or a prompt that was just submitted, so
 	// stuck reports are delivered to them like any other report.
-	if batch.hasState(domain.ReportStuck) && domain.NormalizeSessionMode(target.Mode) == domain.SessionModeChat {
+	if len(batch.stuckWorkers()) > 0 && domain.NormalizeSessionMode(target.Mode) == domain.SessionModeChat {
 		interrupted := false
 		var nextInterrupt time.Time
 		for _, worker := range batch.stuckWorkers() {
@@ -493,6 +515,7 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 		session, found, lookupErr := c.store.GetSession(ctx, reports[i].SessionID)
 		if lookupErr == nil && found {
 			reports[i].SessionDisplayName = strings.TrimSpace(session.DisplayName)
+			reports[i].FromSubagent = session.Kind == domain.KindSubagent
 		}
 	}
 	batchID := ""
@@ -746,7 +769,7 @@ func reportDisplayNameOrID(r domain.ReportRecord) string {
 // Piggybacked copies stay inside the hidden user-message envelope.
 func reportSessionLink(r domain.ReportRecord) string {
 	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(reportDisplayNameOrID(r))
-	href := "ao://sessions/" + url.PathEscape(string(r.ProjectID)) + "/" + url.PathEscape(string(r.SessionID))
+	href := "ao://sessions/" + url.PathEscape(string(cmp.Or(r.ProjectID, domain.StandaloneLinkProject))) + "/" + url.PathEscape(string(r.SessionID))
 	return "[" + label + "](" + href + ")"
 }
 
@@ -759,11 +782,15 @@ func (b PreparedBatch) hasState(state domain.ReportState) bool {
 	return false
 }
 
+func (b PreparedBatch) fromSubagent() bool {
+	return slices.ContainsFunc(b.Reports, func(report domain.ReportRecord) bool { return report.FromSubagent })
+}
+
 func (b PreparedBatch) stuckWorkers() []domain.SessionID {
 	seen := map[domain.SessionID]bool{}
 	var out []domain.SessionID
 	for _, report := range b.Reports {
-		if report.State == domain.ReportStuck && !seen[report.SessionID] {
+		if report.State == domain.ReportStuck && !report.FromSubagent && !seen[report.SessionID] {
 			seen[report.SessionID] = true
 			out = append(out, report.SessionID)
 		}

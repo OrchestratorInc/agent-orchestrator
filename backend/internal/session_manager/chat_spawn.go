@@ -607,7 +607,11 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	}
 	agentConfig := restoredAgentConfig(rec, project.Config)
 	agentConfig.Permissions = m.importedChatPermissions(ctx, rec, agentConfig.Permissions)
-	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, rec, project, ws.Path)
+	folderOwner := rec
+	if rec.BorrowsWorkspace() {
+		folderOwner.ID = ws.SessionID
+	}
+	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, folderOwner, project, ws.Path)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("workspace roots", errors.Errorf("%s %s: workspace roots: %w", operation, rec.ID, err))
 	}
@@ -768,8 +772,10 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				metadata.ImportSource = &adopted
 			}
 
-			metadata.WorkspacePath = ws.Path
-			metadata.WorkspaceRepoPath = ws.RepoPath
+			if !rec.BorrowsWorkspace() {
+				metadata.WorkspacePath = ws.Path
+				metadata.WorkspaceRepoPath = ws.RepoPath
+			}
 			if ws.Branch != "" {
 				metadata.Branch = ws.Branch
 			}

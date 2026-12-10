@@ -139,3 +139,38 @@ SET unacknowledged_attempts = unacknowledged_attempts + 1
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING unacknowledged_attempts;
+
+-- name: AbandonSubagentReports :exec
+-- What subagents had for a session that was stopped or has ended.
+UPDATE reports
+SET delivery_state = 'abandoned'
+WHERE target_session_id = sqlc.arg(target_session_id) AND delivery_state = 'pending'
+  AND session_id IN (SELECT id FROM sessions WHERE kind = 'subagent');
+
+-- name: AbandonReportsFrom :exec
+UPDATE reports
+SET delivery_state = 'abandoned'
+WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery_state = 'pending';
+
+-- name: AwaitsSubagents :one
+-- A subagent owes a result until it has reported on its newest turn, and the
+-- session awaits it until that report is delivered.
+SELECT EXISTS (
+    SELECT 1 FROM sessions child
+    WHERE child.parent_session_id = sqlc.arg(session_id) AND child.kind = 'subagent' AND child.is_terminated = 0
+      AND NOT EXISTS (
+          SELECT 1 FROM reports r
+          WHERE r.session_id = child.id AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
+              SELECT m.turn_id FROM conversations c
+              JOIN conversation_messages m ON m.conversation_id = c.id AND m.branch_id = c.active_branch_id
+              JOIN conversation_turns t ON t.id = m.turn_id
+              WHERE c.session_id = child.id
+                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
+              ORDER BY m.sequence DESC LIMIT 1
+          ))
+      )
+) OR EXISTS (
+    SELECT 1 FROM reports r
+    JOIN sessions child ON child.id = r.session_id AND child.kind = 'subagent'
+    WHERE r.target_session_id = CAST(sqlc.arg(session_id) AS TEXT) AND r.delivery_state IN ('pending', 'claimed')
+);

@@ -262,7 +262,7 @@ Important flags include:
 | `--name <name>` | Required sidebar name, at most 100 characters. |
 | `--project <id>` | Project to use. Otherwise Orchestrator resolves environment and current directory context. |
 | `--agent`, `--harness <name>` | Override the project's agent. The two names are aliases. |
-| `--kind worker\|orchestrator` | Select the session role. |
+| `--kind worker\|orchestrator\|subagent` | Select the session role. A subagent works in the calling session's folder and sends its result back there. |
 | `--mode chat\|tui` | Select structured Chat or the agent's native terminal UI. |
 | `--branch <name>` | Branch for Git projects. Scratch projects do not support it. |
 | `--prompt <text>` | Initial prompt. |

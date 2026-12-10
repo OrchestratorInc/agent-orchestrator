@@ -103,6 +103,7 @@ import (
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
+	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
@@ -990,10 +991,19 @@ func Run(buildVersion string) (retErr error) {
 	}
 	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
+	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
+	if !ok {
+		return errors.New("wire subagents: session manager cannot end them")
+	}
+	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log})
+	unsubscribeSubagents := cdcPipe.Broadcaster.Subscribe(subagents.Observe)
+	subagentsDone := subagents.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
+		unsubscribeSubagents()
 		stop()
 		<-reportDeliveryDone
+		<-subagentsDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
 
@@ -1551,7 +1561,7 @@ func Run(buildVersion string) (retErr error) {
 		}),
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
-		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
+		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
 		ConversationSearch: store,
 		Settings:           settingsSvc,
 		CDC:                store,
@@ -2003,7 +2013,24 @@ type reportSemanticSession interface {
 // conversation interrupt keeps its Chat-only contract.
 type sessionConversationService struct {
 	*chatsvc.Service
-	sessions sessionLifecycle
+	sessions  sessionLifecycle
+	subagents *subagentsvc.Watcher
+}
+
+// Interrupt stops a chat's turn and the subagents working for it.
+func (s sessionConversationService) Interrupt(ctx context.Context, id domain.SessionID) error {
+	return s.withSubagents(ctx, id, s.Service.Interrupt(ctx, id))
+}
+
+func (s sessionConversationService) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {
+	return s.withSubagents(ctx, id, s.Service.InterruptTurn(ctx, id, turnID))
+}
+
+func (s sessionConversationService) withSubagents(ctx context.Context, id domain.SessionID, stopped error) error {
+	if stopped == nil && s.subagents != nil {
+		return s.subagents.StopTree(ctx, id)
+	}
+	return stopped
 }
 
 func (s sessionConversationService) StopTurn(ctx context.Context, id domain.SessionID) error {

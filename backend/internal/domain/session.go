@@ -18,6 +18,11 @@ type (
 	IssueID string
 )
 
+// StandaloneLinkProject matches the desktop scratchpad workspace id.
+// ao://sessions/{project}/{session} needs two segments, and a standalone
+// session has no project. The app routes this id to /sessions/{session}.
+const StandaloneLinkProject ProjectID = "__standalone__"
+
 // SessionKind distinguishes a worker session from an orchestrator session.
 type SessionKind string
 
@@ -28,6 +33,9 @@ const (
 	// KindBot is a bot's long-lived home session. It is separate from
 	// KindOrchestrator so no legacy project-orchestrator behaviour applies.
 	KindBot SessionKind = "bot"
+	// KindSubagent is a helper another session started. It is a chat, is left
+	// out of session lists, and ends with its parent.
+	KindSubagent SessionKind = "subagent"
 )
 
 // ConversationCheckpointState records which main-turn boundaries AO has
@@ -714,6 +722,12 @@ func (s SessionProvisionState) IsProvisioning() bool {
 
 // IsStandalone reports whether the session has no registered project owner.
 func (s SessionRecord) IsStandalone() bool { return s.ProjectID == "" }
+
+// BorrowsWorkspace reports a subagent that works in its parent's folder. Its
+// own WorkspacePath stays empty, so no cleanup can reach that folder.
+func (s SessionRecord) BorrowsWorkspace() bool {
+	return s.Kind == KindSubagent && s.Metadata.WorkspacePath == ""
+}
 
 // RuntimeReleased reports that AO ended the current terminal launch on purpose
 // and kept the session stopped. That launch's runtime is gone by design, so its

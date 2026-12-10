@@ -9,12 +9,14 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
@@ -26,12 +28,17 @@ const (
 type catalogTool struct {
 	name, title, desc                  string
 	act, ungated, notSelf, destructive bool
-	session, noToken                   bool
-	props                              map[string]any
-	required                           []string
-	preserveEmpty                      []string
-	call                               func(ctx context.Context, s *server, args map[string]any) (any, error)
-	route                              *routeTool
+	// alwaysLoad keeps Claude Code from hiding the tool until the agent searches for it.
+	alwaysLoad       bool
+	session, noToken bool
+	// ownSubagent lets the tool act on a subagent this session started, whatever its permission mode.
+	ownSubagent   func(args map[string]any) bool
+	gate          func(*server, context.Context) error
+	props         map[string]any
+	required      []string
+	preserveEmpty []string
+	call          func(ctx context.Context, s *server, args map[string]any) (any, error)
+	route         *routeTool
 }
 
 type routeTool struct {
@@ -57,6 +64,9 @@ func (t catalogTool) definition() *mcp.Tool {
 		Annotations: &mcp.ToolAnnotations{
 			Title: t.title, ReadOnlyHint: !t.act, DestructiveHint: &t.destructive, OpenWorldHint: new(false),
 		},
+	}
+	if t.alwaysLoad {
+		tool.Meta = mcp.Meta{"anthropic/alwaysLoad": true}
 	}
 	if output, ok := toolOutputs[t.name]; ok {
 		tool.OutputSchema = output
@@ -139,7 +149,11 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 		return mcpToolError(errors.New("sessionId is this session; this tool acts on another session"))
 	}
 	if t.act && !t.ungated {
-		if err := s.requireFullAccess(ctx); err != nil {
+		gate := (*server).requireFullAccess
+		if t.gate != nil {
+			gate = t.gate
+		}
+		if err := gate(s, ctx); err != nil && !s.actsOnOwnSubagent(ctx, t, args) {
 			return mcpToolError(err)
 		}
 	}
@@ -169,23 +183,61 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	return out
 }
 
-func (s *server) requireFullAccess(ctx context.Context) error {
+func (s *server) actsOnOwnSubagent(ctx context.Context, t catalogTool, args map[string]any) bool {
+	id, caller := stringArg(args, "sessionId"), callerSession()
+	if t.ownSubagent == nil || !t.ownSubagent(args) || id == "" || caller == "" {
+		return false
+	}
+	var target struct {
+		Session struct {
+			Kind            string `json:"kind"`
+			ParentSessionID string `json:"parentSessionId"`
+		} `json:"session"`
+	}
+	err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &target)
+	return err == nil && target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller
+}
+
+type callerSettings struct {
+	Harness  string `json:"harness"`
+	Settings struct {
+		ApprovalMode string `json:"approvalMode"`
+		PlanMode     bool   `json:"planMode"`
+	} `json:"settings"`
+}
+
+func (s *server) callerSettings(ctx context.Context) (settings callerSettings, session bool, err error) {
 	caller := callerSession()
 	if caller == "" {
 		if agentToken() != "" {
-			return nil
+			return callerSettings{}, false, nil
 		}
-		return errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
+		return callerSettings{}, false, errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
-	var conversation struct {
-		Harness  string `json:"harness"`
-		Settings struct {
-			ApprovalMode string `json:"approvalMode"`
-			PlanMode     bool   `json:"planMode"`
-		} `json:"settings"`
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &settings); err != nil {
+		return callerSettings{}, false, fmt.Errorf("could not read this session's permission mode: %w", err)
 	}
-	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &conversation); err != nil {
-		return fmt.Errorf("could not read this session's permission mode: %w", err)
+	return settings, true, nil
+}
+
+// requireSpawn lets any session that is not planning start another: the daemon holds the new one to this one's permission mode.
+func (s *server) requireSpawn(ctx context.Context) error {
+	if os.Getenv(sessionenv.EnvBotID) != "" {
+		return s.requireFullAccess(ctx)
+	}
+	conversation, session, err := s.callerSettings(ctx)
+	if err == nil && session && conversation.Settings.PlanMode {
+		return errPlanMode
+	}
+	return err
+}
+
+var errPlanMode = errors.New("this session is in plan mode. Tools that start or change sessions do not run while it plans")
+
+func (s *server) requireFullAccess(ctx context.Context) error {
+	conversation, session, err := s.callerSettings(ctx)
+	if err != nil || !session {
+		return err
 	}
 	// Codex's default is full access, and the mode picker shows it as such.
 	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
@@ -196,7 +248,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 			"Ask the user to set this session to full access in its mode picker, or to do this step in Orchestrator", mode, fullAccessMode)
 	}
 	if conversation.Settings.PlanMode {
-		return errors.New("this session is in plan mode. Tools that start or change sessions do not run while it plans")
+		return errPlanMode
 	}
 	return nil
 }
@@ -424,6 +476,11 @@ func otherSession(t catalogTool) catalogTool {
 	return t
 }
 
+func onSubagents(t catalogTool) catalogTool {
+	t.ownSubagent = func(map[string]any) bool { return true }
+	return t
+}
+
 func destructive(t catalogTool) catalogTool {
 	t.destructive = true
 	return t
@@ -584,7 +641,24 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodGet, path: "automations/{automationId}/runs", query: []string{"limit"}}),
 
 	{
-		name: "session_spawn", title: "Start a session", act: true,
+		name: "subagent_start", title: "Start a subagent", act: true, session: true, alwaysLoad: true, gate: (*server).requireSpawn,
+		desc: "Starts a subagent on any installed agent or model. It works in this folder, sees uncommitted changes, and knows only the task: write a complete brief. " +
+			"It returns at once. You are woken with the subagent's final message, so do not wait or poll: finish other work and end your turn. " +
+			"Use session_send to follow up with a subagent and session_interrupt to stop it.",
+		props: map[string]any{
+			"task":      stringProp("The task, as a complete brief."),
+			"agent":     stringProp("Agent id from capabilities, for example claude-code or codex. Defaults to this session's agent."),
+			"model":     stringProp("Model id from agent_models."),
+			"effort":    stringProp("Reasoning effort, when the agent has one."),
+			"title":     stringProp("A few words that name the task."),
+			"isolation": enumProp("shared (the default) works in this folder. worktree gives it its own checkout at this folder's commit, without uncommitted changes.", "shared", "worktree"),
+			"requestId": requestIDProp,
+		},
+		required: []string{"task"},
+		call:     callSubagentStart,
+	},
+	{
+		name: "session_spawn", title: "Start a session", act: true, gate: (*server).requireSpawn,
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
@@ -606,18 +680,18 @@ var catalog = []catalogTool{
 		required: []string{"prompt"},
 		call:     callSessionSpawn,
 	},
-	otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent. The agent reads it as its next instruction.", true,
+	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent. The agent reads it as its next instruction.", true,
 		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }})),
-	destructive(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
+			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }}))),
+	destructive(onSubagents(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"}))),
-	destructive(otherSession(routed("session_stop", "Stop a session", "Terminates a session. Its worktree and history stay, and session_restore brings it back.", true,
+		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"})))),
+	destructive(onSubagents(otherSession(routed("session_stop", "Stop a session", "Terminates a session. Its worktree and history stay, and session_restore brings it back.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/kill",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"callerSessionId": caller} }}))),
+			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"callerSessionId": caller} }})))),
 	{
 		name: "session_restore", title: "Restore a session", act: true, notSelf: true,
 		desc:     "Restores a terminated session, or resumes an agent that exited.",
@@ -656,7 +730,9 @@ var catalog = []catalogTool{
 			"content":    map[string]any{"type": "object", "description": "For a question with action accept: the answer, in the shape its schema asks for."},
 		},
 		required: []string{"sessionId", "requestId"},
-		call:     callPendingRespond,
+		// Approvals keep needing full access.
+		ownSubagent: func(args map[string]any) bool { return stringArg(args, "decisionId") == "" },
+		call:        callPendingRespond,
 	},
 	ownSession(routed("pr_claim", "Attach a pull request to this session", "Attaches an existing pull request to this session, by number or URL. It changes ownership only and checks out nothing. "+
 		"It does not take a pull request from a session that owns it; use ao session claim-pr for that.", true,
