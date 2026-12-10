@@ -268,10 +268,14 @@ func TestActionServiceMerge_FailsClosedForStaleHeadOrReadiness(t *testing.T) {
 
 	pr, scm = mergeableActionFixture()
 	scm.observation.CI.Summary = string(domain.CIPending)
-	svc = NewActionService(ActionDeps{Store: &fakeActionStore{pr: pr, ok: true}, Reader: scm, Merger: scm})
+	refresher := &fakeRefresher{}
+	svc = NewActionService(ActionDeps{Store: &fakeActionStore{pr: pr, ok: true}, Reader: scm, Merger: scm, Refresher: refresher})
 	_, err = svc.Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
 	if !errors.Is(err, ErrPRPreconditions) || scm.mergeCalls != 0 {
 		t.Fatalf("pending CI error = %v, calls = %d", err, scm.mergeCalls)
+	}
+	if len(refresher.urls) != 1 || refresher.urls[0] != pr.URL {
+		t.Fatalf("refreshes = %v, want [%s]", refresher.urls, pr.URL)
 	}
 }
 
@@ -412,6 +416,20 @@ func TestActionServiceMerge_MapsProviderConflict(t *testing.T) {
 	_, err := svc.Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
 	if !errors.Is(err, ErrPRHeadChanged) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestActionServiceMerge_RefreshesOnProviderRefusal(t *testing.T) {
+	pr, scm := mergeableActionFixture()
+	scm.mergeErr = ports.ErrSCMNotMergeable
+	refresher := &fakeRefresher{}
+	svc := NewActionService(ActionDeps{Store: &fakeActionStore{pr: pr, ok: true}, Reader: scm, Merger: scm, Refresher: refresher})
+	_, err := svc.Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
+	if !errors.Is(err, ErrPRNotMergeable) || scm.mergeCalls != 1 {
+		t.Fatalf("provider refusal error = %v, calls = %d", err, scm.mergeCalls)
+	}
+	if len(refresher.urls) != 1 || refresher.urls[0] != pr.URL {
+		t.Fatalf("refreshes = %v, want [%s]", refresher.urls, pr.URL)
 	}
 }
 

@@ -264,6 +264,9 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		return MergeResult{}, ErrPRQueued
 	}
 	if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
+		if s.refresher != nil {
+			s.refresher.RequestReviewRefresh(tracked.URL)
+		}
 		return MergeResult{}, ErrPRPreconditions
 	}
 	if fresh.PR.MergeQueueRequired {
@@ -280,6 +283,9 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		case errors.Is(err, ports.ErrSCMHeadChanged):
 			return MergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
 		case errors.Is(err, ports.ErrSCMNotMergeable):
+			if s.refresher != nil {
+				s.refresher.RequestReviewRefresh(tracked.URL)
+			}
 			return MergeResult{}, errors.Errorf("%w: %w", ErrPRNotMergeable, err)
 		default:
 			return MergeResult{}, errors.Errorf("merge pull request: %w", err)
