@@ -252,6 +252,8 @@ export function FirstRunOnboarding() {
 		handledReplay.current = replayRequest;
 		runKind.current = "replay";
 		storeStep(null);
+		// Each run judges its own import: one from an earlier run doesn't count.
+		projectsBeforeImport.current = null;
 		// A replay walks the flow as a new machine (dev builds only), so the
 		// Tools page shows its installs instead of being skipped on a machine
 		// that already has everything. It ends with the replay, unless the
@@ -344,8 +346,16 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 	// the flow: the flow's focus trap lets go while it is open.
 	const [importOpen, setImportOpen] = useState(false);
 	const [importing, setImporting] = useState(false);
-	// Back to the import row, for the keyboard, once the picker closes.
-	const restoreFocusOnImportClose = useRestoreFocusOnClose(importOpen);
+	// Back to the import row, for the keyboard, once the picker closes; to the
+	// page's primary action when the row is gone (the import took every chat).
+	// Never outside onboarding, as a general fallback (the composer) could be.
+	const importOpener = useRef<HTMLElement | null>(null);
+	const restoreFocusOnImportClose = (event: Event) => {
+		event.preventDefault();
+		const opener = importOpener.current;
+		const target = opener?.isConnected ? opener : document.querySelector<HTMLElement>("[data-testid=\"first-run-onboarding\"] [data-onboarding-primary]");
+		target?.focus();
+	};
 	// The window's width, for the copy column / stage split (stage from 900px).
 	const rowRef = useRef<HTMLDivElement>(null);
 	const [rowWidth, setRowWidth] = useState(0);
@@ -553,6 +563,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 								// The projects an import adds must not close the flow as set up elsewhere.
 								onPersonMoved?.();
 								onImportOpen?.();
+								importOpener.current = document.activeElement as HTMLElement | null;
 								setImportOpen(true);
 							}} /> : null}
 						</motion.div>}
@@ -656,7 +667,7 @@ function StepActions({ setSlot }: { setSlot: (slot: HTMLDivElement | null) => vo
  * only disabled, without a spinner. */
 function NextButton({ children, ...props }: Omit<ButtonProps, "variant">) {
 	return (
-		<Button type="button" variant="primary" {...props}>
+		<Button type="button" variant="primary" data-onboarding-primary="" {...props}>
 			{children}
 		</Button>
 	);
