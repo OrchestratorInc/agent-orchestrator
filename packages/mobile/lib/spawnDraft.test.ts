@@ -25,7 +25,7 @@ vi.mock("expo-file-system", () => {
 		get uri() { return `file://${this.path}`; }
 		get name() { return this.path.slice(this.path.lastIndexOf("/") + 1); }
 		get exists() { return store.files.has(this.path); }
-		write(content: string) {
+		writeSync(content: string) {
 			if (store.failWrite !== null && content === store.failWrite) throw new Error("disk full");
 			store.files.set(this.path, content);
 		}
