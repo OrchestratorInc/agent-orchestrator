@@ -153,8 +153,11 @@ export function FooterDevicesMenu({
 	const [baselineReady, setBaselineReady] = useState(false);
 	// The attempt's baseline read failed. A later poll can succeed and clear the
 	// query's error without giving a baseline, so this holds the failure and its
-	// Try again until a read for the attempt succeeds.
+	// Try again until a read for an attempt succeeds, through any retry that is
+	// still running or has stalled.
 	const [baselineFailed, setBaselineFailed] = useState(false);
+	// A baseline read is in flight; Try again shows it is working while it is.
+	const [baselineReading, setBaselineReading] = useState(false);
 	// The baseline is the list a read started for this attempt returns, not
 	// whatever the cache holds next: a revoke elsewhere patches the cached list
 	// and cancels the read, and a phone paired before Connect would then arrive
@@ -166,7 +169,9 @@ export function FooterDevicesMenu({
 		const attempt = ++baselineAttempt.current;
 		known.current = null;
 		setBaselineReady(false);
-		setBaselineFailed(false);
+		// A retry keeps the failure (and Try again, which starts it over if this
+		// read stalls) until the read succeeds.
+		setBaselineReading(true);
 		const read = async (): Promise<void> => {
 			let fetched: MobileDevice[] | undefined;
 			let readSignal: AbortSignal | undefined;
@@ -182,6 +187,7 @@ export function FooterDevicesMenu({
 			} catch (error) {
 				if (baselineAttempt.current !== attempt) return;
 				if (isCancelledError(error)) return read();
+				setBaselineReading(false);
 				setBaselineFailed(true);
 				return;
 			}
@@ -191,6 +197,8 @@ export function FooterDevicesMenu({
 			// this one: read again.
 			if (fetched === undefined || readSignal?.aborted) return read();
 			known.current = new Map(fetched.map((device) => [device.id, device]));
+			setBaselineReading(false);
+			setBaselineFailed(false);
 			setBaselineReady(true);
 		};
 		// A read already in flight began before now and can miss a device paired
@@ -204,6 +212,7 @@ export function FooterDevicesMenu({
 			known.current = null;
 			setBaselineReady(false);
 			setBaselineFailed(false);
+			setBaselineReading(false);
 			return;
 		}
 		const before = known.current;
@@ -317,6 +326,8 @@ export function FooterDevicesMenu({
 	// The latest read failed, with or without an older status still cached.
 	const statusFailed = pairing && status.isError;
 	const loadFailed = listFailed || statusFailed;
+	// Try again is running a baseline read that has not answered yet.
+	const baselineRetrying = baselineFailed && baselineReading;
 	const codeValue = (() => {
 		const pairingCode = code.data && !codeExpired ? code.data.code : "";
 		if (!data || !pairingCode || !baselineReady || !qrReady) return null;
@@ -469,6 +480,7 @@ export function FooterDevicesMenu({
 							// A menu row, not a button: menu content keeps Tab, and arrow keys only move between rows.
 							// As on the Connect mobile page, a failed code is offered again with Generate.
 							<DropdownMenuItem
+								aria-busy={baselineRetrying || undefined}
 								data-testid={loadFailed ? "devices-list-retry" : "devices-code-retry"}
 								onSelect={(event) => {
 									event.preventDefault();
@@ -478,7 +490,7 @@ export function FooterDevicesMenu({
 									if (listFailed) void (baselineReady ? devices.refetch() : takeBaseline());
 								}}
 							>
-								<RotateCw aria-hidden="true" />
+								{baselineRetrying ? <Loader2 aria-hidden="true" className="animate-spin" /> : <RotateCw aria-hidden="true" />}
 								{loadFailed ? t("devices.retry") : t("mobile.generate")}
 							</DropdownMenuItem>
 						) : null}

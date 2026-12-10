@@ -549,6 +549,28 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 	});
 
+	it("keeps Try again while its read is stalled, and starts the read over when chosen again", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await screen.findByTestId("devices-connect");
+		mocks.devices.mockRejectedValueOnce(new Error("boom"));
+		await user.click(screen.getByTestId("devices-connect"));
+		const retry = await screen.findByTestId("devices-list-retry");
+		// The retry's read never answers: the failure and Try again stay, marked busy.
+		mocks.devices.mockImplementationOnce(() => new Promise(() => {}));
+		await user.click(retry);
+		await waitFor(() => expect(screen.getByTestId("devices-list-retry")).toHaveAttribute("aria-busy", "true"));
+		expect(screen.getAllByText("Couldn't load your devices")).toHaveLength(2);
+		expect(screen.queryByTestId("pairing-qr")).toBeNull();
+		// Choosing it again drops the stalled read for one that answers.
+		mocks.devices.mockResolvedValue([]);
+		await user.click(screen.getByTestId("devices-list-retry"));
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		expect(screen.queryByTestId("devices-list-retry")).toBeNull();
+	});
+
 	it("takes the baseline from a read started for Connect, not a cache write while it runs", async () => {
 		// The iPhone paired before Connect but the cached list is empty. A revoke
 		// elsewhere cancels the baseline read and patches the cache while the read
