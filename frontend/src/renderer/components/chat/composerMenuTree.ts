@@ -104,7 +104,9 @@ export function slashMenu(source: SlashMenuSource, level: MenuLevel, query: stri
 			if (command && commandNames.has(match.value)) return commandRow(command, source.provider);
 			return { ...match, badge: undefined, icon: { kind: "skill" as const } };
 		});
-		return [...rest, ...features].slice(0, MAX_SUGGESTIONS);
+		// The cap keeps room for every matching feature, after the skills it keeps.
+		const shown = features.slice(0, MAX_SUGGESTIONS);
+		return [...rest.slice(0, MAX_SUGGESTIONS - shown.length), ...shown];
 	}
 
 	const [group, plugin] = level;

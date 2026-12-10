@@ -64,6 +64,14 @@ describe("the / tree", () => {
 		expect(slash([], "s").at(-1)?.feature?.id).toBe("browser");
 	});
 
+	it("keeps a matching feature when the agent's skills fill the list", () => {
+		const many: ChatSkill[] = Array.from({ length: 80 }, (_, index) => ({ name: `browser-skill-${index}`, displayName: `browser-skill-${index}`, source: "user" }));
+		const rows = slashMenu({ skills: many, commands: [], features: FEATURES }, [], "browser", SLASH_LABELS);
+		expect(rows).toHaveLength(50);
+		expect(rows.at(-1)?.feature?.id).toBe("browser");
+		expect(rows[0]?.feature).toBeUndefined();
+	});
+
 	it("leaves out the Skills group when there are no skills", () => {
 		const rows = slashMenu({ skills: [], commands: COMMANDS, features: FEATURES }, [], "", SLASH_LABELS);
 		expect(rows.map((row) => row.label)).toEqual(["Browser", "Compact"]);
