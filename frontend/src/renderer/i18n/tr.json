@@ -2484,8 +2484,6 @@
 	"settings.canvas": "Tuval",
 	"settings.canvasHint": "Yeni sohbet oturumlarındaki aracılar sohbetin yanındaki bir tuvalde tasarım yapabilir; çizdiklerine yorum yapıp düzenleyebilirsiniz. Açık oturumlar başladıkları ayarla devam eder.",
 	"settings.canvasSaveFailed": "Kaydedilemedi. Tekrar deneyin.",
-	"settings.newDesktopUi": "Arayüz v2",
-	"settings.newDesktopUiHint": "Daha koyu orta panel, düz sekmeler ve açılır menüler, kenarlıklı yazma alanı, anında vurgulama ve menüler.",
 	"settings.pointerCursor": "İşaretçi imleci",
 	"settings.pointerCursorHint": "Düğmelerin, sekmelerin ve satırların üzerinde masaüstü oku yerine el imleci göster.",
 	"settings.prView": "PR görünümü",

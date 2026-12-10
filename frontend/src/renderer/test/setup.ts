@@ -180,10 +180,6 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
-	// Interface v2 is on by default. Existing tests expect the classic UI unless
-	// they opt in, so start with it off; a test that wants it sets
-	// `newDesktopUi: true` on the store (or clears localStorage before booting).
-	localStorageStub.setItem("ao.newDesktopUi", "false");
 	// Modular sidebar is on by default in Developer mode. Existing tests expect the
 	// classic right sidebar unless they set `modularSidebar: true` on the store.
 	localStorageStub.setItem("ao.modularSidebar", "false");
@@ -289,7 +285,6 @@ if (typeof window !== "undefined") {
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
-			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,

@@ -3670,8 +3670,6 @@
 	"settings.canvas": "キャンバス",
 	"settings.canvasHint": "新しいチャットセッションのエージェントがチャットの横のキャンバスでデザインでき、描いたものにコメントや編集ができます。開いているセッションは開始時の設定のままです。",
 	"settings.canvasSaveFailed": "保存できませんでした。もう一度お試しください。",
-	"settings.newDesktopUi": "インターフェース v2",
-	"settings.newDesktopUiHint": "中央パネルを暗く、タブとドロップダウンをフラットに、入力欄に枠線を付け、ホバーとメニューを即時に表示します。",
 	"settings.pointerCursor": "ポインターカーソル",
 	"settings.pointerCursorHint": "ボタン、タブ、行の上でデスクトップの矢印ではなく指差しカーソルを表示します。",
 	"settings.prView": "PR ビュー",
