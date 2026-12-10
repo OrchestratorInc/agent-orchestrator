@@ -190,11 +190,11 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	const checkCounts: CheckCounts = { failed: countOf("failed"), passed: countOf("passed"), running: countOf("running") };
 	const passedChecks = checkCounts.passed;
 	const showBar = listed.complete && decidingChecks.length > 0;
-	const failingChecks = listed.complete ? checks.filter((check) => checkTone[check.status].key === "failed") : checks;
-	const namedChecks = failingChecks.slice(0, PR_CHECKS_SHOWN);
+	const failingChecks = listed.complete ? checks.filter((check) => checkTone[check.status].key === "failed" || check.status === "cancelled") : checks;
+	const checksUrl = prChecksUrl(pr);
+	const namedChecks = checksUrl ? failingChecks.slice(0, PR_CHECKS_SHOWN) : failingChecks;
 	const unnamedChecks = failingChecks.length - namedChecks.length;
 	const namedKeys = checkKeys(namedChecks);
-	const checksUrl = prChecksUrl(pr);
 	// Failures alone can't say how many passed.
 	const checksNote = listed.complete && decidingChecks.length > 0 ? {
 		label: t("pr.tab.checksPassed", { passed: passedChecks, total: decidingChecks.length }),
@@ -256,9 +256,9 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 											</li>
 										);
 									})}
-									{unnamedChecks > 0 ? (
+									{checksUrl && unnamedChecks > 0 ? (
 										<li className={cn(sideRowClass, "pl-6 text-muted-foreground")}>
-											{checksUrl ? <ProductExternalLink className={sideLinkClass} href={checksUrl}>{t("pr.checks.more", { count: unnamedChecks })}</ProductExternalLink> : t("pr.checks.more", { count: unnamedChecks })}
+											<ProductExternalLink className={sideLinkClass} href={checksUrl}>{t("pr.checks.more", { count: unnamedChecks })}</ProductExternalLink>
 										</li>
 									) : null}
 								</ul>

@@ -1859,6 +1859,23 @@ describe("SessionInspector PR section", () => {
     expect(list.getByRole("link", { name: "+2 more" })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7/checks");
   });
 
+  it("names every failure when the provider has no checks page to link to", async () => {
+    const checks = Array.from({ length: 10 }, (_, index) => ({ name: `job-${index}`, status: "failed" as const }));
+    servePRTab({ ...conversationPR(), url: "https://gitlab.com/acme/repo/-/merge_requests/7", ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks } });
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem")).toHaveLength(10);
+    expect(side.queryByText("+2 more")).not.toBeInTheDocument();
+  });
+
+  it("names a cancelled run with its link, and leaves it out of the bar", async () => {
+    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "lint", status: "passed" }, { name: "deploy", status: "cancelled", url: "https://github.com/acme/repo/runs/3" }] } });
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    expect(side.getByRole("progressbar", { name: "Checks" })).toHaveAttribute("aria-valuemax", "1");
+    const list = within(side.getByRole("list", { name: "Failing" }));
+    expect(list.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["deployskipped"]);
+    expect(list.getByRole("link", { name: "deploy" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/3");
+  });
+
   it("draws a green run with no list under it", async () => {
     servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "lint", status: "passed" }, { name: "unit", status: "passed" }] } });
     const side = within(await screen.findByTestId("pr-tab-side"));
