@@ -547,6 +547,11 @@ class NightlyHandler(http.server.BaseHTTPRequestHandler):
             if not head:
                 self.wfile.write(bundle_bytes)
             return
+        if mode == "503":
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(404)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -598,6 +603,18 @@ try:
     state["modes"] = {"v0.1.0-nightly.1": "404", "v0.1.0-nightly.2": "404"}
     rc, out, dt = run_nightly("all404", 2, 10)
     assert rc != 0 and "no nightly release has" in out, (rc, out)
+
+    # HTTP 503 reports server failure rather than missing nightly release.
+    state["tags"] = ["v0.1.0-nightly.1"]
+    state["modes"] = {"v0.1.0-nightly.1": "503"}
+    rc, out, dt = run_nightly("err503", 2, 10)
+    assert rc != 0 and "HTTP 503" in out and "no nightly release has" not in out, (rc, out)
+
+    # Zero-padded lookup/probe timeouts normalize cleanly without octal/zero bugs.
+    state["tags"] = ["v0.1.0-nightly.3"]
+    state["modes"] = {"v0.1.0-nightly.3": "200"}
+    rc, out, dt = run_nightly("padded", "002", "008")
+    assert rc == 0 and "v0.1.0-nightly.3" in out, (rc, out)
 
     # Direct successful nightly lookup.
     state["tags"] = ["v0.1.0-nightly.3"]

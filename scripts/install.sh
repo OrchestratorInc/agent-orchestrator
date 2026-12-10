@@ -39,10 +39,10 @@ REPO_URL="${AO_INSTALL_BASE_URL:-https://github.com/OrchestratorInc/agent-orches
 API_URL="${AO_INSTALL_API_URL:-https://api.github.com/repos/OrchestratorInc/agent-orchestrator}"
 HOST_ROOT="${HOME:?HOME is not set}/.ao/host"
 BIN_DIR="${AO_INSTALL_BIN_DIR:-$HOME/.local/bin}"
-NIGHTLY_PROBE_TIMEOUT="${AO_INSTALL_NIGHTLY_PROBE_TIMEOUT:-15}"
-NIGHTLY_LOOKUP_TIMEOUT="${AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT:-60}"
-case "$NIGHTLY_PROBE_TIMEOUT" in ''|*[!0-9]*|0) NIGHTLY_PROBE_TIMEOUT=15 ;; esac
-case "$NIGHTLY_LOOKUP_TIMEOUT" in ''|*[!0-9]*|0) NIGHTLY_LOOKUP_TIMEOUT=60 ;; esac
+NIGHTLY_PROBE_TIMEOUT="$(printf '%s' "${AO_INSTALL_NIGHTLY_PROBE_TIMEOUT:-15}" | sed 's/^0*//')"
+NIGHTLY_LOOKUP_TIMEOUT="$(printf '%s' "${AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT:-60}" | sed 's/^0*//')"
+case "$NIGHTLY_PROBE_TIMEOUT" in ''|*[!0-9]*) NIGHTLY_PROBE_TIMEOUT=15 ;; esac
+case "$NIGHTLY_LOOKUP_TIMEOUT" in ''|*[!0-9]*) NIGHTLY_LOOKUP_TIMEOUT=60 ;; esac
 # Absolute, so the printed `<bin>/ao setup` and PATH line work from any folder.
 case "$BIN_DIR" in /*) ;; *) BIN_DIR="$(pwd)/$BIN_DIR" ;; esac
 
@@ -140,8 +140,20 @@ exists() { # url [max_time]: a HEAD request, nothing downloaded
 	probe_max="${2:-$NIGHTLY_PROBE_TIMEOUT}"
 	connect_max="$probe_max"
 	[ "$connect_max" -le 20 ] || connect_max=20
+	probe_http=""
+	probe_rc=0
 	# shellcheck disable=SC2046 # as in fetch
-	run_child curl $(tls_only "$1") -fsIL --retry 2 --retry-max-time "$probe_max" --connect-timeout "$connect_max" --max-time "$probe_max" -o /dev/null "$1"
+	run_child curl $(tls_only "$1") -sIL --connect-timeout "$connect_max" --max-time "$probe_max" -o /dev/null -w '%{http_code}' "$1" >"$stage/probe.code" || probe_rc=$?
+	if [ "$probe_rc" -ne 0 ]; then
+		return "$probe_rc"
+	fi
+	probe_code=""
+	[ -s "$stage/probe.code" ] && probe_code="$(cat "$stage/probe.code")"
+	case "$probe_code" in
+		2??) return 0 ;;
+		404) return 22 ;;
+		*) probe_http="$probe_code"; return 1 ;;
+	esac
 }
 # Signals the download and reaps it, so it neither keeps running nor lingers as a
 # zombie (a container without an init). One that ignores TERM is killed after 5 s.
@@ -237,6 +249,7 @@ newest_nightly() {
 	tags="$(tr ',{}[]' '\n\n\n\n\n' < "$stage/releases.json" | sed -n 's/.*"tag_name": *"\([^"]*-nightly\.[^"]*\)".*/\1/p')"
 	deadline=$(( $(date +%s) + NIGHTLY_LOOKUP_TIMEOUT ))
 	probe_err=0
+	last_http=""
 	for tag in $tags; do
 		remaining=$(( deadline - $(date +%s) ))
 		if [ "$remaining" -le 0 ]; then
@@ -249,13 +262,20 @@ newest_nightly() {
 		case "$rc" in
 			0) return 0 ;;
 			22) ;;
-			*) probe_err="$rc" ;;
+			*)
+				probe_err="$rc"
+				[ -z "$probe_http" ] || last_http="$probe_http"
+				;;
 		esac
 	done
 	case "$probe_err" in
 		0) die "no nightly release has $asset yet" ;;
 		28) die "timed out looking up nightly release from $REPO_URL" ;;
-		*) die "could not check nightly release at $REPO_URL (curl exited $probe_err)" ;;
+		*)
+			if [ -n "$last_http" ]; then
+				die "could not check nightly release at $REPO_URL (HTTP $last_http)"
+			fi
+			die "could not check nightly release at $REPO_URL (curl exited $probe_err)" ;;
 	esac
 }
 
