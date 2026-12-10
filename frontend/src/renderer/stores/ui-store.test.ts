@@ -905,33 +905,6 @@ describe("palette search requests", () => {
 	});
 });
 
-describe("Interface v2 default", () => {
-	beforeEach(() => {
-		window.localStorage.clear();
-		vi.resetModules();
-	});
-
-	it("is on by default for someone who never touched the switch, even outside Developer mode", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
-
-		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
-		expect(readStoredNewDesktopUi()).toBe(true);
-	});
-
-	it("stays off for someone who explicitly switched it off", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		window.localStorage.setItem("ao.newDesktopUi", "false");
-		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
-
-		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
-		expect(readStoredNewDesktopUi()).toBe(false);
-
-		window.localStorage.setItem("ao.developerMode", "true");
-		expect(readStoredNewDesktopUi()).toBe(false);
-	});
-});
-
 describe("Pointer cursor preference", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
