@@ -268,10 +268,10 @@ func acquireHostLock(dataDir, sessionID string) (func(), error) {
 	}
 	return func() {
 		owner, err := os.ReadFile(path) //nolint:gosec // AO-owned path derived from validated session id.
-		if err == nil && strings.TrimSpace(string(owner)) != strconv.Itoa(os.Getpid()) {
-			return // Another host took over the session after its directory was deleted.
+		// Another host may own the lock by now if the directory was deleted.
+		if err == nil && strings.TrimSpace(string(owner)) == strconv.Itoa(os.Getpid()) {
+			_ = os.Remove(path)
 		}
-		_ = os.Remove(path)
 	}, nil
 }
 
@@ -757,10 +757,9 @@ func Run(ctx context.Context, cfg Config) error {
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
 	published, _ := statDescriptor(path)
 	defer func() {
-		if current, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil && current.Token != token {
-			return
+		if current, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil && current.Token == token {
+			_ = os.Remove(path)
 		}
-		_ = os.Remove(path)
 	}()
 
 	h := &host{
