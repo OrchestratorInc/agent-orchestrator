@@ -13,6 +13,7 @@ const cloud = vi.hoisted(() => ({
 	switchSessionAgentAccount: vi.fn(),
 	getSession: vi.fn(),
 	getInterfaceTransition: vi.fn(),
+	listAgentAccountLimits: vi.fn(),
 }));
 const setup = vi.hoisted(() => ({ agentAccounts: true, meUserId: "user-1" }));
 
@@ -52,6 +53,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		cloud.getSession.mockResolvedValue({ session: { interfaceMode: "chat" } });
 		cloud.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat" });
 		cloud.switchSessionAgentAccount.mockResolvedValue({ transition: { id: "t-1", phase: "requested" } });
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [] });
 	});
 
 	it("moves its creator's session to another of their accounts", async () => {
@@ -62,6 +64,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 
 		await user.click(picker);
 		expect(screen.getByRole("option", { name: "old@example.com" })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByRole("option", { name: "me@example.com" }).querySelector("[role='img']")).toHaveAttribute("aria-label", "me@example.com");
 		await user.click(screen.getByRole("option", { name: "me@example.com" }));
 		expect(cloud.switchSessionAgentAccount).toHaveBeenCalledWith("org-1", "s-1", { accountId: "a-2" });
 	});

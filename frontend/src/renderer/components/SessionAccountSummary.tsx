@@ -308,7 +308,16 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 					: <Select value={choice.value ?? ""} disabled={moving} onValueChange={choice.onPick}>
 						<SelectTrigger size="sm" className="max-w-56" aria-label={t("settings.agentAccounts.sessionAccount")}><SelectValue /></SelectTrigger>
 						<SelectContent align="end">
-							{choice.options.map((option) => <SelectItem key={option.id} value={option.id} disabled={option.disabled}>{option.label}</SelectItem>)}
+							{choice.options.map((option) => <SelectItem key={option.id} value={option.id} textValue={option.label} disabled={option.disabled}>
+								<span className="flex min-w-0 items-center gap-2">
+									{/* The badge marks the account at a glance, as a local row's does; its
+									    label beside it already names the account to a screen reader. */}
+									<span aria-hidden="true" className="inline-flex shrink-0">
+										<AccountBadge provider={session.provider} accountProvider={agentAccountProviderFor(session.provider) ?? undefined} name={option.name} email={option.email} color={option.color} letters={option.letters} />
+									</span>
+									<span className="truncate">{option.label}</span>
+								</span>
+							</SelectItem>)}
 						</SelectContent>
 					</Select>}
 			</div>
