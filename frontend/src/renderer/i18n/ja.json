@@ -5206,6 +5206,7 @@
 	"settings.agentAccounts.makeDefault": "既定にする",
 	"settings.agentAccounts.refresh": "制限を更新",
 	"settings.agentAccounts.signedOut": "サインアウト済み",
+	"settings.agentAccounts.signedIn": "サインイン済み",
 	"settings.agentAccounts.problem.slow": "{{provider}} が上限の報告に時間がかかりすぎました。まもなく再試行します。",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} が上限の確認頻度を制限しています。後で再試行します。",
 	"settings.agentAccounts.problem.unavailable": "現在、上限を確認できませんでした。まもなく再試行します。",

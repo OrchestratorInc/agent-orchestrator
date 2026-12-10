@@ -5189,6 +5189,7 @@
 	"settings.agentAccounts.makeDefault": "Varsayılan yap",
 	"settings.agentAccounts.refresh": "Sınırları yenile",
 	"settings.agentAccounts.signedOut": "Oturum kapalı",
+	"settings.agentAccounts.signedIn": "Oturum açık",
 	"settings.agentAccounts.problem.slow": "{{provider}} sınırlarını çok geç bildiriyor. Birazdan yeniden denenecek.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}}, sınırlarının ne sıklıkta denetlenebileceğini kısıtlıyor. Daha sonra yeniden denenecek.",
 	"settings.agentAccounts.problem.unavailable": "Sınırlar şu anda denetlenemedi. Birazdan yeniden denenecek.",

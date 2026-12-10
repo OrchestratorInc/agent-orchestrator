@@ -5188,6 +5188,7 @@
 	"settings.agentAccounts.makeDefault": "设为默认",
 	"settings.agentAccounts.refresh": "刷新限额",
 	"settings.agentAccounts.signedOut": "已退出登录",
+	"settings.agentAccounts.signedIn": "已登录",
 	"settings.agentAccounts.problem.slow": "{{provider}} 报告限额的时间过长。稍后将重试。",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} 正在限制限额的检查频率。稍后将重试。",
 	"settings.agentAccounts.problem.unavailable": "目前无法检查限额。稍后将重试。",

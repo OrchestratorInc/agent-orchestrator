@@ -5206,6 +5206,7 @@
 	"settings.agentAccounts.makeDefault": "기본값으로 설정",
 	"settings.agentAccounts.refresh": "한도 새로 고침",
 	"settings.agentAccounts.signedOut": "로그아웃됨",
+	"settings.agentAccounts.signedIn": "로그인됨",
 	"settings.agentAccounts.problem.slow": "{{provider}}이(가) 한도를 알려 주는 데 너무 오래 걸렸습니다. 곧 다시 시도합니다.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}}이(가) 한도 확인 빈도를 제한하고 있습니다. 나중에 다시 시도합니다.",
 	"settings.agentAccounts.problem.unavailable": "지금은 한도를 확인할 수 없습니다. 곧 다시 시도합니다.",

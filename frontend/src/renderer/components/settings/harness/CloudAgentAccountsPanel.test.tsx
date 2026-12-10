@@ -72,12 +72,14 @@ describe("CloudAgentAccountsPanel", () => {
 	it("lists the agent's accounts as the local Account tab does", async () => {
 		renderPanel();
 		await screen.findByText("work@example.com");
-		expect(within(row("a-1")).getByText("Pro plan")).toBeInTheDocument();
+		expect(within(row("a-1")).getByText("Pro plan · Signed in")).toBeInTheDocument();
 		expect(within(row("a-1")).getByText("Default for new tasks")).toBeInTheDocument();
 		expect(within(row("a-2")).getByText("Personal")).toBeInTheDocument();
-		expect(within(row("a-2")).getByText("me@example.com")).toBeInTheDocument();
+		expect(within(row("a-2")).getByText("me@example.com · Signed in")).toBeInTheDocument();
 		expect(within(row("a-3")).getByText("Codex API key")).toBeInTheDocument();
 		expect(within(row("a-3")).getByText("Logged in without a subscription")).toBeInTheDocument();
+		expect(within(row("a-4")).getByText("old@example.com")).toBeInTheDocument();
+		expect(within(row("a-4")).getByText("Signed out")).toBeInTheDocument();
 		expect(within(row("a-4")).getByText("The login was revoked.")).toBeInTheDocument();
 		expect(within(row("a-4")).getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
 		expect(within(row("a-4")).queryByRole("button", { name: "Make default" })).toBeNull();
