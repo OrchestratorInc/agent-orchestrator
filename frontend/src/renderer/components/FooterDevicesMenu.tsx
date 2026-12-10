@@ -46,10 +46,10 @@ type View = "list" | "pair";
  * phone is in. With the connection off, or for anything beyond the code, the
  * full Connect mobile page in Settings takes over.
  *
- * `onOpenConnectPage` opens that page ready to pair, which turns the
- * connection on; `onOpenDevicesPage` only shows it, for looking at a device.
- * Turning the connection on makes a new password, which unpairs every device,
- * so with phones paired (or a list not yet read) the menu only shows the page.
+ * `onOpenDevicesPage` shows that page. The menu never asks it to pair, which
+ * would turn the connection on: that makes a new password, which unpairs every
+ * device, and a phone can pair between any check here and the page acting on
+ * it. Turning the connection on stays the user's choice there.
  */
 /** How many successful device-list reads the cache has seen. */
 function listDataCount(queryClient: QueryClient): number {
@@ -62,12 +62,10 @@ function sameDevice(a: MobileDevice, b: MobileDevice): boolean {
 }
 
 export function FooterDevicesMenu({
-	onOpenConnectPage,
 	onOpenDevicesPage,
 	tabIndex,
 	rail = false,
 }: {
-	onOpenConnectPage: () => void;
 	onOpenDevicesPage: () => void;
 	tabIndex?: number;
 	/** The collapsed sidebar's icon rail: a rail button, and the menu opens to its right. */
@@ -238,28 +236,21 @@ export function FooterDevicesMenu({
 
 	// The connection is off (Connect chosen before the status came back), or no
 	// address can reach this computer: the code can never be drawn here, so hand
-	// over to the page that turns the connection on and explains what is missing.
+	// over to the page, which explains what is missing and offers to turn it on.
 	const data = status.data;
 	const unreachable =
 		enabled && !data?.endpoints?.[0] && (data?.noPublicTunnel === true || data?.tunnel?.supported === false || Boolean(data?.tunnel?.lastError));
 	const handOff = view === "pair" && pairedName === null && data !== undefined && (!enabled || unreachable);
-	// Turning the connection on unpairs every device, so with any paired, or a
-	// list not known to be current (unread, being read again, or its last read
-	// failed), the page opens without turning it on: that stays the user's
-	// choice there, beside what it costs. A cached "on" or empty list is no
-	// guard, since either may have changed since it was read.
-	const mayUnpair = devices.data === undefined || devices.isFetching || devices.isError || listed.length > 0;
-	const openConnectPage = mayUnpair ? onOpenDevicesPage : onOpenConnectPage;
 	useEffect(() => {
 		if (!handOff) return;
 		setOpen(false);
 		setView("list");
-		openConnectPage();
-	}, [handOff, openConnectPage]);
+		onOpenDevicesPage();
+	}, [handOff, onOpenDevicesPage]);
 
 	const startPairing = (event: Event) => {
-		// The Connect mobile page turns the connection on and explains what it needs.
-		if (status.data && !enabled) return openConnectPage();
+		// The Connect mobile page explains what it needs and offers to turn the connection on.
+		if (status.data && !enabled) return onOpenDevicesPage();
 		event.preventDefault();
 		// Each attempt gets its own code: one shown before may have been redeemed
 		// since, and the daemon refuses a code twice. The list is read again too,
@@ -458,10 +449,7 @@ export function FooterDevicesMenu({
 								onSelect={() => {
 									setOpen(false);
 									setView("list");
-									// Guarded like Connect: the status may still be unread, and
-									// pairing from Settings would turn the connection on and
-									// unpair the devices listed.
-									openConnectPage();
+									onOpenDevicesPage();
 								}}
 							>
 								<Settings aria-hidden="true" />

@@ -1648,7 +1648,7 @@ projects={workspaceError ? null : (
 							)}
 							threadsActive={selection.isThreads}
 							threadsUnread={threads.count}
-							devices={<FooterDevicesMenu onOpenConnectPage={selection.goConnectMobile} onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
+							devices={<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
 							leading={
 								<FooterAppMenu
 									onOpenSettings={() => selection.goGlobalSettings()}
@@ -1698,7 +1698,6 @@ projects={workspaceError ? null : (
 						</Tooltip>
 						{/* The footer's Devices menu, opening beside the rail. */}
 						<FooterDevicesMenu
-							onOpenConnectPage={selection.goConnectMobile}
 							onOpenDevicesPage={selection.goMobileDevices}
 							rail
 							tabIndex={isCollapsed ? 0 : -1}

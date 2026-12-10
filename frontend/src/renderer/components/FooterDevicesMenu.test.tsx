@@ -46,16 +46,16 @@ const onStatus = {
 	endpoints: [{ kind: "lan", host: "192.168.1.2", port: 3001 }],
 };
 
-function renderMenu(onOpenConnectPage = vi.fn(), onOpenDevicesPage = vi.fn(), rail = false) {
+function renderMenu(onOpenDevicesPage = vi.fn(), rail = false) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={client}>
 			<TooltipProvider delayDuration={0}>
-				<FooterDevicesMenu onOpenConnectPage={onOpenConnectPage} onOpenDevicesPage={onOpenDevicesPage} rail={rail} />
+				<FooterDevicesMenu onOpenDevicesPage={onOpenDevicesPage} rail={rail} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
-	return { onOpenConnectPage, onOpenDevicesPage, client };
+	return { onOpenDevicesPage, client };
 }
 
 describe("FooterDevicesMenu", () => {
@@ -105,13 +105,13 @@ describe("FooterDevicesMenu", () => {
 		let resolveStatus: (value: unknown) => void = () => {};
 		mocks.status.mockReturnValue(new Promise((resolve) => { resolveStatus = resolve; }));
 		const user = userEvent.setup();
-		const { onOpenConnectPage } = renderMenu();
+		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
-		expect(onOpenConnectPage).not.toHaveBeenCalled();
+		expect(onOpenDevicesPage).not.toHaveBeenCalled();
 
 		resolveStatus({ ...onStatus, enabled: false });
-		await waitFor(() => expect(onOpenConnectPage).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(onOpenDevicesPage).toHaveBeenCalledTimes(1));
 		await waitFor(() => expect(screen.queryByTestId("devices-connect")).toBeNull());
 	});
 
@@ -200,7 +200,7 @@ describe("FooterDevicesMenu", () => {
 	it("opens from the collapsed rail with the same list and badge", async () => {
 		mocks.devices.mockResolvedValue([iphone]);
 		const user = userEvent.setup();
-		renderMenu(vi.fn(), vi.fn(), true);
+		renderMenu(vi.fn(), true);
 		const trigger = await screen.findByRole("button", { name: "Devices, Connected" });
 		expect(trigger).toHaveAttribute("data-testid", "rail-devices-menu");
 		expect(trigger.querySelector("[data-devices-live]")).not.toBeNull();
@@ -278,22 +278,24 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Waiting for your phone…");
 	}, 10_000);
 
-	it("says a failed list read after the code is up even when the clock stands still", async () => {
-		// Every read lands at the same clock time, so only the query's own state can
-		// tell the failure is the latest read.
-		const frozen = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+	it("says a failed list read after the code is up even when it lands at the last good read's time", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		const { client } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		// The clock reads the last good read's time again (it moved backwards), so
+		// only the query's own state can tell the failure is the latest read.
+		const lastGood = client.getQueryState(mobileDevicesQueryKey)?.dataUpdatedAt ?? 0;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(lastGood);
 		try {
-			mocks.devices.mockResolvedValue([]);
-			const user = userEvent.setup();
-			renderMenu();
-			await user.click(await screen.findByRole("button", { name: "Devices" }));
-			await user.click(await screen.findByTestId("devices-connect"));
-			expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 			mocks.devices.mockRejectedValue(new Error("boom"));
 			expect(await screen.findByTestId("devices-list-retry", {}, { timeout: 4000 })).toBeInTheDocument();
+			expect(client.getQueryState(mobileDevicesQueryKey)?.errorUpdatedAt).toBe(lastGood);
 			expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
 		} finally {
-			frozen.mockRestore();
+			clock.mockRestore();
 		}
 	}, 10_000);
 
@@ -315,11 +317,11 @@ describe("FooterDevicesMenu", () => {
 		mocks.devices.mockResolvedValue([]);
 		mocks.code.mockReturnValue(new Promise(() => {}));
 		const user = userEvent.setup();
-		const { onOpenConnectPage } = renderMenu();
+		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		await user.click(await screen.findByTestId("devices-open-settings"));
-		expect(onOpenConnectPage).toHaveBeenCalledTimes(1);
+		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
 	});
 
 	it("only shows the Connect mobile page while a cached empty list is being read again", async () => {
@@ -328,14 +330,13 @@ describe("FooterDevicesMenu", () => {
 		mocks.devices.mockReturnValue(new Promise(() => {}));
 		mocks.status.mockResolvedValue({ ...onStatus, enabled: false });
 		const user = userEvent.setup();
-		const { onOpenConnectPage, onOpenDevicesPage, client } = renderMenu();
+		const { onOpenDevicesPage, client } = renderMenu();
 		client.setQueryData(mobileDevicesQueryKey, []);
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		await user.click(await screen.findByTestId("devices-connect"));
 		await waitFor(() => expect(onOpenDevicesPage).toHaveBeenCalledTimes(1));
-		expect(onOpenConnectPage).not.toHaveBeenCalled();
 	});
 
 	it("only shows the Connect mobile page from Open in Settings while phones are paired, even with the connection read as on", async () => {
@@ -344,13 +345,12 @@ describe("FooterDevicesMenu", () => {
 		mocks.devices.mockResolvedValue([iphone]);
 		mocks.code.mockReturnValue(new Promise(() => {}));
 		const user = userEvent.setup();
-		const { onOpenConnectPage, onOpenDevicesPage } = renderMenu();
+		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: /^Devices/ }));
 		await screen.findByText("iPhone 17 Pro");
 		await user.click(await screen.findByTestId("devices-connect"));
 		await user.click(await screen.findByTestId("devices-open-settings"));
 		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
-		expect(onOpenConnectPage).not.toHaveBeenCalled();
 	});
 
 	it("only shows the Connect mobile page from Open in Settings while phones are paired and the status is unread", async () => {
@@ -359,13 +359,12 @@ describe("FooterDevicesMenu", () => {
 		mocks.devices.mockResolvedValue([iphone]);
 		mocks.status.mockReturnValue(new Promise(() => {}));
 		const user = userEvent.setup();
-		const { onOpenConnectPage, onOpenDevicesPage } = renderMenu();
+		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: /^Devices/ }));
 		await screen.findByText("iPhone 17 Pro");
 		await user.click(await screen.findByTestId("devices-connect"));
 		await user.click(await screen.findByTestId("devices-open-settings"));
 		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
-		expect(onOpenConnectPage).not.toHaveBeenCalled();
 	});
 
 	it("hands keyboard focus to the next view when Connect or Back swaps it", async () => {
@@ -391,14 +390,14 @@ describe("FooterDevicesMenu", () => {
 		mocks.devices.mockResolvedValue([]);
 		mocks.status.mockResolvedValue({ ...onStatus, enabled: false });
 		const user = userEvent.setup();
-		const { onOpenConnectPage } = renderMenu();
+		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await screen.findByText("Your agents, on your phone");
 		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
 		// Let the status land: an unknown status still opens the in-menu code.
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		await user.click(await screen.findByTestId("devices-connect"));
-		expect(onOpenConnectPage).toHaveBeenCalledTimes(1);
+		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
 	});
 
 	it("only shows the Connect mobile page when the connection is off and phones are paired", async () => {
@@ -406,24 +405,22 @@ describe("FooterDevicesMenu", () => {
 		mocks.devices.mockResolvedValue([iphone]);
 		mocks.status.mockResolvedValue({ ...onStatus, enabled: false });
 		const user = userEvent.setup();
-		const { onOpenConnectPage, onOpenDevicesPage } = renderMenu();
+		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices, Connected" }));
 		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		await user.click(await screen.findByTestId("devices-connect"));
 		await waitFor(() => expect(onOpenDevicesPage).toHaveBeenCalledTimes(1));
-		expect(onOpenConnectPage).not.toHaveBeenCalled();
 	});
 
 	it("opens a device on the Connect mobile page without asking it to pair", async () => {
 		mocks.devices.mockResolvedValue([iphone]);
 		const user = userEvent.setup();
-		const { onOpenConnectPage, onOpenDevicesPage } = renderMenu();
+		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices, Connected" }));
 		await user.click(await screen.findByText("iPhone 17 Pro"));
 		// Pairing turns the connection on; looking at a device must not.
 		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
-		expect(onOpenConnectPage).not.toHaveBeenCalled();
 	});
 
 	it.each([
