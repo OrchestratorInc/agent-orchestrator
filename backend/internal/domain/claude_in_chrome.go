@@ -6,8 +6,10 @@ type ClaudeInChromeMode string
 const (
 	// ClaudeInChromeFollow leaves the choice to Claude's own setting.
 	ClaudeInChromeFollow ClaudeInChromeMode = ""
-	ClaudeInChromeOn     ClaudeInChromeMode = "on"
-	ClaudeInChromeOff    ClaudeInChromeMode = "off"
+	// ClaudeInChromeOn turns Claude in Chrome on for every Claude launch.
+	ClaudeInChromeOn ClaudeInChromeMode = "on"
+	// ClaudeInChromeOff turns Claude in Chrome off for every Claude launch.
+	ClaudeInChromeOff ClaudeInChromeMode = "off"
 )
 
 // Valid reports whether m is a mode the app stores.
