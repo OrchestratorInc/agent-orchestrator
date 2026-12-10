@@ -45,8 +45,16 @@ function setActivePreviewRow(row: HTMLElement | undefined) {
 		activePreviewRow.removeAttribute("data-preview-lit");
 	}
 	activePreviewRow = row;
-	pointerOverOtherNavRow = Boolean(row && hoveredRow && hoveredRow !== row);
+	pointerOverOtherNavRow = Boolean(row && isPointerOverOtherNavRow(row));
 	syncPreviewLit();
+}
+
+// A preview opened by keyboard focus while the pointer rests on another nav row,
+// including a folder header that is not a session row, must not light its row.
+function isPointerOverOtherNavRow(row: Element): boolean {
+	if (hoveredRow) return hoveredRow !== row;
+	if (!lastPointer || typeof document === "undefined") return false;
+	return isOtherNavRow(document.elementFromPoint(lastPointer.x, lastPointer.y), row);
 }
 
 function isOtherNavRow(relatedTarget: EventTarget | null, currentRow: Element): boolean {
