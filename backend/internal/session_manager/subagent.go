@@ -504,18 +504,25 @@ func (m *Manager) EndSubagents(ctx context.Context, id domain.SessionID) error {
 	if err != nil || !found {
 		return err
 	}
-	recs, err := m.familyRecords(ctx, rec.ProjectID)
+	subagents, err := m.subagentsOf(ctx, rec)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, child := range recs {
-		if child.Kind == domain.KindSubagent && child.ParentSessionID == id && !child.IsTerminated {
+	for _, child := range subagents {
+		if !child.IsTerminated {
 			_, err := m.Kill(ctx, child.ID)
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (m *Manager) subagentsOf(ctx context.Context, rec domain.SessionRecord) ([]domain.SessionRecord, error) {
+	recs, err := m.familyRecords(ctx, rec.ProjectID)
+	return slices.DeleteFunc(recs, func(child domain.SessionRecord) bool {
+		return child.Kind != domain.KindSubagent || child.ParentSessionID != rec.ID
+	}), err
 }
 
 func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecord) (domain.ConversationSettings, error) {

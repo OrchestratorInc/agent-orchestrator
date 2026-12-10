@@ -106,7 +106,7 @@ export function useComposerReferences(session: WorkspaceSession, hostId: string 
 	const readiness = useAgentReadinessQuery(enabled && asked, hostId).data;
 	const agents = useMemo(
 		() => readiness?.agents
-			.filter((agent) => agent.installation.state === "installed" && isLaunchableAgent(agent))
+			?.filter((agent) => agent.installation.state === "installed" && isLaunchableAgent(agent))
 			.map((agent) => ({ provider: agent.id, title: agentLabel(agent.id) })),
 		[readiness],
 	);

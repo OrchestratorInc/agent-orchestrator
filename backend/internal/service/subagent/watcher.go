@@ -224,8 +224,10 @@ func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (
 	switch {
 	case rec.ProvisionState == domain.SessionProvisionFailed:
 		return 0, w.file(ctx, rec, "start:"+string(rec.ID), domain.ReportStuck, "It could not start: "+rec.ProvisionError)
-	case rec.ProvisionState.IsProvisioning() || rec.Activity.State == domain.ActivityActive:
+	case rec.ProvisionState.IsProvisioning():
 		return 0, nil
+	case rec.Activity.State == domain.ActivityActive:
+		return 0, w.store.AbandonReportsFrom(ctx, rec.ID, domain.ReportNeedsInput)
 	case rec.Activity.State == domain.ActivityWaitingInput || rec.Activity.State == domain.ActivityBlocked:
 		return 0, w.fileQuestions(ctx, rec)
 	}

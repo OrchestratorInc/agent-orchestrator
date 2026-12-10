@@ -8,7 +8,7 @@
  * instructions from the parent agent.
  */
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { InspectorSection } from "@aoagents/product-ui";
 import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Plus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
@@ -298,13 +298,19 @@ function SubagentConversation({
 		// A subagent's result is its last message, so it is already there.
 		return subagentKind ? { ...transcript, report: undefined } : transcript;
 	}, [agent, childItems, childSession, hasOlder, subagentKind]);
+	const [openNested, setOpenNested] = useState<string>();
+	// A subagent that takes messages opens at its newest one and follows it.
+	const transcript = useRef<HTMLDivElement>(null);
+	const atEnd = useRef(subagentKind);
+	useLayoutEffect(() => {
+		if (atEnd.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+	}, [shown, openNested]);
 	const nestedSessions = useSubagentSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
 	const nestedReports = useWorkerUpdateIndex(childItems)?.latest;
 	const nested = useMemo(
 		() => (childItems && nestedReports ? nestedSubagents(childItems, nestedReports, nestedSessions) : undefined),
 		[childItems, nestedReports, nestedSessions],
 	);
-	const [openNested, setOpenNested] = useState<string>();
 	const openNestedLink = useCallback(
 		(sessionId: string) => {
 			const launch = nested?.launches.find((entry) => launchedSession(entry) === sessionId);
@@ -363,9 +369,13 @@ function SubagentConversation({
 				{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
 			</div>
 			{/* Scrolls like the chat beside it: no painted track, and long words wrap instead of widening it. */}
-			<div className={cn("cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word", subagentKind && "flex flex-col-reverse")}>
-			{/* Reversed, the box starts at its newest message and stays there as more arrive. */}
-			<div className={cn(subagentKind && "mb-auto")}>
+			<div
+				ref={transcript}
+				onScroll={({ currentTarget: box }) => {
+					atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+				}}
+				className="cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word"
+			>
 				{childSession && (child.unavailable || child.error) ? (
 					<p role="status" className="pb-3 text-caption text-passive">{child.unavailable?.message ?? child.error}</p>
 				) : null}
@@ -380,18 +390,17 @@ function SubagentConversation({
 					<ChatLinkSessionScope sessionId={linkScope}>
 						<ChatSubagentLinks open={openNestedLink}>
 							<OpenSubagentContext.Provider value={setOpenNested}>
-							<SubagentTranscript
-								agent={shown}
-								nested={nested}
-								disclosureKey={`subagent-panel:${agent.launch.id}`}
-								disclosureOverrides={disclosureOverrides}
-								onDisclosureChange={onDisclosureChange}
-							/>
+								<SubagentTranscript
+									agent={shown}
+									nested={nested}
+									disclosureKey={`subagent-panel:${agent.launch.id}`}
+									disclosureOverrides={disclosureOverrides}
+									onDisclosureChange={onDisclosureChange}
+								/>
 							</OpenSubagentContext.Provider>
 						</ChatSubagentLinks>
 					</ChatLinkSessionScope>
 				</ChatImageSessionScope>
-			</div>
 			</div>
 			{subagentKind && childSession && childSnapshot && !session?.isTerminated ? (
 				<SubagentComposer sessionId={childSession} hostId={hostId} snapshot={childSnapshot} />
@@ -401,6 +410,7 @@ function SubagentConversation({
 		</>
 	);
 }
+
 /**
  * Where a chat has its composer, a provider's own subagent shows the side chat's composer
  * switched off: why it takes no message, in place of "Message the agent…", over the same

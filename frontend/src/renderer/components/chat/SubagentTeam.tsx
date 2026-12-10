@@ -471,7 +471,7 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 			// Only a child still at work is starting; one that ended before any step says so.
 			if (!isUnfinished(agent)) value = "empty";
 			text = t(isUnfinished(agent) ? "chat.subagent.line.starting" : "chat.subagent.empty");
-		} else if (line.kind === "said") text = line.text;
+		} else if (line.kind === "said") text = firstLine(plainText(line.text));
 		else if (line.kind === "tool") text = line.name;
 		else {
 			const verb = line.kind === "command"

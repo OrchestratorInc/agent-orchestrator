@@ -112,7 +112,7 @@ func TestIsolatedSubagentGetsAWorktreeAtItsParentsCommit(t *testing.T) {
 	}
 }
 
-func TestKillEndsSubagentsBeforeTheirFolderGoes(t *testing.T) {
+func TestArchiveAndDeleteTakeSubagentsAlong(t *testing.T) {
 	launcher := &recordingLauncher{}
 	m, st, _ := newChatManager(t, launcher)
 	deferred := deferredBackground(m)
@@ -138,6 +138,9 @@ func TestKillEndsSubagentsBeforeTheirFolderGoes(t *testing.T) {
 	}
 	if m.workspace.(*fakeWorkspace).destroyed != 1 || !st.sessions[nested.ID].IsTerminated {
 		t.Fatalf("destroyed = %d nested = %+v", m.workspace.(*fakeWorkspace).destroyed, st.sessions[nested.ID])
+	}
+	if err := m.DeleteSession(context.Background(), parent.ID, true); err != nil || len(st.sessions) != 0 {
+		t.Fatalf("delete: %v, left %+v", err, st.sessions)
 	}
 }
 
