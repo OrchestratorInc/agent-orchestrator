@@ -2567,7 +2567,7 @@ func TestFetchReviewThreadsFetchesOneOlderPageWhenOldestUnresolved(t *testing.T)
 func installCheckRunsFake(t *testing.T, f *fakeGH, owner, repo, sha string, mu *sync.Mutex, runs *[]map[string]any) {
 	t.Helper()
 	path := repoPath(owner, repo, "commits", sha, "check-runs")
-	f.on(http.MethodGet, path, func(w http.ResponseWriter, r *http.Request) {
+	f.on(http.MethodHead, path, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		perPage := 100
@@ -2682,7 +2682,7 @@ func TestCommitChecksGuard_PaginatedFingerprintInvalidatesLaterPageRun(t *testin
 		page2 []map[string]any
 	}{page1: page1, page2: page2}
 
-	f.on(http.MethodGet, path, func(w http.ResponseWriter, r *http.Request) {
+	serve := func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		pageNum := 1
@@ -2701,8 +2701,13 @@ func TestCommitChecksGuard_PaginatedFingerprintInvalidatesLaterPageRun(t *testin
 		body, _ := json.Marshal(map[string]any{"total_count": 150, "check_runs": shown})
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("ETag", fmt.Sprintf(`W/"%x"`, sha256.Sum256(body)))
+		if pageNum == 1 {
+			w.Header().Set("Link", `<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=2>; rel="last"`)
+		}
 		_, _ = w.Write(body)
-	})
+	}
+	f.on(http.MethodHead, path, serve)
+	f.on(http.MethodGet, path, serve)
 	p := newProviderForTest(t, f)
 	repoRef := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: repo, Repo: owner + "/" + repo}
 
@@ -3057,10 +3062,9 @@ func TestListPRsByRepoErrors(t *testing.T) {
 func TestRepoPRListGuardCoversEveryState(t *testing.T) {
 	f := newFakeGH(t)
 	var query url.Values
-	f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
+	f.on(http.MethodHead, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
 		query = r.URL.Query()
 		w.Header().Set("ETag", "v1")
-		_, _ = w.Write([]byte("[]"))
 	})
 	if _, err := newProviderForTest(t, f).RepoPRListGuard(ctx(), prListRepo, ""); err != nil {
 		t.Fatal(err)

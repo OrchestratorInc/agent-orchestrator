@@ -145,22 +145,23 @@ func NewClient(opts ClientOptions) *Client {
 type RESTResponse struct {
 	StatusCode  int
 	NotModified bool
+	HasNextPage bool
 	ETag        string
 	Body        []byte
 }
 
-// doRESTWithETag performs one REST GET with an explicit caller-owned ETag.
+// doRESTWithETag performs one REST GET or HEAD with an explicit caller-owned ETag.
 // Unlike doREST, it does not replay cached bodies or mutate the client's
 // internal compatibility cache; it exists for the provider-neutral SCM observer,
 // whose ETag cache belongs to the observer orchestration layer.
-func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, etag string) (RESTResponse, error) {
+func (c *Client) doRESTWithETag(ctx context.Context, method, path string, q url.Values, etag string) (RESTResponse, error) {
 	u, err := c.restURL(path, q)
 	if err != nil {
 		return RESTResponse{}, errors.Errorf("github scm: build %s URL: %w", path, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, method, u, http.NoBody)
 	if err != nil {
-		return RESTResponse{}, errors.Errorf("github scm: build GET %s request: %w", path, err)
+		return RESTResponse{}, errors.Errorf("github scm: build %s %s request: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -173,7 +174,7 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return RESTResponse{}, errors.Errorf("github scm: GET %s: %w", path, err)
+		return RESTResponse{}, errors.Errorf("github scm: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotModified {
@@ -184,7 +185,8 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 		return RESTResponse{}, errors.Errorf("github scm: read %s body: %w", path, readErr)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return RESTResponse{StatusCode: resp.StatusCode, ETag: resp.Header.Get("ETag"), Body: b}, nil
+		hasNext := strings.Contains(resp.Header.Get("Link"), `rel="next"`)
+		return RESTResponse{StatusCode: resp.StatusCode, HasNextPage: hasNext, ETag: resp.Header.Get("ETag"), Body: b}, nil
 	}
 	err = classifyError(resp, b)
 	if errors.Is(err, ErrAuthFailed) {

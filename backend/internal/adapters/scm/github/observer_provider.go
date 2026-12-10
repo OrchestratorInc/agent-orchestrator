@@ -57,7 +57,7 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 	q.Set("sort", "updated")
 	q.Set("direction", "desc")
 	q.Set("per_page", "1")
-	resp, err := p.client.doRESTWithETag(ctx, repoPath(repo.Owner, repo.Name, "pulls"), q, etag)
+	resp, err := p.client.doRESTWithETag(ctx, http.MethodHead, repoPath(repo.Owner, repo.Name, "pulls"), q, etag)
 	if err != nil {
 		return ports.SCMGuardResult{}, err
 	}
@@ -273,14 +273,14 @@ type restCommitCheckRun struct {
 // represent all runs that contribute to the state, and paginating plus
 // fingerprinting stays correct when a commit carries more than one page of
 // runs. DefaultPRMaxAge remains the safety backstop for PR metadata changes not
-// represented by check-state guards.
+// represented by check-state guards. HEAD skips a body of about 80 KB.
 func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, headSHA, etag string) (ports.SCMGuardResult, error) {
 	if strings.TrimSpace(headSHA) == "" {
 		return ports.SCMGuardResult{}, errors.Errorf("%w: empty head sha", ErrNotFound)
 	}
 	q := url.Values{}
 	q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
-	resp, err := p.client.doRESTWithETag(ctx, repoPath(repo.Owner, repo.Name, "commits", headSHA, "check-runs"), q, etag)
+	resp, err := p.client.doRESTWithETag(ctx, http.MethodHead, repoPath(repo.Owner, repo.Name, "commits", headSHA, "check-runs"), q, etag)
 	if err != nil {
 		return ports.SCMGuardResult{}, err
 	}
@@ -289,18 +289,11 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 		// run for the overwhelmingly common single-page case.
 		return ports.SCMGuardResult{ETag: firstNonEmptyHeader(resp.ETag, etag), NotModified: true}, nil
 	}
-	page, err := decodeRestCheckRunsPage(resp.Body)
-	if err != nil {
-		// Decode failure is unexpected but shouldn't block the whole repo poll.
-		// Return NotModified=false with no ETag so the observer falls back to the
-		// full GraphQL refresh path; DefaultPRMaxAge bounds staleness.
-		return ports.SCMGuardResult{}, nil //nolint:nilerr // decode failure falls back to the max-age refresh path
-	}
-	if page.TotalCount > len(page.CheckRuns) {
+	if resp.HasNextPage {
 		// The commit has more runs than one page fits; rely on a stable
 		// fingerprint over the complete set instead of a single page's ETag so a
 		// transition on a later page still invalidates the guard.
-		runs, err := p.fetchRemainingCommitCheckRuns(ctx, repo, headSHA, page)
+		runs, err := p.fetchCommitCheckRuns(ctx, repo, headSHA)
 		if err != nil {
 			return ports.SCMGuardResult{}, err
 		}
@@ -324,11 +317,10 @@ func decodeRestCheckRunsPage(body []byte) (restCheckRunsPage, error) {
 	return page, nil
 }
 
-// fetchRemainingCommitCheckRuns gathers the check runs a commit carries beyond
-// the first page and returns every run across all pages.
-func (p *Provider) fetchRemainingCommitCheckRuns(ctx context.Context, repo ports.SCMRepo, headSHA string, page restCheckRunsPage) ([]restCommitCheckRun, error) {
-	runs := append([]restCommitCheckRun(nil), page.CheckRuns...)
-	for pageNum := 2; len(runs) < page.TotalCount && pageNum <= githubCheckRunsMaxPages; pageNum++ {
+// fetchCommitCheckRuns returns every check run of a commit across all pages.
+func (p *Provider) fetchCommitCheckRuns(ctx context.Context, repo ports.SCMRepo, headSHA string) ([]restCommitCheckRun, error) {
+	var runs []restCommitCheckRun
+	for pageNum := 1; pageNum <= githubCheckRunsMaxPages; pageNum++ {
 		q := url.Values{}
 		q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
 		q.Set("page", strconv.Itoa(pageNum))
@@ -336,12 +328,12 @@ func (p *Provider) fetchRemainingCommitCheckRuns(ctx context.Context, repo ports
 		if err != nil {
 			return nil, err
 		}
-		next, err := decodeRestCheckRunsPage(resp.Body)
+		page, err := decodeRestCheckRunsPage(resp.Body)
 		if err != nil {
 			return nil, err
 		}
-		runs = append(runs, next.CheckRuns...)
-		if len(next.CheckRuns) == 0 {
+		runs = append(runs, page.CheckRuns...)
+		if len(page.CheckRuns) == 0 || len(runs) >= page.TotalCount {
 			break
 		}
 	}
