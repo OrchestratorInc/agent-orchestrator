@@ -938,6 +938,206 @@ func TestFailedBackgroundWakeSettlesAllQueuedMessagesOnce(t *testing.T) {
 	t.Fatalf("queued turns were not settled after wake failure; wake attempts=%d", wakeCalls.Load())
 }
 
+// errSlowWake is how the provider reports AO's own deadline cutting a history
+// load short: a history-load failure, not a context error.
+var errSlowWake = errors.New(`chat conversation history load failed: ACP session/load: {"code":-32603,"message":"Internal error","data":{"error":"context deadline exceeded"}}`)
+
+// backgroundWakeHarness hibernates a chat and returns a service whose wake runs
+// attempt, numbered from 1, then starts the resumed conversation.
+func backgroundWakeHarness(t *testing.T, attempt func(ctx context.Context, n int32) error) (*harness, *chatsvc.Service, *fakeConversation, *atomic.Int32) {
+	t.Helper()
+	h, old := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("hibernate = %v, %v", hibernated, err)
+	}
+	resumed := newFakeConversation()
+	resumed.turnSeq = 1
+	wakeService := chatsvc.New(chatsvc.Options{
+		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
+		Drivers:  fakeRegistry{driver: fakeDriver{conv: resumed}},
+		Activity: h.activity, Log: slog.New(slog.DiscardHandler), Now: h.now,
+		NewID: func() string { return "wake-retry" },
+	})
+	t.Cleanup(func() { _ = wakeService.Stop(context.Background(), testSession) })
+	var calls atomic.Int32
+	wakeService.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
+		n := calls.Add(1)
+		// A wake clears the hibernation marker before it launches the agent,
+		// so a later attempt resumes a stopped agent.
+		rec, found, err := h.st.GetSession(ctx, id)
+		if err != nil || !found {
+			return fmt.Errorf("read session: found=%v err=%w", found, err)
+		}
+		if rec.HibernatedAt != nil {
+			if cleared, err := h.st.SetSessionHibernated(ctx, id, rec.Revision, nil); err != nil || !cleared {
+				return fmt.Errorf("clear hibernation: applied=%v err=%w", cleared, err)
+			}
+		}
+		if err := attempt(ctx, n); err != nil {
+			return err
+		}
+		_, err = wakeService.Start(ctx, chatsvc.StartConfig{
+			SessionID: id, ProjectID: testProject, Harness: domain.HarnessCodex,
+			WorkspacePath: t.TempDir(), ProviderConversationID: old.ProviderConversationID(),
+		})
+		return err
+	})
+	return h, wakeService, resumed, &calls
+}
+
+// waitForDeadline stands in for an agent too slow to load its history before
+// the wake's deadline.
+func waitForDeadline(ctx context.Context) error {
+	<-ctx.Done()
+	return errSlowWake
+}
+
+// A wake that ran out of time is tried again before the queued message fails.
+func TestBackgroundWakeRetriesAWakeThatRanOutOfTime(t *testing.T) {
+	defer chatsvc.SetChatWakeLimit(200 * time.Millisecond)()
+	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, n int32) error {
+		if n == 1 {
+			return waitForDeadline(ctx)
+		}
+		return nil
+	})
+	turn, err := svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "send while cold", ClientMessageID: "cold-retry",
+	})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("cold send = %+v, %v", turn, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := resumed.sentTexts(); len(got) == 1 && got[0] == "send while cold" {
+			if calls.Load() != 2 {
+				t.Fatalf("wake attempts = %d, want 2", calls.Load())
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("queued message was not delivered after the retry; wake attempts=%d", calls.Load())
+}
+
+// The history load has a shorter deadline than the wake attempt. When that
+// deadline cuts the load short, the attempt's own context is still live, and
+// the wake is tried again all the same.
+func TestBackgroundWakeRetriesAWakeWhoseHistoryLoadRanOutOfTime(t *testing.T) {
+	defer chatsvc.SetChatWakeLimit(time.Second)()
+	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, n int32) error {
+		if n > 1 {
+			return nil
+		}
+		loadCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		<-loadCtx.Done()
+		if ctx.Err() != nil {
+			t.Errorf("the attempt's own deadline expired; the test needs the load's to expire first")
+		}
+		return fmt.Errorf("resume agent: chat resume failed: ACP session/load: %w", loadCtx.Err())
+	})
+	turn, err := svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "send while cold", ClientMessageID: "cold-load-retry",
+	})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("cold send = %+v, %v", turn, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := resumed.sentTexts(); len(got) == 1 && got[0] == "send while cold" {
+			if calls.Load() != 2 {
+				t.Fatalf("wake attempts = %d, want 2", calls.Load())
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("queued message was not delivered after the retry; wake attempts=%d", calls.Load())
+}
+
+// A sign-in demand or a refused history load that arrives as the attempt's
+// deadline passes is the provider's answer, so the wake is not tried again.
+func TestBackgroundWakeDoesNotRetryAProviderRefusalAtTheDeadline(t *testing.T) {
+	for name, refusal := range map[string]error{
+		"sign-in demand":       ports.ErrChatAuthRequired,
+		"refused history load": ports.ErrChatHistoryLoadFailed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer chatsvc.SetChatWakeLimit(100 * time.Millisecond)()
+			_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, _ int32) error {
+				<-ctx.Done()
+				return fmt.Errorf("resume agent: ACP session/load: %w", refusal)
+			})
+			ctx := context.Background()
+			turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: "send while cold", ClientMessageID: "cold-refusal",
+			})
+			if err != nil || turn.State != domain.TurnStateQueued {
+				t.Fatalf("cold send = %+v, %v", turn, err)
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				snapshot, err := svc.Snapshot(ctx, testSession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if last := snapshot.Turns[len(snapshot.Turns)-1]; last.State == domain.TurnStateFailed {
+					if calls.Load() != 1 {
+						t.Fatalf("wake attempts = %d, want 1", calls.Load())
+					}
+					if got := resumed.sentTexts(); len(got) != 0 {
+						t.Fatalf("provider received %v after the wake failed", got)
+					}
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Fatalf("queued message was not failed; wake attempts=%d", calls.Load())
+		})
+	}
+}
+
+// When every attempt runs out of time, the queued message fails with an error
+// that says so, rather than blaming the agent's history.
+func TestBackgroundWakeFailsQueuedMessageAfterEveryAttemptRanOutOfTime(t *testing.T) {
+	defer chatsvc.SetChatWakeLimit(100 * time.Millisecond)()
+	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, _ int32) error {
+		return waitForDeadline(ctx)
+	})
+	ctx := context.Background()
+	turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "send while cold", ClientMessageID: "cold-timeout",
+	})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("cold send = %+v, %v", turn, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snapshot, err := svc.Snapshot(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := snapshot.Turns[len(snapshot.Turns)-1]
+		if last.State == domain.TurnStateFailed {
+			if calls.Load() != 2 {
+				t.Fatalf("wake attempts = %d, want 2", calls.Load())
+			}
+			if !strings.Contains(last.ErrorMessage, chatsvc.ErrChatWakeTimedOut.Error()) ||
+				!strings.Contains(last.ErrorMessage, "tried 2 times") {
+				t.Fatalf("failure reason = %q, want the wake timeout and attempt count", last.ErrorMessage)
+			}
+			if got := resumed.sentTexts(); len(got) != 0 {
+				t.Fatalf("provider received %v after the wake failed", got)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("queued message was not failed; wake attempts=%d", calls.Load())
+}
+
 func TestSendAfterFailedHibernationCompletesShutdownBeforeWake(t *testing.T) {
 	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
 	conv.keepOpen = true
