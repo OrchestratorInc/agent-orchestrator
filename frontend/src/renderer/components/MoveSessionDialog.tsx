@@ -193,7 +193,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 					) : null}
 					<MoveWarnings warnings={result?.warnings} />
 				</div>
-				<div data-slot="dialog-footer" className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1")}>
+				{/* The buttons sit at the text's 20px inset on the right and bottom too
+				    (Interface v2 sets confirm footers to 12px), so the dialog reads even. */}
+				<div data-slot="dialog-footer" className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1 px-5! pb-5!")}>
 					{result ? (
 						<Button type="button" variant="primary" onClick={openMoved}>
 							{t("move.open")}
