@@ -31,7 +31,7 @@ function trackPercent(amount: number, max: number): string {
 }
 
 /** How far the file has loaded past the playhead, in seconds. */
-function bufferedEnd(video: HTMLVideoElement): number {
+export function bufferedEnd(video: HTMLVideoElement): number {
 	const ranges = video.buffered;
 	for (let index = 0; index < ranges.length; index++) {
 		if (ranges.start(index) <= video.currentTime && video.currentTime <= ranges.end(index)) return ranges.end(index);
