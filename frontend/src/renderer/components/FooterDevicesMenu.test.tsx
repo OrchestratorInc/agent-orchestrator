@@ -561,6 +561,23 @@ describe("FooterDevicesMenu", () => {
 		expect(onOpenDevicesPage).not.toHaveBeenCalled();
 	});
 
+	it("stops loading when another reader of the list answers, but not when a read is cancelled", async () => {
+		mocks.devices.mockReturnValue(new Promise(() => {}));
+		const user = userEvent.setup();
+		const { client } = renderMenu();
+		client.setQueryData(mobileDevicesQueryKey, []);
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		expect(await screen.findByText("Loading devices…")).toBeInTheDocument();
+		// A removal in Settings cancels the open read: that is no answer.
+		await act(async () => client.cancelQueries({ queryKey: mobileDevicesQueryKey }));
+		expect(screen.getByText("Loading devices…")).toBeInTheDocument();
+		// The replacement read comes from another reader (the sidebar's other
+		// Devices menu, or Settings), not this menu's own fetcher.
+		await act(async () => client.fetchQuery({ queryKey: mobileDevicesQueryKey, queryFn: async () => [] }));
+		expect(await screen.findByText("Your agents, on your phone")).toBeInTheDocument();
+		expect(screen.queryByText("Loading devices…")).toBeNull();
+	});
+
 	it("does not show the empty state while a cached empty list is read again", async () => {
 		let resolveList: (value: unknown) => void = () => {};
 		mocks.devices.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));

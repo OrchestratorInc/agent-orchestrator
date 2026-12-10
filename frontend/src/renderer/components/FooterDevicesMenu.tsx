@@ -98,23 +98,31 @@ export function FooterDevicesMenu({
 	const [pairedName, setPairedName] = useState<string | null>(null);
 	const pairing = open && view === "pair" && pairedName === null;
 
-	// List requests that came back, with a list or an error; a cancelled one does
-	// not count. A cache write (a revoke patching the list) is not an answer either.
+	// List requests that came back, with a list or an error, whoever started them
+	// (this menu, the sidebar's other Devices menu, or Settings). A cancelled one
+	// does not count, nor does a cache write (a revoke patching the list): only a
+	// fetch's own result, read from the query cache's events, so an answer that
+	// leaves the list and its time unchanged still counts.
 	const rosterAnswers = useRef(0);
-	const countAnswer = <T,>(request: Promise<T>, signal: AbortSignal): Promise<T> =>
-		request.then(
-			(value) => {
+	const [rosterAnswerTick, setRosterAnswerTick] = useState(0);
+	useEffect(
+		() =>
+			queryClient.getQueryCache().subscribe((event) => {
+				if (event.type !== "updated") return;
+				const action = event.action as { type: string; manual?: boolean; error?: unknown };
+				const answered =
+					(action.type === "success" && !action.manual) || (action.type === "error" && !isCancelledError(action.error));
+				if (!answered) return;
+				const key = event.query.queryKey;
+				if (key.length !== mobileDevicesQueryKey.length || !key.every((part, i) => part === mobileDevicesQueryKey[i])) return;
 				rosterAnswers.current++;
-				return value;
-			},
-			(error: unknown) => {
-				if (!signal.aborted) rosterAnswers.current++;
-				throw error;
-			},
-		);
+				setRosterAnswerTick((tick) => tick + 1);
+			}),
+		[queryClient],
+	);
 	const devices = useQuery({
 		queryKey: mobileDevicesQueryKey,
-		queryFn: ({ signal }) => countAnswer(fetchDevices({ signal: withDeadline(signal) }), signal),
+		queryFn: ({ signal }) => fetchDevices({ signal: withDeadline(signal) }),
 		refetchInterval: pairing ? PAIR_POLL_MS : IDLE_POLL_MS,
 		// The poll and the Try again row already retry, so a failure shows at once.
 		retry: false,
@@ -265,7 +273,7 @@ export function FooterDevicesMenu({
 						readSignal = signal;
 						if (baselineAttempt.current === attempt) baselineRequest.current = signal;
 						try {
-							return (fetched = await countAnswer(fetchDevices({ signal: withDeadline(signal) }), signal));
+							return (fetched = await fetchDevices({ signal: withDeadline(signal) }));
 						} finally {
 							if (baselineRequest.current === signal) baselineRequest.current = null;
 						}
@@ -416,7 +424,7 @@ export function FooterDevicesMenu({
 		if (rosterAnswers.current <= openAnswerMark.current) return;
 		setListStalled(false);
 		setOpenReading(false);
-	}, [devices.dataUpdatedAt, devices.errorUpdatedAt]);
+	}, [rosterAnswerTick]);
 	const hasRows = () =>
 		(queryClient.getQueryData<MobileDevice[]>(mobileDevicesQueryKey) ?? []).some((device) => device.kind !== "account");
 	// The list as it is now, for an opened menu or its Try again. With nothing
