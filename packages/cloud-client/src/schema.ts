@@ -2411,6 +2411,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The skills and commands this session's agent can run as `/name`, for the composer's `/` menu: what the running agent lists, less the built-ins AO's own controls own, then the sandbox's skills it does not list (the repository's, AO's bundled ones, and the session owner's personal skills). Answered by the session's worker. */
+        get: operations["listChatSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel": {
         parameters: {
             query?: never;
@@ -6743,6 +6763,18 @@ export interface components {
             providerId?: string;
             /** @description On a session's own list, a model its worker added only so the session keeps its own selection. The account's provider did not list it, so it is not kept as the account's. */
             sessionOnly?: boolean;
+        };
+        ChatSkill: {
+            name: string;
+            displayName: string;
+            description?: string;
+            /** @description Short provider-authored placeholder for the command's arguments. */
+            inputHint?: string;
+            /** @description Where the entry comes from. agent: the running agent listed it. repo: the repository's skill. ao: a skill AO installs. user: the session owner's personal skill. */
+            source?: string;
+        };
+        ChatSkillsResponse: {
+            skills: components["schemas"]["ChatSkill"][];
         };
         ChatModelsResponse: {
             models: components["schemas"]["ChatModel"][];
@@ -14647,6 +14679,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatModelsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listChatSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's skills and commands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSkillsResponse"];
                 };
             };
             default: components["responses"]["Error"];

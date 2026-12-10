@@ -1,16 +1,22 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 type hibernationSettingsService struct {
@@ -81,6 +87,46 @@ func TestSettingsSkillSharingRequiresBoolean(t *testing.T) {
 		if code := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.sharing != enabled {
 			t.Fatalf("enabled=%v status=%d stored=%v", enabled, code, svc.sharing)
 		}
+	}
+}
+
+func (s *skillSharingSettingsService) Get(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{SkillSharing: s.sharing}, nil
+}
+
+func TestSharedSkillsArePackedOnlyWhileSharing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".claude", "skills", "deploy")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: deploy\ndescription: Deploys.\n---\nRun it.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := &skillSharingSettingsService{}
+	router := chi.NewRouter()
+	(&SettingsController{Svc: svc}).Register(router)
+	get := func(target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		return w
+	}
+	var list SharedSkillsResponse
+	if w := get("/settings/skill-sharing/skills"); json.Unmarshal(w.Body.Bytes(), &list) != nil || list.Enabled || len(list.Skills) != 0 {
+		t.Fatalf("while off = %s", w.Body.String())
+	}
+	if w := get("/settings/skill-sharing/skills/deploy/bundle"); w.Code != http.StatusNotFound {
+		t.Fatalf("bundle while off = %d", w.Code)
+	}
+	svc.sharing = true
+	if w := get("/settings/skill-sharing/skills"); json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Skills) != 1 || list.Skills[0].Folder != "deploy" {
+		t.Fatalf("while on = %s", w.Body.String())
+	}
+	w := get("/settings/skill-sharing/skills/deploy/bundle")
+	info, err := skillbridge.ReadBundle(bytes.NewReader(w.Body.Bytes()), skillbridge.BundleLimits)
+	if w.Code != http.StatusOK || err != nil || info.Hash != list.Skills[0].Hash || w.Header().Get(sharedSkillHashHeader) != info.Hash {
+		t.Fatalf("bundle = %d %v %+v", w.Code, err, info)
 	}
 }
 

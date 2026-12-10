@@ -125,9 +125,8 @@ const CopilotAgentProfileSentinel = "<!-- managed by agent-orchestrator: copilot
 // and name only AO's files, so anything else an agent drops in the same
 // directory still counts as dirt and keeps blocking teardown.
 //
-// A .gitignore at the same path that lacks the sentinel is left untouched and
-// the install proceeds: the worktree then simply stays dirty and teardown
-// preserves it, which is the safe degradation.
+// A .gitignore at the same path that lacks the sentinel is the project's and
+// is left untouched; the same patterns go to the repository's info/exclude.
 func EnsureWorkspaceGitignore(dir string, names ...string) error {
 	path := filepath.Join(dir, ".gitignore")
 	existing, err := os.ReadFile(path) //nolint:gosec // path built from caller-owned workspace dir
@@ -135,7 +134,7 @@ func EnsureWorkspaceGitignore(dir string, names ...string) error {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	if err == nil && !strings.Contains(string(existing), GitignoreSentinel) {
-		return nil
+		return excludeFromGit(dir, names)
 	}
 	var b strings.Builder
 	b.WriteString(GitignoreSentinel)
@@ -269,4 +268,86 @@ func ReadJSONLTail(path string, window int64) ([]byte, error) {
 		return nil, nil
 	}
 	return data[:last+1], nil
+}
+
+// excludeFromGit adds dir's names to the info/exclude of the repository dir is
+// in, anchored at its worktree root. Outside a repository it does nothing.
+func excludeFromGit(dir string, names []string) error {
+	root, commonDir, ok := gitRepository(dir)
+	if !ok {
+		return nil
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	excludePath := filepath.Join(commonDir, "info", "exclude")
+	existing, err := os.ReadFile(excludePath) //nolint:gosec // path derived from the workspace .git metadata
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read %s: %w", excludePath, err)
+	}
+	present := map[string]bool{}
+	for _, line := range strings.Split(string(existing), "\n") {
+		present[strings.TrimSpace(line)] = true
+	}
+	var add []string
+	for _, name := range names {
+		pattern := "/" + filepath.ToSlash(filepath.Join(rel, name))
+		if strings.HasSuffix(name, "/") {
+			pattern += "/"
+		}
+		if !present[pattern] {
+			present[pattern] = true
+			add = append(add, pattern)
+		}
+	}
+	if len(add) == 0 {
+		return nil
+	}
+	body := string(existing)
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	if !present[GitignoreSentinel] {
+		body += GitignoreSentinel + "\n"
+	}
+	body += strings.Join(add, "\n") + "\n"
+	if err := os.MkdirAll(filepath.Dir(excludePath), 0o750); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(excludePath), err)
+	}
+	return AtomicWriteFile(excludePath, []byte(body), 0o600)
+}
+
+// gitRepository finds the worktree root above dir and its repository's common git directory.
+func gitRepository(dir string) (root, commonDir string, ok bool) {
+	for current := filepath.Clean(dir); ; current = filepath.Dir(current) {
+		gitPath := filepath.Join(current, ".git")
+		if info, err := os.Lstat(gitPath); err == nil {
+			gitDir := gitPath
+			if !info.IsDir() {
+				data, err := os.ReadFile(gitPath) //nolint:gosec // the workspace's own .git file
+				text, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+				if err != nil || !found || strings.TrimSpace(text) == "" {
+					return "", "", false
+				}
+				gitDir = strings.TrimSpace(text)
+				if !filepath.IsAbs(gitDir) {
+					gitDir = filepath.Join(current, gitDir)
+				}
+			}
+			commonDir = gitDir
+			if data, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil { //nolint:gosec // the workspace's own git metadata
+				if common := strings.TrimSpace(string(data)); common != "" {
+					commonDir = common
+					if !filepath.IsAbs(common) {
+						commonDir = filepath.Join(gitDir, common)
+					}
+				}
+			}
+			return current, filepath.Clean(commonDir), true
+		}
+		if filepath.Dir(current) == current {
+			return "", "", false
+		}
+	}
 }

@@ -117,6 +117,46 @@ func TestEnsureWorkspaceGitignoreLeavesForeignFileUntouched(t *testing.T) {
 	}
 }
 
+func TestForeignGitignoreFallsBackToTheRepositoryExclude(t *testing.T) {
+	repo := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=a@b", "-c", "user.name=a"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	git(repo, "init", "-q")
+	skills := filepath.Join(repo, ".opencode", "skills")
+	if err := os.MkdirAll(skills, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skills, ".gitignore"), []byte("*.tmp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(repo, "add", ".")
+	git(repo, "commit", "-qm", "project skills")
+	worktree := filepath.Join(t.TempDir(), "wt")
+	git(repo, "worktree", "add", "-q", worktree)
+	dir := filepath.Join(worktree, ".opencode", "skills")
+	if err := os.WriteFile(filepath.Join(dir, ".using-ao.ao-managed"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := EnsureWorkspaceGitignore(dir, ".using-ao.ao-managed", "using-ao/"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status := git(worktree, "status", "--porcelain"); status != "" {
+		t.Fatalf("AO's files show in git status: %q", status)
+	}
+	exclude, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	if strings.Count(string(exclude), "/.opencode/skills/.using-ao.ao-managed") != 1 {
+		t.Fatalf("exclude = %q", exclude)
+	}
+}
+
 func TestBugTriageSkillInstallsCleanlyAndUninstalls(t *testing.T) {
 	workspace := t.TempDir()
 	if out, err := exec.Command("git", "-C", workspace, "init", "-q").CombinedOutput(); err != nil {

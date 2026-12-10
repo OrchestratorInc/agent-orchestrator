@@ -5087,6 +5087,28 @@ paths:
                 $ref: "#/components/schemas/ChatModelsResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-skills:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listChatSkills
+      tags: [Sessions]
+      description: >-
+        The skills and commands this session's agent can run as `/name`, for
+        the composer's `/` menu: what the running agent lists, less the
+        built-ins AO's own controls own, then the sandbox's skills it does not
+        list (the repository's, AO's bundled ones, and the session owner's
+        personal skills). Answered by the session's worker.
+      responses:
+        "200":
+          description: The session's skills and commands.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatSkillsResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -14049,6 +14071,35 @@ components:
             session keeps its own selection. The account's provider did not
             list it, so it is not kept as the account's.
           type: boolean
+    ChatSkill:
+      type: object
+      additionalProperties: false
+      required: [name, displayName]
+      properties:
+        name:
+          type: string
+        displayName:
+          type: string
+        description:
+          type: string
+        inputHint:
+          description: Short provider-authored placeholder for the command's arguments.
+          type: string
+        source:
+          description: >-
+            Where the entry comes from. agent: the running agent listed it.
+            repo: the repository's skill. ao: a skill AO installs. user: the
+            session owner's personal skill.
+          type: string
+    ChatSkillsResponse:
+      type: object
+      additionalProperties: false
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatSkill"
     ChatModelsResponse:
       type: object
       additionalProperties: false
