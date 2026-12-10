@@ -1872,8 +1872,7 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 	return summaries, true
 }
 
-// usageAgainstCompaction measures a Claude Code chat's context against the window picked for
-// auto-compaction when that is below its model's: the chat compacts there, not at the model's limit.
+// usageAgainstCompaction caps the window at the picked size: Claude Code compacts there.
 func usageAgainstCompaction(s chatsvc.Snapshot) *domain.ConversationUsage {
 	picked := int64(domain.AutoCompactTokens[s.Conversation.Settings.AutoCompactWindow])
 	if s.Usage == nil || s.Harness != domain.HarnessClaudeCode || picked == 0 || picked >= s.Usage.ContextWindow {

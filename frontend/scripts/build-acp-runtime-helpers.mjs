@@ -82,15 +82,7 @@ export function patchClaudeRetryDetails(adapterPath) {
 	return true;
 }
 
-/**
- * claude-agent-acp 0.70 learns a model's context window from each result's
- * modelUsage and caches it for the adapter process only. AO starts one process
- * per conversation, so every fresh session showed the 200k default for its
- * whole first turn (issue #8005). Keep each window in a file of its own in the
- * directory named by AO_CLAUDE_CONTEXT_WINDOWS, so later processes start with it.
- * The file is named by a hash, since the cache key contains provider credentials.
- * The hash covers the signed-in account: another login can have other windows.
- */
+// Hashed file names keep provider credentials out of the directory and logins apart.
 export function patchClaudePersistedContextWindows(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
 	if (source.includes("function aoPersistedContextWindows(")) return false;
@@ -130,7 +122,6 @@ function aoPersistedContextWindows(dir) {
         } catch { return undefined; }
     };
     cache.set = (key, window) => {
-        if (get.call(cache, key) === window) return cache;
         set.call(cache, key, window);
         try {
             aoMkdirSync(dir, { recursive: true });

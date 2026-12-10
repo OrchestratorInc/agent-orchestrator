@@ -59,9 +59,7 @@ describe("runtimeSourceFiles", () => {
 });
 
 describe("Claude adapter patches", () => {
-	// The first getContextUsage in a Claude process sends one count_tokens request per tool,
-	// skill and MCP server (40 to 45 in an AO session). The adapter's own result handler
-	// already reports the last message's usage and the result's modelUsage window.
+	// That call sends a count_tokens request for every tool, skill and MCP server.
 	it("never ask the SDK for context usage", () => {
 		const helpers = readFileSync(new URL("./build-acp-runtime-helpers.mjs", import.meta.url), "utf8");
 		expect(helpers).not.toContain("getContextUsage");
@@ -69,7 +67,6 @@ describe("Claude adapter patches", () => {
 });
 
 describe("patchClaudePersistedContextWindows", () => {
-	// The pinned adapter's cache and the two functions that read and write it.
 	const adapter = `
 const DEFAULT_CONTEXT_WINDOW = 200000;
 const contextWindowCache = new Map();
@@ -96,7 +93,7 @@ export function logout() {
 		expect(patchClaudePersistedContextWindows(adapterPath)).toBe(true);
 		expect(patchClaudePersistedContextWindows(adapterPath)).toBe(false);
 		let processes = 0;
-		// Each import is a new module instance, as each AO conversation is a new adapter process.
+		// Each import stands in for a new adapter process.
 		return (directory, oauthAccount = { accountUuid: "account", organizationUuid: "org" }) => {
 			const configDir = temporaryDirectory();
 			writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount }));
@@ -118,7 +115,6 @@ export function logout() {
 		const second = await start(directory);
 		expect(second.immediateContextWindow(key)).toEqual({ size: 1000000, authoritative: true });
 		expect(second.immediateContextWindow("other").authoritative).toBe(false);
-		// The name is a hash, so it carries no credential.
 		expect(readdirSync(directory)).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
 
 		second.cacheContextWindow(key, 500000);
@@ -157,6 +153,17 @@ export function logout() {
 			expect((await start(directory)).immediateContextWindow(key).authoritative).toBe(false);
 		}
 		expect(readdirSync(dirname(notADirectory))).toEqual(["file"]);
+	});
+
+	it("saves a window on the next result after a write failed", async () => {
+		const start = patchedAdapter();
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		writeFileSync(directory, "");
+		const adapter = await start(directory);
+		adapter.cacheContextWindow(key, 1000000);
+		rmSync(directory);
+		adapter.cacheContextWindow(key, 1000000);
+		expect((await start(directory)).immediateContextWindow(key).size).toBe(1000000);
 	});
 
 	it("ignores a saved value that is not a window", async () => {
