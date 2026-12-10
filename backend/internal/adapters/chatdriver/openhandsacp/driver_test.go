@@ -10,6 +10,7 @@ import (
 )
 
 func TestConfigureMirrorsTheTUIConfirmationPolicy(t *testing.T) {
+	t.Setenv("LLM_API_KEY", "")
 	for mode, want := range map[ports.PermissionMode][]string{
 		"":                                    {"acp"},
 		ports.PermissionModeAcceptEdits:       {"acp"},

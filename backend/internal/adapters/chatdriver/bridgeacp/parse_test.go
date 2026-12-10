@@ -212,3 +212,14 @@ func (zeros) Read(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// Recorded from Continue with --format json and Kimi: the model's own JSON object, with none of the known fields.
+func TestParseJSONDocumentShowsAnUnknownShape(t *testing.T) {
+	sink := &recordedSink{}
+	if err := Parse(strings.NewReader(`{"reply":"MANGO-7"}`), FormatJSONDocument, sink); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sink.events, []string{`text:{"reply":"MANGO-7"}`}) {
+		t.Fatalf("events = %#v", sink.events)
+	}
+}

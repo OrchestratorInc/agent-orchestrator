@@ -162,6 +162,18 @@ func (p *liveProcess) write(ctx context.Context, line []byte) error {
 	}
 }
 
+// discardStaleEvents drops what memcode sent after the previous turn's result (state and usage updates), so it is
+// not read as part of the next turn.
+func (p *liveProcess) discardStaleEvents() {
+	for {
+		select {
+		case <-p.events:
+		default:
+			return
+		}
+	}
+}
+
 func (p *liveProcess) alive() bool {
 	select {
 	case <-p.exited:
@@ -209,7 +221,16 @@ func (a *agent) runLive(ctx context.Context, s *session, turn Turn, sink *notify
 	}
 	history := s.state.Transcript
 	s.mu.Unlock()
+	// The message is built before a process starts, so a prompt memcode cannot accept leaves no fresh process
+	// behind that would skip the restored transcript on the next turn.
 	var restored []transcriptRow
+	if p == nil {
+		restored = history
+	}
+	line, err := userTurnLine(restored, turn.Prompt)
+	if err != nil {
+		return err
+	}
 	if p == nil {
 		started, err := a.startLive(ctx, turn)
 		if err != nil {
@@ -224,12 +245,8 @@ func (a *agent) runLive(ctx context.Context, s *session, turn Turn, sink *notify
 		s.live = started
 		s.mu.Unlock()
 		p = started
-		restored = history
 	}
-	line, err := userTurnLine(restored, turn.Prompt)
-	if err != nil {
-		return err
-	}
+	p.discardStaleEvents()
 	if err := p.write(ctx, line); err != nil {
 		a.dropLive(s, p)
 		return err

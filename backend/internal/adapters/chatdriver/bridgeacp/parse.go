@@ -68,6 +68,10 @@ func Parse(r io.Reader, format Format, sink Sink) error {
 			return nil
 		}
 		p.document(value)
+		if !p.streamed && !p.failed {
+			// A shape none of the known fields matched is shown as printed rather than ending the turn blank.
+			sink.Text(trimmed)
+		}
 		return nil
 	case FormatPiEvents:
 		p := &piParser{sink: sink}
@@ -132,6 +136,7 @@ func scanLines(r io.Reader, handle func(string)) error {
 type eventParser struct {
 	sink       Sink
 	streamed   bool
+	failed     bool
 	sawDeltas  bool
 	openTools  map[string]bool
 	toolSerial int
@@ -147,6 +152,11 @@ func (p *eventParser) text(text string) {
 	}
 	p.streamed = true
 	p.sink.Text(text)
+}
+
+func (p *eventParser) fail(message string) {
+	p.failed = true
+	p.sink.Failed(message)
 }
 
 func (p *eventParser) prose(text string) {
@@ -191,14 +201,14 @@ func (p *eventParser) event(event map[string]any) {
 		p.contentBlocks(kind, message["content"])
 	case kind == "result":
 		if isTrue(event["is_error"]) {
-			p.sink.Failed(firstNonEmpty(stringField(event, "result"), stringField(event, "error"), "the provider reported a failed turn"))
+			p.fail(firstNonEmpty(stringField(event, "result"), stringField(event, "error"), "the provider reported a failed turn"))
 			return
 		}
 		if !p.streamed {
 			p.text(firstNonEmpty(stringField(event, "result"), stringField(event, "text"), stringField(event, "output")))
 		}
 	case kind == "error" || strings.HasSuffix(kind, ".error") || strings.HasSuffix(kind, "_error"):
-		p.sink.Failed(firstNonEmpty(stringField(event, "message"), stringField(event, "error"), nestedString(event, "error", "message"), "the provider reported an error"))
+		p.fail(firstNonEmpty(stringField(event, "message"), stringField(event, "error"), nestedString(event, "error", "message"), "the provider reported an error"))
 	case strings.Contains(kind, "reason") || strings.Contains(kind, "thought") || strings.Contains(kind, "thinking"):
 		p.sink.Thought(firstNonEmpty(stringField(event, "delta"), stringField(event, "text"), stringField(event, "content"), stringField(event, "thinking")))
 	case strings.Contains(kind, "tool"):
@@ -231,11 +241,11 @@ func (p *eventParser) document(value any) {
 		p.session(typed)
 		switch strings.ToLower(stringField(typed, "status")) {
 		case "error", "failed", "aborted", "timeout":
-			p.sink.Failed(firstNonEmpty(stringField(typed, "error"), nestedString(typed, "error", "message"), stringField(typed, "message"), "the provider reported a "+stringField(typed, "status")+" turn"))
+			p.fail(firstNonEmpty(stringField(typed, "error"), nestedString(typed, "error", "message"), stringField(typed, "message"), "the provider reported a "+stringField(typed, "status")+" turn"))
 			return
 		}
 		if isTrue(typed["is_error"]) {
-			p.sink.Failed(firstNonEmpty(stringField(typed, "error"), stringField(typed, "result"), "the provider reported a failed turn"))
+			p.fail(firstNonEmpty(stringField(typed, "error"), stringField(typed, "result"), "the provider reported a failed turn"))
 			return
 		}
 		if text := firstNonEmpty(stringField(typed, "response"), stringField(typed, "result"), stringField(typed, "text"), stringField(typed, "output"), stringField(typed, "content"), stringField(typed, "message"), stringField(typed, "answer")); text != "" {
