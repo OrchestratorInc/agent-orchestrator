@@ -411,3 +411,37 @@ func TestCrashedMidTurnOrchestratorIsAskedToContinue(t *testing.T) {
 		t.Fatal("a marker outlived the resume")
 	}
 }
+
+// A person who starts a marked session by hand and stops it again before the
+// sweep runs has decided: the sweep neither starts it nor asks it anything.
+func TestAPersonsStopAfterARestartIsNotUndone(t *testing.T) {
+	for _, state := range []domain.ActivityState{domain.ActivityIdle, domain.ActivityActive} {
+		t.Run(string(state), func(t *testing.T) {
+			m, st, messenger := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+				rec.Kind = domain.KindOrchestrator
+				rec.Activity = domain.Activity{State: state, LastActivityAt: time.Now().Add(-6 * time.Hour)}
+			})
+			if err := m.NoteInterruptedWork(ctx); err != nil {
+				t.Fatal(err)
+			}
+			agentsFoundGone(st)
+			if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.ExitAgent(ctx, "mer-1"); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := m.ResumeAfterQuit(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := st.sessions["mer-1"].Activity.State; got != domain.ActivityExited || len(messenger.msgs) != 0 {
+				t.Fatalf("agent is %q, msgs = %q; want it left stopped", got, messenger.msgs)
+			}
+			if resumeMarked(t, m, "mer-1") || startMarked(t, m, "mer-1") {
+				t.Fatal("a person's stop left a marker behind")
+			}
+		})
+	}
+}

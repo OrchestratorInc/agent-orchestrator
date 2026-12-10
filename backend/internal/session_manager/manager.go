@@ -4199,6 +4199,10 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn b
 	if exited.Activity.State != domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrSwitchSourceStopUnconfirmed)
 	}
+	// Stopped on purpose: the restart sweep must not start it again. A quit
+	// records its markers after this exit.
+	m.clearResumeAfterQuit(id)
+	m.clearStartAfterRestart(id)
 	return exited, nil
 }
 
