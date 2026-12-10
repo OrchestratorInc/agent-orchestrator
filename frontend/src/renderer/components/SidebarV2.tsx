@@ -3204,7 +3204,7 @@ function OrchestratorListRow({
 						<DropdownMenuTrigger asChild>
 							<Button
 								aria-label={t("shell.projectActions", { name: project.name })}
-								className="absolute right-1 top-1 z-[1] size-6 opacity-0 group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [&_svg]:size-icon-sm"
+								className={cn("absolute right-1 top-1 z-[1] size-6 opacity-0 group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", ROW_ACTION_BUTTON_CLASS)}
 								data-orchestrator-menu=""
 								size="none"
 								type="button"
