@@ -2,7 +2,6 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
@@ -63,7 +63,7 @@ func (m *Manager) takeResumes(ctx context.Context, work []followUpWork) (charged
 		charged = append(charged, w)
 		prURLs[w.prURL] = true
 	}
-	var errs []error
+	errs := make([]error, 0, len(prURLs))
 	for prURL := range prURLs {
 		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
 	}
@@ -83,7 +83,7 @@ func (m *Manager) refundResumes(ctx context.Context, charged []followUpWork) err
 			prURLs[w.prURL] = true
 		}
 	}
-	var errs []error
+	errs := make([]error, 0, len(prURLs))
 	for prURL := range prURLs {
 		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
 	}
@@ -145,7 +145,7 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	started := m.clock()
 	recs, err := lister.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("sweep pr follow-ups: list sessions: %w", err)
+		return errors.Errorf("sweep pr follow-ups: list sessions: %w", err)
 	}
 	var errs []error
 	claims, err := m.reportClaims(ctx, recs)
@@ -163,7 +163,7 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		}
 		listed, err := m.store.ListPRsBySession(ctx, rec.ID)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
+			errs = append(errs, errors.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 			continue
 		}
 		listedBy[rec.ID] = listed
@@ -181,7 +181,7 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 			continue
 		}
 		if err := m.followUpSession(ctx, rec, listed, all, deps, parents, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume); err != nil {
-			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
+			errs = append(errs, errors.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
 	}
 	planDependencies(plans, deps)
@@ -452,7 +452,7 @@ func (m *Manager) reportClaims(ctx context.Context, recs []domain.SessionRecord)
 	}
 	claims, err := reader.ListReportClaims(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("sweep pr follow-ups: read report claims: %w", err)
+		return nil, errors.Errorf("sweep pr follow-ups: read report claims: %w", err)
 	}
 	return claims, nil
 }
@@ -901,7 +901,7 @@ func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items 
 		}
 		prURLs[item.pr.URL] = true
 	}
-	var errs []error
+	errs := make([]error, 0, len(prURLs))
 	for prURL := range prURLs {
 		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
 	}
@@ -989,7 +989,7 @@ func (m *Manager) exhaustFollowUps(ctx context.Context, work []followUpWork) err
 		m.react.followUps[w.key] = domain.FollowUp{Head: w.head, Count: domain.PRFollowUpLimit, At: now}
 		prURLs[w.prURL] = true
 	}
-	var errs []error
+	errs := make([]error, 0, len(prURLs))
 	for prURL := range prURLs {
 		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
 	}

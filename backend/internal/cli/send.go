@@ -236,7 +236,9 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		if opts.result != nil {
 			opts.result.URL, opts.result.Status = receipt.URL, receipt.Status
 		} else if receipt.Status != "" {
-			fmt.Fprintln(c.deps.Out, receipt.Status)
+			if _, err := fmt.Fprintln(c.deps.Out, receipt.Status); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
