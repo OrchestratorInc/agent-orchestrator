@@ -67,7 +67,13 @@ func TestTruncatedJSONKeepsShortFieldsOfAnOverCapObject(t *testing.T) {
 	if !ok || len(kept) > MaxToolPayloadChars {
 		t.Fatalf("TruncatedJSON = %v, want the short fields kept under the cap", TruncatedJSON(raw))
 	}
-	if strings.Contains(string(kept), "<p>") {
+	var decoded struct {
+		Frames []map[string]json.RawMessage `json:"frames"`
+	}
+	if err := json.Unmarshal(kept, &decoded); err != nil || len(decoded.Frames) != 2 {
+		t.Fatalf("kept %s, want both frames: %v", kept, err)
+	}
+	if _, stored := decoded.Frames[0]["html"]; stored {
 		t.Fatal("a page past the cap was stored")
 	}
 	for _, want := range []string{`"truncated":true`, `"id":"home"`, `"title":"Home"`, `"width":390`, `"height":844`, `"x":9007199254740993`} {
