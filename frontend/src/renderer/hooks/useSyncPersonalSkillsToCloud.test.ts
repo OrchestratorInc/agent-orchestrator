@@ -9,9 +9,9 @@ const { syncPersonalSkillsToCloud } = await import("./useSyncPersonalSkillsToClo
 function cloud(library: { enabled: boolean; skills: Array<{ folder: string; hash: string; source: "laptop" | "cloud" }> }) {
 	return {
 		listPersonalSkills: vi.fn(async () => ({ preloadCount: 15, usedBytes: 0, limitBytes: 15 << 20, ...library, skills: library.skills.map((skill) => ({ name: skill.folder, description: "", bytes: 1, files: 1, ...skill })) })),
-		putPersonalSkill: vi.fn(async () => ({})),
-		deletePersonalSkill: vi.fn(async () => undefined),
-		putPersonalSkillSettings: vi.fn(async () => ({})),
+		putPersonalSkill: vi.fn(async (_folder: string, _bundle: Blob, _hash: string, _options?: unknown) => ({})),
+		deletePersonalSkill: vi.fn(async (_folder: string, _options?: unknown) => undefined),
+		putPersonalSkillSettings: vi.fn(async (_body: { enabled?: boolean }, _options?: unknown) => ({})),
 	};
 }
 
