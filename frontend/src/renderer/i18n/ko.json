@@ -2901,6 +2901,7 @@
 	"shortcut.dialogDescriptionSettings": "터미널이나 텍스트 편집 단축키에 영향을 주지 않고 앱 명령을 변경합니다.",
 	"shortcut.dialogTitle": "키보드 단축키",
 	"shortcut.dismissNotification": "알림 닫기",
+	"shortcut.showAllNotifications": "모든 알림 보기",
 	"shortcut.fixedIndexed": "고정된 번호 단축키",
 	"shortcut.history-back": "뒤로",
 	"shortcut.history-forward": "앞으로",

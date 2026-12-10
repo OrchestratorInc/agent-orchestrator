@@ -53,7 +53,7 @@ export function GlobalToast() {
 	return (
 		<>
 			{toasts.map((toast) => <ToastTimer key={toast.nonce} toast={toast} paused={paused} />)}
-			<ToastStack items={items} label={t("shortcut.notifications", { defaultValue: "Notifications" })} onPausedChange={setPaused}
+			<ToastStack items={items} label={t("notify.title")} expandLabel={t("shortcut.showAllNotifications")} onPausedChange={setPaused}
 				onDismissAll={() => {
 					uiUsage.dismissed("toast");
 					for (const toast of toasts) dismissGlobalToast(toast.nonce);

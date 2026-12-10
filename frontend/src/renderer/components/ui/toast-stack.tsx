@@ -53,9 +53,11 @@ const GAP_PX = 6;
  *   drag) clears every card. Open, a swipe or × clears just that card.
  * Anything being read (pointed at or open) does not time out.
  */
-export function ToastStack({ items, label, onPausedChange, onDismissAll }: {
+export function ToastStack({ items, label, expandLabel, onPausedChange, onDismissAll }: {
 	items: ToastItem[];
 	label: string;
+	/** The keyboard's way to fan the deck out, for a deck of more than one card. */
+	expandLabel: string;
 	onPausedChange?: (paused: boolean) => void;
 	onDismissAll: () => void;
 }) {
@@ -90,14 +92,18 @@ export function ToastStack({ items, label, onPausedChange, onDismissAll }: {
 		return { item, index, y };
 	});
 	const frontHeight = heights[ordered[0].id] ?? 48;
-	const deckHeight = open ? offset - GAP_PX : frontHeight + Math.min(ordered.length - 1, MAX_PEEKING) * (hovered ? HOVER_PEEK_PX : PEEK_PX);
+	const fullHeight = open ? offset - GAP_PX : frontHeight + Math.min(ordered.length - 1, MAX_PEEKING) * (hovered ? HOVER_PEEK_PX : PEEK_PX);
+	// Open, the deck stops at the panel's bottom inset and scrolls the rest.
+	const roomBelow = Math.max(frontHeight, area.bottom - area.top - top - 24);
+	const scrolls = open && fullHeight > roomBelow;
+	const deckHeight = scrolls ? roomBelow : fullHeight;
 
 	return (
 		<div className="pointer-events-none fixed isolate z-[calc(var(--z-overlay)+1)] overflow-hidden"
 			style={{ left: area.left, top: area.top, width: area.right - area.left, height: area.bottom - area.top, borderRadius: area.radius }}>
 			<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
 				data-browser-native-overlay="true"
-				className="toast-stack pointer-events-auto absolute top-3 right-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none"
+				className={cn("toast-stack pointer-events-auto absolute top-3 right-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none", scrolls && "overflow-y-auto overscroll-contain")}
 				style={{ WebkitAppRegion: "no-drag", translate: `0 ${top}px`, height: deckHeight } as CSSProperties}
 				onPointerEnter={() => setHovered(true)}
 				onPointerLeave={() => {
@@ -117,11 +123,19 @@ export function ToastStack({ items, label, onPausedChange, onDismissAll }: {
 					// The click that ends a drag is a swipe, not a request to open.
 					const press = pressRef.current;
 					if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return;
-					if ((event.target as Element).closest("[data-toast-close]")) return;
+					if ((event.target as Element).closest("[data-toast-close], [data-toast-expand]")) return;
 					event.preventDefault();
 					event.stopPropagation();
 					setExpanded(true);
 				}}>
+				{ordered.length > 1 ? (
+					// Only the front card can be reached closed, so the keyboard fans the
+					// deck out here; it shows only while focused.
+					<button type="button" aria-expanded={open} data-toast-expand="" onClick={() => setExpanded((value) => !value)}
+						className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-full focus-visible:mt-1 focus-visible:right-0 focus-visible:z-50 focus-visible:rounded-(--radius-control) focus-visible:bg-popover focus-visible:px-2 focus-visible:py-1 focus-visible:text-label focus-visible:text-foreground focus-visible:shadow-(--shadow-popover)">
+						{expandLabel}
+					</button>
+				) : null}
 				{placed.map(({ item, index, y }) => {
 					const behind = !open && index > 0;
 					const hidden = !open && index > MAX_PEEKING;
@@ -195,7 +209,8 @@ function ToastCard({ item, muted, front, height, swipe }: { item: ToastItem; mut
 			data-telemetry-surface="toast"
 			data-openable={item.onOpen ? "" : undefined}
 			onClick={item.onOpen ? (event) => {
-				if ((event.target as Element).closest("[data-toast-close], [data-toast-action]")) return;
+				// The title button opens the card itself (keyboard), so it is skipped here.
+				if ((event.target as Element).closest("[data-toast-close], [data-toast-action], [data-toast-open]")) return;
 				item.onOpen?.();
 			} : undefined}
 			className="toast-card toast-enter group relative touch-pan-y select-none overflow-hidden border shadow-(--shadow-popover)"

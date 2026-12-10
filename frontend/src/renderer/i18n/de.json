@@ -2901,6 +2901,7 @@
 	"shortcut.dialogDescriptionSettings": "Anwendungsbefehle ändern, ohne Terminal- oder Textbearbeitungs-Tastenkürzel zu beeinflussen.",
 	"shortcut.dialogTitle": "Tastenkürzel",
 	"shortcut.dismissNotification": "Benachrichtigung verwerfen",
+	"shortcut.showAllNotifications": "Alle Benachrichtigungen anzeigen",
 	"shortcut.fixedIndexed": "Festes indexiertes Tastenkürzel",
 	"shortcut.history-back": "Zurück",
 	"shortcut.history-forward": "Vor",

@@ -78,6 +78,34 @@ describe("GlobalToast", () => {
 		expect(deck()).not.toHaveAttribute("data-expanded");
 	});
 
+	it("fans the deck out from the keyboard", () => {
+		const { showGlobalToast } = useUiStore.getState();
+		showGlobalToast("First", undefined, { durationMs: 0 });
+		showGlobalToast("Second", undefined, { durationMs: 0 });
+		render(<GlobalToast />);
+
+		const toggle = screen.getByRole("button", { name: "Show all notifications" });
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(toggle);
+		expect(deck()).toHaveAttribute("data-expanded");
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByText("First").closest("[data-behind]")).toBeNull();
+	});
+
+	it("offers no deck control for a single card", () => {
+		useUiStore.getState().showGlobalToast("Only", undefined, { durationMs: 0 });
+		render(<GlobalToast />);
+		expect(screen.queryByRole("button", { name: "Show all notifications" })).not.toBeInTheDocument();
+	});
+
+	it("opens a card once when its title is activated from the keyboard", () => {
+		const open = vi.fn();
+		useUiStore.getState().showGlobalToast("Needs your input", undefined, { durationMs: 0, onOpen: open });
+		render(<GlobalToast />);
+		fireEvent.click(screen.getByRole("button", { name: "Needs your input" }));
+		expect(open).toHaveBeenCalledOnce();
+	});
+
 	it("pauses auto-dismiss while the deck is pointed at and keeps errors up longer", () => {
 		vi.useFakeTimers();
 		const store = useUiStore.getState();

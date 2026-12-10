@@ -37,6 +37,11 @@ describe("notification toasts", () => {
 		expect(open).toHaveBeenCalledOnce();
 	});
 
+	it("only announces a notification with nowhere to open", () => {
+		showNotificationToast({ id: "n3", type: "agent_completed", title: "Done" }, undefined);
+		expect(useUiStore.getState().globalToasts[0]?.onOpen).toBeUndefined();
+	});
+
 	it("names the remote host before the title, as the bell does", () => {
 		showNotificationToast({ id: "n2", type: "pr_merged", title: "PR merged", hostLabel: "studio" }, () => undefined);
 		expect(useUiStore.getState().globalToasts[0]).toMatchObject({ title: "studio: PR merged", body: undefined, tone: "success" });

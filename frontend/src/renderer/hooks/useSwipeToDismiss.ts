@@ -266,7 +266,10 @@ export function useSwipeToDismiss(ref: RefObject<HTMLElement | null>, onDismiss:
 			element.removeEventListener("wheel", onWheel);
 			element.removeEventListener("pointerdown", onPointerDown);
 			window.clearTimeout(idleTimer);
-			window.clearTimeout(outTimer);
+			// A swipe already accepted finishes even if swiping is switched off
+			// meanwhile (a toast pushed behind a newer one); cancelling it would
+			// strand the element off-screen. Only an unmounted element drops it.
+			if (!(leaving.current && element.isConnected)) window.clearTimeout(outTimer);
 		};
 	}, [complete, enabled, fade, ref]);
 	return dismiss;

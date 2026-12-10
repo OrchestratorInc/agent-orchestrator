@@ -3494,6 +3494,7 @@
 	"shortcut.dialogDescriptionSettings": "Изменяйте команды приложения, не затрагивая горячие клавиши терминала и редактирования текста.",
 	"shortcut.dialogTitle": "Горячие клавиши",
 	"shortcut.dismissNotification": "Закрыть уведомление",
+	"shortcut.showAllNotifications": "Показать все уведомления",
 	"shortcut.fixedIndexed": "Фиксированная индексированная горячая клавиша",
 	"shortcut.history-back": "Перейти назад",
 	"shortcut.history-forward": "Перейти вперёд",

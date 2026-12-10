@@ -2957,6 +2957,7 @@
 	"shortcut.dialogDescriptionSettings": "Modifiez les commandes de l'application sans affecter les raccourcis du terminal ou d'édition de texte.",
 	"shortcut.dialogTitle": "Raccourcis clavier",
 	"shortcut.dismissNotification": "Ignorer la notification",
+	"shortcut.showAllNotifications": "Afficher toutes les notifications",
 	"shortcut.fixedIndexed": "Raccourci indexé fixe",
 	"shortcut.history-back": "Revenir en arrière",
 	"shortcut.history-forward": "Aller en avant",

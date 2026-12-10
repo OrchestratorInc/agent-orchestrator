@@ -3437,6 +3437,7 @@
 	"shortcut.dialogDescriptionSettings": "Change application commands without affecting terminal or text-editing shortcuts.",
 	"shortcut.dialogTitle": "Keyboard shortcuts",
 	"shortcut.dismissNotification": "Dismiss notification",
+	"shortcut.showAllNotifications": "Show all notifications",
 	"shortcut.fixedIndexed": "Fixed indexed shortcut",
 	"shortcut.history-back": "Go back",
 	"shortcut.history-forward": "Go forward",

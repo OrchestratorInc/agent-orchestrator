@@ -22,9 +22,10 @@ const NOTIFICATION_TOAST_MS = 8_000;
 /**
  * Shows a notification from the bell as a toast the moment it arrives: the
  * daemon's title and body, the session's agent with the sidebar's mark for
- * what happened; pressing the card opens it. The bell keeps it; the toast only announces it.
+ * what happened; pressing the card opens it (without `open` the card only
+ * announces). The bell keeps it; the toast only announces it.
  */
-export function showNotificationToast(notification: IncomingNotification, open: () => void, durationMs = NOTIFICATION_TOAST_MS) {
+export function showNotificationToast(notification: IncomingNotification, open: (() => void) | undefined, durationMs = NOTIFICATION_TOAST_MS) {
 	const title = notification.hostLabel ? `${notification.hostLabel}: ${notification.title}` : notification.title;
 	useUiStore.getState().showGlobalToast(title, notification.body || undefined, {
 		dedupeKey: `notification:${notification.id}`,

@@ -3437,6 +3437,7 @@
 	"shortcut.dialogDescriptionSettings": "Terminal veya metin düzenleme kısayollarını etkilemeden uygulama komutlarını değiştirin.",
 	"shortcut.dialogTitle": "Klavye kısayolları",
 	"shortcut.dismissNotification": "Bildirimi kapat",
+	"shortcut.showAllNotifications": "Tüm bildirimleri göster",
 	"shortcut.fixedIndexed": "Sabit dizinli kısayol",
 	"shortcut.history-back": "Geri gidin",
 	"shortcut.history-forward": "İleri gidin",

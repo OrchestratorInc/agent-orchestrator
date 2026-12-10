@@ -381,7 +381,7 @@ Cmd+K, the board's archive, the keyboard shortcuts list (Cmd+/), and the cloud N
 - The newest card is in front, with up to two older ones as edges behind it. Pointing at the deck peeks them a little further, a click fans every card out, and leaving folds them back. Closed, a swipe clears the deck; open, a swipe or × clears one card. A deck that is pointed at or open, or a hidden window, holds every timer.
 - A card is one row: a 36px tile, the title (13px, medium) over at most two lines of help (11px, muted), then one action and the ×. The tile is the session's agent with the sidebar's marker for the event, or the tone's mark alone. A notification card opens its session when pressed; it has no Open button.
 - A card is a transient overlay, so it takes the menus' surface: the popover fill (lifted in translucent dark), their 5% edge and shadow, and the overlay radius, with the tile at that radius less the card's 8px padding. Its buttons keep the control radius.
-- Bell notifications toast as they arrive, unless their session is already on screen. The bell keeps them; the toast only announces them.
+- Bell notifications toast as they arrive. The one exception is the same as for the OS notification: a request for input from the agent already on screen, where the question is in front of the person. PR outcomes still toast for that session, since they do not show in the agent pane. The bell keeps every notification; the toast only announces it. With more than one card, a focusable "Show all notifications" control fans the deck out from the keyboard, and an open deck taller than the panel scrolls.
 
 ### Kanban board and cards
 
