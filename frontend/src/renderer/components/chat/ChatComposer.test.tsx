@@ -2889,6 +2889,20 @@ describe("file mentions", () => {
 		expect(field.textContent).toBe("@chat");
 	});
 
+	// A Cloud folder's entries arrive after it opens; Enter must then pick the first, not go back.
+	it("lands on a folder's first entry once its listing arrives", async () => {
+		const onSend = vi.fn();
+		const view = render(<ChatComposer onSend={onSend} filePaths={["README.md", "src/"]} />);
+		const field = screen.getByLabelText("Message the agent") as HTMLElement;
+		await typeInComposer(field, "@");
+		await userEvent.keyboard("{ArrowRight}");
+		await userEvent.keyboard("{ArrowRight}");
+		expect(screen.getAllByRole("option")).toHaveLength(1);
+		view.rerender(<ChatComposer onSend={onSend} filePaths={["src/App.tsx"]} />);
+		await waitFor(() => expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true"));
+		expect(screen.getAllByRole("option")[1]?.textContent).toContain("App.tsx");
+	});
+
 	it("says so when the worktree list was capped", async () => {
 		const { field } = renderComposer({ filePaths: FILES, filePathsTruncated: true });
 		await typeInComposer(field, "@");

@@ -1126,6 +1126,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// Which level of the tree a bare `/` or `@` shows, for the trigger it was opened in.
 	const [menuLevel, setMenuLevel] = useState<{ key: string; level: MenuLevel }>();
 	const menuLevelRef = useRef(menuLevel);
+	// A level opened before its entries arrived, waiting to highlight the first of them.
+	const landingRef = useRef<{ key: string; level: MenuLevel }>(undefined);
 	const levelFor = useCallback(
 		(currentTrigger: ComposerTrigger) => (menuLevelRef.current?.key === currentTrigger.key ? menuLevelRef.current.level : ROOT_LEVEL),
 		[],
@@ -1239,9 +1241,26 @@ export const ChatComposer = memo(function ChatComposer({
 		const rows = suggestionsFor(currentTrigger);
 		let index = from ? rows.findIndex((row) => !row.back && row.opens && sameLevel(row.opens, from)) : -1;
 		if (index < 0) index = rows[0]?.back && rows.length > 1 ? 1 : 0;
+		// A Cloud folder's entries arrive after it opens: land on the first once they do.
+		landingRef.current = !from && rows.length <= 1 ? next : undefined;
 		highlightedRef.current = index;
 		setHighlighted(index);
 	}, [suggestionsFor]);
+	useEffect(() => {
+		const landing = landingRef.current;
+		if (!landing) return;
+		const here = trigger?.key === landing.key && menuLevel?.key === landing.key && sameLevel(menuLevel.level, landing.level);
+		// Gone elsewhere, or the user moved the highlight while it loaded: leave it.
+		if (!here || highlightedRef.current !== 0) {
+			landingRef.current = undefined;
+			return;
+		}
+		if (suggestions.length > 1 && suggestions[0]?.back) {
+			landingRef.current = undefined;
+			highlightedRef.current = 1;
+			setHighlighted(1);
+		}
+	}, [menuLevel, suggestions, trigger]);
 	const fileQuery = trigger?.kind === "file" ? trigger.query : undefined;
 	// The folder a bare `@` has open under Files, so a searched workspace can list it.
 	const openFolder = trigger?.kind === "file" && menuLevel?.key === trigger.key && menuLevel.level[0] === FILES_GROUP
