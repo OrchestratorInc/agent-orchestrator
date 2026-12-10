@@ -110,5 +110,5 @@ func timeZonePrompt(zone string) string {
 		return ""
 	}
 	return "## Time Zone\n\n" +
-		"The user's local time zone is " + zone + ". When you mention a time, such as a merge, a CI run or a deadline, give it in this zone. Timestamps from GitHub and most other APIs are in UTC, so convert them first; run `date` if you are unsure of the current offset."
+		"The user's local time zone is " + zone + ". When you mention a time, give it in this zone. Timestamps from GitHub and most other APIs are in UTC, so convert them first."
 }
