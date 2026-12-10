@@ -53,7 +53,32 @@ describe("pendingCanvasDraws", () => {
 	it("drops the skeleton once the call's frame is on the board", () => {
 		const landed = [...row, frame("next", 0, { title: "Next", y: 600, updatedAt: AFTER })];
 		expect(pendingCanvasDraws([call("canvas_put_frames", { frames: [newFrame("Next")] })], running, landed).pendingFrames).toEqual([]);
-		expect(pendingCanvasDraws([call("canvas_put_frames", undefined)], running, landed).pendingFrames).toEqual([]);
+		const named = { ...newFrame("Next"), id: "next" };
+		expect(pendingCanvasDraws([call("canvas_put_frames", { frames: [named] })], running, landed).pendingFrames).toEqual([]);
+	});
+
+	it("keeps the placeholder when another frame is saved meanwhile", () => {
+		const saved = row.map((entry) => (entry.id === "b" ? { ...entry, updatedAt: AFTER } : entry));
+		expect(pendingCanvasDraws([call("canvas_put_frames", undefined)], running, saved).pendingFrames).toHaveLength(1);
+	});
+
+	it("matches a frame named by id only by that id", () => {
+		const home = frame("home", 0, { title: "Home", y: 600, updatedAt: AFTER });
+		const copy = { ...newFrame("Home"), id: "home-2" };
+		expect(pendingCanvasDraws([call("canvas_put_frames", { frames: [copy] })], running, [...row, home]).pendingFrames).toHaveLength(1);
+	});
+
+	it("places skeletons after the moves and resizes earlier in the call", () => {
+		const resize = { id: "a", width: 1440 };
+		const { pendingFrames } = pendingCanvasDraws([call("canvas_put_frames", { frames: [resize, newFrame("Next")] })], running, [frame("a", 0)]);
+		expect(pendingFrames.map(({ x, y }) => [x, y])).toEqual([[0, 600]]);
+	});
+
+	it("reads frame ids and sizes from a call whose pages were too long to keep", () => {
+		const truncated = { truncated: true, frames: [{ id: "b" }, { title: "Next", width: 720, height: 520 }] };
+		const draws = pendingCanvasDraws([call("canvas_put_frames", truncated)], running, row);
+		expect([...draws.editingFrameIds]).toEqual(["b"]);
+		expect(draws.pendingFrames.map(({ x, y, title }) => [x, y, title])).toEqual([[0, 600, "Next"]]);
 	});
 
 	it("ignores calls whose turn is no longer running", () => {

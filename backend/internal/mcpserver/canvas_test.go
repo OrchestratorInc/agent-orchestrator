@@ -92,6 +92,8 @@ func TestCanvasPutFramesPlacesNewFramesItself(t *testing.T) {
 	reply := runMCP(t, mcpCall("canvas_put_frames", map[string]any{"frames": []map[string]any{
 		{"id": "home", "x": 40, "y": 0},
 		{"id": "settings", "title": "Settings", "x": 9000, "y": 0, "width": 390, "height": 844, "html": "<p>s</p>"},
+		{"title": "About", "width": 390, "height": 844, "html": "<p>a</p>"},
+		{"id": "about", "x": 100},
 	}}))[0]
 	if reply.Result.IsError {
 		t.Fatalf("result = %+v", reply.Result)
@@ -106,11 +108,15 @@ func TestCanvasPutFramesPlacesNewFramesItself(t *testing.T) {
 	if err := json.Unmarshal([]byte(got[1].body), &req); err != nil {
 		t.Fatal(err)
 	}
-	if len(req.Frames) != 2 || req.Frames[0].X == nil || *req.Frames[0].X != 40 {
+	if len(req.Frames) != 4 || req.Frames[0].X == nil || *req.Frames[0].X != 40 {
 		t.Fatalf("the move of an existing frame was dropped: %s", got[1].body)
 	}
 	if req.Frames[1].X != nil || req.Frames[1].Y != nil {
 		t.Fatalf("a new frame kept the agent's place: %s", got[1].body)
+	}
+	// A move of a frame an earlier entry made, under the id the store gives it.
+	if req.Frames[3].X == nil || *req.Frames[3].X != 100 {
+		t.Fatalf("the move of a frame made in the same call was dropped: %s", got[1].body)
 	}
 }
 

@@ -113,9 +113,12 @@ func (s *server) callCanvasRead(ctx context.Context) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{text}}
 }
 
-// dropNewFramePlaces clears x and y on frames not yet on the canvas. The canvas
+// dropNewFramePlaces clears x and y on entries that create a frame. The canvas
 // places a new frame itself, where the user already watches it being drawn,
-// so an agent's coordinates only move a frame that exists.
+// so an agent's coordinates only move a frame that exists. Only a new frame
+// needs a title, so an entry without one is a move: of a frame on the canvas,
+// or of one an earlier entry of this call made (whose id the store may have
+// generated from its title).
 func (s *server) dropNewFramePlaces(ctx context.Context, base string, frames []CanvasFrameInput) error {
 	placed := false
 	for _, f := range frames {
@@ -134,7 +137,7 @@ func (s *server) dropNewFramePlaces(ctx context.Context, base string, frames []C
 	}
 	for i := range frames {
 		id := strings.TrimSpace(frames[i].ID)
-		if id != "" && onCanvas[id] {
+		if (id != "" && onCanvas[id]) || frames[i].Title == nil {
 			continue
 		}
 		frames[i].X, frames[i].Y = nil, nil

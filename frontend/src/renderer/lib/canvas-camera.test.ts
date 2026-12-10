@@ -111,4 +111,8 @@ describe("nextCanvasFramePlace", () => {
 		];
 		expect(nextCanvasFramePlace(frames, 720, 520)).toEqual({ x: 800, y: 0 });
 	});
+
+	it("skips spots past the board's edge", () => {
+		expect(nextCanvasFramePlace([{ x: 0, y: 1_000_000, width: 1200, height: 100 }], 1200, 100)).toEqual({ x: 1280, y: 1_000_000 });
+	});
 });

@@ -206,7 +206,8 @@ func TestPutRestoresPagesWhenTheManifestWriteFails(t *testing.T) {
 
 func TestPutRejectsAutoPlacementPastTheBoardEdge(t *testing.T) {
 	store := NewStore(t.TempDir())
-	edge := FrameInput{ID: "edge", Title: ptr("Edge"), X: ptr(MaxCoordinate), Y: ptr(0), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>e</p>")}
+	// In the board's far corner every clear spot is past its edge.
+	edge := FrameInput{ID: "edge", Title: ptr("Edge"), X: ptr(MaxCoordinate), Y: ptr(MaxCoordinate), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>e</p>")}
 	if _, _, err := store.Put(session, []FrameInput{edge}); err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +449,7 @@ func placeAll(sizes [][2]int) [][2]int {
 	var frames []Frame
 	got := [][2]int{}
 	for _, s := range sizes {
-		x, y := nextPlace(frames, s[0], s[1])
+		x, y := nextPlace(frames, s[0], s[1], nil, nil)
 		frames = append(frames, Frame{X: x, Y: y, Width: s[0], Height: s[1]})
 		got = append(got, [2]int{x, y})
 	}
@@ -486,7 +487,28 @@ func TestNextPlaceFillsAHoleBeforeGrowingTheBoard(t *testing.T) {
 		{X: 1600, Y: 0, Width: 720, Height: 520},
 		{X: 0, Y: 600, Width: 2320, Height: 520},
 	}
-	if x, y := nextPlace(frames, 720, 520); x != 800 || y != 0 {
+	if x, y := nextPlace(frames, 720, 520, nil, nil); x != 800 || y != 0 {
 		t.Fatalf("place = %d,%d, want 800,0", x, y)
+	}
+}
+
+// A frame given only y is placed along that line, clear of the frames on it.
+func TestNextPlaceKeepsAGivenCoordinate(t *testing.T) {
+	frames := []Frame{{X: 0, Y: 0, Width: 1200, Height: 100}}
+	y := 0
+	if x, gotY := nextPlace(frames, 1200, 100, nil, &y); x != 1280 || gotY != 0 {
+		t.Fatalf("place = %d,%d, want 1280,0", x, gotY)
+	}
+	x := 0
+	if gotX, y := nextPlace(frames, 1200, 100, &x, nil); gotX != 0 || y != 180 {
+		t.Fatalf("place = %d,%d, want 0,180", gotX, y)
+	}
+}
+
+// A spot past the board's edge is not chosen while a clear one is on it.
+func TestNextPlaceSkipsSpotsPastTheEdge(t *testing.T) {
+	frames := []Frame{{X: 0, Y: MaxCoordinate, Width: 1200, Height: 100}}
+	if x, y := nextPlace(frames, 1200, 100, nil, nil); x != 1280 || y != MaxCoordinate {
+		t.Fatalf("place = %d,%d, want 1280,%d", x, y, MaxCoordinate)
 	}
 }

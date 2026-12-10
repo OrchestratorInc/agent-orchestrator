@@ -136,8 +136,8 @@ const (
 )
 
 // FrameInput creates or updates a frame. A nil field keeps the frame's value;
-// a new frame needs Title, Width, Height and HTML, and without X and Y it is
-// placed to the right of the frames already on the canvas.
+// a new frame needs Title, Width, Height and HTML, and without X or Y the
+// canvas places it (nextPlace).
 type FrameInput struct {
 	ID     string
 	Title  *string
@@ -298,6 +298,10 @@ func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, er
 		if err != nil {
 			return Doc{}, nil, errors.Errorf("frames[%d]: %w", i, err)
 		}
+		// Stop a batch at the limit before placing more frames past it.
+		if len(doc.Frames) > MaxFrames {
+			return Doc{}, nil, errors.Errorf("%w: a canvas holds at most %d frames; delete some first", ErrInvalid, MaxFrames)
+		}
 		if html != nil {
 			pages[frame.ID] = *html
 		}
@@ -414,7 +418,9 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 		if frame.ID == "" {
 			frame.ID = uniqueID(doc.Frames, slug(frame.Title))
 		}
-		frame.X, frame.Y = nextPlace(doc.Frames, frame.Width, frame.Height)
+		if in.X == nil || in.Y == nil {
+			frame.X, frame.Y = nextPlace(doc.Frames, frame.Width, frame.Height, in.X, in.Y)
+		}
 		// The canvas's count only grows, so a frame made again under a
 		// deleted one's id never reuses a revision a save was based on.
 		frame.Revision = doc.Revision
@@ -453,18 +459,28 @@ type placeSpot struct {
 	fit, area float64
 }
 
-// nextPlace chooses where a new frame without coordinates goes. It tries the
+// nextPlace chooses where a new frame without both coordinates goes. It tries the
 // spot to the right of each frame (tops aligned), below each frame (lefts
 // aligned), a new row under each frame and a new column after each, and drops
 // any that would overlap a frame or come within FrameGap of one. Of the rest it
 // takes the one that leaves the board needing the least zoom-out to fit a
 // placementAspect view; on a tie the smaller board wins, so holes fill first,
-// then the topmost, then the leftmost. The renderer's nextCanvasFramePlace
-// mirrors this, so the skeleton shown while a frame is drawn sits where the
-// frame lands.
-func nextPlace(frames []Frame, width, height int) (int, int) {
+// then the topmost, then the leftmost. Spots past MaxCoordinate are never
+// chosen. A coordinate the caller gave (fixedX or fixedY) holds every spot on
+// that line. The renderer's nextCanvasFramePlace mirrors this for a frame with
+// neither, so the skeleton shown while a frame is drawn sits where it lands.
+func nextPlace(frames []Frame, width, height int, fixedX, fixedY *int) (int, int) {
+	pin := func(x, y int) (int, int) {
+		if fixedX != nil {
+			x = *fixedX
+		}
+		if fixedY != nil {
+			y = *fixedY
+		}
+		return x, y
+	}
 	if len(frames) == 0 {
-		return 0, 0
+		return pin(0, 0)
 	}
 	minX, minY := frames[0].X, frames[0].Y
 	maxRight, maxBottom := frames[0].X+frames[0].Width, frames[0].Y+frames[0].Height
@@ -478,6 +494,10 @@ func nextPlace(frames []Frame, width, height int) (int, int) {
 	candidates := make([]point, 0, 2+4*len(frames))
 	seen := make(map[point]bool, cap(candidates))
 	add := func(x, y int) {
+		x, y = pin(x, y)
+		if x < -MaxCoordinate || x > MaxCoordinate || y < -MaxCoordinate || y > MaxCoordinate {
+			return
+		}
 		p := point{x, y}
 		if !seen[p] {
 			seen[p] = true
@@ -504,7 +524,10 @@ func nextPlace(frames []Frame, width, height int) (int, int) {
 			best = &spot
 		}
 	}
-	// The spots past the board's right and bottom edges are always clear.
+	if best == nil {
+		// Every clear spot is past MaxCoordinate; apply refuses this one.
+		return pin(maxRight+FrameGap, minY)
+	}
 	return best.x, best.y
 }
 

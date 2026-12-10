@@ -43,6 +43,9 @@ export function pendingCanvasDraws(
 	if (runningTurnIds.size === 0) return { pendingFrames: EMPTY_PENDING, editingFrameIds: EMPTY_EDITING };
 	const framesById = new Map(frames.map((frame) => [frame.id, frame]));
 	const placed: Rect[] = frames.map(({ x, y, width, height }) => ({ x, y, width, height }));
+	// Where each frame on the canvas sits in placed, so a move or resize earlier
+	// in a call shifts the skeletons after it, as the store applies it first.
+	const placedIndex = new Map(frames.map((frame, index) => [frame.id, index]));
 	const lastFrame = frames[frames.length - 1];
 	const defaultWidth = lastFrame?.width ?? DEFAULT_WIDTH;
 	const defaultHeight = lastFrame?.height ?? DEFAULT_HEIGHT;
@@ -74,21 +77,34 @@ export function pendingCanvasDraws(
 
 		const specs = Array.isArray(args.frames) ? args.frames : [];
 		if (specs.length === 0) {
-			// The arguments stream in only once the page is written: until then
-			// the call is one new frame the size of the last one.
-			if (!frames.some(landed)) place(`pending:${item.id}`, defaultWidth, defaultHeight);
+			// The arguments arrive once the agent has written the call, before it
+			// runs: until then it is one new frame the size of the last one. A
+			// frame saved meanwhile is not this call's write, so it stays.
+			place(`pending:${item.id}`, defaultWidth, defaultHeight);
 			continue;
 		}
 		specs.forEach((raw, index) => {
 			const spec = isRecord(raw) ? raw : {};
-			const target = typeof spec.id === "string" ? framesById.get(spec.id) : undefined;
+			const id = typeof spec.id === "string" ? spec.id.trim() : "";
+			const target = id ? framesById.get(id) : undefined;
 			if (target) {
-				// A long page can arrive truncated, without its html.
-				if (!landed(target) && (typeof spec.html === "string" || args.truncated === true)) editingFrameIds.add(target.id);
+				if (landed(target)) return;
+				// A long page arrives without its html, marked truncated.
+				if (typeof spec.html === "string" || args.truncated === true) editingFrameIds.add(target.id);
+				const index = placedIndex.get(target.id);
+				const rect = index === undefined ? undefined : placed[index];
+				if (rect) {
+					if (typeof spec.x === "number") rect.x = spec.x;
+					if (typeof spec.y === "number") rect.y = spec.y;
+					if (typeof spec.width === "number" && spec.width >= MIN_FRAME_SIZE) rect.width = spec.width;
+					if (typeof spec.height === "number" && spec.height >= MIN_FRAME_SIZE) rect.height = spec.height;
+				}
 				return;
 			}
 			const title = typeof spec.title === "string" ? spec.title.trim() : "";
-			if (title && frames.some((frame) => frame.title === title && landed(frame))) return;
+			// A new frame named by id lands under that id (above); one named after
+			// its title is matched by title.
+			if (!id && title && frames.some((frame) => frame.title === title && landed(frame))) return;
 			const width = typeof spec.width === "number" && spec.width >= MIN_FRAME_SIZE ? spec.width : defaultWidth;
 			const height = typeof spec.height === "number" && spec.height >= MIN_FRAME_SIZE ? spec.height : defaultHeight;
 			place(`pending:${item.id}:${index}`, width, height, title || undefined);

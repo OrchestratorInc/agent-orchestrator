@@ -169,6 +169,8 @@ export const CANVAS_FRAME_GAP = 80;
 const PLACEMENT_ASPECT = 1.6;
 /** How close two spots' fit or area must be to count as equal (backend placementTie). */
 const PLACEMENT_TIE = 0.995;
+/** How far from the origin a frame can sit (backend canvas.MaxCoordinate). */
+const MAX_COORDINATE = 1_000_000;
 
 type PlaceSpot = { x: number; y: number; fit: number; area: number };
 
@@ -194,7 +196,7 @@ function crowds(frames: readonly Rect[], x: number, y: number, width: number, he
  * each and a new column after each, drops any that crowd a frame, and keeps
  * the one that leaves the board most zoomed in when fitted to the view; on a
  * tie the smaller board wins (holes fill first), then the topmost, then the
- * leftmost.
+ * leftmost. Spots past the board's edge are never chosen.
  */
 export function nextCanvasFramePlace(frames: readonly Rect[], width: number, height: number): Point {
 	if (frames.length === 0) return { x: 0, y: 0 };
@@ -213,6 +215,7 @@ export function nextCanvasFramePlace(frames: readonly Rect[], width: number, hei
 	const seen = new Set<string>();
 	const candidates: Point[] = [];
 	const add = (x: number, y: number) => {
+		if (Math.abs(x) > MAX_COORDINATE || Math.abs(y) > MAX_COORDINATE) return;
 		const key = `${x},${y}`;
 		if (seen.has(key)) return;
 		seen.add(key);
@@ -234,6 +237,6 @@ export function nextCanvasFramePlace(frames: readonly Rect[], width: number, hei
 		const spot = { x: c.x, y: c.y, fit: Math.max(w / PLACEMENT_ASPECT, h), area: w * h };
 		if (!best || betterSpot(spot, best)) best = spot;
 	}
-	// The spots past the board's right and bottom edges are always clear.
+	// Every clear spot is past the board's edge: the canvas refuses the frame.
 	return best ? { x: best.x, y: best.y } : { x: maxRight + gap, y: minY };
 }
