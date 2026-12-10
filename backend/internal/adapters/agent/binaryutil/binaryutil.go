@@ -602,7 +602,9 @@ func SiblingBinary(reference string, spec BinarySpec) string {
 	dir := filepath.Dir(reference)
 	for _, name := range namesForPlatform(spec) {
 		path := filepath.Join(dir, name)
-		if hookutil.IsExecutableFile(path) {
+		// IsExecutableFile rejects only directories, so a FIFO or other special
+		// file with an execute bit would otherwise shadow the fallback.
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && hookutil.IsExecutableFile(path) {
 			return path
 		}
 	}
