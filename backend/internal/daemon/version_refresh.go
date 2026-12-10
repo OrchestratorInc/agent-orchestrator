@@ -28,7 +28,7 @@ type versionRefreshSettings interface {
 // moved chat is always started again right away on the new release. Each pass
 // also resumes the sessions the last desktop quit stopped mid-turn, so they
 // carry on after a restart without a person asking them to.
-func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings versionRefreshSettings, sessions sessionLifecycle, installs *systeminstall.Service, log *slog.Logger) {
+func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings versionRefreshSettings, sessions sessionLifecycle, installs *systeminstall.Service, startupReconciled <-chan struct{}, log *slog.Logger) {
 	ticker := time.NewTicker(versionRefreshSweepTick)
 	defer ticker.Stop()
 	gauge := staleSessionsGauge{log: log}
@@ -53,8 +53,12 @@ func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings ver
 		if err := sessions.RetryVersionMoves(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("resuming sessions after a failed version move failed", "err", err)
 		}
-		if err := sessions.ResumeAfterQuit(ctx); err != nil && ctx.Err() == nil {
-			log.Warn("resuming sessions a desktop quit stopped mid-turn failed", "err", err)
+		// Resuming waits for the startup reconcile: it reattaches the agents
+		// that survived, and a resume racing it could start a second one.
+		if reconciled(startupReconciled) {
+			if err := sessions.ResumeAfterQuit(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("resuming interrupted sessions and starting orchestrators failed", "err", err)
+			}
 		}
 		if installs != nil {
 			installs.RunDeferredCleanups(ctx)
@@ -110,4 +114,17 @@ func managedHarnessRoot(cfg config.Config) string {
 		return ""
 	}
 	return filepath.Join(cfg.DataDir, "harnesses")
+}
+
+// reconciled reports a closed (or absent) startup-reconcile signal.
+func reconciled(done <-chan struct{}) bool {
+	if done == nil {
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
 }

@@ -29,6 +29,15 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 			}
 			reviewErr := m.teardownReviewerTerminal(ctx, rec.ID)
 			var stopErr error
+			// An orchestrator running at the quit is started again at the next
+			// launch; one a person had stopped is not.
+			if rec.Kind == domain.KindOrchestrator && rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {
+				if err := m.noteStartAfterRestart(rec.ID); err != nil && m.logger != nil {
+					m.logger.Warn("record an orchestrator to start after restart", "sessionID", rec.ID, "error", err)
+				}
+			} else {
+				m.clearStartAfterRestart(rec.ID)
+			}
 			if rec.Activity.State == domain.ActivityExited {
 				// A disconnected controller can still have a surviving provider host.
 				if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || rec.Metadata.RuntimeHandleID != "" {
