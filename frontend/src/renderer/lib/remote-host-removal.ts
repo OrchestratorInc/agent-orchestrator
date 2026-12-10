@@ -15,7 +15,7 @@ async function savedUrl(hostId: string): Promise<string | undefined> {
 }
 
 /**
- * Forgets a saved machine here and, when this desktop syncs with AO Cloud,
+ * Forgets a saved machine here and, when this desktop syncs with Orchestrator Cloud,
  * takes it off the account too: an account machine only removed here comes
  * back with the next account sync. A machine the account or this computer
  * no longer lists counts as removed, so a removal that raced a sync, or a

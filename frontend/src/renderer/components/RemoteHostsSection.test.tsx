@@ -141,6 +141,25 @@ it("leaves no failure line behind when the Retry connected before its feedback e
 	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
 });
 
+it("still says why when a newer refresh took over the Retry and failed after its feedback ended", async () => {
+	vi.useFakeTimers();
+	const { rerenderHosts } = renderHosts([dead]);
+	await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry Orchestrator" })); });
+	rerenderHosts([{ ...dead, status: "connecting", unreachable: undefined }]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS); });
+	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
+	rerenderHosts([dead]);
+	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent("It isn't answering at its address.");
+});
+
+it("does not say a host that refused this device could not be reached", async () => {
+	vi.useFakeTimers();
+	renderHosts([{ ...dead, unreachable: undefined, failureReason: "unauthorized" }]);
+	await act(async () => { fireEvent.click(screen.getByText("Orchestrator").closest("button")!); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS); });
+	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent(/^Access rejected$/);
+});
+
 it("removes an offline host from its row, from the account when this desktop syncs with it", async () => {
 	const user = userEvent.setup();
 	renderHosts([dead]);

@@ -54,10 +54,12 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 	const latestHosts = useRef(hosts);
 	latestHosts.current = hosts;
 
-	// A host that connected, or left the list, drops its stale failure line.
+	// A host that connected, or left the list, drops its stale failure line. One
+	// still connecting keeps it: a newer refresh may have taken over the Retry,
+	// and the line shows once that attempt leaves the host offline.
 	useEffect(() => {
 		setRetried((previous) => {
-			const next = new Set([...previous].filter((hostId) => hosts.some((host) => host.hostId === hostId && host.status === "offline")));
+			const next = new Set([...previous].filter((hostId) => hosts.some((host) => host.hostId === hostId && host.status !== "connected")));
 			return next.size === previous.size ? previous : next;
 		});
 	}, [hosts]);
@@ -89,7 +91,7 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 					return next;
 				});
 				const now = latestHosts.current.find((entry) => entry.hostId === host.hostId);
-				if (now?.status === "offline") setRetried((previous) => new Set(previous).add(host.hostId));
+				if (now && now.status !== "connected") setRetried((previous) => new Set(previous).add(host.hostId));
 			}
 		}
 	};
@@ -157,7 +159,7 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 					</SidebarMenuItem>
 					{showReason ? <SidebarMenuItem>
 						<p className="px-2.5 pb-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden" data-testid="remote-host-failure" role="status">
-							{t("remote.retryFailed", { label: host.label, reason })}
+							{host.failureReason ? reason : t("remote.retryFailed", { label: host.label, reason })}
 						</p>
 					</SidebarMenuItem> : null}
 					{host.failureReason !== "unauthorized" && projects.map((workspace) => <Fragment key={`${host.hostId}:${workspace.id}`}>{renderProject(host, workspace)}</Fragment>)}

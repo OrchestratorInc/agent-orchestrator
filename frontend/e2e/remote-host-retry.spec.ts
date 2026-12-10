@@ -3,7 +3,7 @@ import { installFakeAgent } from "./support/fake-bridge";
 
 // An account machine whose tunnel no longer reaches anything: the desktop's
 // connect fails at once with "host … is offline". Renderer fixture only: the
-// main-process connect and AO Cloud are stood in for by the bridge below.
+// main-process connect and Orchestrator Cloud are stood in for by the bridge below.
 const CLOUD = "https://cloud.e2e.test";
 const DEAD = { hostId: "h_dead", label: "Old Mac", url: "https://h-dead.e2e.test:443" };
 
@@ -93,7 +93,7 @@ test("an unreachable account host can be removed from its row, from the account 
 	await page.screenshot({ path: testInfo.outputPath("6-removed.png") });
 });
 
-test("a removal AO Cloud refuses keeps the host and says why @T0", async ({ page }) => {
+test("a removal Orchestrator Cloud refuses keeps the host and says why @T0", async ({ page }) => {
 	await openWithDeadHost(page, 503);
 	await page.locator('[data-host-id="h_dead"]').hover();
 	await page.getByRole("button", { name: `Actions for ${DEAD.label}` }).click();
