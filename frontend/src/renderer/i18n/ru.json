@@ -7622,5 +7622,22 @@
 	"chat.path.openDefaultApp": "Открыть в приложении по умолчанию",
 	"files.openInDefaultApp": "Открыть в приложении по умолчанию",
 	"files.defaultApp.executableRevealed": "Показано в {{name}} — исполняемые файлы не открываются автоматически.",
-	"files.defaultApp.openFailed": "Не удалось открыть файл в приложении по умолчанию"
+	"files.defaultApp.openFailed": "Не удалось открыть файл в приложении по умолчанию",
+	"cloudSignInLink.title": "Завершите вход",
+	"cloudSignInLink.description": "Если Orchestrator не открылся после входа, браузер не смог передать вход приложению. Его можно завершить здесь:",
+	"cloudSignInLink.stepFindPage": "В браузере откройте страницу с надписью «You're signed in».",
+	"cloudSignInLink.stepCopy": "Нажмите правой кнопкой на \"Return to Agent Orchestrator\" и скопируйте ссылку (Копировать адрес ссылки).",
+	"cloudSignInLink.stepPaste": "Вставьте ссылку ниже.",
+	"cloudSignInLink.inputLabel": "Ссылка для входа",
+	"cloudSignInLink.finish": "Завершить вход",
+	"cloudSignInLink.finishing": "Завершаем…",
+	"cloudSignInLink.cancel": "Отмена",
+	"cloudSignInLink.error.invalidLink": "Это не ссылка для входа. Скопируйте ссылку кнопки \"Return to Agent Orchestrator\", а не адрес страницы.",
+	"cloudSignInLink.error.expired": "Срок действия ссылки истёк. Начните вход заново.",
+	"cloudSignInLink.error.unverified": "Эта ссылка от предыдущего входа. Используйте ссылку последнего входа или начните вход заново.",
+	"cloudSignInLink.error.cancelled": "Вход отменён. Начните его заново, когда будете готовы.",
+	"cloudSignInLink.error.network": "Orchestrator не смог связаться со службой входа. Проверьте подключение и повторите попытку.",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator сейчас не смог сохранить вход. Повторите попытку через минуту.",
+	"cloudSignInLink.error.other": "Orchestrator не смог завершить вход. Повторите попытку.",
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

@@ -1120,6 +1120,18 @@ sign-in. Together these events give the sign-in drop-off funnel:
 `sign_in_clicked` → `cloud_signed_in` (`source` `artifact_publish`) →
 `published` → `link_copied`.
 
+How a sign-in started from the app ends, so a browser that never hands it back
+shows up: `ao.renderer.cloud_sign_in_started` when the app opens the browser to
+sign in, and `ao.renderer.cloud_sign_in_failed` when its return link arrived but
+could not sign in, with `reason` `store_unreadable`, `cancelled`, `expired`,
+`unverified`, `network` or `other`. When a sign-in has waited 20 seconds, the
+app offers to take its return link by hand (the browser could not open
+`ao-app://`, as on some Linux desktops): `ao.renderer.cloud_sign_in_link_prompt_shown`,
+then `ao.renderer.cloud_sign_in_link_submitted` for each link pasted, with
+`result` `completed`, `invalid_link` or one of the reasons above. A started
+sign-in with no `cloud_signed_in` after it is a hand-off that never came back;
+`$os` tells where. None of them carries the link, its code or a message.
+
 The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not

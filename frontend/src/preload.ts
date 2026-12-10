@@ -73,6 +73,7 @@ import type { NotificationShowResult } from "./shared/notification-holdout";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, isExitFeedbackVersion, type ExitFeedbackRequest, type ExitFeedbackState } from "./shared/exit-feedback";
 import type { UpdateSettings, UpdateStatus, UpdateInstallResult } from "./main/update-settings";
 import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
+import type { CloudSignInLinkResult, CloudSignInState } from "./shared/cloud-sign-in";
 import {
 	CLOUD_SHARE_PROGRESS_CHANNEL,
 	type CloudShareAccess,
@@ -1202,6 +1203,17 @@ const api = {
 				ipcRenderer.off("cloud:sessionChanged", wrapped);
 			};
 		},
+		// How a sign-in started from this app is going (waiting for the browser, completed, failed).
+		onSignInState: (listener: (state: CloudSignInState) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, state: CloudSignInState) => listener(state);
+			ipcRenderer.on("cloud:signInState", wrapped);
+			return () => {
+				ipcRenderer.off("cloud:signInState", wrapped);
+			};
+		},
+		// Finishes a sign-in from its return link, pasted when the browser could not open it.
+		completeSignInLink: (text: string) =>
+			ipcRenderer.invoke("cloud:completeSignInLink", text) as Promise<CloudSignInLinkResult>,
 		// A shared session's link opened while the app runs (ao-app://share/...).
 		onOpenShareLink: (listener: (url: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, url: string) => listener(url);

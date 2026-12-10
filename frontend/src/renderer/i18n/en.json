@@ -7146,5 +7146,22 @@
 	"chat.path.openDefaultApp": "Open in default app",
 	"files.openInDefaultApp": "Open in default app",
 	"files.defaultApp.executableRevealed": "Revealed in {{name}} — executable files aren't opened automatically.",
-	"files.defaultApp.openFailed": "Could not open file in default app"
+	"files.defaultApp.openFailed": "Could not open file in default app",
+	"cloudSignInLink.title": "Finish signing in",
+	"cloudSignInLink.description": "If Orchestrator didn't open after you signed in, your browser couldn't hand the sign-in back. You can finish it here:",
+	"cloudSignInLink.stepFindPage": "In your browser, go to the page that says \"You're signed in\".",
+	"cloudSignInLink.stepCopy": "Right-click \"Return to Agent Orchestrator\" and copy the link (Copy link address).",
+	"cloudSignInLink.stepPaste": "Paste the link below.",
+	"cloudSignInLink.inputLabel": "Sign-in link",
+	"cloudSignInLink.finish": "Finish sign-in",
+	"cloudSignInLink.finishing": "Finishing…",
+	"cloudSignInLink.cancel": "Cancel",
+	"cloudSignInLink.error.invalidLink": "That isn't a sign-in link. Copy the link from the \"Return to Agent Orchestrator\" button, not the page's address.",
+	"cloudSignInLink.error.expired": "This sign-in link has expired. Start signing in again.",
+	"cloudSignInLink.error.unverified": "This link belongs to an earlier sign-in. Use the link from your latest sign-in, or start signing in again.",
+	"cloudSignInLink.error.cancelled": "The sign-in was cancelled. Start signing in again when you're ready.",
+	"cloudSignInLink.error.network": "Orchestrator couldn't reach the sign-in service. Check your connection and try again.",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator couldn't save the sign-in just now. Try again in a moment.",
+	"cloudSignInLink.error.other": "Orchestrator couldn't finish signing in. Try again.",
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

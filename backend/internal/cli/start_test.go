@@ -301,12 +301,14 @@ func TestRegisterLinuxProtocolHandler(t *testing.T) {
 	if !strings.Contains(content, `Exec="/tmp/Agent Orchestrator 100%%.AppImage" %u`) {
 		t.Fatalf("desktop entry does not safely target AppImage:\n%s", content)
 	}
-	if !strings.Contains(content, "MimeType=x-scheme-handler/ao-app;") {
-		t.Fatalf("desktop entry does not register ao-app:\n%s", content)
+	if !strings.Contains(content, "\nMimeType=x-scheme-handler/ao-app;x-scheme-handler/ao;\n") {
+		t.Fatalf("desktop entry does not register ao-app and ao:\n%s", content)
 	}
 	wantCommands := [][]string{
 		{"xdg-mime", "default", linuxDesktopEntryName, "x-scheme-handler/ao-app"},
+		{"xdg-mime", "default", linuxDesktopEntryName, "x-scheme-handler/ao"},
 		{"xdg-mime", "query", "default", "x-scheme-handler/ao-app"},
+		{"xdg-mime", "query", "default", "x-scheme-handler/ao"},
 	}
 	if !reflect.DeepEqual(commands, wantCommands) {
 		t.Fatalf("commands = %#v, want %#v", commands, wantCommands)
@@ -805,5 +807,84 @@ func TestRunStart_RecordsNpmBootstrapForAnEarlierDownload(t *testing.T) {
 	}
 	if want := []string{bundle, "--args", "--installed-via=npm-bootstrap"}; !reflect.DeepEqual(openArgs, want) {
 		t.Fatalf("open args = %v, want %v", openArgs, want)
+	}
+}
+
+// An AppImage runs from a temporary mount that goes away when it exits, so a
+// handler registered there breaks sign-in after the next restart (2026-12-09,
+// Omarchy). Only the .AppImage file, or an installed binary, is registered.
+func TestStableLinuxAppPath(t *testing.T) {
+	dir := t.TempDir()
+	appImage := filepath.Join(dir, "agent-orchestrator.AppImage")
+	if err := os.WriteFile(appImage, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mount := "/tmp/.mount_agentaacDpP/agent-orchestrator"
+
+	t.Setenv("APPIMAGE", "")
+	if got := stableLinuxAppPath(appImage); got != appImage {
+		t.Fatalf("a stable path = %q, want it unchanged", got)
+	}
+	if got := stableLinuxAppPath("/opt/Agent Orchestrator/agent-orchestrator"); got != "/opt/Agent Orchestrator/agent-orchestrator" {
+		t.Fatalf("an installed binary = %q, want it unchanged", got)
+	}
+	if got := stableLinuxAppPath(mount); got != "" {
+		t.Fatalf("a mount path with no APPIMAGE = %q, want none", got)
+	}
+	t.Setenv("APPIMAGE", appImage)
+	if got := stableLinuxAppPath(mount); got != appImage {
+		t.Fatalf("a mount path with APPIMAGE = %q, want the .AppImage file", got)
+	}
+	t.Setenv("APPIMAGE", filepath.Join(dir, "gone.AppImage"))
+	if got := stableLinuxAppPath(mount); got != "" {
+		t.Fatalf("a mount path with a missing APPIMAGE = %q, want none", got)
+	}
+	t.Setenv("APPIMAGE", "/tmp/.mount_other/agent-orchestrator.AppImage")
+	if got := stableLinuxAppPath(mount); got != "" {
+		t.Fatalf("an APPIMAGE inside a mount = %q, want none", got)
+	}
+	if isAppImageMountPath("/opt/app/.mountain/agent-orchestrator") {
+		t.Fatal("a directory merely starting with .mount is not an AppImage mount")
+	}
+}
+
+func TestRunStart_NeverRegistersATemporaryAppImageMount(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the URL handler is registered only on linux")
+	}
+	setConfigEnv(t)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("APPIMAGE", "")
+	mountDir := filepath.Join(t.TempDir(), ".mount_agentaacDpP")
+	if err := os.MkdirAll(mountDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(mountDir, "agent-orchestrator")
+	if err := os.WriteFile(bundle, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(swapPreferredAppPath(func() string { return bundle }))
+	t.Cleanup(swapScanLocations(func() []string { return nil }))
+	var commands [][]string
+	_, errOut, err := executeCLI(t, Deps{
+		Executable: func() (string, error) { return "/usr/lib/agent-orchestrator/resources/daemon/ao", nil },
+		CommandOutput: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			commands = append(commands, append([]string{name}, args...))
+			return nil, nil
+		},
+		// The launch is beside the point; failing it skips waiting for a daemon.
+		StartProcess: func(processStartConfig) error { return os.ErrPermission },
+	}, "start")
+	if err != nil {
+		t.Fatalf("start failed: %v\nstderr=%s", err, errOut)
+	}
+	if len(commands) != 0 {
+		t.Fatalf("registered a temporary mount path: %#v", commands)
+	}
+	if !strings.Contains(errOut, "Skipped the ao-app:// link handler") {
+		t.Fatalf("stderr = %q, want the skip explained", errOut)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_DATA_HOME"), "applications", linuxDesktopEntryName)); !os.IsNotExist(err) {
+		t.Fatalf("wrote a desktop entry for a temporary mount (stat err %v)", err)
 	}
 }

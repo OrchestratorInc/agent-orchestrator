@@ -649,6 +649,8 @@ if (typeof window !== "undefined") {
 				throw new Error("not available in tests");
 			},
 			onSessionChanged: () => () => undefined,
+			onSignInState: () => () => undefined,
+			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,

@@ -120,8 +120,16 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 	res.AppPath = appPath
 
 	if runtime.GOOS == "linux" {
-		if err := c.registerLinuxProtocolHandler(ctx, appPath); err != nil {
-			return err
+		if handlerPath := stableLinuxAppPath(appPath); handlerPath != "" {
+			if err := c.registerLinuxProtocolHandler(ctx, handlerPath); err != nil {
+				return err
+			}
+		} else {
+			// The app recorded the temporary mount of the AppImage it ran from
+			// (desktop builds before 2026-12-10): registering that path breaks
+			// sign-in once the app restarts. The app registers its own handler,
+			// with the .AppImage file, every time it starts.
+			fmt.Fprintln(cmd.ErrOrStderr(), "Skipped the ao-app:// link handler: Orchestrator is running from a temporary AppImage mount. It registers the handler itself when it starts.")
 		}
 	}
 
@@ -381,6 +389,44 @@ func linuxAppImagePath() string {
 
 const linuxDesktopEntryName = "agent-orchestrator-ao-app.desktop"
 
+// linuxURLSchemes are the schemes the entry claims: ao-app:// (the browser's
+// return from Cloud sign-in, billing returns) and ao:// (session links). The
+// desktop app writes the same entry on every start
+// (frontend/src/main/linux-url-handler.ts), so the two never disagree.
+var linuxURLSchemes = []string{"ao-app", "ao"}
+
+// isAppImageMountPath reports whether p lies inside a mounted AppImage
+// (/tmp/.mount_XXXXXX/…), whose directory is created for one launch and
+// removed when that launch exits.
+func isAppImageMountPath(p string) bool {
+	dir := filepath.Dir(filepath.Clean(p))
+	for _, part := range strings.Split(dir, string(filepath.Separator)) {
+		if strings.HasPrefix(part, ".mount_") {
+			return true
+		}
+	}
+	return false
+}
+
+// stableLinuxAppPath is the path that launches the app across restarts, for
+// the URL handler: appPath itself, or, when appPath is the binary inside a
+// running AppImage's temporary mount, the .AppImage file named by APPIMAGE
+// (set in every process the app starts, so in agent sessions). "" when only
+// the temporary path is known: registering it breaks once the app restarts.
+func stableLinuxAppPath(appPath string) string {
+	if !isAppImageMountPath(appPath) {
+		return appPath
+	}
+	appImage := os.Getenv("APPIMAGE")
+	if appImage == "" || !filepath.IsAbs(appImage) || isAppImageMountPath(appImage) {
+		return ""
+	}
+	if info, err := os.Stat(appImage); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return appImage
+}
+
 func linuxApplicationsDir() (string, error) {
 	// A URL-scheme handler is OS integration metadata, not AO runtime state.
 	// freedesktop.org requires desktop entries under XDG_DATA_HOME; keeping the
@@ -423,8 +469,8 @@ Name=Orchestrator
 Exec=%s %%u
 Terminal=false
 NoDisplay=true
-MimeType=x-scheme-handler/ao-app;
-`, desktopExecPath(appPath))
+MimeType=%s
+`, desktopExecPath(appPath), linuxMimeTypes())
 	target := filepath.Join(applicationsDir, linuxDesktopEntryName)
 	temporary := target + ".tmp"
 	if err := os.WriteFile(temporary, []byte(entry), 0o600); err != nil {
@@ -438,37 +484,52 @@ MimeType=x-scheme-handler/ao-app;
 		_ = os.Remove(temporary)
 		return fmt.Errorf("install Linux desktop entry: %w", err)
 	}
-	if out, err := c.deps.CommandOutput(
-		ctx,
-		"xdg-mime",
-		"default",
-		linuxDesktopEntryName,
-		"x-scheme-handler/ao-app",
-	); err != nil {
-		return fmt.Errorf(
-			"register ao-app URL handler with xdg-mime (install xdg-utils or use the .deb/.rpm package): %w: %s",
-			err,
-			out,
-		)
-	}
-	out, err := c.deps.CommandOutput(
-		ctx,
-		"xdg-mime",
-		"query",
-		"default",
-		"x-scheme-handler/ao-app",
-	)
-	if err != nil {
-		return fmt.Errorf("verify ao-app URL handler: %w: %s", err, out)
-	}
-	if strings.TrimSpace(string(out)) != linuxDesktopEntryName {
-		return fmt.Errorf(
-			"verify ao-app URL handler: xdg-mime selected %q instead of %q",
-			strings.TrimSpace(string(out)),
+	for _, scheme := range linuxURLSchemes {
+		if out, err := c.deps.CommandOutput(
+			ctx,
+			"xdg-mime",
+			"default",
 			linuxDesktopEntryName,
+			"x-scheme-handler/"+scheme,
+		); err != nil {
+			return fmt.Errorf(
+				"register %s URL handler with xdg-mime (install xdg-utils or use the .deb/.rpm package): %w: %s",
+				scheme,
+				err,
+				out,
+			)
+		}
+	}
+	for _, scheme := range linuxURLSchemes {
+		out, err := c.deps.CommandOutput(
+			ctx,
+			"xdg-mime",
+			"query",
+			"default",
+			"x-scheme-handler/"+scheme,
 		)
+		if err != nil {
+			return fmt.Errorf("verify %s URL handler: %w: %s", scheme, err, out)
+		}
+		if strings.TrimSpace(string(out)) != linuxDesktopEntryName {
+			return fmt.Errorf(
+				"verify %s URL handler: xdg-mime selected %q instead of %q",
+				scheme,
+				strings.TrimSpace(string(out)),
+				linuxDesktopEntryName,
+			)
+		}
 	}
 	return nil
+}
+
+// linuxMimeTypes is the entry's MimeType= value for linuxURLSchemes.
+func linuxMimeTypes() string {
+	var b strings.Builder
+	for _, scheme := range linuxURLSchemes {
+		b.WriteString("x-scheme-handler/" + scheme + ";")
+	}
+	return b.String()
 }
 
 // isUsableBundle reports whether p stats as a usable app bundle. On macOS a

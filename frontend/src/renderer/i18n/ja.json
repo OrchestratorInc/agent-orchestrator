@@ -7166,5 +7166,22 @@
 	"chat.path.openDefaultApp": "デフォルトのアプリで開く",
 	"files.openInDefaultApp": "デフォルトのアプリで開く",
 	"files.defaultApp.executableRevealed": "{{name}} で表示しました — 実行可能ファイルは自動的に開きません。",
-	"files.defaultApp.openFailed": "デフォルトのアプリでファイルを開けませんでした"
+	"files.defaultApp.openFailed": "デフォルトのアプリでファイルを開けませんでした",
+	"cloudSignInLink.title": "サインインを完了",
+	"cloudSignInLink.description": "サインイン後に Orchestrator が開かなかった場合、ブラウザーがサインインをアプリに戻せませんでした。ここで完了できます。",
+	"cloudSignInLink.stepFindPage": "ブラウザーで「You're signed in」と表示されたページを開きます。",
+	"cloudSignInLink.stepCopy": "\"Return to Agent Orchestrator\" を右クリックしてリンクをコピーします（リンクのアドレスをコピー）。",
+	"cloudSignInLink.stepPaste": "下にリンクを貼り付けます。",
+	"cloudSignInLink.inputLabel": "サインインリンク",
+	"cloudSignInLink.finish": "サインインを完了",
+	"cloudSignInLink.finishing": "完了しています…",
+	"cloudSignInLink.cancel": "キャンセル",
+	"cloudSignInLink.error.invalidLink": "サインインリンクではありません。ページのアドレスではなく、\"Return to Agent Orchestrator\" ボタンのリンクをコピーしてください。",
+	"cloudSignInLink.error.expired": "このサインインリンクは期限切れです。もう一度サインインしてください。",
+	"cloudSignInLink.error.unverified": "このリンクは以前のサインインのものです。最新のサインインのリンクを使うか、もう一度サインインしてください。",
+	"cloudSignInLink.error.cancelled": "サインインはキャンセルされました。準備ができたらもう一度サインインしてください。",
+	"cloudSignInLink.error.network": "Orchestrator がサインインサービスに接続できませんでした。接続を確認してもう一度お試しください。",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator は今サインインを保存できませんでした。少し待ってからもう一度お試しください。",
+	"cloudSignInLink.error.other": "Orchestrator はサインインを完了できませんでした。もう一度お試しください。",
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

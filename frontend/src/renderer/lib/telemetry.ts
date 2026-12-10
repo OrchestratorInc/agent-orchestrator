@@ -1,3 +1,4 @@
+import { CLOUD_SIGN_IN_FAILURE_REASONS as SHARED_CLOUD_SIGN_IN_FAILURE_REASONS } from "../../shared/cloud-sign-in";
 import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { bindSessionReplay, stopSessionReplay, sanitizeReplaySnapshot } from "./session-replay";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
@@ -1120,6 +1121,12 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			// Signing in again as the account already signed in; absent on events sent before it was counted.
 			if (typeof properties?.same_account === "boolean") safe.same_account = properties.same_account;
 			break;
+		case "ao.renderer.cloud_sign_in_failed":
+			safe.reason = enumValue(properties?.reason, CLOUD_SIGN_IN_FAILURE_REASONS, "other");
+			break;
+		case "ao.renderer.cloud_sign_in_link_submitted":
+			safe.result = enumValue(properties?.result, CLOUD_SIGN_IN_LINK_RESULTS, "other");
+			break;
 		case "ao.renderer.cloud_web_visitor_link_requested":
 			// The website's own pseudonymous PostHog id, never anything typed.
 			if (isWebDistinctId(properties?.website_distinct_id)) safe.website_distinct_id = properties.website_distinct_id;
@@ -1234,8 +1241,15 @@ function sanitizeComputeProperties(event: string, properties?: TelemetryProperti
 	return safe;
 }
 
+const CLOUD_SIGN_IN_FAILURE_REASONS = new Set<string>(SHARED_CLOUD_SIGN_IN_FAILURE_REASONS);
+const CLOUD_SIGN_IN_LINK_RESULTS = new Set<string>(["completed", "invalid_link", ...SHARED_CLOUD_SIGN_IN_FAILURE_REASONS]);
+
 const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.renderer.cloud_signed_in",
+	"ao.renderer.cloud_sign_in_started",
+	"ao.renderer.cloud_sign_in_failed",
+	"ao.renderer.cloud_sign_in_link_prompt_shown",
+	"ao.renderer.cloud_sign_in_link_submitted",
 	"ao.renderer.cloud_web_visitor_link_requested",
 	"ao.renderer.cloud_offering_resolved",
 	"ao.renderer.cloud_project_created",

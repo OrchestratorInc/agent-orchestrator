@@ -7398,5 +7398,22 @@
 	"chat.path.openDefaultApp": "Abrir no app padrão",
 	"files.openInDefaultApp": "Abrir no app padrão",
 	"files.defaultApp.executableRevealed": "Mostrado no {{name}} — arquivos executáveis não são abertos automaticamente.",
-	"files.defaultApp.openFailed": "Não foi possível abrir o arquivo no app padrão"
+	"files.defaultApp.openFailed": "Não foi possível abrir o arquivo no app padrão",
+	"cloudSignInLink.title": "Concluir login",
+	"cloudSignInLink.description": "Se o Orchestrator não abriu depois que você fez login, o navegador não conseguiu devolver o login. Você pode concluí-lo aqui:",
+	"cloudSignInLink.stepFindPage": "No navegador, vá para a página que diz \"You're signed in\".",
+	"cloudSignInLink.stepCopy": "Clique com o botão direito em \"Return to Agent Orchestrator\" e copie o link (Copiar endereço do link).",
+	"cloudSignInLink.stepPaste": "Cole o link abaixo.",
+	"cloudSignInLink.inputLabel": "Link de login",
+	"cloudSignInLink.finish": "Concluir login",
+	"cloudSignInLink.finishing": "Concluindo…",
+	"cloudSignInLink.cancel": "Cancelar",
+	"cloudSignInLink.error.invalidLink": "Isso não é um link de login. Copie o link do botão \"Return to Agent Orchestrator\", não o endereço da página.",
+	"cloudSignInLink.error.expired": "Este link de login expirou. Faça login novamente.",
+	"cloudSignInLink.error.unverified": "Este link é de um login anterior. Use o link do seu login mais recente ou comece de novo.",
+	"cloudSignInLink.error.cancelled": "O login foi cancelado. Faça login novamente quando quiser.",
+	"cloudSignInLink.error.network": "O Orchestrator não conseguiu acessar o serviço de login. Verifique sua conexão e tente novamente.",
+	"cloudSignInLink.error.storeUnreadable": "O Orchestrator não conseguiu salvar o login agora. Tente novamente em instantes.",
+	"cloudSignInLink.error.other": "O Orchestrator não conseguiu concluir o login. Tente novamente.",
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

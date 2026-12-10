@@ -85,6 +85,9 @@ vi.mock("electron", () => ({
 import {
   AuthStoreUnreadableError,
   beginCloudSignIn,
+  cloudSignInLinkFromText,
+  setCloudSignInStateListener,
+  signInFailureReason,
   getCloudAccessToken,
   getCloudSession,
   handleCloudDeepLink,
@@ -490,6 +493,66 @@ describe("native WorkOS authentication", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code: "AGENT_ACCOUNT_DUPLICATE", message: "That login is already saved." }), { status: 409 }));
       await expect(connect("new")).rejects.toThrow("That login is already saved.");
     });
+  });
+
+  it("tells the app a sign-in is waiting, then how it ended", async () => {
+    const states: unknown[] = [];
+    setCloudSignInStateListener((state) => states.push(state));
+    try {
+      await beginCloudSignIn(dataDir);
+      expect(states).toEqual([{ phase: "waiting", startedAt: expect.any(Number) }]);
+      await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
+      expect(states.at(-1)).toEqual({ phase: "completed" });
+
+      await beginCloudSignIn(dataDir);
+      await expect(
+        handleCloudDeepLink("ao-app://callback?code=code_456&state=attacker_state", dataDir),
+      ).rejects.toThrow("state did not match");
+      expect(states.at(-1)).toEqual({ phase: "failed", reason: "unverified" });
+
+      // A link that is not a sign-in callback says nothing about one.
+      const before = states.length;
+      await expect(handleCloudDeepLink("ao-app://billing", dataDir)).resolves.toBeNull();
+      expect(states).toHaveLength(before);
+    } finally {
+      setCloudSignInStateListener(null);
+    }
+  });
+
+  it("finishes a sign-in from its pasted return link like the browser's", async () => {
+    await beginCloudSignIn(dataDir);
+    const link = cloudSignInLinkFromText("  ao-app://callback?code=code_123&state=state_123&web_distinct_id=x \n");
+    expect(link).toBe("ao-app://callback?code=code_123&state=state_123&web_distinct_id=x");
+    const signIn = await handleCloudDeepLink(link!, dataDir);
+    expect(signIn?.account.user.email).toBe("person@example.com");
+  });
+
+  it("accepts only a sign-in return link as pasted text", () => {
+    for (const text of [
+      undefined,
+      "",
+      "   ",
+      "https://orchestrator.inc/app/auth/return/?code=c&state=s",
+      "ao-app://billing",
+      "ao-app://callback",
+      "ao-app://callback?state=s",
+      "ao://sessions/p/s",
+      `ao-app://callback?code=${"c".repeat(5000)}&state=s`,
+      "not a link",
+    ]) {
+      expect(cloudSignInLinkFromText(text)).toBeNull();
+    }
+    expect(cloudSignInLinkFromText("ao-app://callback?error=access_denied")).toBe("ao-app://callback?error=access_denied");
+  });
+
+  it("names why a callback failed with a fixed reason", () => {
+    expect(signInFailureReason(new AuthStoreUnreadableError("EACCES"))).toBe("store_unreadable");
+    expect(signInFailureReason(new Error("WorkOS sign-in failed: access_denied"))).toBe("cancelled");
+    expect(signInFailureReason(new Error("The WorkOS sign-in request expired."))).toBe("expired");
+    expect(signInFailureReason(new Error("WorkOS callback state did not match."))).toBe("unverified");
+    expect(signInFailureReason(new Error("No WorkOS sign-in is pending."))).toBe("unverified");
+    expect(signInFailureReason(new Error("fetch failed"))).toBe("network");
+    expect(signInFailureReason("boom")).toBe("other");
   });
 
   it("rejects callbacks whose OAuth state does not match", async () => {
@@ -1285,6 +1348,15 @@ describe("registerCloudProtocol", () => {
     expect(app.setAsDefaultProtocolClient).toHaveBeenCalledWith("ao-app");
     expect(app.removeAsDefaultProtocolClient).not.toHaveBeenCalled();
     expect(app.once).not.toHaveBeenCalled();
+  });
+
+  it("leaves a packaged Linux build's claim to its own desktop entry", async () => {
+    // Electron's Linux registration names a desktop file an AppImage never
+    // installs; main.ts registers linux-url-handler.ts's entry instead.
+    const { app, registerCloudProtocol } = await load({ isPackaged: true, platform: "linux" });
+    registerCloudProtocol();
+    expect(app.setAsDefaultProtocolClient).not.toHaveBeenCalled();
+    expect(app.removeAsDefaultProtocolClient).not.toHaveBeenCalled();
   });
 
   it("claims ao-app:// for a packaged app signing in through a loopback override", async () => {

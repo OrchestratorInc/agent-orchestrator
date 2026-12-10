@@ -7166,5 +7166,22 @@
 	"chat.path.openDefaultApp": "In Standard-App öffnen",
 	"files.openInDefaultApp": "In Standard-App öffnen",
 	"files.defaultApp.executableRevealed": "In {{name}} angezeigt — ausführbare Dateien werden nicht automatisch geöffnet.",
-	"files.defaultApp.openFailed": "Datei konnte nicht in der Standard-App geöffnet werden"
+	"files.defaultApp.openFailed": "Datei konnte nicht in der Standard-App geöffnet werden",
+	"cloudSignInLink.title": "Anmeldung abschließen",
+	"cloudSignInLink.description": "Falls sich Orchestrator nach der Anmeldung nicht geöffnet hat, konnte dein Browser die Anmeldung nicht zurückgeben. Du kannst sie hier abschließen:",
+	"cloudSignInLink.stepFindPage": "Öffne im Browser die Seite mit „You're signed in“.",
+	"cloudSignInLink.stepCopy": "Klicke mit der rechten Maustaste auf \"Return to Agent Orchestrator\" und kopiere den Link (Link-Adresse kopieren).",
+	"cloudSignInLink.stepPaste": "Füge den Link unten ein.",
+	"cloudSignInLink.inputLabel": "Anmeldelink",
+	"cloudSignInLink.finish": "Anmeldung abschließen",
+	"cloudSignInLink.finishing": "Wird abgeschlossen…",
+	"cloudSignInLink.cancel": "Abbrechen",
+	"cloudSignInLink.error.invalidLink": "Das ist kein Anmeldelink. Kopiere den Link der Schaltfläche \"Return to Agent Orchestrator\", nicht die Adresse der Seite.",
+	"cloudSignInLink.error.expired": "Dieser Anmeldelink ist abgelaufen. Starte die Anmeldung erneut.",
+	"cloudSignInLink.error.unverified": "Dieser Link gehört zu einer früheren Anmeldung. Verwende den Link deiner letzten Anmeldung oder starte die Anmeldung erneut.",
+	"cloudSignInLink.error.cancelled": "Die Anmeldung wurde abgebrochen. Starte sie erneut, wenn du so weit bist.",
+	"cloudSignInLink.error.network": "Orchestrator konnte den Anmeldedienst nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator konnte die Anmeldung gerade nicht speichern. Versuche es gleich noch einmal.",
+	"cloudSignInLink.error.other": "Orchestrator konnte die Anmeldung nicht abschließen. Versuche es erneut.",
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

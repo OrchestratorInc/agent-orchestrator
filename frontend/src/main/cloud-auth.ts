@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
+import type { CloudSignInFailureReason, CloudSignInState } from "../shared/cloud-sign-in";
 import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../shared/cloud-account";
 // Static import (not dynamic): the dynamic import created a static+dynamic
 // import cycle with cloud-auth-local that made the bundler split chunks
@@ -760,6 +761,7 @@ export async function beginCloudSignIn(dataDir: string): Promise<void> {
     startLoopbackCallbackServer(dataDir);
   }
   await shell.openExternal(url);
+  noteCloudSignInState({ phase: "waiting", startedAt: Date.now() });
 }
 
 // What a verified callback produced: the signed-in account, and whether this
@@ -839,17 +841,25 @@ export async function handleCloudDeepLink(
   if (!workos) throw new Error("WorkOS is not configured.");
   const url = new URL(rawURL);
   if (url.protocol !== "ao-app:" || url.hostname !== "callback") return null;
-  const error = url.searchParams.get("error");
-  if (error) {
-    throw new Error(
-      url.searchParams.get("error_description") || `WorkOS sign-in failed: ${error}`,
+  let completed: CompletedCloudSignIn;
+  try {
+    const error = url.searchParams.get("error");
+    if (error) {
+      throw new Error(
+        url.searchParams.get("error_description") || `WorkOS sign-in failed: ${error}`,
+      );
+    }
+    completed = await completeCloudSignIn(
+      url.searchParams.get("code"),
+      url.searchParams.get("state"),
+      dataDir,
     );
+  } catch (error) {
+    noteCloudSignInState({ phase: "failed", reason: signInFailureReason(error) });
+    throw error;
   }
-  const { account, exchanged } = await completeCloudSignIn(
-    url.searchParams.get("code"),
-    url.searchParams.get("state"),
-    dataDir,
-  );
+  noteCloudSignInState({ phase: "completed" });
+  const { account, exchanged } = completed;
   if (!exchanged) return { account };
   // Read only once signing in has finished, so it cannot change how that went.
   // A sign-in without the website's id still hands over an empty context: it
@@ -894,10 +904,12 @@ function startLoopbackCallbackServer(dataDir: string): void {
           requestURL.searchParams.get("state"),
           dataDir,
         );
+        noteCloudSignInState({ phase: "completed" });
         notifyRenderersFn?.(account);
         res.writeHead(200, { "Content-Type": "text/html" });
         res.end(renderAuthCallbackPage({ provider: "cloud", ok: true, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
       } catch (callbackError) {
+        noteCloudSignInState({ phase: "failed", reason: signInFailureReason(callbackError) });
         console.error("WorkOS loopback callback failed:", callbackError);
         res.writeHead(400, { "Content-Type": "text/html" });
         res.end(renderAuthCallbackPage({ provider: "cloud", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
@@ -921,28 +933,81 @@ export async function signOutCloud(dataDir: string): Promise<void> {
   await withAuthMutation(dataDir, () => removeAuthStore(dataDir));
 }
 
-function signInFailureDetail(error: unknown): string {
-  if (error instanceof AuthStoreUnreadableError) {
-    return "Orchestrator could not read its saved sign-in just now. Nothing was changed. Try again in a moment.";
-  }
+export function signInFailureReason(error: unknown): CloudSignInFailureReason {
+  if (error instanceof AuthStoreUnreadableError) return "store_unreadable";
   const message = error instanceof Error ? error.message.toLowerCase() : "";
-  if (message.includes("cancel") || message.includes("access_denied")) {
-    return "The WorkOS sign-in was cancelled. You can try again whenever you are ready.";
-  }
-  if (message.includes("expired")) {
-    return "The WorkOS sign-in request expired. Start sign-in again to continue.";
-  }
+  if (message.includes("cancel") || message.includes("access_denied")) return "cancelled";
+  if (message.includes("expired")) return "expired";
   if (
     message.includes("state") ||
     message.includes("pending") ||
     message.includes("incomplete")
   ) {
-    return "The WorkOS response could not be verified. Start sign-in again to continue.";
+    return "unverified";
   }
-  if (message.includes("network") || message.includes("fetch")) {
-    return "Orchestrator could not reach WorkOS. Check your connection and try again.";
+  if (message.includes("network") || message.includes("fetch")) return "network";
+  return "other";
+}
+
+function signInFailureDetail(error: unknown): string {
+  switch (signInFailureReason(error)) {
+    case "store_unreadable":
+      return "Orchestrator could not read its saved sign-in just now. Nothing was changed. Try again in a moment.";
+    case "cancelled":
+      return "The WorkOS sign-in was cancelled. You can try again whenever you are ready.";
+    case "expired":
+      return "The WorkOS sign-in request expired. Start sign-in again to continue.";
+    case "unverified":
+      return "The WorkOS response could not be verified. Start sign-in again to continue.";
+    case "network":
+      return "Orchestrator could not reach WorkOS. Check your connection and try again.";
+    default:
+      return "Orchestrator could not complete WorkOS sign-in. Please try again.";
   }
-  return "Orchestrator could not complete WorkOS sign-in. Please try again.";
+}
+
+// Where a Cloud sign-in started from this app stands goes to the renderer: it
+// offers to finish a sign-in whose return link never reached the app (a browser
+// that cannot open ao-app://), and counts how sign-ins end.
+let signInStateListener: ((state: CloudSignInState) => void) | null = null;
+
+/** main.ts forwards each state to the renderer (cloud:signInState). */
+export function setCloudSignInStateListener(listener: ((state: CloudSignInState) => void) | null): void {
+  signInStateListener = listener;
+}
+
+function noteCloudSignInState(state: CloudSignInState): void {
+  try {
+    signInStateListener?.(state);
+  } catch {
+    // Reporting the state must never break signing in.
+  }
+}
+
+/** Longest link accepted from a paste; a real one is a few hundred characters. */
+const MAX_SIGN_IN_LINK_LENGTH = 4096;
+
+/**
+ * The sign-in return link (ao-app://callback?code=…&state=…) in text the user
+ * pasted, or null for anything else. The browser's "You're signed in" page
+ * carries it on its "Return to Agent Orchestrator" button, so a user whose
+ * browser could not open it can copy it into the app instead. It is handled
+ * exactly like the link arriving from the browser: the code only signs in with
+ * the PKCE verifier this app holds, for the state of the sign-in it started.
+ */
+export function cloudSignInLinkFromText(text: unknown): string | null {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  if (trimmed === "" || trimmed.length > MAX_SIGN_IN_LINK_LENGTH) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "ao-app:" || url.hostname !== "callback") return null;
+  if (!url.searchParams.get("code") && !url.searchParams.get("error")) return null;
+  return url.toString();
 }
 
 export async function showCloudSignInFailure(error: unknown): Promise<void> {
@@ -986,6 +1051,12 @@ export function registerCloudProtocol(): void {
     }
     return;
   }
+  // Electron's Linux registration names a desktop file an AppImage never
+  // installs, so it cannot register one, and where xdg-settings accepts it, it
+  // points the default at that missing file. A packaged Linux build registers
+  // its own entry for both of its schemes instead (linux-url-handler.ts, from
+  // main.ts).
+  if (process.platform === "linux" && app.isPackaged) return;
   app.setAsDefaultProtocolClient("ao-app", ...devApp);
   if (!app.isPackaged && canRelease) {
     app.once("will-quit", () => {

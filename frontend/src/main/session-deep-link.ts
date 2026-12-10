@@ -54,8 +54,14 @@ export function classifySessionDeepLink(raw: string): SessionDeepLinkVerdict {
  * the scheme from the installed app (macOS binds it to the stock Electron.app,
  * Windows to a worktree script), so unpackaged builds leave it alone.
  */
-export function registerSessionProtocol(isPackaged: boolean = app.isPackaged): boolean {
+export function registerSessionProtocol(
+	isPackaged: boolean = app.isPackaged,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
 	if (!isPackaged) return false;
-	app.setAsDefaultProtocolClient("ao");
+	// A packaged Linux build claims ao:// with ao-app:// through its own desktop
+	// entry (linux-url-handler.ts): Electron's registration names a desktop file
+	// an AppImage never installs.
+	if (platform !== "linux") app.setAsDefaultProtocolClient("ao");
 	return true;
 }
