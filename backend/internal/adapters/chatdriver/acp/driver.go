@@ -301,8 +301,7 @@ type Config struct {
 	// Nil for agents without them. See announced_subagents.go.
 	AnnouncedSubagents *AnnouncedSubagents
 	// BackgroundTasks reads native background work without issuing a prompt.
-	// ErrBackgroundTasksUnsupported ends native reads for the connection;
-	// ErrBackgroundTasksPartial falls back to observed tasks for one reading.
+	// ErrBackgroundTasksUnsupported is final; ErrBackgroundTasksPartial means not ready yet.
 	BackgroundTasks func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
 	// StopBackgroundTask stops one native background task. Nil when the
 	// provider has no stop control; tasks are then never reported stoppable.

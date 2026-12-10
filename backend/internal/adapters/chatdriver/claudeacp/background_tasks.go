@@ -21,8 +21,7 @@ func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnectio
 	if err != nil {
 		var rpcErr *acpsdk.RequestError
 		if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
-			// Adapters from before the ready field outlive app updates and answer
-			// a snapshot that has not arrived yet with this code.
+			// Adapters older than the ready field report "not ready" with this code.
 			if strings.Contains(rpcErr.Message, "Background task snapshot unavailable") {
 				return nil, ports.ErrBackgroundTasksPartial
 			}

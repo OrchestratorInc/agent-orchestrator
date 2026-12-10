@@ -67,7 +67,6 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 		if controller.backgroundErr != nil {
 			cacheFor = 5 * time.Second
 		}
-		// Unsupported does not expire: only a stop or a new controller clears it.
 		unsupported := errors.Is(controller.backgroundErr, ports.ErrBackgroundTasksUnsupported)
 		if !controller.backgroundSampledAt.IsZero() && (unsupported || s.now().Sub(controller.backgroundSampledAt) < cacheFor) {
 			readErr := controller.backgroundErr
