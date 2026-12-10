@@ -206,8 +206,8 @@ func (r *wireReader) Read(ctx context.Context) []acpsdk.SessionUpdate {
 // holds the rest: a prompt read while the run is open starts the next run,
 // whose lines wait for this run's end and the next launch. It reads batch
 // after batch until the journal has nothing new, and stops early when ctx
-// ends. False when its journal could not be read; the lines past those filed
-// are read next time.
+// ends. False when it stopped short of that: its journal could not be read,
+// or ctx ended. The lines past those filed are read next time.
 func (c *wireChild) readRun(ctx context.Context, file func(line []byte)) bool {
 	if c.ended {
 		return true
@@ -217,14 +217,18 @@ func (c *wireChild) readRun(ctx context.Context, file func(line []byte)) bool {
 	for {
 		for i, line := range lines {
 			prompt := isPrompt(line)
-			if ctx.Err() != nil || (prompt && c.open) {
+			stopped := ctx.Err() != nil
+			if stopped || (prompt && c.open) {
 				c.held = lines[i:]
-				return true
+				return !stopped
 			}
 			c.open = c.open || prompt
 			file(line)
 		}
-		if c.file == nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return false
+		}
+		if c.file == nil {
 			return true
 		}
 		read := c.file.offset
@@ -361,13 +365,13 @@ func (r *wireReader) mainLine(ctx context.Context, line []byte) ([]acpsdk.Sessio
 		var updates []acpsdk.SessionUpdate
 		// Its last steps come first: the end is written after them. A background
 		// run's are read past and filed nowhere.
-		if !child.readRun(context.Background(), func(line []byte) {
+		if !child.readRun(ctx, func(line []byte) {
 			if child.launch != "" {
 				updates = append(updates, childLine(record.SubagentID, child.launch, line)...)
 			}
 		}) {
-			// Its journal could not be read: file the steps read so far, and end
-			// the run once the rest are.
+			// Its journal could not be read, or ctx ended first: file the steps
+			// read so far, and end the run once the rest are.
 			return updates, false
 		}
 		child.open, child.ended = false, true
