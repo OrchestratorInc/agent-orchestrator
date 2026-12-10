@@ -46,6 +46,7 @@ import {
 	User,
 	ArrowLeft,
 	MessagesSquare,
+	GitPullRequest,
 	Folder,
 	FolderOpen,
 	FolderPlus,
@@ -575,6 +576,7 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
+	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -603,6 +605,7 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
+		isPullRequests: pathname === "/pull-requests",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -613,6 +616,7 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
+		goPullRequests,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -622,7 +626,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1373,6 +1377,15 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 						</SidebarMenuItem>
 					) : null}
+					<SidebarMenuItem>
+						<SidebarTopNavRow
+							active={selection.isPullRequests}
+							icon={<GitPullRequest aria-hidden="true" />}
+							label={t("pullRequests.title")}
+							onClick={selection.goPullRequests}
+							tooltip={isCollapsed ? t("pullRequests.title") : undefined}
+						/>
+					</SidebarMenuItem>
 					{!workspaceError ? (
 						<SidebarMenuItem>
 							<ProjectsNavMenu
@@ -1639,6 +1652,8 @@ export const SidebarV2 = memo(function SidebarV2({
 							onOpenArtifacts={selection.goArtifacts}
 							onOpenAutomations={selection.goAutomations}
 							onOpenThreads={threads.supported ? selection.goThreads : undefined}
+							onOpenPullRequests={selection.goPullRequests}
+							pullRequestsActive={selection.isPullRequests}
 projects={workspaceError ? null : (
 								<ProjectsNavMenu
 									active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
@@ -3606,6 +3621,8 @@ function SidebarNavStrip({
 	threadsActive,
 	threadsUnread,
 	onOpenThreads,
+	pullRequestsActive,
+	onOpenPullRequests,
 	projects,
 	leading,
 }: {
@@ -3619,6 +3636,8 @@ function SidebarNavStrip({
 	threadsUnread: number;
 	/** Absent until the control plane has the threads view. */
 	onOpenThreads?: () => void;
+	pullRequestsActive: boolean;
+	onOpenPullRequests: () => void;
 	/** The Projects menu, absent while the projects failed to load. */
 	projects: ReactNode;
 	/** The app menu (account, Settings, Usage, Mobile) at the row's start. */
@@ -3657,6 +3676,9 @@ function SidebarNavStrip({
 					<MessagesSquare aria-hidden="true" />
 				</SidebarStripButton>
 			) : null}
+			<SidebarStripButton active={pullRequestsActive} label={t("pullRequests.title")} onClick={onOpenPullRequests}>
+				<GitPullRequest aria-hidden="true" />
+			</SidebarStripButton>
 			{projects}
 		</div>
 	);
