@@ -3234,6 +3234,8 @@
 	"shell.openSession": "{{title}} öğesini aç",
 	"shell.openOrchestrator": "Düzenleyiciyi aç",
 	"shell.orchestrator": "Orchestrator",
+	"shell.orchestratorPreview.more": "{{count}} tane daha",
+	"shell.orchestratorPreview.thisComputer": "Bu bilgisayar",
 	"shell.orchestratorNewReply": "Yeni yanıt",
 	"shell.orchestratorWorking": "Çalışıyor",
 	"shell.orchestratorBoard": "Orchestrator panosu",

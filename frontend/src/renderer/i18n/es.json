@@ -2827,6 +2827,8 @@
 	"shell.openSession": "Abrir {{title}}",
 	"shell.openOrchestrator": "Abrir orquestador",
 	"shell.orchestrator": "Orquestador",
+	"shell.orchestratorPreview.more": "{{count}} más",
+	"shell.orchestratorPreview.thisComputer": "Este ordenador",
 	"shell.orchestratorNewReply": "Nueva respuesta",
 	"shell.orchestratorWorking": "Trabajando",
 	"shell.orchestratorBoard": "Tablero del orquestador",

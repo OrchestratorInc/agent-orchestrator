@@ -33,6 +33,7 @@ import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { resetPRTabs } from "../lib/pr-tabs";
+import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
 
 type DragOverTestEvent = {
 	active: {
@@ -751,6 +752,39 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveAttribute("data-orchestrator-density", "detailed");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-detail]')).toHaveTextContent("Not started");
 		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
+	});
+
+	it("previews an orchestrator's agent and running workers on hover, with its menu button top right inside the lit row", async () => {
+		const user = userEvent.setup();
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", title: "Plan the release" };
+		const workers = ["one", "two", "three", "four"].map((name, index): WorkspaceSession => ({ ...session, id: `proj-1-w${index}`, title: `worker ${name}` }));
+		const gone: WorkspaceSession = { ...session, id: "proj-1-gone", title: "finished worker", status: "terminated", isTerminated: true };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		resetSessionPreviewWarmth();
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, ...workers, gone] }, adhoc] });
+		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
+
+		// The menu button shares the row's highlight host and sits on the name's line.
+		const menuButton = within(row).getByRole("button", { name: "Project actions for Project One" });
+		expect(menuButton.closest(".group\\/nav-row")).toBe(row);
+		expect(menuButton).toHaveClass("top-1");
+		expect(row.querySelector("[data-orchestrator-meta]")).toHaveClass("top-1");
+
+		await user.hover(row.querySelector("[data-orchestrator-open]")!);
+		const card = await waitFor(() => {
+			const found = document.querySelector<HTMLElement>("[data-orchestrator-preview]");
+			expect(found).not.toBeNull();
+			return found!;
+		});
+		expect(card).toHaveTextContent("Project One");
+		expect(card).toHaveTextContent("Plan the release");
+		expect(card.querySelector("[data-orchestrator-preview-where]")).toHaveAttribute("data-orchestrator-preview-where", "local");
+		expect(card.querySelector("[data-orchestrator-preview-agent]")).toHaveAttribute("data-orchestrator-preview-agent", "claude-code");
+		// Running workers only, three of them, then how many more.
+		expect(card.querySelectorAll("[data-orchestrator-preview-worker]")).toHaveLength(3);
+		expect(card).not.toHaveTextContent("finished worker");
+		expect(card).toHaveTextContent("1 more");
+		expect(row).toHaveAttribute("data-preview-open");
 	});
 
 	it("points the New orchestrator row at the project whose page is open, ahead of the stored last project", () => {
