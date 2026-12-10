@@ -329,7 +329,8 @@ export function useUpdateClaudeInChrome() {
 			if (error) throw error;
 			return data;
 		},
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+		// The daemon may have saved the mode even when its reply failed.
+		onSettled: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
 	});
 
 	return {

@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync/atomic"
@@ -256,5 +257,38 @@ func TestRefreshClaudeInChromeRestartsOpenClaudeChatsOnChange(t *testing.T) {
 	slices.Sort(relauncher.calls)
 	if !slices.Equal(relauncher.calls, []domain.SessionID{"late", "mer-1", "plain"}) {
 		t.Fatalf("restarts after On = %v, want late, mer-1 and plain", relauncher.calls)
+	}
+
+	// A chat that launched again is judged by that launch: mer-1 woke after
+	// its project stopped turning Claude in Chrome on.
+	mode = domain.ClaudeInChromeFollow
+	mgr.RefreshClaudeInChrome(ctx)
+	project.Config.Env = nil
+	store.projects[string(chatTestProject)] = project
+	mgr.forgetClaudeChatLaunch("mer-1")
+	relauncher.calls = nil
+	mgr.RefreshClaudeInChrome(ctx)
+	if len(relauncher.calls) != 0 {
+		t.Fatalf("restarted %v after mer-1 launched with the current choice", relauncher.calls)
+	}
+	mode = domain.ClaudeInChromeOn
+	mgr.RefreshClaudeInChrome(ctx)
+	slices.Sort(relauncher.calls)
+	if !slices.Equal(relauncher.calls, []domain.SessionID{"late", "mer-1", "plain"}) {
+		t.Fatalf("restarts after a relaunch = %v, want late, mer-1 and plain", relauncher.calls)
+	}
+
+	// A chat whose launch cannot be read when the choice changes restarts,
+	// since the change is recorded without it.
+	fresh := plain
+	fresh.ID = "fresh"
+	store.sessions[fresh.ID] = fresh
+	store.getProjectErr = errors.New("database is locked")
+	relauncher.calls = nil
+	mode = domain.ClaudeInChromeOff
+	mgr.RefreshClaudeInChrome(ctx)
+	slices.Sort(relauncher.calls)
+	if !slices.Equal(relauncher.calls, []domain.SessionID{"fresh", "late", "mer-1", "plain"}) {
+		t.Fatalf("restarts with an unreadable project = %v, want fresh, late, mer-1 and plain", relauncher.calls)
 	}
 }

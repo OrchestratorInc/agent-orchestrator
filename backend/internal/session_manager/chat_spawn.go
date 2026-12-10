@@ -628,6 +628,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		m.augmentAgentRuntimeEnv(agent, env)
 	}
 	m.applyImportedConfigEnv(ctx, rec, env)
+	m.forgetClaudeChatLaunch(rec.ID)
 
 	historyMode := ports.ChatHistoryImport
 	var providerHandoff *domain.ChatProviderHandoff

@@ -101,6 +101,13 @@ func (m *Manager) RefreshClaudeInChrome(ctx context.Context) {
 		if !known {
 			var ok bool
 			if launch, ok = m.claudeChatLaunch(ctx, rec); !ok {
+				// Its launch cannot be judged now, and the change is recorded
+				// below, so a restart is what still applies it.
+				if modeChanged {
+					m.claudeInChrome.mu.Lock()
+					m.markClaudeChatPending(rec.ID)
+					m.claudeInChrome.mu.Unlock()
+				}
 				continue
 			}
 		}
@@ -109,10 +116,7 @@ func (m *Manager) RefreshClaudeInChrome(ctx context.Context) {
 		// A chat first seen just after the choice changed may have started
 		// under the old one, so it restarts too.
 		if (known && launch.on != on) || (!known && modeChanged) {
-			if m.claudeInChrome.pending == nil {
-				m.claudeInChrome.pending = map[domain.SessionID]struct{}{}
-			}
-			m.claudeInChrome.pending[rec.ID] = struct{}{}
+			m.markClaudeChatPending(rec.ID)
 		}
 		launch.on = on
 		if m.claudeInChrome.chats == nil {
@@ -138,6 +142,22 @@ func (m *Manager) RefreshClaudeInChrome(ctx context.Context) {
 	}
 	m.claudeInChrome.mu.Unlock()
 	m.restartPendingClaudeChats(ctx)
+}
+
+// markClaudeChatPending queues id for a restart. The caller holds the lock.
+func (m *Manager) markClaudeChatPending(id domain.SessionID) {
+	if m.claudeInChrome.pending == nil {
+		m.claudeInChrome.pending = map[domain.SessionID]struct{}{}
+	}
+	m.claudeInChrome.pending[id] = struct{}{}
+}
+
+// forgetClaudeChatLaunch drops what was recorded for a chat that is launching,
+// so the next check reads the launch it gets now.
+func (m *Manager) forgetClaudeChatLaunch(id domain.SessionID) {
+	m.claudeInChrome.mu.Lock()
+	delete(m.claudeInChrome.chats, id)
+	m.claudeInChrome.mu.Unlock()
 }
 
 // claudeChatLaunch builds the part of rec's launch environment that decides

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -132,8 +133,11 @@ type Service struct {
 	// claudeInChromeChanged is told after the Claude in Chrome choice is saved.
 	claudeInChromeChanged atomic.Pointer[func()]
 	// claudeInChrome is the last Claude in Chrome choice read or saved, kept
-	// for a read that fails.
-	claudeInChrome atomic.Pointer[domain.ClaudeInChromeMode]
+	// for a read that fails. A save bumps claudeInChromeGen, so a read that
+	// began before it cannot put the old choice back.
+	claudeInChromeMu  sync.Mutex
+	claudeInChromeGen uint64
+	claudeInChrome    *domain.ClaudeInChromeMode
 }
 
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.
@@ -160,11 +164,12 @@ func (s *Service) Offering() Offering {
 
 // Get returns the current preferences.
 func (s *Service) Get(ctx context.Context) (Snapshot, error) {
+	gen := s.claudeInChromeReadGen()
 	snapshot, err := s.store.GetAppSettings(ctx)
 	snapshot.ChatHibernationEnabled = s.chatHibernation.Load()
 	if err == nil {
 		s.cacheVersionRefresh(snapshot.VersionRefresh)
-		s.claudeInChrome.Store(&snapshot.ClaudeInChrome)
+		s.publishClaudeInChrome(gen, snapshot.ClaudeInChrome, false)
 	}
 	return snapshot, err
 }
@@ -308,15 +313,37 @@ var ErrClaudeInChromeUnsupported = errors.New("claude in chrome setting is not s
 // last choice read or saved; with none yet, it follows Claude's own setting,
 // the stored default.
 func (s *Service) ClaudeInChromeMode(ctx context.Context) domain.ClaudeInChromeMode {
+	gen := s.claudeInChromeReadGen()
 	snapshot, err := s.store.GetAppSettings(ctx)
 	if err != nil {
-		if last := s.claudeInChrome.Load(); last != nil {
-			return *last
+		s.claudeInChromeMu.Lock()
+		defer s.claudeInChromeMu.Unlock()
+		if s.claudeInChrome != nil {
+			return *s.claudeInChrome
 		}
 		return domain.ClaudeInChromeFollow
 	}
-	s.claudeInChrome.Store(&snapshot.ClaudeInChrome)
+	s.publishClaudeInChrome(gen, snapshot.ClaudeInChrome, false)
 	return snapshot.ClaudeInChrome
+}
+
+func (s *Service) claudeInChromeReadGen() uint64 {
+	s.claudeInChromeMu.Lock()
+	defer s.claudeInChromeMu.Unlock()
+	return s.claudeInChromeGen
+}
+
+// publishClaudeInChrome keeps mode as the last choice. A save always wins; a
+// read wins only if no save happened since it began at gen.
+func (s *Service) publishClaudeInChrome(gen uint64, mode domain.ClaudeInChromeMode, saved bool) {
+	s.claudeInChromeMu.Lock()
+	defer s.claudeInChromeMu.Unlock()
+	if saved {
+		s.claudeInChromeGen++
+	} else if gen != s.claudeInChromeGen {
+		return
+	}
+	s.claudeInChrome = &mode
 }
 
 // SetClaudeInChromeObserver supplies what runs after the choice is saved.
@@ -337,7 +364,7 @@ func (s *Service) SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChr
 	if err := store.SetClaudeInChrome(ctx, mode, s.now()); err != nil {
 		return Snapshot{}, err
 	}
-	s.claudeInChrome.Store(&mode)
+	s.publishClaudeInChrome(0, mode, true)
 	if changed := s.claudeInChromeChanged.Load(); changed != nil && *changed != nil {
 		(*changed)()
 	}

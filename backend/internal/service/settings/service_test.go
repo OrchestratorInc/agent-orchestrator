@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -284,18 +285,30 @@ func TestCommitAttributionToggle(t *testing.T) {
 
 type claudeInChromeStore struct {
 	hibernationSettingsStore
+	mu      sync.Mutex
 	mode    domain.ClaudeInChromeMode
 	readErr error
+	// stall, when set, runs once after a read takes its value.
+	stall func()
 }
 
 func (s *claudeInChromeStore) GetAppSettings(context.Context) (Snapshot, error) {
-	if s.readErr != nil {
-		return Snapshot{}, s.readErr
+	s.mu.Lock()
+	mode, err, stall := s.mode, s.readErr, s.stall
+	s.stall = nil
+	s.mu.Unlock()
+	if err != nil {
+		return Snapshot{}, err
 	}
-	return Snapshot{ClaudeInChrome: s.mode}, nil
+	if stall != nil {
+		stall()
+	}
+	return Snapshot{ClaudeInChrome: mode}, nil
 }
 
 func (s *claudeInChromeStore) SetClaudeInChrome(_ context.Context, mode domain.ClaudeInChromeMode, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.mode = mode
 	return nil
 }
@@ -321,5 +334,33 @@ func TestClaudeInChromeModeKeepsTheLastChoiceWhenAReadFails(t *testing.T) {
 	}
 	if _, err := svc.SetClaudeInChrome(ctx, "sideways"); !errors.Is(err, ErrInvalidClaudeInChrome) {
 		t.Fatalf("invalid mode err = %v", err)
+	}
+}
+
+// A read that began before a save cannot put the old choice back for a later
+// failed read to return.
+func TestClaudeInChromeModeIgnoresAReadOlderThanASave(t *testing.T) {
+	ctx := context.Background()
+	read, release := make(chan struct{}), make(chan struct{})
+	store := &claudeInChromeStore{mode: domain.ClaudeInChromeOn, stall: func() {
+		close(read)
+		<-release
+	}}
+	svc := New(store, nil, Offering{}, nil)
+	done := make(chan domain.ClaudeInChromeMode)
+	go func() { done <- svc.ClaudeInChromeMode(ctx) }()
+	<-read
+	if _, err := svc.SetClaudeInChrome(ctx, domain.ClaudeInChromeOff); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if got := <-done; got != domain.ClaudeInChromeOn {
+		t.Fatalf("stalled read = %q, want the on it read", got)
+	}
+	store.mu.Lock()
+	store.readErr = errors.New("database is locked")
+	store.mu.Unlock()
+	if got := svc.ClaudeInChromeMode(ctx); got != domain.ClaudeInChromeOff {
+		t.Fatalf("mode after failed read = %q, want the saved off", got)
 	}
 }
