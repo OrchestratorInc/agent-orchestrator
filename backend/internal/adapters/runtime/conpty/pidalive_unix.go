@@ -3,9 +3,10 @@
 package conpty
 
 import (
-	"errors"
 	"os"
 	"syscall"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // pidAlive probes PID liveness via signal 0. nil and EPERM both mean alive

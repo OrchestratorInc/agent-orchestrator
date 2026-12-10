@@ -8,14 +8,14 @@ package dirseed
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // DirName is the folder, under the data directory, that holds every seed.
@@ -40,23 +40,23 @@ func Capture(ctx context.Context, workspace, seed string) (err error) {
 	}
 	src, err := filepath.EvalSymlinks(workspace)
 	if err != nil {
-		return fmt.Errorf("dirseed: resolve workspace: %w", err)
+		return errors.Errorf("dirseed: resolve workspace: %w", err)
 	}
 	if info, err := os.Stat(src); err != nil {
-		return fmt.Errorf("dirseed: workspace: %w", err)
+		return errors.Errorf("dirseed: workspace: %w", err)
 	} else if !info.IsDir() {
-		return fmt.Errorf("dirseed: workspace %q is not a folder", workspace)
+		return errors.Errorf("dirseed: workspace %q is not a folder", workspace)
 	}
 	if _, err := os.Lstat(seed); err == nil {
-		return fmt.Errorf("dirseed: seed %q already exists", seed)
+		return errors.Errorf("dirseed: seed %q already exists", seed)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("dirseed: seed: %w", err)
+		return errors.Errorf("dirseed: seed: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(seed), 0o750); err != nil {
-		return fmt.Errorf("dirseed: create seed folder: %w", err)
+		return errors.Errorf("dirseed: create seed folder: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -70,13 +70,13 @@ func Capture(ctx context.Context, workspace, seed string) (err error) {
 		err = copyTree(ctx, src, seed, true)
 	}
 	if err != nil {
-		return fmt.Errorf("dirseed: copy workspace: %w", err)
+		return errors.Errorf("dirseed: copy workspace: %w", err)
 	}
 	// A clone keeps the source folder's times; the reaper reads the seed's
 	// own to tell a leftover from one just captured.
 	now := time.Now()
 	if err := os.Chtimes(seed, now, now); err != nil {
-		return fmt.Errorf("dirseed: stamp seed: %w", err)
+		return errors.Errorf("dirseed: stamp seed: %w", err)
 	}
 	return nil
 }
@@ -87,14 +87,14 @@ func Capture(ctx context.Context, workspace, seed string) (err error) {
 func Apply(ctx context.Context, seed, workspace string) error {
 	entries, err := os.ReadDir(workspace)
 	if err != nil {
-		return fmt.Errorf("dirseed: workspace: %w", err)
+		return errors.Errorf("dirseed: workspace: %w", err)
 	}
 	if len(entries) > 0 {
-		return fmt.Errorf("dirseed: workspace %q is not empty", workspace)
+		return errors.Errorf("dirseed: workspace %q is not empty", workspace)
 	}
 	entries, err = os.ReadDir(seed)
 	if err != nil {
-		return fmt.Errorf("dirseed: seed: %w", err)
+		return errors.Errorf("dirseed: seed: %w", err)
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -105,7 +105,7 @@ func Apply(ctx context.Context, seed, workspace string) error {
 			continue
 		}
 		if err := copyEntry(ctx, from, to); err != nil {
-			return fmt.Errorf("dirseed: copy %s: %w", entry.Name(), err)
+			return errors.Errorf("dirseed: copy %s: %w", entry.Name(), err)
 		}
 	}
 	return Delete(seed)
@@ -117,7 +117,7 @@ func Delete(seed string) error {
 		return errors.New("dirseed: seed path is required")
 	}
 	if err := os.RemoveAll(seed); err != nil {
-		return fmt.Errorf("dirseed: remove seed: %w", err)
+		return errors.Errorf("dirseed: remove seed: %w", err)
 	}
 	return nil
 }
@@ -131,7 +131,7 @@ func Reap(root string, maxAge time.Duration, now time.Time) (int, error) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("dirseed: list seeds: %w", err)
+		return 0, errors.Errorf("dirseed: list seeds: %w", err)
 	}
 	removed := 0
 	for _, entry := range entries {
@@ -140,7 +140,7 @@ func Reap(root string, maxAge time.Duration, now time.Time) (int, error) {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
-			return removed, fmt.Errorf("dirseed: remove seed %s: %w", entry.Name(), err)
+			return removed, errors.Errorf("dirseed: remove seed %s: %w", entry.Name(), err)
 		}
 		removed++
 	}

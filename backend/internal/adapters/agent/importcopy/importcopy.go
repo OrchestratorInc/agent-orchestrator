@@ -10,11 +10,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // RewriteLine returns the line to write in place of one JSON Lines record.
@@ -129,7 +129,7 @@ func copyLines(in io.Reader, out io.Writer, rewrite RewriteLine) error {
 		if len(bytes.TrimSpace(body)) > 0 {
 			rewritten, err := rewrite(body)
 			if err != nil {
-				return fmt.Errorf("line %d: %w", n, err)
+				return errors.Errorf("line %d: %w", n, err)
 			}
 			body = rewritten
 		}
