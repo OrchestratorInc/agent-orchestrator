@@ -115,12 +115,16 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 				onEscapeKeyDown={(event) => moving && event.preventDefault()}
 				onInteractOutside={(event) => moving && event.preventDefault()}
 			>
+				{pictured ? (
+					<MoveIllustration
+						branch={branch || undefined}
+						project={projectName || session.workspaceName}
+						state={result ? "done" : "idle"}
+						title={session.title}
+						working={agentWorking}
+					/>
+				) : null}
 				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0 p-5")}>
-					{pictured ? (
-						<div className="pt-1 pb-5">
-							<MoveIllustration project={projectName || session.workspaceName} state={result ? "done" : "idle"} title={session.title} />
-						</div>
-					) : null}
 					<DialogTitle className="settings-dialog-title text-base">{t("move.title")}</DialogTitle>
 					<DialogDescription asChild>
 						<div className="text-control leading-5 text-settings-muted">

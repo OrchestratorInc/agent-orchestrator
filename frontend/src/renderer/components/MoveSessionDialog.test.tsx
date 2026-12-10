@@ -139,8 +139,8 @@ it("shows what moves, then opens the Cloud session and closes on success", async
 	const user = userEvent.setup();
 	expect((await screen.findByTestId("move-summary")).textContent).toBe("This session moves to your app Cloud project with a summary of its conversation. It's archived on this computer.");
 	expect(screen.getByText("2 uncommitted files are committed and pushed with it.")).toBeTruthy();
-	// No branch, size or worktree details: only what the person decides on.
-	expect(screen.queryByText("feat/x")).toBeNull();
+	// No branch, size or worktree details in the text: the branch shows only on the pictured card.
+	expect(screen.getAllByText("feat/x").every((node) => node.closest("[data-testid='move-illustration']"))).toBe(true);
 	expect(screen.getByRole("heading", { name: "Move this session to the cloud" })).toBeTruthy();
 	// The picture draws the real session moving into the real Cloud project.
 	const picture = screen.getByTestId("move-illustration");
