@@ -27,6 +27,7 @@ import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { ComposerFeatureIcon } from "./composerFeatures";
+import { useTranslation } from "react-i18next";
 import type { Suggestion, SuggestionIcon, TriggerKind } from "./composerSuggest";
 
 /**
@@ -122,6 +123,7 @@ export function ComposerSuggestMenu({
 }
 
 function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggestion; kind: TriggerKind; active: boolean; onPick: (value: string) => void }) {
+	const { t } = useTranslation();
 	const opens = Boolean(item.opens) && !item.back;
 	return (
 		<Pressable
@@ -131,6 +133,8 @@ function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggest
 			aria-selected={active}
 			aria-expanded={opens ? false : undefined}
 			data-suggest-back={item.back ? "" : undefined}
+			// A back row shows its level's name; read it as the way out of that level.
+			aria-label={item.back ? `${t("command.back")}, ${item.label}` : undefined}
 			onClick={() => onPick(item.value)}
 			className={cn(
 				"flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs outline-none !transition-none",

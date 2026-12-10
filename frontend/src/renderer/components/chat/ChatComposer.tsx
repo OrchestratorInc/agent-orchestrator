@@ -2889,7 +2889,8 @@ export const ChatComposer = memo(function ChatComposer({
 		const liveSuggestions = suggestionsFor(liveTrigger);
 		if (liveSuggestions.length > 0) {
 			// In the tree (a bare `/` or `@`): → opens the highlighted group or folder,
-			// ← and Backspace go back a level instead of moving the caret or deleting.
+			// ← goes back a level instead of moving the caret. Backspace stays an edit:
+			// Lexical has deleted by the time this handler runs.
 			const plainKey = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 			if (liveTrigger && liveTrigger.query === "" && plainKey) {
 				const row = liveSuggestions[Math.min(highlightedRef.current, liveSuggestions.length - 1)];
@@ -2899,7 +2900,7 @@ export const ChatComposer = memo(function ChatComposer({
 					return;
 				}
 				const level = levelFor(liveTrigger);
-				if ((event.key === "ArrowLeft" || event.key === "Backspace") && level.length > 0) {
+				if (event.key === "ArrowLeft" && level.length > 0) {
 					event.preventDefault();
 					goToLevel(liveTrigger, liveSuggestions[0]?.back ?? ROOT_LEVEL, level);
 					return;
