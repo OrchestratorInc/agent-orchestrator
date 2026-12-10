@@ -906,6 +906,53 @@ func TestChildSessionReportedChildrenMakeRoomForNewLaunches(t *testing.T) {
 	}
 }
 
+// A lookup that never finds its child leaves room for the next launch once it
+// expires, and a replay of that launch is not looked up again.
+func TestChildSessionExpiredLookupsMakeRoomForNewLaunches(t *testing.T) {
+	old := childSessionFindTimeout
+	childSessionFindTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { childSessionFindTimeout = old })
+	records := newChildSessionRecords()
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	followed := func(child string) bool {
+		conv.mu.Lock()
+		defer conv.mu.Unlock()
+		_, found := conv.childStateLocked().launchOf[child]
+		return found
+	}
+	for i := range maxChildSessions {
+		childSessionUpdate(t, agent, childTestParent, invokeSubagentCall(fmt.Sprintf("call-lost-%d", i), acpsdk.ToolCallStatusCompleted))
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conv.mu.Lock()
+		looking := len(conv.childStateLocked().looking)
+		conv.mu.Unlock()
+		if looking == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d lookups never expired", looking)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	records.record(childTestParent, "call-lost-0", "late")
+	childSessionUpdate(t, agent, childTestParent, invokeSubagentCall("call-lost-0", acpsdk.ToolCallStatusCompleted))
+	records.record(childTestParent, "call-next", "next")
+	childSessionUpdate(t, agent, childTestParent, invokeSubagentCall("call-next", acpsdk.ToolCallStatusCompleted))
+	deadline = time.Now().Add(3 * time.Second)
+	for !followed("next") {
+		if time.Now().After(deadline) {
+			t.Fatal("the launch after the expired lookups was never followed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(2 * childSessionFindEvery)
+	if followed("late") {
+		t.Fatal("a replay of an expired launch was looked up again")
+	}
+}
+
 // A child that streams while its own launch is being looked up takes the place
 // that lookup holds, so it is filed even with every other place taken, and its
 // run does not take a second place from the next launch.

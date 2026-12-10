@@ -77,10 +77,7 @@ const (
 	// childSessionRunTool marks one run of a child under its launch, from its
 	// first tool call to its report. It is how the renderer knows a child is
 	// working while it has no step running.
-	childSessionRunTool = "SubagentRun"
-	// childSessionFindTimeout bounds how long a completed launch waits for the
-	// agent to record the session it started; the agent writes it at once.
-	childSessionFindTimeout = 30 * time.Second
+	childSessionRunTool     = "SubagentRun"
 	childSessionFindEvery   = 250 * time.Millisecond
 	childSessionLoadTimeout = 30 * time.Second
 	// A child's load that fails is tried this many times in all, this far
@@ -98,6 +95,10 @@ const (
 // every model response with a usage_update, and a response that calls a tool
 // reports the call right after it.
 var childRunSettleGrace = providerCycleSettleGrace
+
+// childSessionFindTimeout bounds how long a completed launch waits for the
+// agent to record the session it started; the agent writes it at once.
+var childSessionFindTimeout = 30 * time.Second
 
 // childSessionState is what the conversation knows about its children. It
 // outlives turns, as the children do, and is guarded by conversation.mu.
