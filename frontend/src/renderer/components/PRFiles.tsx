@@ -5,7 +5,7 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { useFilesReviewSelection, type FilesSelectionStore } from "../hooks/useFilesReviewSelection";
 import { clearMissingWorkspace, sessionWorkspaceFilesQueryOptions, type FilesBranchTarget } from "../hooks/useSessionWorkspaceFiles";
-import { ALL_COMMITS, annotationSource } from "../lib/files-review-selection";
+import { ALL_COMMITS, annotationSource, isLegacyManifest } from "../lib/files-review-selection";
 import { sessionUiKey } from "../lib/hosts";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
@@ -28,25 +28,23 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 	const sessionId = session.id;
 	// The PR as the Files review names it; the review follows it to a local branch that owns it.
 	const pinned = useMemo<FilesBranchTarget>(() => ({ kind: "pull_request", number: pr.number, url: pr.url, branch: pr.sourceBranch }), [pr.number, pr.sourceBranch, pr.url]);
-	// The review may move the pick to the local branch that carries the PR. A
-	// PR it can no longer read is not swapped for the checked-out branch, which
-	// would show another change under this PR's name: it says so instead.
+	// The review may move the pick to the local branch that carries the PR.
 	const [picked, setPicked] = useState<{ url: string; branch: FilesBranchTarget }>();
-	const [gone, setGone] = useState<string>();
 	const branch = picked?.url === pr.url ? picked.branch : pinned;
 	const selectionStore = useMemo<FilesSelectionStore>(() => ({
 		key: `${sessionUiKey(sessionId, hostId)}:pr:${pr.url}`,
 		stored: { branch, changes: ALL_COMMITS },
 		set: (next) => setPicked({ url: pr.url, branch: next.branch }),
-		reset: () => setGone(pr.url),
+		// A PR the review can't read is never swapped for the checked-out branch,
+		// which would show another change under this PR's name. The pick stays,
+		// and the review shows the read's error with a way to try again.
+		reset: () => undefined,
 	}), [branch, hostId, pr.url, sessionId]);
 	const filesQuery = useQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId));
 	const review = useFilesReviewSelection({ sessionId, hostId, manifest: filesQuery.data, selectionStore });
 	const annotation = useFileAnnotation(sessionId, { hostId, source: annotationSource(review.target.branch) });
 	const [split] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 
-	// The review's own notice says it fell back to the checked-out branch, which this tab doesn't do.
-	if (gone === pr.url) return <PanelMessage>{t("pr.tab.filesUnavailable")}</PanelMessage>;
 	if (filesQuery.isPending) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 	if (filesQuery.isError) {
 		return (
@@ -55,8 +53,11 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 			</PanelMessage>
 		);
 	}
+	// An older daemon or a degraded read reads only the worktree, so the review
+	// would show the session's own changes under this PR's name.
+	if (isLegacyManifest(filesQuery.data)) return <PanelMessage>{t("pr.tab.filesUnavailable")}</PanelMessage>;
 	return (
-		<div className="contents" data-telemetry-zone="pr.files">
+		<div className="contents" data-telemetry-zone="files.review">
 			<WorkspaceReviewPane
 				annotation={annotation}
 				canOpenInCenter={false}

@@ -1171,6 +1171,26 @@ describe("SessionInspector PR section", () => {
     // The files take the whole width.
     expect(pane.queryByTestId("pr-tab-side")).not.toBeInTheDocument();
     await waitFor(() => expect(manifestReads()).toBeGreaterThan(before));
+    // This daemon's manifest reads only the worktree, which would show the
+    // session's own changes under the PR's name: the tab says so instead.
+    expect(await pane.findByText("This pull request's files can't be read here.")).toBeInTheDocument();
+  });
+
+  it("reads the PR's own commits in its Files tab, not the checked-out branch", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7" }));
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/sessions/{sessionId}/workspace/manifest"
+      ? { data: { sessionId: "sess-1", files: [], truncated: false, sections: { uncommitted: [], staged: [], unstaged: [], untracked: [], committed: [] } }, error: undefined }
+      : respond(path, ...rest));
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+
+    await userEvent.click(pane.getByRole("tab", { name: /^Files/ }));
+
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith(
+      "/api/v1/sessions/{sessionId}/workspace/history",
+      expect.objectContaining({ params: { path: { sessionId: "sess-1" }, query: { prNumber: 7, sourceUrl: "https://example.com/pr/7" } } }),
+    ));
+    expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
   });
 
   it("states the PR's own commit count in its tab's header, once read", async () => {
