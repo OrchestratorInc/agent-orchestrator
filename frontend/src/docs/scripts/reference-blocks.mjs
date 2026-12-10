@@ -7,17 +7,22 @@ export const referencesPath = fileURLToPath(new URL("../.generated/agent-harness
 const backend = fileURLToPath(new URL("../../../../backend/", import.meta.url));
 const marker = "/* docsref:shipped-harnesses */";
 
+/** A docs build failure: the registry export is missing or not plain harness data. */
+class DocsReferenceError extends Error {
+  name = "DocsReferenceError";
+}
+
 /** @typedef {{ id: string, terminal: boolean, chat: boolean, reviewer: boolean }} HarnessRow */
 
 /** @param {HarnessRow[]} rows */
 function validateRows(rows) {
-  if (!Array.isArray(rows) || rows.length === 0) throw new Error("Docs references: no harness rows");
+  if (!Array.isArray(rows) || rows.length === 0) throw new DocsReferenceError("Docs references: no harness rows");
   for (const [i, row] of rows.entries()) {
     if (!row || Object.keys(row).sort().join(",") !== "chat,id,reviewer,terminal" ||
         typeof row.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) ||
         [row.terminal, row.chat, row.reviewer].some((value) => typeof value !== "boolean") ||
         (i > 0 && rows[i - 1].id >= row.id)) {
-      throw new Error(`Docs references: invalid, duplicate or unsorted harness row ${i + 1}`);
+      throw new DocsReferenceError(`Docs references: invalid, duplicate or unsorted harness row ${i + 1}`);
     }
   }
 }
@@ -36,7 +41,7 @@ export function generateReferences(outputPath = referencesPath) {
   } catch (cause) {
     // A failed run must leave nothing a later build could mistake for fresh data.
     rmSync(outputPath, { force: true });
-    throw new Error("Docs references could not be generated. Install Go (see backend/go.mod) and rerun npm run build. No cached table will be used.", { cause });
+    throw new DocsReferenceError("Docs references could not be generated. Install Go (see backend/go.mod) and rerun npm run build. No cached table will be used.", { cause });
   } finally {
     rmSync(temporaryPath, { force: true });
   }
