@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GitPullRequest, Loader2 } from "@/components/app-icons";
-import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useCloudSessionsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST } from "../lib/hosts";
 import { handleTabListKeyDown } from "../lib/terminal-tabs";
@@ -28,6 +28,13 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 	const { t } = useTranslation();
 	const [status, setStatus] = useState<PRState>("open");
 	const workspaceQuery = useWorkspaceQuery();
+	const cloudProjects = useCloudProjectsQuery();
+	const cloudSessions = useCloudSessionsQuery();
+	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
+	const failed = [workspaceQuery, cloudProjects, cloudSessions, sharedWorkspaces].filter((query) => query.isError);
+	const retry = () => {
+		for (const query of failed) void query.refetch();
+	};
 	const rows = useMemo(() => collectPullRequests(workspaceQuery.data), [workspaceQuery.data]);
 	const counts = useMemo(() => countPullRequestsByState(rows), [rows]);
 	const shown = useMemo(() => rows.filter((row) => row.pr.state === status), [rows, status]);
@@ -71,18 +78,19 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 				</div>
 			</div>
 			<div aria-labelledby={tabId(status)} className={cn("min-h-0 flex-1 overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
+				{failed.length > 0 ? (
+					<div className="flex flex-col items-start gap-2 px-3 py-3" data-pull-requests-error="">
+						<p className="text-xs text-muted-foreground" role="alert">{t("pullRequests.loadFailed")}</p>
+						<Button onClick={retry} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
+					</div>
+				) : null}
 				{workspaceQuery.isLoading && rows.length === 0 ? (
 					<p className="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground" role="status">
 						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 						{t("pullRequests.loading")}
 					</p>
-				) : workspaceQuery.isError && rows.length === 0 ? (
-					<div className="flex flex-col items-start gap-2 px-3 py-6">
-						<p className="text-xs text-muted-foreground" role="alert">{t("pullRequests.loadFailed")}</p>
-						<Button onClick={() => void workspaceQuery.refetch()} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
-					</div>
 				) : shown.length === 0 ? (
-					<p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+					failed.length > 0 ? null : <p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
 				) : (
 					<ul className="flex flex-col gap-0.5" role="list">
 						{shown.map((row) => (
