@@ -35,6 +35,12 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
  * running turn (steerQueuedMessage), with the outcome recorded on the queued turn's events.
  */
 export const QUEUED_STEER_FEATURE = "queued-steer";
+/** Offering feature the control plane sends when a failed turn can be sent again (retryTurn). */
+export const TURN_RETRY_FEATURE = "turn-retry";
+/** Offering feature the control plane sends when an answered message can be edited and run on a new branch, and branches switched (rerunEditedMessage, getChatBranches, activateChatBranch). */
+export const MESSAGE_RERUN_FEATURE = "message-rerun";
+/** Offering feature the control plane sends when the agent's context can be reclaimed (compactChat). */
+export const CHAT_COMPACT_FEATURE = "chat-compact";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
 /** Offering feature of a control plane where members make API keys (/orgs/{orgId}/service-keys). */
