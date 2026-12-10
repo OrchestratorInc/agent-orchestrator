@@ -2,12 +2,12 @@ package gitlab
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )
 

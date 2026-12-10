@@ -2,13 +2,13 @@ package fx
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 

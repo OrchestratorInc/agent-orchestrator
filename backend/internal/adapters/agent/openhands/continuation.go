@@ -3,11 +3,12 @@ package openhands
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 

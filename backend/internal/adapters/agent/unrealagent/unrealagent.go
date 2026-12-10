@@ -3,13 +3,13 @@ package unrealagent
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"sync"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/agentbase"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 

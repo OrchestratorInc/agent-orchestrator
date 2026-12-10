@@ -2,10 +2,10 @@ package openhands
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 

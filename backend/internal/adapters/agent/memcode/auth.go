@@ -2,12 +2,12 @@ package memcode
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )

@@ -1,10 +1,10 @@
 package memcode
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/terminalui"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 func memcodeRestoreCrash(output string) error {

@@ -1,11 +1,11 @@
 package gitworktree
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"strings"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 

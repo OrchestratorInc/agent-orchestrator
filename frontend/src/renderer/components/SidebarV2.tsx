@@ -161,12 +161,14 @@ import { lastProjectId } from "../lib/last-project";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
+import { AgentAvatar } from "./AgentAvatar";
 import { ProjectIcon } from "./ProjectIcon";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
 import { OrchestratorReplyIcon, orchestratorReplyLabel, ReplyBadge } from "./OrchestratorReplyIcon";
 import { Badge } from "./ui/badge";
 import { cn } from "../lib/utils";
+import { sessionPRLine } from "../lib/session-pr-line";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
@@ -4083,36 +4085,27 @@ function ProjectlessMark({ className }: { className?: string }) {
 }
 
 /**
- * A Detailed row's second line: the project (or the branch), then where the
+ * A Detailed row's second line: the session's PRs (else the project, or the branch), then where the
  * session runs when that is not this computer (the cloud, or a remote machine
- * by name), and the time or the activity in words at the right end.
+ * by name), and the agent's logo at the right end.
  */
-function SessionRowDetail({
-	session,
-	project,
-	cloud,
-	hostLabel,
-	trailing,
-	className,
-}: {
-	session: WorkspaceSession;
-	project?: SessionRowProject;
-	cloud: boolean;
-	hostLabel?: string;
-	/** The time or the activity in words, at the line's right end. */
-	trailing?: ReactNode;
-	className?: string;
-}) {
+function SessionRowDetail({ session, project, cloud, hostLabel }: { session: WorkspaceSession; project?: SessionRowProject; cloud: boolean; hostLabel?: string }) {
 	const { t } = useTranslation();
-	const label = project?.name ?? session.branch ?? t("shell.noProject");
+	const prLine = sessionPRLine(session.prs ?? []);
+	let label: string;
+	if (prLine?.key === "shell.prLine.allMerged") label = t(prLine.key, { total: prLine.total });
+	else if (prLine) {
+		const line = t(prLine.key, { number: prLine.number });
+		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
+	} else label = project?.name ?? session.branch ?? t("shell.noProject");
 	return (
-		<span className={cn("flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground", className)} data-session-detail="">
+		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
-			) : session.branch ? null : (
+			) : session.branch || prLine ? null : (
 				<ProjectlessMark className="size-icon-sm" />
 			)}
-			<span className="min-w-0 shrink truncate">{label}</span>
+			<span className="min-w-0 shrink truncate" data-session-detail-text="">{label}</span>
 			{cloud ? (
 				<span className="inline-flex shrink-0" data-session-where="cloud" title={t("shell.runsInCloud")}>
 					<CloudMark className="opacity-70" />
@@ -4124,7 +4117,9 @@ function SessionRowDetail({
 				</span>
 			) : null}
 			<span className="min-w-1 flex-1" />
-			{trailing}
+			<span className="inline-flex shrink-0" data-session-agent={session.provider}>
+				<AgentAvatar className="size-icon-sm! shrink-0 opacity-70" decorative provider={session.provider} />
+			</span>
 		</span>
 	);
 }
@@ -4720,27 +4715,25 @@ const SessionRow = memo(function SessionRow({
 							type="button"
 						>
 							{detailed ? (
-								// Detailed is a card: the title has the first line to itself, so
-								// no time, status or button ever cuts it short. The second line is
-								// the project, then the time (or the activity in words) at its
-								// right end. Hovered, archive and the menu take that end, so the
-								// project name ends before them.
+								// Detailed is a card: the title, whose right end has the time
+								// (or the activity in words), over the project with the agent's
+								// logo at its right end. Hovered, archive and the menu take the
+								// time's place, so the title ends before them.
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-									<span className="flex h-5 min-w-0 items-center gap-1.5">{titleLine}</span>
-									<SessionRowDetail
+									<span
 										className={cn(
+											"flex h-5 min-w-0 items-center gap-1.5",
 											// The row menu keeps the buttons up after the pointer has left
-											// the row for it, so the line keeps their room until it closes.
-											// Otherwise a pinned row's pin sits at this end of the line.
+											// the row for it, so the title keeps their room until it closes.
+											// Otherwise a pinned row's pin sits over this end of the line.
 											actionsMenuOpen ? "pr-sidebar-project-actions" : session.isPinned && !indicator && "pr-6",
 											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 										)}
-										cloud={cloud}
-										hostLabel={hostLabel}
-										project={project}
-										session={session}
-										trailing={actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
-									/>
+									>
+										{titleLine}
+										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
+									</span>
+									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
 								</span>
 							) : (
 								<>
@@ -4886,10 +4879,8 @@ const SessionActions = memo(function SessionActions({
 
 	return (
 		<div
-			// Detailed rows keep the hover buttons at the second line's end, 4px
-			// in from the row's bottom as from its right, so their 6px corners
-			// nest in the row's 10px one (outer radius less the gap).
-			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-auto bottom-1 h-6" : "bottom-0")}
+			// Detailed rows keep the time and the hover buttons on the title line.
+			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-1.25 h-5" : "bottom-0")}
 			data-session-actions=""
 			onPointerDown={(event) => event.stopPropagation()}
 		>

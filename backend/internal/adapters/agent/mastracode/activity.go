@@ -1,12 +1,12 @@
 package mastracode
 
 import (
-	"errors"
 	"strings"
 	"unicode"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
