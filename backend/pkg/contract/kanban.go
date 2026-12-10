@@ -635,6 +635,20 @@ func dependencyStep(deps []KanbanDependency) string {
 	return "Waiting on " + strings.Join(parts, "; ")
 }
 
+// conflictAfterDependencies is a waiting PR's conflict left for the rebase
+// once what it waits on merges: "Merge conflicts; rebase after #11855 merges".
+func conflictAfterDependencies(deps []KanbanDependency) string {
+	names := make([]string, len(deps))
+	for i, dep := range deps {
+		names[i] = fmt.Sprintf("#%d", dep.Number)
+	}
+	verb := "merges"
+	if len(names) > 1 {
+		verb = "merge"
+	}
+	return "Merge conflicts; rebase after " + strings.Join(names, ", ") + " " + verb
+}
+
 // withDependencies adds to a card's next step the open PRs waiting on its
 // live PRs ("blocks #11960"), so a person sees what landing it unblocks, and
 // links every PR the step names by number.
@@ -675,9 +689,13 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 	switch {
 	case session.Activity == ActivityWaitingInput || session.Activity == ActivityBlocked:
 		return "Waiting on your answer to the agent"
-	// A PR waiting on another still has its conflict followed up: while one
-	// is scheduled, the card says that.
-	case len(pr.WaitingOn) > 0 && pr.FollowUpDueAt.IsZero():
+	// A PR another waits on still has its conflict followed up: while one is
+	// scheduled, the card says that. Otherwise its conflict waits for the
+	// rebase its dependency's merge asks for.
+	case len(pr.WaitingOn) > 0 && pr.FollowUpDueAt.IsZero() && !followUpsRanOut(pr):
+		if pr.Mergeability == MergeConflicting {
+			return conflictAfterDependencies(pr.WaitingOn)
+		}
 		return dependencyStep(pr.WaitingOn)
 	case pr.ParentSettling.Number > 0:
 		return fmt.Sprintf("Waiting on #%d to settle (%s), then rebase", pr.ParentSettling.Number, pr.ParentSettling.Reason)
