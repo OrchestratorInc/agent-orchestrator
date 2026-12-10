@@ -169,3 +169,34 @@ func TestChatPickupIsReportedWhenTheTurnIsDispatched(t *testing.T) {
 		t.Fatalf("picked_up = %#v, want one ci_failed with pickup_ms 7000", got)
 	}
 }
+
+// A hold ends with its condition: a conflict that clears and comes back later
+// with the same signature is a new episode, not one long hold.
+func TestClearedConditionDropsItsHold(t *testing.T) {
+	m, st, msg, sink, now := newFeedbackManager(t)
+	rec := working("mer-1")
+	rec.Activity.State = domain.ActivityWaitingInput // urgent nudge refused: no harness gate
+	st.sessions["mer-1"] = rec
+	conflict := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", conflict); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(time.Minute)
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(time.Hour)
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", conflict); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.named("ao.pr_feedback.delivered")
+	if len(msg.msgs) != 1 || len(got) != 1 {
+		t.Fatalf("want one merge-conflict nudge and event, got %v and %d events", msg.msgs, len(got))
+	}
+	if held, ok := got[0].Payload["held_ms"]; ok {
+		t.Fatalf("second conflict episode reported the first one's hold: held_ms=%v", held)
+	}
+}

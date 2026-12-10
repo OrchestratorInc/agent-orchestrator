@@ -356,6 +356,12 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				fb: base.with(deliverytelemetry.FeedbackMergeConflict, time.Time{})})
 		}
 	}
+	// nudges now holds every condition this observation shows. A hold whose
+	// condition is gone ended its episode; a later one must start its own. A
+	// failed read leaves the set incomplete, so nothing is pruned then.
+	if buildErr == nil && ciPolicyErr == nil && blockedCheckErr == nil {
+		m.fb.pruneHolds(o.URL, nudges)
+	}
 	if needsInput {
 		nudges = m.holdForInput(ctx, o.URL, nudges, string(rec.Activity.State))
 	}

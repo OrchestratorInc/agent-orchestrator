@@ -81,6 +81,25 @@ func (t *feedbackTelemetry) hold(key, sig, reason string, now, observedAt time.T
 	t.held[key] = feedbackHold{sig: sig, since: now, observedAt: observedAt, reason: reason}
 }
 
+// pruneHolds forgets prURL's holds whose nudge (key and signature) is not in
+// current, the nudges the latest observation of the PR produced.
+func (t *feedbackTelemetry) pruneHolds(prURL string, current []pendingNudge) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.held) == 0 {
+		return
+	}
+	live := make(map[string]string, len(current))
+	for _, n := range current {
+		live[n.key] = n.sig
+	}
+	for key, h := range t.held {
+		if sig, ok := live[key]; reactionKeyTargetsPR(key, prURL) && (!ok || sig != h.sig) {
+			delete(t.held, key)
+		}
+	}
+}
+
 // takeHold returns and forgets key's hold when it is for sig.
 func (t *feedbackTelemetry) takeHold(key, sig string) (feedbackHold, bool) {
 	t.mu.Lock()
