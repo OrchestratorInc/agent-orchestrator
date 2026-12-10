@@ -370,6 +370,16 @@ export function FooterDevicesMenu({
 		if (openDeadline.current !== null) clearTimeout(openDeadline.current);
 		openDeadline.current = null;
 	};
+	// An unmounted menu (Settings opened, the sidebar swapped) owns no read: its
+	// deadline must not cancel the list read of whatever menu replaced it.
+	useEffect(
+		() => () => {
+			openRead.current++;
+			if (openDeadline.current !== null) clearTimeout(openDeadline.current);
+			openDeadline.current = null;
+		},
+		[],
+	);
 	// Any list read that answers ends the wait, whoever started it.
 	useEffect(() => {
 		if (devices.dataUpdatedAt === 0) return;

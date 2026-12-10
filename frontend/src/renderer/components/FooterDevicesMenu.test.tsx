@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
@@ -205,6 +205,24 @@ describe("FooterDevicesMenu", () => {
 		await act(() => vi.advanceTimersByTimeAsync(10_000));
 		expect(await screen.findByTestId("devices-list-reload")).toBeInTheDocument();
 		expect(document.querySelector("[data-devices-error]")).toBeNull();
+	});
+
+	it("leaves the list read alone after it unmounts mid-read", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const { client } = renderMenu();
+		await waitFor(() => expect(mocks.devices).toHaveBeenCalledTimes(1));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		client.removeQueries({ queryKey: mobileDevicesQueryKey });
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+		mocks.devices.mockReturnValue(new Promise(() => {}));
+		await user.click(screen.getByRole("button", { name: "Devices" }));
+		await waitFor(() => expect(mocks.devices.mock.calls.length).toBeGreaterThan(1));
+		cleanup();
+		const reads = mocks.devices.mock.calls.length;
+		// Past the open read's deadline: an unmounted menu starts no read.
+		await act(() => vi.advanceTimersByTimeAsync(10_000));
+		expect(mocks.devices.mock.calls.length).toBe(reads);
 	});
 
 	it("opens to the list even when the first list read stalled", async () => {
