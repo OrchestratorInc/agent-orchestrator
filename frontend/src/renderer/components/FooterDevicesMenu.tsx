@@ -466,8 +466,14 @@ export function FooterDevicesMenu({
 	// address can reach this computer: the code can never be drawn here, so hand
 	// over to the page, which explains what is missing and offers to turn it on.
 	const data = status.data;
+	// A connector being installed reports itself unsupported until it is in: that
+	// is an address being set up, so the menu waits for it like any other.
 	const unreachable =
-		enabled && !data?.endpoints?.[0] && (data?.noPublicTunnel === true || data?.tunnel?.supported === false || Boolean(data?.tunnel?.lastError));
+		enabled &&
+		!data?.endpoints?.[0] &&
+		(data?.noPublicTunnel === true ||
+			(data?.tunnel?.supported === false && data?.tunnel?.installing !== true) ||
+			Boolean(data?.tunnel?.lastError));
 	// Only a status read after Connect was chosen decides: a cached "off" may be
 	// stale (the connection turned on elsewhere), and the code would then be
 	// drawn here after all. Open in Settings stays offered while it is read.

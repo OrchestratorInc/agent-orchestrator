@@ -20,7 +20,7 @@ ao app highlight <target> [--note "<text>"] [--json]
 | `new-chat` | The New task button at the top of a project's chat or board |
 | `board` | The Board button at the top of a project's orchestrator chat |
 | `settings-agents` | Agents in the Settings list (only while Settings is open) |
-| `mobile-pair` | The phone button at the bottom left of the sidebar, beside Settings (opens mobile pairing). With Left sidebar v2 it opens the Devices menu instead; choose Connect a device (or Connect another device) there to pair. It shows the pairing code when the phone connection is on and this computer can be reached; when it is off, or on with no address a phone can reach, it opens Mobile in Settings instead, which says what is missing (the connection may need turning on). While the connection is on and its address is still being set up, the menu stays on Connect and offers Open in Settings until the code appears |
+| `mobile-pair` | The phone button at the bottom left of the sidebar, beside Settings (opens mobile pairing). With Left sidebar v2 it opens the Devices menu instead; choose Connect a device (or Connect another device) there to pair. It shows the pairing code when the phone connection is on and this computer can be reached; when it is off, or on with no address a phone can reach, it opens Mobile in Settings instead, which says what is missing (the connection may need turning on). While the connection is on and its address is still being set up (a tunnel starting, or its connector still installing), the menu stays on Connect and offers Open in Settings until the code appears |
 | `cloud-sign-in` | The Sign in button at the bottom of the sidebar (only while signed out) |
 
 **Flags:**

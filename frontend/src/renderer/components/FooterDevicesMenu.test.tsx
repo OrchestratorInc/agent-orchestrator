@@ -226,6 +226,19 @@ describe("FooterDevicesMenu", () => {
 		expect(mocks.devices.mock.calls.length).toBe(reads);
 	});
 
+	it("waits for the address while a connector is installing instead of opening Settings", async () => {
+		mocks.devices.mockResolvedValue([]);
+		mocks.status.mockResolvedValue({ ...onStatus, endpoints: [], tunnel: { supported: false, installing: true } });
+		const user = userEvent.setup();
+		const { onOpenDevicesPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(mocks.status.mock.calls.length).toBeGreaterThan(1));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(onOpenDevicesPage).not.toHaveBeenCalled();
+		expect(screen.getByTestId("devices-open-settings")).toBeInTheDocument();
+	});
+
 	it("opens to the list even when the first list read stalled", async () => {
 		// The read made at start never answers; the one the opened menu makes does.
 		mocks.devices.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue([]);
