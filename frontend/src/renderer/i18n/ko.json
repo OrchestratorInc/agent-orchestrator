@@ -1757,7 +1757,7 @@
 	"devices.back": "기기로 돌아가기",
 	"devices.waiting": "휴대폰을 기다리는 중…",
 	"devices.preparing": "준비 중…",
-	"devices.paired": "{{name}} 연결됨",
+	"devices.paired": "{{name}}에서 코드를 스캔했습니다. 휴대폰에서 마무리하세요.",
 	"devices.loadFailed": "기기를 불러오지 못했습니다",
 	"devices.codeFailed": "페어링 코드를 만들지 못했습니다",
 	"devices.openSettings": "설정에서 열기",

@@ -131,7 +131,7 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 
 		mocks.devices.mockResolvedValue([iphone]);
-		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
+		expect(await screen.findByText("iPhone 17 Pro scanned the code. Finish on the phone.", {}, { timeout: 4000 })).toBeInTheDocument();
 	}, 10_000);
 
 	it("swaps the code when a revoke removes devices, without calling it a pairing", async () => {
@@ -145,7 +145,7 @@ describe("FooterDevicesMenu", () => {
 
 		mocks.devices.mockResolvedValue([]);
 		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 4000 });
-		expect(screen.queryByText(/connected$/)).toBeNull();
+		expect(screen.queryByText(/scanned the code/)).toBeNull();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 	}, 10_000);
 
@@ -162,12 +162,12 @@ describe("FooterDevicesMenu", () => {
 		const fetched = mocks.code.mock.calls.length;
 		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }]);
 		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 4000 });
-		expect(screen.queryByText("iPad Air connected")).toBeNull();
+		expect(screen.queryByText("iPad Air scanned the code. Finish on the phone.")).toBeNull();
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 
 		// A phone that really scans still shows up.
 		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }, iphone]);
-		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
+		expect(await screen.findByText("iPhone 17 Pro scanned the code. Finish on the phone.", {}, { timeout: 4000 })).toBeInTheDocument();
 	}, 15_000);
 
 	it("notices the phone that scans even when another device is revoked in the same read", async () => {
@@ -180,7 +180,7 @@ describe("FooterDevicesMenu", () => {
 
 		// The iPad is revoked while the iPhone scans: one leaves, a different one arrives.
 		mocks.devices.mockResolvedValue([iphone]);
-		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
+		expect(await screen.findByText("iPhone 17 Pro scanned the code. Finish on the phone.", {}, { timeout: 4000 })).toBeInTheDocument();
 	}, 10_000);
 
 	it("swaps the code when a revoke rotates the password and no device was paired", async () => {
@@ -545,7 +545,7 @@ describe("FooterDevicesMenu", () => {
 		await screen.findByTestId("pairing-qr");
 		// Past the next 2 second poll, nothing new has appeared.
 		await new Promise((resolve) => setTimeout(resolve, 2_500));
-		expect(screen.queryByText("iPhone 17 Pro connected")).toBeNull();
+		expect(screen.queryByText("iPhone 17 Pro scanned the code. Finish on the phone.")).toBeNull();
 		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
 	}, 10_000);
 

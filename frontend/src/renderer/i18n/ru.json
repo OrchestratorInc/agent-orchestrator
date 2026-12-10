@@ -1761,7 +1761,7 @@
 	"devices.back": "Назад к устройствам",
 	"devices.waiting": "Ждём ваш телефон…",
 	"devices.preparing": "Подготовка…",
-	"devices.paired": "{{name}} подключено",
+	"devices.paired": "{{name}} отсканировал код. Завершите на телефоне.",
 	"devices.loadFailed": "Не удалось загрузить устройства",
 	"devices.codeFailed": "Не удалось создать код сопряжения",
 	"devices.openSettings": "Открыть в настройках",

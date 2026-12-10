@@ -1757,7 +1757,7 @@
 	"devices.back": "Zurück zu den Geräten",
 	"devices.waiting": "Warte auf dein Handy…",
 	"devices.preparing": "Wird vorbereitet…",
-	"devices.paired": "{{name}} verbunden",
+	"devices.paired": "{{name}} hat den Code gescannt. Schließe die Einrichtung auf dem Telefon ab.",
 	"devices.loadFailed": "Deine Geräte konnten nicht geladen werden",
 	"devices.codeFailed": "Kopplungscode konnte nicht erstellt werden",
 	"devices.openSettings": "In Einstellungen öffnen",

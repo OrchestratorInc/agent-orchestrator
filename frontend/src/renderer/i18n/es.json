@@ -1791,7 +1791,7 @@
 	"devices.back": "Volver a dispositivos",
 	"devices.waiting": "Esperando a tu teléfono…",
 	"devices.preparing": "Preparando…",
-	"devices.paired": "{{name}} conectado",
+	"devices.paired": "{{name}} escaneó el código. Termina en el teléfono.",
 	"devices.loadFailed": "No se pudieron cargar tus dispositivos",
 	"devices.codeFailed": "No se pudo crear el código de vinculación",
 	"devices.openSettings": "Abrir en Ajustes",
