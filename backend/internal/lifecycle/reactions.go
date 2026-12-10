@@ -746,11 +746,12 @@ func scmToPRObservation(o ports.SCMObservation) ports.PRObservation {
 			logTail = o.CI.FailureLogTail
 		}
 		pr.Checks = append(pr.Checks, ports.PRCheckObservation{
-			Name:       ch.Name,
-			CommitHash: checkCommit,
-			Status:     status,
-			URL:        ch.URL,
-			LogTail:    logTail,
+			Name:        ch.Name,
+			CommitHash:  checkCommit,
+			Status:      status,
+			URL:         ch.URL,
+			LogTail:     logTail,
+			CompletedAt: ch.CompletedAt,
 		})
 	}
 	return pr

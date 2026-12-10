@@ -301,6 +301,11 @@ type SCMCheckObservation struct {
 	LogTail string
 	// ProviderID is an opaque provider id used for follow-up provider calls.
 	ProviderID string
+	// CompletedAt is when the provider finished the check (a status context's
+	// createdAt); zero while running or when unknown. It feeds latency
+	// telemetry only, so it stays out of the CI hash (json:"-"): a re-run must
+	// not read as a CI change, and adding it left stored hashes unchanged.
+	CompletedAt time.Time `json:"-"`
 }
 
 // SCMReviewObservation carries normalized review-decision and review-thread facts.
