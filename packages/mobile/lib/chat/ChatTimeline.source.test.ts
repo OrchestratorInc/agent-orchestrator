@@ -681,7 +681,7 @@ describe("keyboard frames on Android", () => {
 	});
 
 	it("keeps the keyboard from Compose hosts that ignore it", () => {
-		const patch = read("../../patches/@expo+ui+58.0.29.patch");
+		const patch = read("../../patches/@expo+ui+58.1.1.patch");
 		expect(patch).toContain("+    if (previous != null && previous != insets && sameButKeyboard(previous, insets)) {");
 		expect(patch).toContain("+    return super.dispatchApplyWindowInsets(withoutKeyboard(insets))");
 		expect(patch).toContain("+    if (heldInsetsAnimations.remove(animation)) return");
