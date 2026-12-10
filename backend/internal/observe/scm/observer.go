@@ -698,6 +698,7 @@ func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID 
 			}
 			obs := batch[i]
 			obs.ObservedAt = now
+			obs.Trigger = ports.SCMTriggerSessionRefresh
 			if !obs.PR.Merged && !obs.PR.Closed {
 				o.enrichFailureLogs(ctx, &obs, subj.known)
 			}
@@ -1157,6 +1158,14 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 
 	apply := func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome {
 		obs := observations[key]
+		switch _, reconciled := reconciledObs[key]; {
+		case reconciled:
+			obs.Trigger = ports.SCMTriggerTerminalReconcile
+		case forcedFor(forced, subj.known):
+			obs.Trigger = ports.SCMTriggerForcedReview
+		default:
+			obs.Trigger = ports.SCMTriggerTick
+		}
 		reviewMode := reviewModes[key]
 		opts := persistenceOptions{
 			reviewFetched:               reviewMode != ports.ReviewWritePreserve,

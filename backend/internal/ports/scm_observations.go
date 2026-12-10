@@ -93,7 +93,26 @@ type SCMObservation struct {
 
 	// Changed marks which semantic buckets changed compared with the DB snapshot.
 	Changed SCMChanged
+
+	// Trigger names what made the observer read this PR (SCMTrigger*), for
+	// latency telemetry. Empty when the observation came from elsewhere.
+	Trigger string `json:"-"`
 }
+
+// What made the SCM observer read a PR, reported as trigger on
+// ao.scm.feedback_delivered.
+const (
+	// SCMTriggerTick is the regular poll cadence.
+	SCMTriggerTick = "tick"
+	// SCMTriggerForcedReview is a poll asked for by an AO review submission.
+	SCMTriggerForcedReview = "forced_review"
+	// SCMTriggerSessionRefresh is an early refresh after a local command that
+	// probably changed the PR (gh pr merge, git push).
+	SCMTriggerSessionRefresh = "session_refresh"
+	// SCMTriggerTerminalReconcile is the pass that finds PRs that left the
+	// open list (merged or closed).
+	SCMTriggerTerminalReconcile = "terminal_reconcile"
+)
 
 // SCMChanged marks which semantic state buckets changed in the successful poll.
 type SCMChanged struct {
