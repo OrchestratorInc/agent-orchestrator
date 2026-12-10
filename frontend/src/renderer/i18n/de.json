@@ -6601,7 +6601,7 @@
 	"comment.jumpToSent": "Zur gesendeten Nachricht springen",
 	"comment.openSentInSession": "Gesendete Nachricht öffnen",
 	"move.menuItem": "In die Cloud verschieben…",
-	"move.title": "{{title}} in die Cloud verschieben",
+	"move.title": "Diese Sitzung in die Cloud verschieben",
 	"move.loading": "Prüfen, was verschoben wird",
 	"move.retry": "Erneut versuchen",
 	"move.uncommittedNone": "Keine",

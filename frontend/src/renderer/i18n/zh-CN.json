@@ -6583,7 +6583,7 @@
 	"comment.jumpToSent": "跳转到已发送的消息",
 	"comment.openSentInSession": "打开已发送的消息",
 	"move.menuItem": "移动到云端…",
-	"move.title": "将 {{title}} 移动到云端",
+	"move.title": "将此会话移动到云端",
 	"move.loading": "正在检查要移动的内容",
 	"move.retry": "重试",
 	"move.uncommittedNone": "无",

@@ -6802,7 +6802,7 @@
 	"comment.jumpToSent": "Ir al mensaje enviado",
 	"comment.openSentInSession": "Abrir el mensaje enviado",
 	"move.menuItem": "Mover a la nube…",
-	"move.title": "Mover {{title}} a la nube",
+	"move.title": "Mover esta sesión a la nube",
 	"move.loading": "Comprobando qué se mueve",
 	"move.retry": "Reintentar",
 	"move.uncommittedNone": "Ninguno",

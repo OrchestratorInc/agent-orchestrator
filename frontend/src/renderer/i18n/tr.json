@@ -6534,7 +6534,7 @@
 	"comment.jumpToSent": "Gönderilen mesaja git",
 	"comment.openSentInSession": "Gönderilen mesajı aç",
 	"move.menuItem": "Buluta taşı…",
-	"move.title": "{{title}} oturumunu buluta taşı",
+	"move.title": "Bu oturumu buluta taşı",
 	"move.loading": "Taşınacaklar kontrol ediliyor",
 	"move.retry": "Yeniden dene",
 	"move.uncommittedNone": "Yok",

@@ -6581,7 +6581,7 @@
 	"comment.jumpToSent": "Jump to the sent message",
 	"comment.openSentInSession": "Open the sent message",
 	"move.menuItem": "Move to cloud…",
-	"move.title": "Move {{title}} to cloud",
+	"move.title": "Move this session to the cloud",
 	"move.loading": "Checking what moves",
 	"move.retry": "Try again",
 	"move.uncommittedNone": "None",

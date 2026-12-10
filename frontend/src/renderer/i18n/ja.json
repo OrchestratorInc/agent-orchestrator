@@ -6601,7 +6601,7 @@
 	"comment.jumpToSent": "送信したメッセージへ移動",
 	"comment.openSentInSession": "送信したメッセージを開く",
 	"move.menuItem": "クラウドに移動…",
-	"move.title": "{{title}} をクラウドに移動",
+	"move.title": "このセッションをクラウドに移動",
 	"move.loading": "移動する内容を確認しています",
 	"move.retry": "再試行",
 	"move.uncommittedNone": "なし",

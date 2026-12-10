@@ -38,6 +38,7 @@ import {
 } from "./ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
+import { MoveIllustration } from "./MoveIllustration";
 
 /** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
 export function MoveSessionDialog() {
@@ -100,6 +101,8 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 		</span>
 	);
 	const untracked = changes.filter((change) => change.untracked);
+	// The picture shows the move only while it can happen (or has): not over a reason it can't.
+	const pictured = step !== undefined || loading || signedOut || ready;
 	const agentWorking = session.activity?.state === "active" || session.activity?.state === "blocked";
 
 	return (
@@ -113,7 +116,12 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 				onInteractOutside={(event) => moving && event.preventDefault()}
 			>
 				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0 p-5")}>
-					<DialogTitle className="settings-dialog-title text-base">{t("move.title", { title: session.title })}</DialogTitle>
+					{pictured ? (
+						<div className="pt-1 pb-5">
+							<MoveIllustration project={projectName || session.workspaceName} state={result ? "done" : "idle"} title={session.title} />
+						</div>
+					) : null}
+					<DialogTitle className="settings-dialog-title text-base">{t("move.title")}</DialogTitle>
 					<DialogDescription asChild>
 						<div className="text-control leading-5 text-settings-muted">
 							{step !== undefined ? (

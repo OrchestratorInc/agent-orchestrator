@@ -141,6 +141,12 @@ it("shows what moves, then opens the Cloud session and closes on success", async
 	expect(screen.getByText("2 uncommitted files are committed and pushed with it.")).toBeTruthy();
 	// No branch, size or worktree details: only what the person decides on.
 	expect(screen.queryByText("feat/x")).toBeNull();
+	expect(screen.getByRole("heading", { name: "Move this session to the cloud" })).toBeTruthy();
+	// The picture draws the real session moving into the real Cloud project.
+	const picture = screen.getByTestId("move-illustration");
+	expect(picture.getAttribute("aria-hidden")).toBe("true");
+	expect(picture.textContent).toContain("Fix login");
+	expect(picture.textContent).toContain("app");
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	expect(cloud.createSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ projectId: "cloud-proj", branch: "feat/x" }), expect.anything());
@@ -281,6 +287,8 @@ it("refuses to move without a plan before any step runs, and offers to choose on
 	const user = userEvent.setup();
 	expect(await screen.findByText("Moving to the cloud needs a plan. Choose one, then move the session. It stays here, unchanged.")).toBeTruthy();
 	expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
+	// No picture of a move that can't happen.
+	expect(screen.queryByTestId("move-illustration")).toBeNull();
 	await user.click(screen.getByRole("button", { name: "Choose a plan" }));
 	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	expect(useUiStore.getState().moveSessionTarget).toBeNull();

@@ -6601,7 +6601,7 @@
 	"comment.jumpToSent": "보낸 메시지로 이동",
 	"comment.openSentInSession": "보낸 메시지 열기",
 	"move.menuItem": "클라우드로 이동…",
-	"move.title": "{{title}}을(를) 클라우드로 이동",
+	"move.title": "이 세션을 클라우드로 이동",
 	"move.loading": "이동할 내용을 확인하는 중",
 	"move.retry": "다시 시도",
 	"move.uncommittedNone": "없음",

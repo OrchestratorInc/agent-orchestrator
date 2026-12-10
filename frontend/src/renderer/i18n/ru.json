@@ -6939,7 +6939,7 @@
 	"comment.jumpToSent": "Перейти к отправленному сообщению",
 	"comment.openSentInSession": "Открыть отправленное сообщение",
 	"move.menuItem": "Переместить в облако…",
-	"move.title": "Переместить {{title}} в облако",
+	"move.title": "Переместить эту сессию в облако",
 	"move.loading": "Проверка того, что будет перемещено",
 	"move.retry": "Повторить",
 	"move.uncommittedNone": "Нет",
