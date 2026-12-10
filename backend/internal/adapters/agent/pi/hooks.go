@@ -2,8 +2,6 @@ package pi
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -43,24 +42,24 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	path := piExtensionPath(cfg.WorkspacePath)
 	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // caller-owned workspace path
 		if !strings.Contains(string(data), piExtensionSentinel) {
-			return fmt.Errorf("pi.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
+			return errors.Errorf("pi.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("pi.GetAgentHooks: read managed extension: %w", err)
+		return errors.Errorf("pi.GetAgentHooks: read managed extension: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("pi.GetAgentHooks: create extension dir: %w", err)
+		return errors.Errorf("pi.GetAgentHooks: create extension dir: %w", err)
 	}
 	settledSupported, err := p.piAgentSettledSupported(ctx)
 	if err != nil {
 		return err
 	}
 	if err := hookutil.AtomicWriteFile(path, []byte(piActivityExtensionSource(settledSupported)), 0o600); err != nil {
-		return fmt.Errorf("pi.GetAgentHooks: write extension: %w", err)
+		return errors.Errorf("pi.GetAgentHooks: write extension: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(path), piExtensionFileName); err != nil {
-		return fmt.Errorf("pi.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("pi.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -99,11 +98,11 @@ func (p *Plugin) piAgentSettledSupported(ctx context.Context) (bool, error) {
 	defer cancel()
 	out, err := aoprocess.CommandContext(probeCtx, binary, "--version").CombinedOutput() //nolint:gosec // binary is adapter-resolved, args are static.
 	if err != nil {
-		return false, fmt.Errorf("pi.GetAgentHooks: probe pi --version: %w", err)
+		return false, errors.Errorf("pi.GetAgentHooks: probe pi --version: %w", err)
 	}
 	version, ok := parsePiVersion(string(out))
 	if !ok {
-		return false, fmt.Errorf("pi.GetAgentHooks: parse pi --version output %q", strings.TrimSpace(string(out)))
+		return false, errors.Errorf("pi.GetAgentHooks: parse pi --version output %q", strings.TrimSpace(string(out)))
 	}
 	minimum, _ := parsePiVersion(minPiSettledVersion)
 	return !version.less(minimum), nil

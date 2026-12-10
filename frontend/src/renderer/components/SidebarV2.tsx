@@ -35,6 +35,7 @@ import {
 	Pin,
 	PinOff,
 	LoaderCircle,
+	Laptop,
 	Monitor,
 	Plus,
 	Search,
@@ -79,6 +80,7 @@ import {
 	isOrchestratorSession,
 	resolveNextNavigationAfterSessionKill,
 	workerSessions,
+	sessionIsActive,
 	CLOUD_PROJECT_KIND,
 	ownScratchpadWorkspaces,
 	STANDALONE_PROJECT_KIND,
@@ -160,6 +162,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
 import { AgentAvatar } from "./AgentAvatar";
+import { agentLabel } from "../lib/agent-options";
 import { ProjectIcon } from "./ProjectIcon";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
@@ -3103,83 +3106,192 @@ function OrchestratorListRow({
 		onOpened();
 		openRef.current();
 	}, [openOnMount, onOpened]);
+	const activity = busy
+		? t("shell.activityWorking")
+		: !orchestrator
+			? t("shell.orchestratorNotStarted")
+			: indicator
+				? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
+				: t("activity.idle");
+	// Hovering previews the orchestrator and its workers, as a session row
+	// previews its session; never with the row menu open.
+	const [menuOpen, setMenuOpen] = useState(false);
+	const preview = useSessionPreviewHover(menuOpen);
 
 	return (
-		<div
-			className={cn("group/orch-row relative flex items-center", detailed ? "h-12" : "h-8")}
-			data-orchestrator-density={detailed ? "detailed" : "compact"}
-			data-orchestrator-row={project.id}
-		>
-			<Pressable
-				aria-current={active ? "page" : undefined}
-				aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${project.name}`}
-				className={cn(
-					NAV_ROW_HIGHLIGHT_HOST_CLASS,
-					"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-					detailed && DETAILED_ROW_REACH_CLASS,
-					active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-				)}
-				data-telemetry-id="sidebar.orchestrator_row"
-				onClick={() => action.openOrchestrator()}
-				type="button"
-			>
-				<NavRowHighlight active={active} />
-				<ProjectIcon
-					avatarUrl={avatarUrl}
-					className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}
-					expanded={false}
-					name={project.name}
-					seed={project.path || project.id}
-				/>
-				<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
+		<HoverCard closeDelay={0} onOpenChange={(open) => !open && preview.hide()} open={preview.open} openDelay={0}>
+			<HoverCardTrigger asChild>
+				{/* The whole row is the highlight's host, so the pointer on its menu
+				    button keeps the row lit like the pointer on the row itself. */}
+				<div
+					className={cn(
+						NAV_ROW_HIGHLIGHT_HOST_CLASS,
+						"group/orch-row flex items-center rounded-lg",
+						detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
+						active ? "text-foreground" : "text-muted-foreground",
+					)}
+					data-orchestrator-density={detailed ? "detailed" : "compact"}
+					data-orchestrator-row={project.id}
+					data-preview-open={preview.open ? "" : undefined}
+					ref={preview.rowRef}
+					{...preview.triggerProps}
+				>
+					<NavRowHighlight active={active} />
+					<Pressable
+						aria-current={active ? "page" : undefined}
+						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${project.name}`}
+						className="relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+						data-orchestrator-open=""
+						data-telemetry-id="sidebar.orchestrator_row"
+						onClick={() => {
+							preview.hide();
+							action.openOrchestrator();
+						}}
+						type="button"
+					>
+						<ProjectIcon
+							avatarUrl={avatarUrl}
+							className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}
+							expanded={false}
+							name={project.name}
+							seed={project.path || project.id}
+						/>
+						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
+							<span className="truncate">{project.name}</span>
+							{detailed ? (
+								<span className="truncate text-caption text-passive" data-orchestrator-detail="">
+									{activity}
+								</span>
+							) : null}
+						</span>
+					</Pressable>
+					{/* The top right, on the name's line: a spinner while it works, its
+					    mark when it needs something, otherwise the time of its last
+					    message. Hovered, the row menu takes this place. */}
+					<span
+						className="pointer-events-none absolute right-2 top-1 z-[1] flex h-6 items-center gap-1 group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0"
+						data-orchestrator-meta=""
+					>
+						{busy ? (
+							<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />
+						) : orchestrator && indicator ? (
+							<SessionStatusDot indicator={indicator} session={orchestrator} />
+						) : orchestrator ? (
+							<>
+								<SessionMessageAge inline session={orchestrator} />
+								<UnreadDot session={orchestrator} />
+							</>
+						) : null}
+					</span>
+					<DropdownMenu
+						onOpenChange={(open) => {
+							setMenuOpen(open);
+							if (open) preview.hide();
+						}}
+					>
+						<DropdownMenuTrigger asChild>
+							<Button
+								aria-label={t("shell.projectActions", { name: project.name })}
+								className={cn("absolute right-1 top-1 z-[1] size-6 opacity-0 group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", ROW_ACTION_BUTTON_CLASS)}
+								data-orchestrator-menu=""
+								size="none"
+								type="button"
+								variant="quiet"
+							>
+								<MoreHorizontal aria-hidden="true" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="min-w-40">
+							<DropdownMenuItem onSelect={() => removeOrchestrator(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</div>
+			</HoverCardTrigger>
+			{preview.open ? (
+				<HoverCardContent
+					align="start"
+					animation={preview.animation}
+					className="w-72 p-0"
+					collisionPadding={8}
+					side="right"
+					sideOffset={12}
+					{...preview.contentProps}
+				>
+					<OrchestratorPreviewCard activity={activity} avatarUrl={avatarUrl} orchestrator={orchestrator} project={project} />
+				</HoverCardContent>
+			) : null}
+		</HoverCard>
+	);
+}
+
+/** Workers listed in an orchestrator's hover card before "N more". */
+const ORCHESTRATOR_PREVIEW_WORKERS = 3;
+
+/**
+ * An orchestrator row's hover card: the project, the orchestrator's title,
+ * what it is doing, where it runs and which agent runs it, then the project's
+ * running workers, newest first. Read from the sidebar's own workspace data,
+ * so it opens on its final contents.
+ */
+function OrchestratorPreviewCard({
+	project,
+	avatarUrl,
+	orchestrator,
+	activity,
+}: {
+	project: WorkspaceSummary;
+	avatarUrl?: string;
+	orchestrator?: WorkspaceSession;
+	activity: string;
+}) {
+	const { t } = useTranslation();
+	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
+	const shown = workers.slice(0, ORCHESTRATOR_PREVIEW_WORKERS);
+	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
+	return (
+		<div className="flex flex-col gap-3 p-3" data-orchestrator-preview="">
+			<div className="flex min-w-0 flex-col gap-1">
+				<span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+					<ProjectIcon avatarUrl={avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.path || project.id} />
 					<span className="truncate">{project.name}</span>
-					{detailed ? (
-						<span className="truncate text-caption text-passive" data-orchestrator-detail="">
-							{busy
-								? t("shell.activityWorking")
-								: !orchestrator
-									? t("shell.orchestratorNotStarted")
-									: indicator
-										? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
-										: t("activity.idle")}
+				</span>
+				<span className="truncate text-sm text-foreground">{orchestrator?.title || t("shell.orchestrator")}</span>
+				<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
+					<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
+					<span className="inline-flex shrink-0 items-center gap-1" data-orchestrator-preview-where={cloud ? "cloud" : "local"}>
+						{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs" />}
+						{cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}
+					</span>
+					{orchestrator ? (
+						<span className="inline-flex min-w-0 items-center gap-1" data-orchestrator-preview-agent={orchestrator.provider}>
+							<AgentAvatar className="size-icon-xs! shrink-0" decorative provider={orchestrator.provider} />
+							<span className="truncate">{agentLabel(orchestrator.provider)}</span>
 						</span>
 					) : null}
 				</span>
-			</Pressable>
-			{/* The right end: a spinner while it works, its mark when it needs
-			    something, otherwise the time of its last message. Hovered, the
-			    row menu takes this place. */}
-			<span
-				className="pointer-events-none absolute right-2 z-[1] flex items-center gap-1 group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0"
-				data-orchestrator-meta=""
-			>
-				{busy ? (
-					<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />
-				) : orchestrator && indicator ? (
-					<SessionStatusDot indicator={indicator} session={orchestrator} />
-				) : orchestrator ? (
-					<>
-						<SessionMessageAge inline session={orchestrator} />
-						<UnreadDot session={orchestrator} />
-					</>
+			</div>
+			<div className="flex min-w-0 flex-col">
+				<span className="pb-1 text-caption text-passive">{t("inspector.workers")}</span>
+				{shown.length === 0 ? (
+					<span className="text-caption text-muted-foreground">{t("inspector.workersEmpty")}</span>
+				) : (
+					shown.map((worker) => {
+						const indicator = getSessionRowIndicator(worker);
+						// The dot is decorative (aria-hidden), so screen readers get its status as words.
+						const statusKey = indicator ? (indicator === "attention" ? attentionLabelKey(worker.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : null;
+						return (
+							<span className="flex h-7 min-w-0 items-center text-sm text-foreground" data-orchestrator-preview-worker={worker.id} key={worker.id}>
+								<SessionStatusDot indicator={indicator} session={worker} />
+								<span className="truncate">{worker.title}</span>
+								{statusKey ? <span className="sr-only" data-orchestrator-preview-worker-status="">{`, ${t(statusKey)}`}</span> : null}
+							</span>
+						);
+					})
+				)}
+				{workers.length > shown.length ? (
+					<span className="pt-1 text-caption text-passive">{t("shell.orchestratorPreview.more", { count: workers.length - shown.length })}</span>
 				) : null}
-			</span>
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<Button
-						aria-label={t("shell.projectActions", { name: project.name })}
-						className="absolute right-1 size-6 opacity-0 group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [&_svg]:size-icon-sm"
-						size="none"
-						type="button"
-						variant="quiet"
-					>
-						<MoreHorizontal aria-hidden="true" />
-					</Button>
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="end" className="min-w-40">
-					<DropdownMenuItem onSelect={() => removeOrchestrator(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
-				</DropdownMenuContent>
-			</DropdownMenu>
+			</div>
 		</div>
 	);
 }
