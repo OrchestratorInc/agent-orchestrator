@@ -140,12 +140,16 @@ const usageLimitIdleRescan = 30 * time.Second
 // before limited prompts were armed as they failed has started.
 const usageLimitBackfillMarker = "usage-limit-auto-resume-armed"
 
+// codexTextBackfillMarker records the same for the prompts whose reset only
+// Codex's text gives, which a later build learned to read.
+const codexTextBackfillMarker = "usage-limit-auto-resume-armed-codex-text"
+
 // armUsageLimitedTurnsOnce runs arm at most once per data dir. The marker is
 // written first: a pass that stops part way is not run again, because it
 // would arm again a prompt a person cancelled in between. A prompt it missed
 // is left as it was before arming was automatic, for a person to schedule.
-func armUsageLimitedTurnsOnce(ctx context.Context, dataDir string, arm func(context.Context) error, log *slog.Logger) {
-	marker := filepath.Join(dataDir, usageLimitBackfillMarker)
+func armUsageLimitedTurnsOnce(ctx context.Context, dataDir, markerName string, arm func(context.Context) error, log *slog.Logger) {
+	marker := filepath.Join(dataDir, markerName)
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		return
 	}
@@ -1847,7 +1851,8 @@ func Run(buildVersion string) (retErr error) {
 			case <-ctx.Done():
 				return
 			}
-			armUsageLimitedTurnsOnce(ctx, cfg.DataDir, chatSvc.ArmUsageLimitedTurns, log)
+			armUsageLimitedTurnsOnce(ctx, cfg.DataDir, usageLimitBackfillMarker, chatSvc.ArmUsageLimitedTurns, log)
+			armUsageLimitedTurnsOnce(ctx, cfg.DataDir, codexTextBackfillMarker, chatSvc.ArmCodexTextLimitedTurns, log)
 			// Every second while a turn is armed or resuming, an account handoff
 			// is in flight, or handoff is on; otherwise every usageLimitIdleRescan.
 			// Arming a turn or turning handoff on wakes the loop at once.

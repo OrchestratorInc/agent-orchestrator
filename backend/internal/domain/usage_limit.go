@@ -24,6 +24,9 @@ type LatestTurnFacts struct {
 	// error then, "" when it gave none.
 	Failed bool
 	Error  string
+	// LimitResetAt is when the usage limit that failed the latest turn
+	// resets, when the provider said; zero otherwise.
+	LimitResetAt time.Time
 	// UsageLimitResumesAt is when AO resumes a prompt a usage limit refused,
 	// whatever turn is latest; zero when no resume is scheduled.
 	UsageLimitResumesAt time.Time
@@ -54,6 +57,24 @@ var usageLimitResetISO = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+(\d{4}-\d
 // or "resets Oct 20, 5am (Asia/Calcutta)".
 var usageLimitResetDate = regexp.MustCompile(`(?i)\bresets?\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,|\s+at)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)`)
 
+// Codex names no zone: it writes the reset in its own process's local time,
+// which is this machine's ("try again at Dec 10th, 2026 6:06 AM."), and only
+// the clock when that is later the same day ("try again at 3:41 PM."). It
+// sends the exact reset separately when it can, but not for every plan.
+var (
+	usageLimitTryAgainDate  = regexp.MustCompile(`(?i)\btry again at\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*(am|pm)\b`)
+	usageLimitTryAgainClock = regexp.MustCompile(`(?i)\btry again at\s+(\d{1,2}):(\d{2})\s*(am|pm)\b`)
+)
+
+// usageLimitLocalZone is the zone Codex writes its reset in: this machine's.
+var usageLimitLocalZone = time.Local
+
+// UsageLimitResetFromCodexText reports a refusal whose reset only Codex's text
+// gives.
+func UsageLimitResetFromCodexText(message string) bool {
+	return usageLimitTryAgainDate.MatchString(message) || usageLimitTryAgainClock.MatchString(message)
+}
+
 // ParseConversationUsageLimit recognizes only known quota refusals, never
 // assistant prose. Clock-only deadlines require the provider's explicit IANA
 // zone and are anchored to the failure, so rereading history cannot move them.
@@ -73,6 +94,21 @@ func ParseConversationUsageLimit(message string, failedAt *time.Time) *Conversat
 		return limit
 	}
 	if failedAt == nil {
+		return limit
+	}
+	// A reset at or before the refusal is never a deadline to wait for.
+	if match := usageLimitTryAgainDate.FindStringSubmatch(message); match != nil {
+		year, _ := strconv.Atoi(match[3])
+		if reset, ok := usageLimitWallClock(usageLimitLocalZone, year, match[1], match[2], match[4], match[5], match[6]); ok && reset.After(*failedAt) {
+			limit.ResetsAt = &reset
+		}
+		return limit
+	}
+	if match := usageLimitTryAgainClock.FindStringSubmatch(message); match != nil {
+		local := failedAt.In(usageLimitLocalZone)
+		if reset, ok := usageLimitWallClock(usageLimitLocalZone, local.Year(), local.Month().String(), strconv.Itoa(local.Day()), match[1], match[2], match[3]); ok && reset.After(*failedAt) {
+			limit.ResetsAt = &reset
+		}
 		return limit
 	}
 	if match := usageLimitResetDate.FindStringSubmatch(message); match != nil {

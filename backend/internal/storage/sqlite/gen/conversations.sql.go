@@ -1800,6 +1800,8 @@ active_path(conversation_id, branch_id, max_sequence) AS (
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
        CAST(COALESCE(conversation_turns.state = 'failed', 0) AS INTEGER) AS latest_failed,
        CAST(COALESCE(conversation_turns.error_message, '') AS TEXT) AS error_message,
+       conversation_turns.completed_at AS latest_completed_at,
+       conversation_turns.usage_limit_resets_at AS latest_resets_at,
        armed.usage_limit_resets_at
 FROM session_conversation
 LEFT JOIN conversation_turns AS armed ON armed.id = (
@@ -1839,6 +1841,8 @@ type ListFailedLatestTurnsRow struct {
 	SessionID          string
 	LatestFailed       int64
 	ErrorMessage       string
+	LatestCompletedAt  sql.NullTime
+	LatestResetsAt     sql.NullTime
 	UsageLimitResetsAt sql.NullTime
 }
 
@@ -1863,6 +1867,8 @@ func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{
 			&i.SessionID,
 			&i.LatestFailed,
 			&i.ErrorMessage,
+			&i.LatestCompletedAt,
+			&i.LatestResetsAt,
 			&i.UsageLimitResetsAt,
 		); err != nil {
 			return nil, err

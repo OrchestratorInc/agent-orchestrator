@@ -2679,11 +2679,17 @@ func (s *Service) failedLatestTurns(ctx context.Context, records []domain.Sessio
 		}
 		return nil
 	}
+	now := s.now()
 	for id, facts := range rows {
 		if facts.Failed && strings.TrimSpace(facts.Error) == "" {
 			facts.Error = "the agent's turn failed without an error message"
-			rows[id] = facts
 		}
+		// A usage limit that has reset since is history, not why the agent is
+		// stopped now: say so rather than read as a current limit.
+		if facts.Failed && !facts.LimitResetAt.IsZero() && !facts.LimitResetAt.After(now) {
+			facts.Error += " (that limit reset " + facts.LimitResetAt.Local().Format("Jan 2 15:04") + ")"
+		}
+		rows[id] = facts
 	}
 	return rows
 }

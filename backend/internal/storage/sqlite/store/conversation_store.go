@@ -1236,6 +1236,14 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 		facts := domain.LatestTurnFacts{Failed: row.LatestFailed != 0}
 		if facts.Failed {
 			facts.Error = row.ErrorMessage
+			if row.LatestResetsAt.Valid {
+				facts.LimitResetAt = row.LatestResetsAt.Time.UTC()
+			} else if row.LatestCompletedAt.Valid {
+				failedAt := row.LatestCompletedAt.Time
+				if limit := domain.ParseConversationUsageLimit(row.ErrorMessage, &failedAt); limit != nil && limit.ResetsAt != nil {
+					facts.LimitResetAt = *limit.ResetsAt
+				}
+			}
 		}
 		if row.UsageLimitResetsAt.Valid {
 			facts.UsageLimitResumesAt = row.UsageLimitResetsAt.Time.UTC()
@@ -1843,6 +1851,11 @@ func (s *Store) SettleTurnWithFailureCode(
 	}
 	if errMessage == "" && turn.State == state {
 		errMessage = turn.ErrorMessage
+	}
+	// A reset at or before the refusal is no deadline: the turn's text says
+	// when the limit really resets.
+	if !usageLimitResetsAt.After(now) {
+		usageLimitResetsAt = time.Time{}
 	}
 
 	if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
