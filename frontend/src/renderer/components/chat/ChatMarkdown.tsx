@@ -762,7 +762,7 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 	}
 	return (
 		<span
-			className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2"
+			className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60"
 			onClick={insideLink ? (event) => {
 				event.preventDefault();
 				event.stopPropagation();
@@ -775,7 +775,9 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 				onError={() => setFailedSrc(resolved)}
 				src={resolved}
 				className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
-				videoClassName="max-h-[28rem] bg-black"
+				// The picture runs to the frame's top and sides; only the controls under it are inset.
+				videoClassName="max-h-[28rem] rounded-none bg-black focus-visible:-outline-offset-2 [:fullscreen_&]:rounded-md"
+				controlsClassName="px-2 pb-2 [:fullscreen_&]:p-0 [:fullscreen_&]:pt-2"
 			/>
 		</span>
 	);

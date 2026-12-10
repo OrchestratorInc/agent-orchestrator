@@ -409,7 +409,6 @@ beforeEach(() => {
 	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
-		newDesktopUi: false,
 		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
@@ -754,6 +753,10 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(rows()).toEqual(["proj-0", "proj-1"]);
 		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveAttribute("data-orchestrator-density", "detailed");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-detail]')).toHaveTextContent("Not started");
+		// The 28px avatar sits 10px in on every side of the 48px row: a 10px left
+		// inset, and no highlight reaching past the row's top and bottom.
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')).toHaveClass("pl-2.5");
+		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).not.toHaveClass("[--nav-row-reach:3px]");
 		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
 	});
 
@@ -824,7 +827,6 @@ describe("Sessions view menu (group by, density, folders)", () => {
 	});
 
 	it("keeps the bottom row's destinations as icons in the collapsed rail", () => {
-		useUiStore.setState({ newDesktopUi: true });
 		renderSidebar({ workspaces: [project], initialOpen: false });
 		expect(document.querySelector("[data-sidebar-brand]")).toBeNull();
 		const topNav = document.querySelector("[data-sidebar-topnav]");
@@ -833,7 +835,6 @@ describe("Sessions view menu (group by, density, folders)", () => {
 	});
 
 	it("leaves those destinations to the bottom row while the sidebar is open", () => {
-		useUiStore.setState({ newDesktopUi: true });
 		renderSidebar({ workspaces: [project] });
 		expect(document.querySelector("[data-sidebar-brand]")).toBeInTheDocument();
 		expect(document.querySelector("[data-sidebar-topnav]")).not.toHaveTextContent("Automations");
