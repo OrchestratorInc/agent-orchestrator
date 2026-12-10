@@ -10,7 +10,7 @@ export function ClaudeInChromeSetting() {
 	const { update, saving, error } = useUpdateClaudeInChrome();
 	const label = t("settings.harness.claudeInChrome.label");
 	return <>
-		<HarnessDetailGroup title="Claude in Chrome">
+		<HarnessDetailGroup title={t("settings.harness.claudeInChrome.title")}>
 			<HarnessDetailRow label={label} description={t("settings.harness.claudeInChrome.description")}>
 				<SettingsOptionMenu<ClaudeInChromeMode>
 					aria-label={label}

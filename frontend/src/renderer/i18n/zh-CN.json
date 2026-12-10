@@ -3944,6 +3944,7 @@
 	"settings.harness.tabHealth": "健康状况",
 	"settings.harness.tabImport": "导入",
 	"settings.harness.tabConnectors": "连接器",
+	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "使用 Claude in Chrome",
 	"settings.harness.claudeInChrome.description": "让 Claude Code 通过 Claude in Chrome 扩展在你的 Chrome 中操作。需要通过 /login 登录的 Claude 套餐，不支持 API 密钥、Bedrock 或 Vertex。为应用更改，打开的聊天会在后台重启。",
 	"settings.harness.claudeInChrome.follow": "跟随 Claude 的设置",

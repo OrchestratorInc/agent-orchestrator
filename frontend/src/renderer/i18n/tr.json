@@ -2703,6 +2703,7 @@
 	"settings.harness.tabHealth": "Sağlık",
 	"settings.harness.tabImport": "İçe aktar",
 	"settings.harness.tabConnectors": "Bağlayıcılar",
+	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "Claude in Chrome'u kullan",
 	"settings.harness.claudeInChrome.description": "Claude Code'un Claude in Chrome uzantısı aracılığıyla Chrome'unuzda işlem yapmasını sağlar. /login ile oturum açılmış bir Claude planı gerekir; API anahtarı, Bedrock veya Vertex desteklenmez. Bir değişikliği uygulamak için açık sohbetler arka planda yeniden başlatılır.",
 	"settings.harness.claudeInChrome.follow": "Claude ayarını izle",

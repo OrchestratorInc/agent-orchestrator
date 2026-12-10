@@ -3959,6 +3959,7 @@
 	"settings.harness.tabHealth": "Estado",
 	"settings.harness.tabImport": "Importar",
 	"settings.harness.tabConnectors": "Conectores",
+	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "Usar Claude in Chrome",
 	"settings.harness.claudeInChrome.description": "Permite que Claude Code actúe en tu Chrome mediante la extensión Claude in Chrome. Requiere un plan de Claude con sesión iniciada mediante /login, no una clave de API, Bedrock ni Vertex. Los chats abiertos se reinician en segundo plano para aplicar un cambio.",
 	"settings.harness.claudeInChrome.follow": "Seguir el ajuste de Claude",

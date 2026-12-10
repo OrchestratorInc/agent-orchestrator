@@ -3874,6 +3874,7 @@
 	"settings.harness.tabHealth": "Status",
 	"settings.harness.tabImport": "Import",
 	"settings.harness.tabConnectors": "Connectors",
+	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "Claude in Chrome verwenden",
 	"settings.harness.claudeInChrome.description": "Lässt Claude Code über die Erweiterung Claude in Chrome in deinem Chrome handeln. Erfordert einen mit /login angemeldeten Claude-Tarif, keinen API-Schlüssel, Bedrock oder Vertex. Offene Chats starten im Hintergrund neu, um eine Änderung zu übernehmen.",
 	"settings.harness.claudeInChrome.follow": "Claude-Einstellung folgen",

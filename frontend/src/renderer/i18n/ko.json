@@ -3874,6 +3874,7 @@
 	"settings.harness.tabHealth": "상태",
 	"settings.harness.tabImport": "가져오기",
 	"settings.harness.tabConnectors": "커넥터",
+	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "Claude in Chrome 사용",
 	"settings.harness.claudeInChrome.description": "Claude in Chrome 확장 프로그램을 통해 Claude Code가 Chrome에서 작업할 수 있게 합니다. /login으로 로그인한 Claude 요금제가 필요하며 API 키, Bedrock, Vertex는 지원하지 않습니다. 변경 사항을 적용하기 위해 열린 채팅이 백그라운드에서 다시 시작됩니다.",
 	"settings.harness.claudeInChrome.follow": "Claude 설정 따르기",
