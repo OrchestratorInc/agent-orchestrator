@@ -6543,8 +6543,6 @@
 	"pullRequests.loading": "正在加载拉取请求…",
 	"pullRequests.loadFailed": "无法加载拉取请求。",
 	"pullRequests.retry": "重试",
-	"pullRequests.thisSession": "此会话",
-	"inspector.allPullRequests": "所有拉取请求",
 	"pullRequests.otherSessions_one": "另有 {{count}} 个会话也包含",
 	"pullRequests.otherSessions_other": "另有 {{count}} 个会话也包含",
 	"threads.title": "讨论",

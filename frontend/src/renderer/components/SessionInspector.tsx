@@ -72,7 +72,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
 import { AgentAvatar } from "./AgentAvatar";
 import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifactsView";
-import { PullRequestsList } from "./PullRequestsView";
+import { SessionPullRequestsList } from "./PullRequestsView";
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
@@ -181,11 +181,11 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 export type { InspectorView } from "@aoagents/product-ui";
 
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pr", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "inspector.allPullRequests";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
@@ -200,7 +200,7 @@ const VIEW_DEFS: {
 	{ id: "canvas", labelKey: "inspector.canvas", icon: <Frame aria-hidden="true" /> },
 	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
 	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
-	{ id: "pullRequests", labelKey: "inspector.allPullRequests", icon: <GitPullRequest /> },
+	{ id: "pullRequests", labelKey: "pullRequests.title", icon: <GitPullRequest /> },
 ];
 
 /** A panel's icon and the key of its name, for a tab that shows it outside the sidebar. */
@@ -519,7 +519,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// while the host passes them, and Background tasks once its composer strip has
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
-		entry.id === "summary" || entry.id === "browser" || entry.id === "pullRequests"
+		entry.id === "summary" || entry.id === "browser"
 		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
@@ -532,7 +532,7 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
 			&& (entry.id !== "device" || deviceAvailable)
 			&& (entry.id !== "computerUse" || hasComputerUse)
-			&& (entry.id !== "pr" || sidebarPRs.length > 0)
+			&& ((entry.id !== "pr" && entry.id !== "pullRequests") || sidebarPRs.length > 0)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
 			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
@@ -756,7 +756,9 @@ export const SessionInspector = memo(function SessionInspector({
 					? filesChangedCount
 					: entry.id === "artifacts"
 						? session?.artifactFiles?.length
-						: undefined,
+						: entry.id === "pullRequests"
+							? sidebarPRs.length
+							: undefined,
 			icon: entry.icon,
 			id: entry.id,
 			isOpen: entry.id === "pr" ? launcherPROpen : openTabSet.has(entry.id),
@@ -843,7 +845,7 @@ export const SessionInspector = memo(function SessionInspector({
 				activeView={view}
 				ariaLabel={t("inspector.aria")}
 				artifactsView={dockedSet.has("artifacts") ? undefined : panelNodes.artifacts}
-				pullRequestsView={session ? <PullRequestsList compact currentSessionId={session.id} /> : undefined}
+				pullRequestsView={session && sidebarPRs.length > 0 ? <SessionPullRequestsList onOpen={(url) => setView(storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), url)) ?? prSidebarView(url))} prs={sidebarPRs} session={session} /> : undefined}
 				browserPoppedOut={browserPoppedOut}
 				canvasView={dockedSet.has("canvas") ? undefined : panelNodes.canvas}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible} key={session.id} sessionId={session.id} /> : undefined}

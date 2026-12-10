@@ -2,14 +2,15 @@ import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GitPullRequest, Loader2 } from "@/components/app-icons";
 import { useCloudOrg } from "../hooks/useCloudOrg";
+import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useCloudProjectsQuery, useCloudSessionsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST } from "../lib/hosts";
 import { handleTabListKeyDown } from "../lib/terminal-tabs";
 import { useNavigateToSession } from "../lib/navigate-to-session";
-import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow } from "../lib/pull-requests-list";
+import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
 import { cn } from "../lib/utils";
-import type { PRState } from "../types/workspace";
+import type { PRState, WorkspaceSession } from "../types/workspace";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { prStateIcon } from "./PRPills";
 import { Button } from "./ui/button";
@@ -25,9 +26,7 @@ export function PullRequestsView() {
 	);
 }
 
-export function PullRequestsList({ currentSessionId, compact = false }: { currentSessionId?: string; compact?: boolean }) {
-	const { t } = useTranslation();
-	const [status, setStatus] = useState<PRState>("open");
+export function PullRequestsList() {
 	const workspaceQuery = useWorkspaceQuery();
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
@@ -36,14 +35,31 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 	const orgQuery = { isError: cloudOrg.org === undefined && Boolean(cloudOrg.error), isLoading: cloudOrg.org === undefined && cloudOrg.isLoading, refetch: cloudOrg.refetch };
 	const cloudQueries = cloudOrg.ready ? (cloudOrg.org !== undefined ? [cloudProjects, cloudSessions, sharedWorkspaces] : [orgQuery, sharedWorkspaces]) : [];
 	const failed = [workspaceQuery, ...cloudQueries].filter((query) => query.isError);
-	const cloudLoading = cloudQueries.some((query) => query.isLoading);
-	const retry = () => {
-		for (const query of failed) void query.refetch();
-	};
+	const loading = workspaceQuery.isLoading || cloudQueries.some((query) => query.isLoading);
 	const rows = useMemo(() => collectPullRequests(workspaceQuery.data), [workspaceQuery.data]);
-	const counts = useMemo(() => countPullRequestsByState(rows), [rows]);
-	const shown = useMemo(() => rows.filter((row) => row.pr.state === status), [rows, status]);
 	const openSession = useNavigateToSession();
+	return (
+		<PullRequestsTabs
+			loading={loading}
+			onOpen={(row) => openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST)}
+			onRetry={failed.length > 0 ? () => {
+				for (const query of failed) void query.refetch();
+			} : undefined}
+			rows={rows}
+		/>
+	);
+}
+
+export function SessionPullRequestsList({ session, prs, onOpen }: { session: WorkspaceSession; prs: readonly SessionPRSummary[]; onOpen: (url: string) => void }) {
+	const rows = useMemo(() => sessionPullRequestRows(session, prs), [prs, session]);
+	return <PullRequestsTabs compact onOpen={(row) => onOpen(row.pr.url)} rows={rows} />;
+}
+
+function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onOpen }: { rows: readonly PullRequestListRow[]; compact?: boolean; loading?: boolean; onRetry?: () => void; onOpen: (row: PullRequestListRow) => void }) {
+	const { t } = useTranslation();
+	const counts = useMemo(() => countPullRequestsByState(rows), [rows]);
+	const [status, setStatus] = useState<PRState>(() => PULL_REQUEST_STATES.find((state) => counts[state] > 0) ?? "open");
+	const shown = useMemo(() => rows.filter((row) => row.pr.state === status), [rows, status]);
 	const tabsId = useId();
 	const tabId = (state: PRState) => `${tabsId}-tab-${state}`;
 	const panelId = `${tabsId}-panel`;
@@ -83,24 +99,24 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 				</div>
 			</div>
 			<div aria-labelledby={tabId(status)} className={cn("min-h-0 flex-1 overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
-				{failed.length > 0 ? (
+				{onRetry ? (
 					<div className="flex flex-col items-start gap-2 px-3 py-3" data-pull-requests-error="">
 						<p className="text-xs text-muted-foreground" role="alert">{t("pullRequests.loadFailed")}</p>
-						<Button onClick={retry} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
+						<Button onClick={onRetry} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
 					</div>
 				) : null}
-				{(workspaceQuery.isLoading || cloudLoading) && shown.length === 0 ? (
+				{loading && shown.length === 0 ? (
 					<p className="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground" role="status">
 						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 						{t("pullRequests.loading")}
 					</p>
 				) : shown.length === 0 ? (
-					failed.length > 0 ? null : <p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+					onRetry ? null : <p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
 				) : (
 					<ul className="flex flex-col gap-0.5" role="list">
 						{shown.map((row) => (
 							<li key={row.key}>
-								<PullRequestRow compact={compact} current={currentSessionId !== undefined && row.sessionIds.includes(currentSessionId)} onOpen={() => openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST)} row={row} />
+								<PullRequestRow compact={compact} onOpen={() => onOpen(row)} row={row} />
 							</li>
 						))}
 					</ul>
@@ -110,7 +126,7 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 	);
 }
 
-function PullRequestRow({ row, current, compact, onOpen }: { row: PullRequestListRow; current: boolean; compact: boolean; onOpen: () => void }) {
+function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; compact: boolean; onOpen: () => void }) {
 	const { t } = useTranslation();
 	const { pr } = row;
 	const state = prStateIcon[pr.state];
@@ -131,13 +147,14 @@ function PullRequestRow({ row, current, compact, onOpen }: { row: PullRequestLis
 				compact ? "gap-x-2 px-2 py-2" : "gap-x-3 px-3 py-2.5",
 			)}
 			data-pull-request-row={row.key}
+			data-testid="pull-request-list-row"
 			data-pr-state={pr.state}
 			onClick={onOpen}
 		>
 			<Icon aria-hidden="true" className={cn("mt-0.5 size-icon-md shrink-0", state.className)} />
 			<span className="flex min-w-0 items-baseline gap-1.5">
-				<span className="truncate text-control text-foreground">{row.sessionTitle}</span>
-				{!compact && row.projectName && row.projectName !== row.sessionTitle ? <span className="shrink-0 truncate text-caption text-muted-foreground" data-pull-request-project="">{row.projectName}</span> : null}
+				<span className="truncate text-control text-foreground">{row.title}</span>
+				{!compact && row.projectName && row.projectName !== row.title ? <span className="shrink-0 truncate text-caption text-muted-foreground" data-pull-request-project="">{row.projectName}</span> : null}
 			</span>
 			<time className="text-caption tabular-nums text-muted-foreground" dateTime={pr.updatedAt}>{formatTimeCompact(pr.updatedAt)}</time>
 			<span className="col-start-2 col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
@@ -145,7 +162,6 @@ function PullRequestRow({ row, current, compact, onOpen }: { row: PullRequestLis
 				{blockers.map((label) => (
 					<span className="rounded-full bg-raised px-1.5 py-px text-foreground" data-pull-request-blocker="" key={label}>{label}</span>
 				))}
-				{current ? <span className="rounded-full bg-raised px-1.5 py-px text-foreground" data-pull-request-current="">{t("pullRequests.thisSession")}</span> : null}
 				{row.otherSessions > 0 ? <span data-pull-request-others="">{t("pullRequests.otherSessions", { count: row.otherSessions })}</span> : null}
 			</span>
 		</Pressable>

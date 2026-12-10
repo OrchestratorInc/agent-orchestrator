@@ -6541,8 +6541,6 @@
 	"pullRequests.loading": "Loading pull requests…",
 	"pullRequests.loadFailed": "Could not load pull requests.",
 	"pullRequests.retry": "Retry",
-	"pullRequests.thisSession": "This session",
-	"inspector.allPullRequests": "All pull requests",
 	"pullRequests.otherSessions_one": "Also in {{count}} other session",
 	"pullRequests.otherSessions_other": "Also in {{count}} other sessions",
 	"threads.title": "Threads",

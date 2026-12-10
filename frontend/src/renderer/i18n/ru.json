@@ -6889,8 +6889,6 @@
 	"pullRequests.loading": "Загрузка пул-реквестов…",
 	"pullRequests.loadFailed": "Не удалось загрузить пул-реквесты.",
 	"pullRequests.retry": "Повторить",
-	"pullRequests.thisSession": "Эта сессия",
-	"inspector.allPullRequests": "Все пул-реквесты",
 	"pullRequests.otherSessions_one": "Ещё в {{count}} сессии",
 	"pullRequests.otherSessions_few": "Ещё в {{count}} сессиях",
 	"pullRequests.otherSessions_many": "Ещё в {{count}} сессиях",

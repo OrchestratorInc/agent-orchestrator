@@ -6561,8 +6561,6 @@
 	"pullRequests.loading": "プルリクエストを読み込み中…",
 	"pullRequests.loadFailed": "プルリクエストを読み込めませんでした。",
 	"pullRequests.retry": "再試行",
-	"pullRequests.thisSession": "このセッション",
-	"inspector.allPullRequests": "すべてのプルリクエスト",
 	"pullRequests.otherSessions_one": "ほかに {{count}} 件のセッションにもあります",
 	"pullRequests.otherSessions_other": "ほかに {{count}} 件のセッションにもあります",
 	"threads.title": "スレッド",

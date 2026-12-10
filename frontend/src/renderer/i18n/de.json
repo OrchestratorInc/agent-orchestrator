@@ -6561,8 +6561,6 @@
 	"pullRequests.loading": "Pull Requests werden geladen…",
 	"pullRequests.loadFailed": "Pull Requests konnten nicht geladen werden.",
 	"pullRequests.retry": "Erneut versuchen",
-	"pullRequests.thisSession": "Diese Sitzung",
-	"inspector.allPullRequests": "Alle Pull Requests",
 	"pullRequests.otherSessions_one": "Auch in {{count}} weiteren Sitzung",
 	"pullRequests.otherSessions_other": "Auch in {{count}} weiteren Sitzungen",
 	"threads.title": "Threads",

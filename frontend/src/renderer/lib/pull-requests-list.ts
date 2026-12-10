@@ -1,18 +1,18 @@
 import { prRepositoryFromUrl } from "../../../../packages/shared/review/review-comments";
-import type { PRState, PullRequestFacts, WorkspaceSummary } from "../types/workspace";
+import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import type { PRState, PullRequestFacts, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { prDisplayKey } from "./pr-display";
 
 export type PullRequestListRow = {
 	key: string;
 	pr: PullRequestFacts;
 	repository?: string;
+	title: string;
 	sessionId: string;
-	sessionTitle: string;
 	projectId: string;
 	projectName: string;
 	hostId?: string;
 	otherSessions: number;
-	sessionIds: string[];
 };
 
 export const PULL_REQUEST_STATES: readonly PRState[] = ["open", "draft", "merged", "closed"];
@@ -28,27 +28,51 @@ export function collectPullRequests(workspaces: readonly WorkspaceSummary[] | un
 					key,
 					pr,
 					repository: prRepositoryFromUrl(pr.url),
+					title: session.title,
 					sessionId: session.id,
-					sessionTitle: session.title,
 					projectId: workspace.id,
 					projectName: workspace.name,
 					hostId: session.hostId ?? workspace.hostId,
 					otherSessions: 0,
-					sessionIds: [session.id],
 				};
 				const seen = byKey.get(key);
 				if (!seen) {
 					byKey.set(key, row);
 				} else if (activity(pr) > activity(seen.pr)) {
-					byKey.set(key, { ...row, otherSessions: seen.otherSessions + 1, sessionIds: [...seen.sessionIds, session.id] });
+					byKey.set(key, { ...row, otherSessions: seen.otherSessions + 1 });
 				} else {
 					seen.otherSessions += 1;
-					seen.sessionIds.push(session.id);
 				}
 			}
 		}
 	}
-	return [...byKey.values()].sort((a, b) => activity(b.pr) - activity(a.pr) || b.pr.number - a.pr.number);
+	return sortRows([...byKey.values()]);
+}
+
+export function sessionPullRequestRows(session: WorkspaceSession, prs: readonly SessionPRSummary[]): PullRequestListRow[] {
+	return sortRows(prs.map((summary) => {
+		const pr: PullRequestFacts = {
+			url: summary.url,
+			number: summary.number,
+			state: summary.state,
+			ci: summary.ci.state,
+			review: summary.review.decision,
+			mergeability: summary.mergeability.state,
+			reviewComments: summary.review.hasUnresolvedHumanComments,
+			updatedAt: summary.updatedAt,
+		};
+		return {
+			key: pullRequestIdentity(pr),
+			pr,
+			repository: prRepositoryFromUrl(pr.url),
+			title: summary.title || session.title,
+			sessionId: session.id,
+			projectId: session.workspaceId,
+			projectName: session.workspaceName,
+			hostId: session.hostId,
+			otherSessions: 0,
+		};
+	}));
 }
 
 export function countPullRequestsByState(rows: readonly PullRequestListRow[]): Record<PRState, number> {
@@ -61,6 +85,10 @@ export function countPullRequestsByState(rows: readonly PullRequestListRow[]): R
 function pullRequestIdentity(pr: PullRequestFacts): string {
 	const key = prDisplayKey(pr);
 	return key.startsWith("number:") && pr.url ? pr.url : key;
+}
+
+function sortRows(rows: PullRequestListRow[]): PullRequestListRow[] {
+	return rows.sort((a, b) => activity(b.pr) - activity(a.pr) || b.pr.number - a.pr.number);
 }
 
 function activity(pr: PullRequestFacts): number {

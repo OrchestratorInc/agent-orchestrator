@@ -2,7 +2,9 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PullRequestFacts, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { PullRequestsList } from "./PullRequestsView";
+import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { noPRDetails } from "../lib/pr-display";
+import { PullRequestsList, SessionPullRequestsList } from "./PullRequestsView";
 
 type FakeQuery = { data?: unknown; isError: boolean; isLoading: boolean; refetch: ReturnType<typeof vi.fn> };
 const query = (overrides: Partial<FakeQuery> = {}): FakeQuery => ({ isError: false, isLoading: false, refetch: vi.fn(), ...overrides });
@@ -97,16 +99,14 @@ describe("PullRequestsList", () => {
 		expect(screen.queryByText(/No open pull requests/)).not.toBeInTheDocument();
 	});
 
-	it("tags the current session's PR even when a newer session owns the row", () => {
-		const newer = { ...openPR, updatedAt: "2026-12-05T00:00:00Z" };
-		queries.workspace = query({ data: [{ ...workspaces[0], sessions: [{ id: "s1", title: "Build it", prs: [openPR] } as WorkspaceSession, { id: "s2", title: "Review it", prs: [newer] } as WorkspaceSession] }] });
-		render(<PullRequestsList compact currentSessionId="s1" />);
-		expect(screen.getByText("Review it")).toBeInTheDocument();
-		expect(screen.getByText("This session")).toBeInTheDocument();
-	});
-
-	it("tags the current session's PR", () => {
-		render(<PullRequestsList compact currentSessionId="s1" />);
-		expect(screen.getByText("This session")).toBeInTheDocument();
+	it("lists only the session's PRs by their own titles, starting on a tab that has some, and opens one", async () => {
+		const onOpen = vi.fn();
+		const merged = { ...noPRDetails(), url: "https://github.com/o/r/pull/9", htmlUrl: "https://github.com/o/r/pull/9", number: 9, title: "Ship the list", state: "merged", provider: "github", repo: "o/r", author: "", sourceBranch: "", targetBranch: "", headSha: "", additions: 0, deletions: 0, changedFiles: 0, ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [] }, review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "https://github.com/o/r/pull/9", conflictFiles: [] }, updatedAt: "2026-12-02T00:00:00Z" } as SessionPRSummary;
+		const session = { id: "s1", title: "Build it", workspaceId: "p1", workspaceName: "Project", prs: [] } as unknown as WorkspaceSession;
+		render(<SessionPullRequestsList onOpen={onOpen} prs={[merged]} session={session} />);
+		expect(screen.getByRole("tab", { name: /Merged/ })).toHaveAttribute("aria-selected", "true");
+		await userEvent.click(screen.getByText("Ship the list"));
+		expect(onOpen).toHaveBeenCalledWith("https://github.com/o/r/pull/9");
+		expect(screen.queryByText("Build it")).not.toBeInTheDocument();
 	});
 });

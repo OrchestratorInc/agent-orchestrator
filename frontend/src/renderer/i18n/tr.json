@@ -6494,8 +6494,6 @@
 	"pullRequests.loading": "Pull request'ler yükleniyor…",
 	"pullRequests.loadFailed": "Pull request'ler yüklenemedi.",
 	"pullRequests.retry": "Tekrar dene",
-	"pullRequests.thisSession": "Bu oturum",
-	"inspector.allPullRequests": "Tüm pull request'ler",
 	"pullRequests.otherSessions_one": "{{count}} başka oturumda da var",
 	"pullRequests.otherSessions_other": "{{count}} başka oturumda da var",
 	"threads.title": "Konular",
