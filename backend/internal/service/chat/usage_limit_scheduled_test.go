@@ -368,32 +368,25 @@ func TestUsageLimitResumeTimeSurvivesAQueuedMessage(t *testing.T) {
 	}
 }
 
-// A switch's takeover gives the schedule back when the switch fails, unless a
-// person changed the schedule meanwhile.
-func TestUsageLimitSwitchTakeoverKeepsAPersonsCancellation(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		cancelled bool
-		want      bool
-	}{{"switch failed", false, true}, {"cancelled during the switch", true, false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t)
-			ctx := context.Background()
-			source := failUsageLimitedTurn(t, h, timedUsageLimit)
-			release, err := h.svc.TakeOverScheduledResume(ctx, testSession, source.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.cancelled {
-				if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false); err != nil {
-					t.Fatal(err)
-				}
-			}
-			release(true)
-			if after, err := h.st.TurnByID(ctx, source.ID); err != nil || after.UsageLimit.AutoResume != tc.want {
-				t.Fatalf("source = %+v, %v, want scheduled %v", after.UsageLimit, err, tc.want)
-			}
-		})
+// A resume that comes due while a switch holds the session waits for it, so the
+// two never send the same request; it goes ahead once the switch is done.
+func TestUsageLimitResumeWaitsForASwitchInProgress(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	failUsageLimitedTurn(t, h, timedUsageLimit)
+	release := h.svc.HoldProviderSwitch(testSession)
+	h.advance(time.Minute)
+	_ = h.svc.ResumeUsageLimitedTurns(ctx)
+	if got := len(h.conv.sentMessages()); got != 1 {
+		t.Fatalf("sends during the switch = %d, want the resume to wait", got)
+	}
+	release()
+	h.advance(time.Minute)
+	if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(h.conv.sentMessages()); got != 2 {
+		t.Fatalf("sends after the switch = %d, want the resume", got)
 	}
 }
 

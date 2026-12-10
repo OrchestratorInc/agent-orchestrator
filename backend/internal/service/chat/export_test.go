@@ -23,10 +23,11 @@ func SetRenderMeasureTimeout(timeout time.Duration) (restore func()) {
 	return func() { renderMeasureTimeout = previous }
 }
 
-// TakeOverScheduledResume is the provider switch's takeover of a scheduled
-// usage-limit resume.
-func (s *Service) TakeOverScheduledResume(ctx context.Context, id domain.SessionID, turnID string) (func(restore bool), error) {
-	return s.takeOverScheduledResume(ctx, id, turnID)
+// HoldProviderSwitch takes the session's provider switch lock, as a switch in
+// progress does, and returns its release.
+func (s *Service) HoldProviderSwitch(id domain.SessionID) func() {
+	unlock, _ := s.tryLockProviderSwitch(id)
+	return unlock
 }
 
 // SettleEvents waits until the projector finished every provider event it

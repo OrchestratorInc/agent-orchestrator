@@ -104,7 +104,7 @@ type ProviderSwitchSendResult struct {
 // no other switch runs between the two. A message already delivered is not
 // switched for again, so its retry cannot take the chat back from a later
 // switch.
-func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (_ ProviderSwitchSendResult, err error) {
+func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (ProviderSwitchSendResult, error) {
 	if err := validateFileReferenceContent(msg, string(id)); err != nil {
 		return ProviderSwitchSendResult{}, err
 	}
@@ -123,13 +123,6 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		if err != nil {
 			return ProviderSwitchSendResult{}, err
 		}
-		// The request resumes on the other agent, so its scheduled resume is off,
-		// unless the switch or the message fails before the request is taken over.
-		release, takeErr := s.takeOverScheduledResume(ctx, id, request.ResumeTurnID)
-		if takeErr != nil {
-			return ProviderSwitchSendResult{}, takeErr
-		}
-		defer func() { release(err != nil) }()
 	}
 	// A retry of a message still queued behind its switch finds the old agent running.
 	switched := !delivered || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)
@@ -164,6 +157,9 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	if err != nil {
 		return result, err
 	}
+	if request.ResumeTurnID != "" {
+		s.endScheduledResume(ctx, id, request.ResumeTurnID)
+	}
 	// Read the position before another switch can commit. A metadata read failure
 	// cannot change the outcome of a message the daemon has already accepted.
 	record, sessionErr := s.requireChatSession(ctx, id)
@@ -179,43 +175,20 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	return result, nil
 }
 
-// takeOverScheduledResume cancels the usage-limit resume scheduled for a
-// request a switch resumes on another agent. The release it returns ends the
-// takeover, and with restore schedules the resume again, unless a person
-// changed the schedule meanwhile.
-func (s *Service) takeOverScheduledResume(ctx context.Context, id domain.SessionID, turnID string) (func(restore bool), error) {
+// endScheduledResume cancels the usage-limit resume scheduled for a request
+// another agent has now taken over. The schedule is left alone until then, so
+// a switch that fails has nothing to put back, and cannot undo a person's own
+// choice. A cancellation that fails is safe: the message just sent is newer
+// than the request, so its resume stops before it sends anything.
+func (s *Service) endScheduledResume(ctx context.Context, id domain.SessionID, turnID string) {
 	store, ok := s.store.(usageLimitStore)
 	source, err := s.store.TurnByID(ctx, turnID)
-	if !ok || errors.Is(err, domain.ErrNoConversationTurn) || err == nil && (source.UsageLimit == nil || !source.UsageLimit.AutoResume) {
-		return func(bool) {}, nil
+	if !ok || err != nil || source.UsageLimit == nil || !source.UsageLimit.AutoResume {
+		return
 	}
-	if err != nil {
-		return nil, err
+	if err := store.SetTurnAutoResume(context.WithoutCancel(ctx), source.ConversationID, turnID, nil, false, ""); err != nil {
+		s.log.Warn("cancel the scheduled resume of a request resumed on another agent", "session", id, "turn", turnID, "error", err)
 	}
-	if err := store.SetTurnAutoResume(ctx, source.ConversationID, turnID, nil, false, ""); err != nil {
-		return nil, err
-	}
-	s.autoResumeMu.Lock()
-	if s.autoResumeTakenOver == nil {
-		s.autoResumeTakenOver = map[string]bool{}
-	}
-	s.autoResumeTakenOver[turnID] = true
-	delete(s.autoResumeRetryAt, turnID)
-	s.autoResumeMu.Unlock()
-	return func(restore bool) {
-		// Checked and written under the lock a person's choice takes first, so
-		// their choice always lands after this.
-		s.autoResumeMu.Lock()
-		defer s.autoResumeMu.Unlock()
-		owned := s.autoResumeTakenOver[turnID]
-		delete(s.autoResumeTakenOver, turnID)
-		if !restore || !owned {
-			return
-		}
-		if err := store.SetTurnAutoResume(context.WithoutCancel(ctx), source.ConversationID, turnID, nil, true, ""); err != nil {
-			s.log.Warn("restore the scheduled resume after a failed switch", "session", id, "turn", turnID, "error", err)
-		}
-	}, nil
 }
 
 // queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.
@@ -520,6 +493,18 @@ func (s *Service) lockProviderSwitch(ctx context.Context, id domain.SessionID) (
 		return func() { <-slot }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// tryLockProviderSwitch takes the session's switch lock only if no switch holds it.
+func (s *Service) tryLockProviderSwitch(id domain.SessionID) (func(), bool) {
+	value, _ := s.providerSwitches.LoadOrStore(id, make(chan struct{}, 1))
+	slot, _ := value.(chan struct{})
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, true
+	default:
+		return nil, false
 	}
 }
 
