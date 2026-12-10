@@ -1079,6 +1079,38 @@ func (u *lateLimitStore) ListFailedLatestTurns(context.Context, []domain.Session
 	return map[domain.SessionID]domain.LatestTurnFacts{"mer-1": {UsageLimitResumesAt: u.at}}, nil
 }
 
+type failingLimitStore struct {
+	*fakeStore
+	reads int
+}
+
+func (u *failingLimitStore) ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	u.reads++
+	if u.reads == 1 {
+		return nil, nil
+	}
+	return nil, errors.New("database is locked")
+}
+
+// A check that cannot read the schedule starts nothing and spends nothing.
+func TestSweepPRFollowUpsStartsNothingWhenTheLimitCheckFails(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	store := &failingLimitStore{fakeStore: f.st}
+	f.m.store = store
+	f.now = f.now.Add(followUpAfter)
+	resume := func(_ context.Context, id domain.SessionID) error {
+		f.calls = append(f.calls, id)
+		return nil
+	}
+	if err := f.m.SweepPRFollowUps(context.Background(), resume); err == nil {
+		t.Fatal("sweep hid the failed read")
+	}
+	if store.reads != 2 || len(f.calls) != 0 {
+		t.Fatalf("reads = %d, resumes = %v, want the agent left stopped", store.reads, f.calls)
+	}
+}
+
 func TestSweepPRFollowUpsChecksTheLimitAgainBeforeStartingAnAgent(t *testing.T) {
 	f := idleWithDeliveredThread(t)
 	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)

@@ -179,7 +179,12 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	for id := range listedBy {
 		swept = append(swept, id)
 	}
-	limited := m.usageLimitResumes(ctx, swept)
+	limited, err := m.usageLimitResumes(ctx, swept)
+	if err != nil {
+		// Read again before any start below, so a failed read only costs
+		// reminders the queue hold of a limited prompt would hold anyway.
+		slog.Default().Warn("lifecycle: read usage-limit resumes", "err", err)
+	}
 	for _, rec := range recs {
 		listed, ok := listedBy[rec.ID]
 		if !ok {
@@ -199,21 +204,16 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	return errors.Join(errs...)
 }
 
-// usageLimitResumes reads which swept sessions wait out a usage limit AO
-// resumes them from: their latest turn failed on it with a resume scheduled.
-// A failed read sweeps them as before.
-func (m *Manager) usageLimitResumes(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]domain.LatestTurnFacts {
+// usageLimitResumes reads which sessions wait out a usage limit AO resumes
+// them from: a prompt the limit refused has a resume scheduled.
+func (m *Manager) usageLimitResumes(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
 	reader, ok := m.store.(interface {
 		ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error)
 	})
 	if !ok || len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
-	resumes, err := reader.ListFailedLatestTurns(ctx, ids)
-	if err != nil {
-		slog.Default().Warn("lifecycle: read usage-limit resumes", "err", err)
-	}
-	return resumes
+	return reader.ListFailedLatestTurns(ctx, ids)
 }
 
 // FollowUpPlan reports what the follow-up sweep will next do about the PR at
@@ -385,8 +385,9 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		// that ran out, which puts the card in Needs attention.
 		// A limit may have refused a prompt since this pass read the sessions:
 		// AO resumes it at the reset, and a start now would only meet the limit.
-		if !m.usageLimitResumes(ctx, []domain.SessionID{rec.ID})[rec.ID].UsageLimitResumesAt.IsZero() {
-			return nil
+		// A read that fails starts nothing either: the next pass looks again.
+		if resumes, err := m.usageLimitResumes(ctx, []domain.SessionID{rec.ID}); err != nil || !resumes[rec.ID].UsageLimitResumesAt.IsZero() {
+			return err
 		}
 		charged, spent, err := m.takeResumes(ctx, work)
 		errs := []error{err}
