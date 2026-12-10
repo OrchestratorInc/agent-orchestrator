@@ -38,6 +38,8 @@ const QR_SIZE = 254;
 const BASELINE_MAX_READS = 5;
 // A baseline read that has not answered by then counts as failed, so Try again shows.
 const BASELINE_DEADLINE_MS = 10_000;
+// An opened menu's list read that has not answered by then is started over once.
+const OPEN_READ_DEADLINE_MS = 10_000;
 
 type View = "list" | "pair";
 
@@ -303,7 +305,9 @@ export function FooterDevicesMenu({
 			// revoked, look alike: nothing says which. Claim neither; go back to the
 			// list, which shows the device as it is now, and Connect starts over.
 			known.current = current;
-			void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+			// Leaving the code: retire it without a refetch, which would make the
+			// daemon mint a code nobody sees. Connect fetches a fresh one.
+			queryClient.removeQueries({ queryKey: mobilePairingCodeQueryKey });
 			setView("list");
 			return;
 		}
@@ -320,8 +324,9 @@ export function FooterDevicesMenu({
 		}
 		const added = scanned[scanned.length - 1];
 		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
-		// That code is spent: the next pairing fetches a fresh one.
-		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+		// That code is spent: retire it without a refetch (the code view is
+		// leaving), and the next pairing fetches a fresh one.
+		queryClient.removeQueries({ queryKey: mobilePairingCodeQueryKey });
 		// isFetching settles after every read, so a read returning the same list
 		// at the same clock time still counts.
 	}, [baselineReady, devices.data, devices.dataUpdatedAt, devices.isFetching, pairing, queryClient, t]);
@@ -358,8 +363,24 @@ export function FooterDevicesMenu({
 		if (next) {
 			const id = ++openRead.current;
 			setOpenReading(true);
-			void devices.refetch().finally(() => {
-				if (openRead.current === id) setOpenReading(false);
+			// With nothing cached, a refetch joins a read already in flight, which
+			// may have stalled: cancel it first so this read is a new request. A
+			// read that has not answered by the deadline is replaced once the same
+			// way. Cached rows are never cancelled away: with a list, the refetch
+			// replaces the running read itself and the rows stay up meanwhile.
+			const readRoster = async () => {
+				if (queryClient.getQueryData(mobileDevicesQueryKey) === undefined) {
+					await queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey });
+				}
+				await devices.refetch();
+			};
+			const deadline = setTimeout(() => {
+				if (openRead.current === id && queryClient.getQueryData(mobileDevicesQueryKey) === undefined) void readRoster();
+			}, OPEN_READ_DEADLINE_MS);
+			void readRoster().finally(() => {
+				if (openRead.current !== id) return;
+				if (queryClient.getQueryData(mobileDevicesQueryKey) !== undefined) clearTimeout(deadline);
+				setOpenReading(false);
 			});
 		}
 		if (!next) {
