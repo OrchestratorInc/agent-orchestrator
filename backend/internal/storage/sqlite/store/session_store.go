@@ -1299,6 +1299,21 @@ func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.Ses
 	return ids, nil
 }
 
+// ListLiveSubagents returns every unarchived subagent.
+func (s *Store) ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error) {
+	rows, err := s.qr.ListLiveSubagents(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list live subagents: %w", err)
+	}
+	out := make([]domain.LiveSubagent, 0, len(rows))
+	for _, row := range rows {
+		if row.ParentSessionID != nil {
+			out = append(out, domain.LiveSubagent{ID: row.ID, ParentSessionID: *row.ParentSessionID, Activity: row.ActivityState, ProvisionState: row.ProvisionState})
+		}
+	}
+	return out, nil
+}
+
 // ListReleasedArchivedSessions returns the archived sessions retention may
 // delete, each with when it was archived.
 func (s *Store) ListReleasedArchivedSessions(ctx context.Context) ([]domain.ArchivedSession, error) {

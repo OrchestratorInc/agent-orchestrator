@@ -67,7 +67,9 @@ func (f *fake) AbandonSubagentReports(_ context.Context, id domain.SessionID) er
 	return nil
 }
 
-func (f *fake) AbandonReportsFrom(context.Context, domain.SessionID, domain.ReportState) error { return nil }
+func (f *fake) AbandonReportsFrom(context.Context, domain.SessionID, domain.ReportState) error {
+	return nil
+}
 
 func (f *fake) ChatSettled(_ context.Context, id domain.SessionID) (bool, error) {
 	return !f.unsettled[id], nil

@@ -686,6 +686,14 @@ func (s SessionRecord) EligibleForChatHibernation() bool {
 		strings.TrimSpace(s.Metadata.ProviderConversationID) != ""
 }
 
+// LiveSubagent is an unarchived subagent's parent and state.
+type LiveSubagent struct {
+	ID              SessionID
+	ParentSessionID SessionID
+	Activity        ActivityState
+	ProvisionState  SessionProvisionState
+}
+
 // SessionProvisionState is a session's start-up progress.
 type SessionProvisionState string
 

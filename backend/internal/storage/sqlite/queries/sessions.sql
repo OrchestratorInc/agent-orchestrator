@@ -419,6 +419,10 @@ FROM sessions
 WHERE is_terminated = 0 AND kind = 'worker'
 ORDER BY id;
 
+-- name: ListLiveSubagents :many
+SELECT id, parent_session_id, activity_state, provision_state FROM sessions
+WHERE kind = 'subagent' AND is_terminated = 0;
+
 -- name: ListChatHibernationCandidates :many
 SELECT id FROM sessions
 WHERE session_mode = 'chat' AND is_terminated = 0 AND is_task_preparation = 0

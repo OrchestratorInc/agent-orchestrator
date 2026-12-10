@@ -51,6 +51,7 @@ type actionDetail struct {
 	DisplayName         string `json:"displayName,omitempty"`
 	PreviousDisplayName string `json:"previousDisplayName,omitempty"`
 	Harness             string `json:"harness,omitempty"`
+	Subagent            bool   `json:"subagent,omitempty"`
 	PreviousHarness     string `json:"previousHarness,omitempty"`
 	Href                string `json:"href,omitempty"`
 	PRNumber            int    `json:"prNumber,omitempty"`
@@ -184,6 +185,7 @@ func (s *Service) recordSpawnOutcome(ctx context.Context, cfg ports.SpawnConfig,
 		TargetSessionID: string(child.ID),
 		DisplayName:     child.DisplayName,
 		Harness:         string(child.Harness),
+		Subagent:        cfg.Kind == domain.KindSubagent,
 		Href:            sessionActionHref(child.ProjectID, child.ID),
 		Error:           actionErrorText(err),
 	}

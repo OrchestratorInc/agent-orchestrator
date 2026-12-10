@@ -424,7 +424,14 @@ func Run(buildVersion string) (retErr error) {
 	})
 	cohort, hasCohort := telemetryadapter.ReadExperimentCohort(cfg.DataDir)
 	notificationTelemetry := notifytelemetry.New(telemetrySink, cohort, hasCohort)
-	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry})
+	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry, Owner: func(ctx context.Context, id domain.SessionID) (domain.SessionID, string) {
+		rec, ok, err := store.GetSession(ctx, id)
+		for err == nil && ok && rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			id = rec.ParentSessionID
+			rec, ok, err = store.GetSession(ctx, id)
+		}
+		return id, rec.DisplayName
+	}})
 	// Resolution transitions that happened while the daemon was down never
 	// reached lifecycle, so re-check open notifications against the durable
 	// session/PR facts before serving. Best-effort: a failure here only leaves
@@ -1792,10 +1799,11 @@ func Run(buildVersion string) (retErr error) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if !settingsSvc.ChatHibernationEnabled() {
-						continue
+					sweep := sessMgr.HibernateIdleSubagents
+					if settingsSvc.ChatHibernationEnabled() {
+						sweep = sessMgr.HibernateIdleChats
 					}
-					if err := sessMgr.HibernateIdleChats(ctx); err != nil && ctx.Err() == nil {
+					if err := sweep(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
 					}
 				}

@@ -3702,6 +3702,9 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	if !ok || rec.IsTerminated {
 		return nil
 	}
+	if err := m.EndSubagents(ctx, id); err != nil {
+		m.logger.Warn("retire replacement: end subagents failed", "sessionID", id, "error", err)
+	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
 	if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
@@ -4207,6 +4210,27 @@ func (m *Manager) HibernateIdleChats(ctx context.Context) error {
 		err := m.hibernateEligibleChat(ctx, id)
 		if err != nil {
 			errs = append(errs, errors.Errorf("hibernate chat %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// HibernateIdleSubagents does the same for subagents only.
+func (m *Manager) HibernateIdleSubagents(ctx context.Context) error {
+	lister, ok := m.store.(interface {
+		ListLiveSubagents(context.Context) ([]domain.LiveSubagent, error)
+	})
+	if !ok {
+		return nil
+	}
+	subagents, err := lister.ListLiveSubagents(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, subagent := range subagents {
+		if subagent.Activity == domain.ActivityIdle {
+			errs = append(errs, m.hibernateEligibleChat(ctx, subagent.ID))
 		}
 	}
 	return errors.Join(errs...)

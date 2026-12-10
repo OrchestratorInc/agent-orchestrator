@@ -272,6 +272,7 @@ type sessionLifecycle interface {
 	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error
 	HibernateIdleChats(ctx context.Context) error
+	HibernateIdleSubagents(ctx context.Context) error
 	// ReconcileWorkspaceCleanup finishes interrupted workspace cleanups and
 	// records sessions with nothing left on disk; it never deletes a worktree
 	// the user has not asked to remove.

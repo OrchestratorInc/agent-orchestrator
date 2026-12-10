@@ -22,6 +22,9 @@ const (
 	PermissionModeAcceptEdits       PermissionMode = "accept-edits"
 	PermissionModeAuto              PermissionMode = "auto"
 	PermissionModeBypassPermissions PermissionMode = "bypass-permissions"
+	// PermissionModeAsk is Codex's read-only sandbox, which asks before anything
+	// else. Only a subagent runs in it: Codex's default grants full access.
+	PermissionModeAsk PermissionMode = "ask"
 )
 
 // AgentConfig is the typed per-project agent configuration. It replaces the
@@ -169,6 +172,9 @@ func (m PermissionMode) Valid() bool {
 func PortablePermissionMode(harness AgentHarness, mode PermissionMode) PermissionMode {
 	if harness == HarnessCodex && mode == PermissionModeDefault {
 		return PermissionModeBypassPermissions
+	}
+	if mode == PermissionModeAsk {
+		return PermissionModeDefault
 	}
 	return mode
 }

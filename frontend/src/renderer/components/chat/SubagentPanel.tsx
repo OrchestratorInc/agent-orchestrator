@@ -3,8 +3,9 @@
  * conversation at a time.
  *
  * The team card in the chat says who is working; this is where the reader follows one
- * of them closely while the parent chat stays in view. It is read-only on purpose: a
- * subagent takes its instructions from the parent agent, not from the reader.
+ * of them closely while the parent chat stays in view. A subagent Orchestrator runs also
+ * takes messages and answers here. One its provider runs is read-only: it takes its
+ * instructions from the parent agent.
  */
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -17,17 +18,21 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import {
 	elapsedLabel,
+	OpenSubagentContext,
 	StateGlyph,
 	SubagentAvatar,
 	SubagentTypeLabel,
 	useNow,
 } from "./SubagentTeam";
+import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { TurnSettingsBar } from "./TurnSettingsBar";
-import { launchedSession, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef } from "./subagent-team";
+import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { useConversation } from "../../hooks/useConversation";
+import { useSubagentSessions } from "../../hooks/useSubagentSessions";
 import { ChatHostId } from "./ChatTimelineItems";
-import { ChatLinkSessionScope } from "./ChatMarkdown";
+import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
+import { useWorkerUpdateIndex } from "./WorkerUpdates";
 import { ChatImageSessionScope } from "./chat-image-source";
 import { hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
 
@@ -52,6 +57,7 @@ export type SubagentPanelHost = {
 
 export function SubagentPanel({
 	subagents,
+	sessions,
 	openId,
 	onOpen,
 	onBack,
@@ -61,6 +67,8 @@ export function SubagentPanel({
 	onDisclosureChange,
 }: {
 	subagents: readonly SubagentRef[];
+	/** The sessions of the subagents Orchestrator runs. */
+	sessions?: ReadonlyMap<string, SubagentSession>;
 	/** The child whose conversation is showing; the list shows when unset or gone. */
 	openId?: string;
 	onOpen: (launchId: string) => void;
@@ -75,7 +83,7 @@ export function SubagentPanel({
 		() => subagents.map((ref) => readSubagent(ref.launch, ref.steps, ref.live, ref.stopped)),
 		[subagents],
 	);
-	const now = useNow(agents.some((agent) => agent.state === "working"));
+	const now = useNow(agents.some(isUnfinished));
 	const open = openId ? agents.find((agent) => agent.launch.id === openId) : undefined;
 	// The list and a conversation replace each other, so the focused control leaves the
 	// page with them. Opening a row from this list moves focus to Back, and Back returns
@@ -113,6 +121,7 @@ export function SubagentPanel({
 				<SubagentConversation
 					key={open.launch.id}
 					agent={open}
+					session={sessions?.get(launchedSession(open.launch) ?? "")}
 					harness={harness}
 					models={models}
 					now={now}
@@ -142,8 +151,8 @@ function SubagentList({
 }) {
 	const { t } = useTranslation();
 	const newestFirst = [...agents].reverse();
-	const working = newestFirst.filter((agent) => agent.state === "working");
-	const finished = newestFirst.filter((agent) => agent.state !== "working");
+	const working = newestFirst.filter(isUnfinished);
+	const finished = newestFirst.filter((agent) => !isUnfinished(agent));
 
 	// The inspector's own body and sections, as Summary and Artifacts draw theirs.
 	return (
@@ -248,6 +257,8 @@ function SubagentListRow({
 /** One child's conversation under a header that leads back to the list. */
 function SubagentConversation({
 	agent,
+	session,
+	parentTitle,
 	harness,
 	models,
 	now,
@@ -257,6 +268,9 @@ function SubagentConversation({
 	onDisclosureChange,
 }: {
 	agent: Subagent;
+	session?: SubagentSession;
+	/** The subagent that started this one; unset under the chat itself. */
+	parentTitle?: string;
 	harness?: string;
 	models: ChatModel[];
 	now: number;
@@ -268,7 +282,9 @@ function SubagentConversation({
 }) {
 	const { t } = useTranslation();
 	const childSession = launchedSession(agent.launch);
-	const child = useConversation(childSession, useContext(ChatHostId));
+	const subagentKind = isSubagentSpawn(agent.launch);
+	const hostId = useContext(ChatHostId);
+	const child = useConversation(childSession, hostId);
 	const childSnapshot = child.snapshot;
 	const childItems = useMemo(() => {
 		if (!childSnapshot) return undefined;
@@ -276,19 +292,52 @@ function SubagentConversation({
 		return childSnapshot.items.filter((item) => !item.turnId || !dropped.has(item.turnId) || (item.kind === "activity" && item.activityKind === "ao_action"));
 	}, [childSnapshot]);
 	const { hasOlder, isLoadingOlder, loadOlder } = child;
-	const shown = useMemo(() => (childSession && childItems ? sessionChildTranscript(agent, childItems, !hasOlder) : agent), [agent, childItems, childSession, hasOlder]);
+	const shown = useMemo(() => {
+		if (!childSession || !childItems) return agent;
+		const transcript = sessionChildTranscript(agent, childItems, !hasOlder);
+		// A subagent's result is its last message, so it is already there.
+		return subagentKind ? { ...transcript, report: undefined } : transcript;
+	}, [agent, childItems, childSession, hasOlder, subagentKind]);
+	const nestedSessions = useSubagentSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
+	const nestedReports = useWorkerUpdateIndex(childItems)?.latest;
+	const nested = useMemo(
+		() => (childItems && nestedReports ? nestedSubagents(childItems, nestedReports, nestedSessions) : undefined),
+		[childItems, nestedReports, nestedSessions],
+	);
+	const [openNested, setOpenNested] = useState<string>();
+	const openNestedLink = useCallback(
+		(sessionId: string) => {
+			const launch = nested?.launches.find((entry) => launchedSession(entry) === sessionId);
+			if (launch) setOpenNested(launch.id);
+			return launch !== undefined;
+		},
+		[nested],
+	);
 	const elapsed = elapsedLabel(agent, now);
-	const backLabel = t("chat.subagent.panel.back");
+	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
 		if (autoFocusBack) backButton.current?.focus();
 	}, [autoFocusBack]);
-	// The control reads "Choose a model", never the catalog's default: which model the
-	// child ran is not recorded, and naming the parent's would claim it was that one.
-	const composerModels = useMemo(
-		() => (models.some((model) => model.default) ? models.map((model) => ({ ...model, default: false })) : models),
-		[models],
-	);
+	const nestedLaunch = nested?.launches.find((entry) => entry.id === openNested);
+	if (nested && nestedLaunch) {
+		return (
+			<SubagentConversation
+				key={nestedLaunch.id}
+				agent={readSubagent(nestedLaunch, nested.steps.get(nestedLaunch.id) ?? [], false)}
+				session={nestedSessions.get(launchedSession(nestedLaunch) ?? "")}
+				parentTitle={agent.title}
+				models={models}
+				now={now}
+				onBack={() => setOpenNested(undefined)}
+				autoFocusBack
+				disclosureOverrides={disclosureOverrides}
+				onDisclosureChange={onDisclosureChange}
+			/>
+		);
+	}
+	// One working in its parent's folder links to files there.
+	const linkScope = subagentKind && !session?.workspacePublished ? undefined : childSession;
 
 	return (
 		<>
@@ -303,16 +352,20 @@ function SubagentConversation({
 				</Tooltip>
 				<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} />
 				<span className="flex min-w-0 flex-1 items-baseline gap-2">
+					{parentTitle ? <span className="min-w-0 shrink truncate text-xs text-muted-foreground">{parentTitle} /</span> : null}
 					<h3 className="min-w-0 truncate text-xs font-medium text-foreground">
 						{agent.title}
 					</h3>
 					<SubagentTypeLabel agent={agent} />
+					{session?.model ? <span className="shrink-0 text-caption text-passive">{session.model}</span> : null}
 				</span>
 				<StateGlyph state={agent.state} />
 				{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
 			</div>
 			{/* Scrolls like the chat beside it: no painted track, and long words wrap instead of widening it. */}
-			<div className="cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word">
+			<div className={cn("cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word", subagentKind && "flex flex-col-reverse")}>
+			{/* Reversed, the box starts at its newest message and stays there as more arrive. */}
+			<div className={cn(subagentKind && "mb-auto")}>
 				{childSession && (child.unavailable || child.error) ? (
 					<p role="status" className="pb-3 text-caption text-passive">{child.unavailable?.message ?? child.error}</p>
 				) : null}
@@ -323,55 +376,79 @@ function SubagentConversation({
 						</Button>
 					</div>
 				) : null}
-				<ChatImageSessionScope sessionId={childSession}>
-					<ChatLinkSessionScope sessionId={childSession}>
-						<SubagentTranscript
-							agent={shown}
-							disclosureKey={`subagent-panel:${agent.launch.id}`}
-							disclosureOverrides={disclosureOverrides}
-							onDisclosureChange={onDisclosureChange}
-						/>
+				<ChatImageSessionScope sessionId={linkScope}>
+					<ChatLinkSessionScope sessionId={linkScope}>
+						<ChatSubagentLinks open={openNestedLink}>
+							<OpenSubagentContext.Provider value={setOpenNested}>
+							<SubagentTranscript
+								agent={shown}
+								nested={nested}
+								disclosureKey={`subagent-panel:${agent.launch.id}`}
+								disclosureOverrides={disclosureOverrides}
+								onDisclosureChange={onDisclosureChange}
+							/>
+							</OpenSubagentContext.Provider>
+						</ChatSubagentLinks>
 					</ChatLinkSessionScope>
 				</ChatImageSessionScope>
 			</div>
-			{/* Where a chat has its composer, this one shows the side chat's composer switched
-			    off: why it takes no message, in place of "Message the agent…", over the same
-			    tools, each disabled. */}
-			<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
-				<div
-					data-testid="subagent-read-only-composer"
-					className="cursor-chat-composer mx-auto flex w-full max-w-3xl cursor-default flex-col gap-1.5 px-3 pt-3 pb-3"
-				>
-					<p className="min-h-[4.5rem] py-1 pl-[7px] text-base! leading-relaxed text-muted-foreground">
-						{t("chat.subagent.readOnly")}
-					</p>
-					<div className="flex h-7 items-center gap-1.5">
-						<div className="flex min-w-0 flex-1 items-center gap-0.5">
-							<Button
-								type="button"
-								variant="quiet"
-								size="icon-sm"
-								shape="pill"
-								disabled
-								aria-label={t("sideChat.attachAFile")}
-								className="shrink-0"
-							>
-								<Plus aria-hidden="true" className="size-icon-sm" />
-							</Button>
-							<TurnSettingsBar
-								models={composerModels}
-								settings={NO_SETTINGS}
-								onChange={IGNORE_SETTINGS}
-								showApprovalMode={false}
-								disabled
-							/>
-						</div>
-						<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label={t("sideChat.sendMessage")}>
-							<ArrowUp aria-hidden="true" className="size-icon-sm" />
+			</div>
+			{subagentKind && childSession && childSnapshot && !session?.isTerminated ? (
+				<SubagentComposer sessionId={childSession} hostId={hostId} snapshot={childSnapshot} />
+			) : (
+				<ReadOnlyComposer models={models} />
+			)}
+		</>
+	);
+}
+/**
+ * Where a chat has its composer, a provider's own subagent shows the side chat's composer
+ * switched off: why it takes no message, in place of "Message the agent…", over the same
+ * tools, each disabled.
+ */
+function ReadOnlyComposer({ models }: { models: ChatModel[] }) {
+	const { t } = useTranslation();
+	// The control reads "Choose a model", never the catalog's default: which model the
+	// child ran is not recorded, and naming the parent's would claim it was that one.
+	const composerModels = useMemo(
+		() => (models.some((model) => model.default) ? models.map((model) => ({ ...model, default: false })) : models),
+		[models],
+	);
+	return (
+		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
+			<div
+				data-testid="subagent-read-only-composer"
+				className="cursor-chat-composer mx-auto flex w-full max-w-3xl cursor-default flex-col gap-1.5 px-3 pt-3 pb-3"
+			>
+				<p className="min-h-[4.5rem] py-1 pl-[7px] text-base! leading-relaxed text-muted-foreground">
+					{t("chat.subagent.readOnly")}
+				</p>
+				<div className="flex h-7 items-center gap-1.5">
+					<div className="flex min-w-0 flex-1 items-center gap-0.5">
+						<Button
+							type="button"
+							variant="quiet"
+							size="icon-sm"
+							shape="pill"
+							disabled
+							aria-label={t("sideChat.attachAFile")}
+							className="shrink-0"
+						>
+							<Plus aria-hidden="true" className="size-icon-sm" />
 						</Button>
+						<TurnSettingsBar
+							models={composerModels}
+							settings={NO_SETTINGS}
+							onChange={IGNORE_SETTINGS}
+							showApprovalMode={false}
+							disabled
+						/>
 					</div>
+					<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label={t("sideChat.sendMessage")}>
+						<ArrowUp aria-hidden="true" className="size-icon-sm" />
+					</Button>
 				</div>
 			</div>
-		</>
+		</div>
 	);
 }

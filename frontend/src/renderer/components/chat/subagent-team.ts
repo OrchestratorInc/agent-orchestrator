@@ -13,9 +13,10 @@
  * the same list stays where it was.
  */
 
+import type { components } from "../../../api/schema";
 import { fileChangeFiles, type ConversationActivity, type ConversationItem } from "../../types/conversation";
 import { activityCommandStep, activityToolStep, pastTenseHoldsOnFailure, type CommandStep } from "./activity-step";
-import { formatMcpToolDisplay } from "../../lib/mcp-tool";
+import { formatMcpToolDisplay, mcpToolName } from "../../lib/mcp-tool";
 import { agentLabel } from "../../lib/agent-options";
 
 /**
@@ -55,7 +56,15 @@ const DELIVERED_ELSEWHERE = /^This agent's report was delivered/;
 /** Copilot's note for a background launch. Rows stored before its driver marked them carry only this. */
 const STARTED_IN_BACKGROUND = /^Agent started in background with agent_id:/;
 
-export type SubagentState = "working" | "done" | "failed" | "stopped" | "unknown";
+/** `waiting` is a child whose question or approval the reader has to answer. */
+export type SubagentState = "working" | "waiting" | "done" | "failed" | "stopped" | "unknown";
+
+/** A subagent Orchestrator runs as a hidden session of its own. */
+export type SubagentSession = components["schemas"]["ControllersSessionView"];
+
+export function isUnfinished(agent: Subagent): boolean {
+	return agent.state === "working" || agent.state === "waiting";
+}
 
 /**
  * A launch with what `readSubagent` needs: the steps its turn carries, whether that
@@ -218,6 +227,7 @@ export function readSubagent(
 	}
 	if (launch.status === "cancelled") return { ...base, state: "stopped", endedAt: lastStepAt };
 	if (!stopped && runs.some((run) => run.status === "running")) return { ...base, state: "working" };
+	if (!stopped && runs.some((run) => run.status === "pending")) return { ...base, state: "waiting" };
 	// The latest run ended with no report, such as when its controller went away.
 	if (runAfterReport) return { ...base, state: "unknown", endedAt: Math.max(lastStepAt, timeOf(lastRun?.createdAt ?? "")) };
 	// That turn is working only while it runs. One that ended with no report, such as
@@ -256,19 +266,45 @@ export function readSubagent(
 
 export type SessionReport = { state?: string; body: string; createdAt: string };
 
+/** The tool call that started a subagent, which the subagent's own row stands for. */
+function isStartCall(item: ConversationItem): boolean {
+	if (item.kind !== "activity" || item.activityKind !== "mcp_tool" || item.status !== "completed") return false;
+	const { server, tool } = mcpToolName(item);
+	return server === "ao" && tool === "subagent_start";
+}
+
+/** What a subagent's session says about it; a report it filed says more. */
+function sessionState(session: SubagentSession): Exclude<SubagentState, "failed" | "unknown"> {
+	if (session.isTerminated || session.provisionState === "failed" || session.displayStatus === "Interrupted") return "stopped";
+	if (session.status === "needs_input") return "waiting";
+	return session.provisionState === "provisioning" || session.activity.state === "active" ? "working" : "done";
+}
+
+/**
+ * Draw each session this chat spawned as one of its subagents. `working` holds the
+ * workers that are busy and `subagents` the hidden subagent sessions. An orchestrator
+ * lists its workers elsewhere, so it passes no `working` and only subagents are drawn.
+ */
 export function withSpawnedSessions(
 	items: ConversationItem[],
-	working: ReadonlySet<string>,
+	working: ReadonlySet<string> | undefined,
 	reports: ReadonlyMap<string, SessionReport>,
+	subagents: ReadonlyMap<string, SubagentSession> = new Map(),
 ): ConversationItem[] {
 	if (!items.some(spawnedChild)) return items;
 	return items.flatMap((item): ConversationItem[] => {
+		if (isStartCall(item)) return [];
 		const child = spawnedChild(item);
-		if (!child || item.kind !== "activity") return [item];
+		if (!child || item.kind !== "activity" || (!working && !isSubagentSpawn(item))) return [item];
+		const session = subagents.get(child);
+		const report = reports.get(child);
+		const reported = report?.state === "done" || report?.state === "stuck";
+		const state = session ? sessionState(session) : working?.has(child) ? "working" : undefined;
 		const parent = item.providerItemId ?? item.id;
 		const harness = item.detail?.harness;
 		const launch: ConversationActivity = {
 			...item,
+			status: state === "stopped" && !reported ? "cancelled" : item.status,
 			providerItemId: parent,
 			detail: {
 				...item.detail,
@@ -289,9 +325,12 @@ export function withSpawnedSessions(
 			detail: { parentProviderItemId: parent, ...detail },
 			createdAt,
 		});
-		const out: ConversationItem[] = [launch, step("run", working.has(child) ? "running" : "completed", { providerToolName: RUN_TOOL }, item.createdAt)];
-		const report = reports.get(child);
-		if (report?.state === "done" || report?.state === "stuck") {
+		const run = state === "working" ? "running" : state === "waiting" ? "pending" : "completed";
+		const out: ConversationItem[] = [launch, step("run", run, { providerToolName: RUN_TOOL }, item.createdAt)];
+		if (session && state === "done" && !reported) {
+			// Its result is on the way.
+			out.push(step("report", "completed", { providerToolName: HANDBACK_TOOL, input: { message: "" } }, session.activity.lastActivityAt));
+		} else if (report && reported) {
 			out.push(step("report", report.state === "done" ? "completed" : "failed", { providerToolName: HANDBACK_TOOL, input: { message: report.body } }, report.createdAt));
 		}
 		return out;
@@ -342,6 +381,23 @@ export function withLaunchHarness(items: ConversationItem[], gapBeforeSequence?:
 
 const namedLaunches = new WeakMap<ConversationActivity, ConversationActivity>();
 
+/** Whether a row records the start of a subagent, rather than of a worker. */
+export function isSubagentSpawn(item: ConversationItem): item is ConversationActivity {
+	return spawnedChild(item) !== undefined && item.kind === "activity" && item.detail?.subagent === true;
+}
+
+export type NestedSubagents = { launches: ConversationActivity[]; steps: ReadonlyMap<string, ConversationActivity[]> };
+
+/** The subagents a subagent started itself. */
+export function nestedSubagents(
+	items: readonly ConversationItem[],
+	reports: ReadonlyMap<string, SessionReport>,
+	subagents: ReadonlyMap<string, SubagentSession>,
+): NestedSubagents {
+	const team = partitionSubagentSteps(withSpawnedSessions(items.filter(isSubagentSpawn), undefined, reports, subagents));
+	return { launches: team.items.filter(isSubagentLaunch), steps: team.steps };
+}
+
 export function launchedSession(launch: ConversationActivity): string | undefined {
 	return launch.activityKind === "ao_action" ? stringOf(launch.detail?.targetSessionId) : undefined;
 }
@@ -351,7 +407,7 @@ const CHILD_STEP_KINDS = new Set(["command", "file_change", "mcp_tool", "ao_acti
 export function sessionChildTranscript(agent: Subagent, items: readonly ConversationItem[], fromStart: boolean): Subagent {
 	const prompt = fromStart ? items.find((item) => item.kind === "message" && item.role === "user") : undefined;
 	const steps = items.flatMap((item): ConversationActivity[] => {
-		if (item.kind === "activity") return CHILD_STEP_KINDS.has(item.activityKind) ? [item] : [];
+		if (item.kind === "activity") return CHILD_STEP_KINDS.has(item.activityKind) && !isStartCall(item) ? [item] : [];
 		if (item === prompt || !item.text.trim() || (item.role !== "assistant" && item.role !== "user")) return [];
 		return [{
 			kind: "activity",
@@ -439,7 +495,8 @@ export function childMessageText(step: ConversationActivity): string {
 export type StepSection =
 	| { kind: "said"; key: string; text: string }
 	| { kind: "sent"; key: string; text: string }
-	| { kind: "run"; key: string; steps: ConversationActivity[] };
+	| { kind: "run"; key: string; steps: ConversationActivity[] }
+	| { kind: "team"; key: string; steps: ConversationActivity[] };
 
 /** What the child wrote breaks its tool calls into runs, as the parent's prose does. */
 export function stepSections(steps: readonly ConversationActivity[]): StepSection[] {
@@ -454,9 +511,10 @@ export function stepSections(steps: readonly ConversationActivity[]): StepSectio
 			if (text) sections.push({ kind: "said", key: step.id, text });
 			continue;
 		}
+		const kind = isSubagentSpawn(step) ? "team" : "run";
 		const last = sections.at(-1);
-		if (last?.kind === "run") last.steps.push(step);
-		else sections.push({ kind: "run", key: `run-${step.id}`, steps: [step] });
+		if (last?.kind === kind) last.steps.push(step);
+		else sections.push({ kind, key: `${kind}-${step.id}`, steps: [step] });
 	}
 	return sections;
 }

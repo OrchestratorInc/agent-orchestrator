@@ -173,6 +173,7 @@ func TestClampPermission(t *testing.T) {
 		{domain.HarnessCodex, ask, "", auto, nil, ""},
 		{domain.HarnessCodex, "", "", ask, nil, ""},
 		{domain.HarnessCodex, "", "", auto, nil, auto},
+		{domain.HarnessCodex, "", "", ask, []domain.PermissionMode{ports.PermissionModeAsk, ask, edits}, ports.PermissionModeAsk},
 		{domain.HarnessUnreal, "", "", auto, []domain.PermissionMode{bypass}, ""},
 	} {
 		got, err := clampPermission(tt.harness, tt.requested, tt.preferred, tt.ceiling, tt.supported)

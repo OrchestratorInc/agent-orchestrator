@@ -7,6 +7,7 @@ import {
 	readSubagent,
 	sessionChildTranscript,
 	stepSections,
+	type SubagentSession,
 	withLaunchHarness,
 	withSpawnedSessions,
 } from "./subagent-team";
@@ -664,7 +665,7 @@ describe("stepSections", () => {
 	const said = (id: string, text: string) =>
 		step(id, "tool-a", { activityKind: "mcp_tool", summary: "Subagent response", detail: { nestedAgent: true, progress: text } });
 	const shape = (sections: ReturnType<typeof stepSections>) =>
-		sections.map((section) => (section.kind === "run" ? section.steps.map((item) => item.id) : section.text));
+		sections.map((section) => ("steps" in section ? section.steps.map((item) => item.id) : section.text));
 
 	it("breaks the child's tool calls into runs at what it wrote", () => {
 		const sections = stepSections([step("c1", "tool-a"), step("c2", "tool-a"), said("m1", "Found the FAQ."), step("c3", "tool-a")]);
@@ -1035,6 +1036,32 @@ describe("withSpawnedSessions", () => {
 		expect(shown.prompt).toBe("Compute 17 * 23 + 5.");
 		expect(shown.steps.map((each) => each.id)).toEqual(["s1", "a1"]);
 		expect(stepSections(shown.steps).map((section) => section.kind)).toEqual(["run", "said"]);
+	});
+
+	describe("a subagent Orchestrator runs", () => {
+		const subagent = (): ConversationActivity => ({ ...spawned("c2"), detail: { ...spawned("c2").detail, subagent: true } });
+		const session = (fields: object) =>
+			new Map([["c2", { id: "c2", status: "idle", displayStatus: "Idle", isTerminated: false, activity: { state: "idle", lastActivityAt: at(20) }, ...fields } as SubagentSession]]);
+		const state = (fields: object, reports = new Map()) => read(withSpawnedSessions([subagent()], new Set(), reports, session(fields))).state;
+
+		it("reads its state from its session until it has reported", () => {
+			expect(state({ activity: { state: "active" } })).toBe("working");
+			expect(state({ provisionState: "provisioning" })).toBe("working");
+			expect(state({ status: "needs_input" })).toBe("waiting");
+			expect(state({})).toBe("done");
+			expect(state({ displayStatus: "Interrupted" })).toBe("stopped");
+			expect(state({ isTerminated: true })).toBe("stopped");
+			const report = new Map([["c2", { state: "done", body: "Two bugs.", createdAt: at(30) }]]);
+			expect(state({ isTerminated: true }, report)).toBe("done");
+			expect(state({ status: "needs_input" }, report)).toBe("waiting");
+		});
+
+		it("stands for the tool call that started it, and is drawn in an orchestrator's chat, whose workers are not", () => {
+			const call = step("call", "", { activityKind: "mcp_tool", summary: "mcp__ao__subagent_start", detail: { providerToolName: "mcp__ao__subagent_start" } });
+			const items = withSpawnedSessions([call, subagent(), spawned("w1")], undefined, new Map(), session({}));
+			expect(partitionSubagentSteps(items).items.map((item) => item.id)).toEqual(["act-c2", "act-w1"]);
+			expect(items.filter(isSubagentLaunch).map((item) => item.id)).toEqual(["act-c2"]);
+		});
 	});
 
 	it("leaves a failed spawn alone", () => {

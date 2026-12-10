@@ -59,7 +59,7 @@ import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -163,6 +163,21 @@ export function ChatLinkSessionScope({ sessionId, children }: { sessionId?: stri
 	return <ChatPathMenuContext.Provider value={menu}>
 		<OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>
 	</ChatPathMenuContext.Provider>;
+}
+/** Opens the links to this chat's subagents in its Subagents tab; `open` says whether it took one. */
+export function ChatSubagentLinks({ open, children }: { open: (sessionId: string) => boolean; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(
+		() => ({
+			...parent,
+			openSession: (url: string) => {
+				const target = parseSessionLink(url);
+				if (!target || !open(target.sessionId)) parent.openSession?.(url);
+			},
+		}),
+		[parent, open],
+	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
 }
 const EMPTY_WORKSPACE_PATHS: string[] = [];
 const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];

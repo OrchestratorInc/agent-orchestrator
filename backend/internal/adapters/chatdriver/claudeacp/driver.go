@@ -594,6 +594,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// --disallowedTools; deny rules hold in every permission mode.
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
+	} else {
+		// Starting a subagent asks no more than Claude's own Agent tool does.
+		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
 	}
 	if len(env) > 0 {
 		options["env"] = env

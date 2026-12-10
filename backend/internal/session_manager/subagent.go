@@ -536,6 +536,9 @@ func (m *Manager) chatPermissionModes(ctx context.Context, harness domain.AgentH
 	if err != nil {
 		return nil
 	}
+	if harness == domain.HarnessCodex {
+		return append([]domain.PermissionMode{ports.PermissionModeAsk}, modes...)
+	}
 	return modes
 }
 

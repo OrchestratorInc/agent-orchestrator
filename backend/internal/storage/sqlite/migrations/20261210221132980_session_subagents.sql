@@ -41,10 +41,14 @@ SELECT
      WHERE type = 'table' AND name = 'reports'
        AND instr(sql, 'REFERENCES projects') = 0 AND instr(sql, 'CHECK (length(note) <= 4000)') > 0);
 DROP TABLE session_subagents_guard;
+
+CREATE INDEX idx_sessions_live_subagents ON sessions(parent_session_id) WHERE kind = 'subagent' AND is_terminated = 0;
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
+DROP INDEX idx_sessions_live_subagents;
+
 DELETE FROM reports WHERE project_id = '' OR length(note) > 1000;
 
 CREATE TEMP TABLE session_subagents_down_guard (
