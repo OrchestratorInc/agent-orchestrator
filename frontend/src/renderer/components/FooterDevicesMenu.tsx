@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Check, ChevronLeft, Laptop, Loader2, QrCode, RotateCw, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
+import { Check, ChevronLeft, Laptop, Loader2, QrCode, RotateCw, Settings, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
 import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { cn } from "../lib/utils";
@@ -116,6 +116,22 @@ export function FooterDevicesMenu({
 		const timer = setInterval(() => setNow(Date.now()), CODE_EXPIRY_TICK_MS);
 		return () => clearInterval(timer);
 	}, [pairing]);
+	// The 30-second tick can lag the deadline, and the daemon refuses a scan the
+	// moment a code expires: re-read the clock at the deadline itself, and when
+	// the window comes back from hiding or sleep.
+	const codeExpiresAt = code.data?.expiresAt;
+	useEffect(() => {
+		if (!pairing || codeExpiresAt === undefined) return;
+		const tick = () => setNow(Date.now());
+		const timer = setTimeout(tick, Math.max(0, codeExpiresAt - Date.now()));
+		window.addEventListener("focus", tick);
+		document.addEventListener("visibilitychange", tick);
+		return () => {
+			clearTimeout(timer);
+			window.removeEventListener("focus", tick);
+			document.removeEventListener("visibilitychange", tick);
+		};
+	}, [pairing, codeExpiresAt]);
 	const codeExpired = code.data !== undefined && now >= code.data.expiresAt;
 	useEffect(() => {
 		if (codeExpired) void queryClient.invalidateQueries({ queryKey: mobilePairingCodeQueryKey });
@@ -243,7 +259,14 @@ export function FooterDevicesMenu({
 	const codeFailed = code.isError && qrReady && (!code.data || codeExpired);
 	// The list read for the baseline failed. The cached list is too old to use,
 	// so the code would wait forever: say so and offer the read again.
-	const listFailed = pairing && !baselineReady && devices.isError && devices.errorUpdatedAt >= pairStartedAt.current;
+	// After the baseline, a failing read means a scan cannot be noticed: the
+	// code stays up, but the same message and Try again are shown until a read
+	// succeeds.
+	const listFailed =
+		pairing &&
+		devices.isError &&
+		devices.errorUpdatedAt >= pairStartedAt.current &&
+		(!baselineReady || devices.errorUpdatedAt > devices.dataUpdatedAt);
 	// Without the connection's status the code is never asked for, so a failed
 	// status read is offered again the same way.
 	const statusFailed = pairing && status.data === undefined && status.isError;
@@ -392,6 +415,21 @@ export function FooterDevicesMenu({
 							>
 								<RotateCw aria-hidden="true" />
 								{loadFailed ? t("devices.retry") : t("mobile.generate")}
+							</DropdownMenuItem>
+						) : !codeValue ? (
+							// Getting a code ready can stall (a tunnel that never registers
+							// reports no error), so while it is not up the Connect mobile page,
+							// which says what is missing, is one row away.
+							<DropdownMenuItem
+								data-testid="devices-open-settings"
+								onSelect={() => {
+									setOpen(false);
+									setView("list");
+									onOpenConnectPage();
+								}}
+							>
+								<Settings aria-hidden="true" />
+								{t("devices.openSettings")}
 							</DropdownMenuItem>
 						) : null}
 						<DropdownMenuItem

@@ -78,7 +78,7 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
 		expect(screen.getByText("Connected")).toBeInTheDocument();
 		expect(screen.getByText("Last seen 2h ago")).toBeInTheDocument();
-		expect(screen.queryByText("Account devices (shared)")).toBeNull();
+		expect(document.querySelector('[data-device-row="account"]')).toBeNull();
 		// The rows speak for themselves: no "Devices" heading over them.
 		expect(screen.queryByText("Devices")).toBeNull();
 		expect(screen.getByTestId("devices-connect")).toHaveTextContent("Connect another device");
@@ -238,6 +238,49 @@ describe("FooterDevicesMenu", () => {
 			const menu = document.querySelector("[data-footer-devices-menu]");
 			expect(menu?.contains(document.activeElement)).toBe(true);
 		});
+	});
+
+	it("takes the code down at its deadline, not at the next 30-second check", async () => {
+		mocks.devices.mockResolvedValue([]);
+		mocks.code.mockResolvedValueOnce({ code: "short", expiresAt: Date.now() + 400 }).mockRejectedValue(new Error("no code"));
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		// Its refresh fails, so the expired code is taken down and Generate offered.
+		expect(await screen.findByTestId("devices-code-retry", {}, { timeout: 2000 })).toBeInTheDocument();
+		expect(screen.queryByTestId("pairing-qr")).toBeNull();
+	});
+
+	it("says it cannot see the phone when the list stops loading after the code is up", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+
+		mocks.devices.mockRejectedValue(new Error("boom"));
+		const retry = await screen.findByTestId("devices-list-retry", {}, { timeout: 4000 });
+		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
+		// The code stays up; a read that works again brings the waiting state back.
+		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+		mocks.devices.mockResolvedValue([]);
+		await user.click(retry);
+		await waitFor(() => expect(screen.queryByTestId("devices-list-retry")).toBeNull());
+		expect(screen.getByRole("status")).toHaveTextContent("Waiting for your phone…");
+	}, 10_000);
+
+	it("offers the Connect mobile page while the code is still being made", async () => {
+		mocks.devices.mockResolvedValue([]);
+		mocks.code.mockReturnValue(new Promise(() => {}));
+		const user = userEvent.setup();
+		const { onOpenConnectPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await user.click(await screen.findByTestId("devices-open-settings"));
+		expect(onOpenConnectPage).toHaveBeenCalledTimes(1);
 	});
 
 	it("hands keyboard focus to the next view when Connect or Back swaps it", async () => {

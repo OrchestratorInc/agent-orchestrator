@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { awakeQueryKey, type AwakeState } from "../hooks/useAwake";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { mobileStatusQueryKey } from "../lib/mobile-status-key";
-import { AwakeControl, AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { AwakeControl, AwakeMenuIconItem, AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { ConnectMobileContent } from "./settings/ConnectMobileContent";
 import { TooltipProvider } from "./ui/tooltip";
@@ -742,6 +742,31 @@ describe("footer Stay Awake menu row", () => {
 		await user.click(row);
 		await screen.findByText("Couldn’t update Stay Awake. Try again.");
 		expect(screen.getByTestId("other-control")).toHaveAttribute("data-attention", "true");
+	});
+
+	it("says what the next click does after a failed toggle in the icon row, not to try again", async () => {
+		const user = userEvent.setup();
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => path === "/api/v1/awake/sessions"
+			? { error: "helper unavailable" } : post(path, options));
+		function IconMenu() {
+			const stay = useFooterStayAwake();
+			return (
+				<DropdownMenu>
+					<DropdownMenuTrigger>Devices</DropdownMenuTrigger>
+					<DropdownMenuContent>
+						<AwakeMenuIconItem stay={stay} />
+					</DropdownMenuContent>
+				</DropdownMenu>
+			);
+		}
+		render(<QueryClientProvider client={client}><IconMenu /></QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Devices" }));
+		const row = await screen.findByTestId("awake-menu-item");
+		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
+		await user.click(row);
+		await waitFor(() => expect(row).toHaveAccessibleDescription(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./));
+		expect(row).not.toHaveAccessibleDescription(/Try again/);
 	});
 
 	it("keeps a failed toggle badged and explained after the menu closes", async () => {
