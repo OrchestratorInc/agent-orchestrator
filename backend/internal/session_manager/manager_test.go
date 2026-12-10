@@ -7545,7 +7545,7 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 		"`ao session get <worker-session-id>`",
 		"`ao session interrupt <session-id>`",
 		"Delegate implementation, fixes, tests, and PR ownership to worker sessions",
-		filepath.ToSlash(filepath.Join("skills", "using-ao", "SKILL.md")),
+		filepath.ToSlash(filepath.Join("skills", "using-ao")),
 		"Orchestrator desktop Browser panel",
 		"agent.browsers.get(\"iab\")",
 		"same live page the user sees",
@@ -7744,7 +7744,7 @@ func TestSystemPrompt_AppendsConfidentialityGuard(t *testing.T) {
 			if !strings.Contains(sp, "delegation, CI/review follow-up, PR/MR workflow, privacy") {
 				t.Fatalf("%s: system prompt missing generic behavior categories:\n%s", tc.name, sp)
 			}
-			if !strings.Contains(sp, filepath.ToSlash(filepath.Join("skills", "using-ao", "SKILL.md"))) {
+			if !strings.Contains(sp, filepath.ToSlash(filepath.Join("skills", "using-ao"))) {
 				t.Fatalf("%s: system prompt missing using-ao skill pointer:\n%s", tc.name, sp)
 			}
 			if !strings.Contains(sp, "Orchestrator desktop Browser panel") || !strings.Contains(sp, "agent.browsers.get(\"iab\")") {

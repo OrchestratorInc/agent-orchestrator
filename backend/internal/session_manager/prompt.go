@@ -435,7 +435,8 @@ var (
 type workerScope struct {
 	// owner names what the rules and workflow belong to: "project" or "bot".
 	owner string
-	// reports: the worker reports to an orchestrator with ao report.
+	// reports: someone receives the worker's ao reports: an orchestrator, or
+	// the session that started it.
 	reports   bool
 	reportsTo string
 	// links: the app's session links resolve for this worker.
@@ -467,7 +468,7 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 	}
 	return workerPromptText(workerScope{
 		owner:        "project",
-		reports:      true,
+		reports:      hasOrchestrator || parentID != "",
 		reportsTo:    reportsTo,
 		links:        true,
 		localOnly:    strings.TrimSpace(project.Repo) == "",

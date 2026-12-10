@@ -268,6 +268,13 @@ func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPrompt_WorkerWithNobodyToReportToIsNotAskedTo(t *testing.T) {
+	got := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, Project: promptProject{ID: "mer", Name: "Mercury"}})
+	if strings.Contains(got, "## Worker Reports") || strings.Contains(got, "ao report --") {
+		t.Fatalf("worker with no orchestrator or parent is asked for reports:\n%s", got)
+	}
+}
+
 func TestBuildSystemPrompt_WorkerStartedByAnotherSessionReportsToIt(t *testing.T) {
 	got := buildSystemPromptText(systemPromptConfig{
 		Role:            sessionPromptRoleWorker,
