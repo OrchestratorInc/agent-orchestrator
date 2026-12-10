@@ -217,7 +217,7 @@ func (m *Provider) FetchReviewThreadsByID(ctx context.Context, ref ports.SCMPRRe
 	}
 	reader, ok := p.(ports.SCMReviewThreadsByID)
 	if !ok {
-		return nil, fmt.Errorf("%w: review threads by id for provider %q", ports.ErrSCMUnsupported, ref.Repo.Provider)
+		return nil, errors.Errorf("%w: review threads by id for provider %q", ports.ErrSCMUnsupported, ref.Repo.Provider)
 	}
 	return reader.FetchReviewThreadsByID(ctx, ref, ids)
 }
@@ -257,7 +257,7 @@ func (m *Provider) branchChecks(repo ports.SCMRepo) (ports.SCMBranchChecks, erro
 	}
 	reader, ok := p.(ports.SCMBranchChecks)
 	if !ok {
-		return nil, fmt.Errorf("%w: branch checks for provider %q", ports.ErrSCMUnsupported, repo.Provider)
+		return nil, errors.Errorf("%w: branch checks for provider %q", ports.ErrSCMUnsupported, repo.Provider)
 	}
 	return reader, nil
 }
