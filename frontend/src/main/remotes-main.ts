@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { IncompatibleRemoteVersionError, checkHostUpdate, pairDevice, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteHealth } from "./remote-request";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
-import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addDevicesOff, addRemote, forgetDevicesOff, forgetRevoking, holdsAccountToken, holdsPairingPassword, readDevicesOff, readRemotes, readRevoking, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
+import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, holdsAccountToken, holdsPairingPassword, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
 import { captureMainError, ExpectedIpcError } from "./main-error-capture";
 import { isUnreachableFetchError } from "./network-unreachable";
 
@@ -184,9 +184,9 @@ export function registerRemotesIpc(
 		if (!id) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
 		return id;
 	};
-	const owned = async (read = readRemotes) => {
+	const owned = async () => {
 		const account = await accountID();
-		const entries = await read(file);
+		const entries = await readRemotes(file);
 		if (!account) return entries;
 		// Legacy rows stay local-only: show them without attributing them to the
 		// signed-in account, while keeping other accounts isolated.
@@ -228,22 +228,6 @@ export function registerRemotesIpc(
 		const missed = missedWhileDown;
 		missedWhileDown = false;
 		await reconcileComputerUseTarget(missed);
-		await turnOffPendingDevices();
-	};
-	let deviceRetry: ReturnType<typeof setTimeout> | undefined;
-	const turnOffPendingDevices = async () => {
-		clearTimeout(deviceRetry);
-		deviceRetry = undefined;
-		let remaining = false;
-		for (const hostId of await readDevicesOff(file).catch(() => [] as string[])) {
-			if (await turnOffDevices(hostId)) {
-				await forgetDevicesOff(file, hostId);
-				onLendChange();
-			} else remaining = true;
-		}
-		if (!remaining) return;
-		deviceRetry = setTimeout(() => void ordered(turnOffPendingDevices), 30_000);
-		deviceRetry.unref?.();
 	};
 	const hostsChanged = async () => {
 		onLendChange();
@@ -274,11 +258,10 @@ export function registerRemotesIpc(
 	const lendRevoked = async (hostId: string) => {
 		const entry = (await owned().catch(() => [] as RemoteEntry[])).find((saved) => saved.hostId === hostId);
 		if (entry?.lend?.pendingOff) await updateRemote(file, entry.url, { lend: {} });
-		else if (!entry) await forgetRevoking(file, hostId);
 	};
-	const turnOffDevices = async (hostId: string): Promise<boolean> => {
+	const turnOffDevices = async (hostId: string) => {
 		const base = localDaemonBase();
-		if (!base) return false;
+		if (!base) return;
 		try {
 			const response = await daemonFetch(`${base}/api/v1/computer-use/remote`, { redirect: "error", signal: AbortSignal.timeout(8_000) });
 			if (!response.ok) throw new AoError("COMPUTER_USE_DEVICES_UNREADABLE", `reading the paired computers failed (${response.status})`);
@@ -290,25 +273,19 @@ export function registerRemotesIpc(
 				});
 				if (!off.ok) throw new AoError("COMPUTER_USE_DEVICE_OFF_FAILED", `turning off a paired computer's screen row failed (${off.status})`);
 			}
-			return true;
 		} catch (error) {
 			console.warn("[remotes] could not turn off a moved host's paired-computer rows", error);
-			return false;
 		}
 	};
 	const lendMoved = async (hostId: string, to: { name: string; at: string }) => {
 		const entry = await ownedHost(hostId);
-		await addDevicesOff(file, hostId);
+		await turnOffDevices(hostId);
 		await saveLend(entry, { movedTo: to });
-		await turnOffPendingDevices();
 	};
 	const lendHosts = async () => {
 		try {
 			await accountID();
-			return [
-				...(await owned()).filter((entry) => entry.lend?.browser || entry.lend?.screen || entry.lend?.pendingOff),
-				...await owned(readRevoking),
-			];
+			return (await owned()).filter((entry) => entry.lend?.browser || entry.lend?.screen || entry.lend?.pendingOff);
 		} catch {
 			return [];
 		}
@@ -598,10 +575,7 @@ export function registerRemotesIpc(
 		lendHosts,
 		lendRevoked: (hostId) => ordered(() => lendRevoked(hostId)),
 		lendTurnedOn: (hostId) => turnedOn.delete(hostId),
-		reconcileComputerUseTarget: () => ordered(async () => {
-			await reconcileComputerUseTarget();
-			await turnOffPendingDevices();
-		}),
+		reconcileComputerUseTarget: () => ordered(() => reconcileComputerUseTarget()),
 		syncComputerUseTarget: () => ordered(syncComputerUseTarget),
 	};
 }
