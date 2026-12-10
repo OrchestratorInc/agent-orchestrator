@@ -180,6 +180,9 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
+	// Modular sidebar is on by default in Developer mode. Existing tests expect the
+	// classic right sidebar unless they set `modularSidebar: true` on the store.
+	localStorageStub.setItem("ao.modularSidebar", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
