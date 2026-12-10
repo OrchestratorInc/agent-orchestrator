@@ -469,3 +469,33 @@ func TestResumeAfterQuitDoesNotResendAnUnconfirmedAsk(t *testing.T) {
 		t.Fatalf("msgs = %q, marker = %v; want one ask and the marker gone", messenger.msgs, resumeMarked(t, m, "mer-1"))
 	}
 }
+
+// A stop that could not drop the restart marker is not reported as done: the
+// marker would still start the session again.
+func TestExitAgentFailsWhenItCannotCancelTheRestart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove from a read-only directory")
+	}
+	m, st, _ := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+		rec.Kind = domain.KindOrchestrator
+		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now().Add(-6 * time.Hour)}
+	})
+	if err := m.NoteInterruptedWork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agentsFoundGone(st)
+	if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.noteStartAfterRestart("mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	dir := m.startAfterRestartDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := m.ExitAgent(ctx, "mer-1"); err == nil {
+		t.Fatal("ExitAgent reported success while the restart marker remains")
+	}
+}
