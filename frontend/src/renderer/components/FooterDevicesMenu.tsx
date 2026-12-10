@@ -49,6 +49,11 @@ type View = "list" | "pair";
  * `onOpenConnectPage` opens that page ready to pair, which turns the
  * connection on; `onOpenDevicesPage` only shows it, for looking at a device.
  */
+/** The same phone under another id: what a re-keyed registration keeps. */
+function sameDevice(a: MobileDevice, b: MobileDevice): boolean {
+	return a.kind === b.kind && a.deviceName === b.deviceName && a.platform === b.platform;
+}
+
 export function FooterDevicesMenu({
 	onOpenConnectPage,
 	onOpenDevicesPage,
@@ -119,42 +124,50 @@ export function FooterDevicesMenu({
 	const listed = (devices.data ?? []).filter((device) => device.kind !== "account");
 	const anyLive = listed.some((device) => device.live);
 
-	// The ids present when the code went up; a new one is the phone that scanned it.
-	// They come from a list read after pairing started (a cached one can miss a
-	// device paired elsewhere in the last minute), and the code stays hidden until
-	// they are known, so nothing can be scanned before the baseline exists.
-	const knownIds = useRef<Set<string> | null>(null);
+	// The devices present when the code went up; a new one is the phone that
+	// scanned it. They come from a list read after pairing started (a cached one
+	// can miss a device paired elsewhere in the last minute), and the code stays
+	// hidden until they are known, so nothing can be scanned before the baseline exists.
+	const known = useRef<Map<string, MobileDevice> | null>(null);
 	const pairStartedAt = useRef(0);
 	const [baselineReady, setBaselineReady] = useState(false);
 	useEffect(() => {
 		if (!pairing) {
-			knownIds.current = null;
+			known.current = null;
 			setBaselineReady(false);
 			return;
 		}
 		if (!devices.data || devices.dataUpdatedAt < pairStartedAt.current) return;
-		if (knownIds.current === null) {
-			knownIds.current = new Set(devices.data.map((device) => device.id));
+		const current = new Map(devices.data.map((device) => [device.id, device]));
+		const before = known.current;
+		if (before === null) {
+			known.current = current;
 			setBaselineReady(true);
 			return;
 		}
-		const ids = new Set(devices.data.map((device) => device.id));
-		const known = knownIds.current;
-		const removed = [...known].filter((id) => !ids.has(id)).length;
-		const arrivals = devices.data.filter((device) => device.kind !== "account" && !known.has(device.id));
-		// An id that leaves as another arrives is a phone already paired being
-		// re-keyed (a legacy phone registering again), not the one scanning now,
-		// so only arrivals beyond the departures count as a pairing.
-		if (arrivals.length <= removed) {
-			if (removed > 0) {
-				knownIds.current = ids;
-				// Only departures is a revoke, which also drops unused codes: the
-				// code on screen is dead, so a fresh one replaces it.
-				if (arrivals.length === 0) void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+		// A phone already paired can be re-keyed (a legacy phone registering
+		// again): its old id leaves as a new one arrives for the same phone. An
+		// arrival that matches a departed device is that, not the scan; any other
+		// arrival is the scan, even when an unrelated device left at the same time.
+		const unmatched = [...before.values()].filter((device) => !current.has(device.id));
+		const departed = unmatched.length;
+		const scanned = devices.data.filter((device) => {
+			if (device.kind === "account" || before.has(device.id)) return false;
+			const rekeyed = unmatched.findIndex((gone) => sameDevice(gone, device));
+			if (rekeyed === -1) return true;
+			unmatched.splice(rekeyed, 1);
+			return false;
+		});
+		if (scanned.length === 0) {
+			if (departed > 0) {
+				known.current = current;
+				// A device gone for good is a revoke; revoking every device drops
+				// unused codes too, so a fresh code replaces the one on screen.
+				if (unmatched.length > 0) void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
 			}
 			return;
 		}
-		const added = arrivals[arrivals.length - 1];
+		const added = scanned[scanned.length - 1];
 		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
 		// That code is spent: the next pairing fetches a fresh one.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });

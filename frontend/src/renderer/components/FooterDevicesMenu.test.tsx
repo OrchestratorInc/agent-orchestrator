@@ -168,6 +168,19 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
 	}, 15_000);
 
+	it("notices the phone that scans even when another device is revoked in the same read", async () => {
+		mocks.devices.mockResolvedValue([ipad]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
+
+		// The iPad is revoked while the iPhone scans: one leaves, a different one arrives.
+		mocks.devices.mockResolvedValue([iphone]);
+		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
+	}, 10_000);
+
 	it("swaps the code when a revoke rotates the password and no device was paired", async () => {
 		mocks.devices.mockResolvedValue([]);
 		const user = userEvent.setup();
