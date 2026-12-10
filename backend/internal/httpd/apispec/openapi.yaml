@@ -9540,6 +9540,47 @@ paths:
       summary: Merge a pull request (squash, merge commit, or rebase)
       tags:
       - prs
+  /api/v1/prs/{id}/merge-access:
+    get:
+      operationId: getPRMergeAccess
+      parameters:
+      - description: PR number.
+        in: path
+        name: id
+        required: true
+        schema:
+          description: PR number.
+          type: string
+      - description: The pull request's URL.
+        in: query
+        name: prUrl
+        required: true
+        schema:
+          description: The pull request's URL.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PRMergeAccessResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+      summary: Whether the signed-in account may merge a pull request past its branch's
+        rules
+      tags:
+      - prs
   /api/v1/prs/{id}/resolve-comments:
     post:
       operationId: resolveComments
@@ -11631,6 +11672,40 @@ paths:
           description: Not Implemented
       summary: Serve a session artifact file sandboxed, an HTML page with the render
         theme bootstrap
+      tags:
+      - sessions
+    head:
+      operationId: headSessionArtifactFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'Set to 1 to read the page as the agent wrote it: the stored
+          bytes as text/plain, without the theme bootstrap.'
+        in: query
+        name: source
+        schema:
+          description: 'Set to 1 to read the page as the agent wrote it: the stored
+            bytes as text/plain, without the theme bootstrap.'
+          enum:
+          - "1"
+          type:
+          - "null"
+          - string
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Not Found
+        "500":
+          description: Internal Server Error
+        "501":
+          description: Not Implemented
+      summary: Read the headers of a session artifact file
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/artifact-registrations:
@@ -18256,6 +18331,29 @@ paths:
         directory
       tags:
       - sessions
+    head:
+      operationId: headSessionPreviewArtifact
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Not Found
+        "500":
+          description: Internal Server Error
+        "501":
+          description: Not Implemented
+      summary: Read the headers of a selected static browser preview file from the
+        session artifact directory
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/preview/files/*:
     get:
       operationId: getSessionPreviewFile
@@ -18323,6 +18421,58 @@ paths:
           description: Not Implemented
       summary: Serve a static browser preview file from a session workspace or artifact
         directory
+      tags:
+      - sessions
+    head:
+      operationId: headSessionPreviewFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: File root to serve from. Defaults to the session workspace; artifact
+          selects the session artifact directory.
+        in: query
+        name: source
+        schema:
+          description: File root to serve from. Defaults to the session workspace;
+            artifact selects the session artifact directory.
+          enum:
+          - workspace
+          - artifact
+          type: string
+      - description: When true, serve Markdown files as raw source instead of rendering
+          them to HTML for Browser preview.
+        in: query
+        name: raw
+        schema:
+          description: When true, serve Markdown files as raw source instead of rendering
+            them to HTML for Browser preview.
+          type: boolean
+      - description: With source=artifact, serve this saved version of the file instead
+          of its current content.
+        in: query
+        name: artifactVersion
+        schema:
+          description: With source=artifact, serve this saved version of the file
+            instead of its current content.
+          format: int64
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Not Found
+        "500":
+          description: Internal Server Error
+        "501":
+          description: Not Implemented
+      summary: Read the headers of a static browser preview file from a session workspace
+        or artifact directory
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/preview/server:
@@ -25556,8 +25706,8 @@ components:
           - "null"
           - integer
         x:
-          description: Left edge on the board. A new frame without x and y goes to
-            the right of the others.
+          description: Left edge on the board. A new frame without x and y fills a
+            gap or grows the board into a compact grid.
           type:
           - "null"
           - integer
@@ -31678,6 +31828,8 @@ components:
       type: object
     MergePRRequest:
       properties:
+        admin:
+          type: boolean
         allowNoChecks:
           type: boolean
         expectedHeadSha:
@@ -32313,6 +32465,13 @@ components:
       - name
       - contentType
       - data
+      type: object
+    PRMergeAccessResponse:
+      properties:
+        canMergeAsAdmin:
+          type: boolean
+      required:
+      - canMergeAsAdmin
       type: object
     PRPreviewResponse:
       properties:
@@ -33058,6 +33217,12 @@ components:
           items:
             $ref: '#/components/schemas/CanvasFrameInput'
           type: array
+        placeNew:
+          description: 'Ignore x and y on an entry that creates its frame, so the
+            canvas places it. Each entry is checked against the frames present when
+            it is applied: x and y move a frame that exists by then, including one
+            an earlier entry of this change created.'
+          type: boolean
       required:
       - frames
       type: object

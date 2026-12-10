@@ -3,7 +3,6 @@ import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
@@ -69,32 +68,28 @@ export function TitlebarNav({
   const canGoForward = useCanGoForward();
   // The brand and the arrows swap instantly with the sidebar toggle.
   const showBrand = isSidebarOpen;
-  // The sidebar's minimum width is measured from the brand label, which only
-  // exists once this mounts it. Nudge the sidebar's resize re-clamp so a stored
-  // or default width narrower than the label grows to fit it. Fullscreen and
-  // zoom move the label with the traffic-light reserve, and the window's own
-  // resize fires before that lands, so nudge again once the label has moved.
-  const newDesktopUi = useUiStore(newDesktopUiEnabled);
-  useEffect(() => {
-    if (newDesktopUi) return;
-    if (showBrand) window.dispatchEvent(new Event("resize"));
-  }, [newDesktopUi, showBrand, isFullScreen, zoomFactor]);
-  // Interface v2: the label stays mounted while the sidebar is shut, so after
-  // its first showing only fullscreen and zoom can move it. A synthetic resize
-  // on every sidebar toggle woke every resize listener in the app at the
-  // toggle's start.
+  // The sidebar's minimum width is measured from the brand label. Nudge the
+  // sidebar's resize re-clamp so a stored or default width narrower than the
+  // label grows to fit it. The label stays mounted while the sidebar is shut,
+  // so after its first showing only fullscreen and zoom can move it. A
+  // synthetic resize on every sidebar toggle woke every resize listener in the
+  // app at the toggle's start. A fullscreen or zoom change while the sidebar is
+  // shut is kept for the next opening, so the width never stays at the old fit.
   const brandNudged = useRef(false);
+  const reclampPending = useRef(false);
   useEffect(() => {
-    if (!newDesktopUi || !showBrand || brandNudged.current) return;
+    if (!showBrand || (brandNudged.current && !reclampPending.current)) return;
     brandNudged.current = true;
+    reclampPending.current = false;
     window.dispatchEvent(new Event("resize"));
-  }, [newDesktopUi, showBrand]);
+  }, [showBrand]);
   const chromeKey = `${isFullScreen}:${zoomFactor}`;
   const lastChromeKey = useRef(chromeKey);
   useEffect(() => {
     if (lastChromeKey.current === chromeKey) return;
     lastChromeKey.current = chromeKey;
-    if (newDesktopUi && showBrand) window.dispatchEvent(new Event("resize"));
+    if (showBrand) window.dispatchEvent(new Event("resize"));
+    else reclampPending.current = true;
     // showBrand is read, not a trigger: a sidebar toggle must not nudge.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chromeKey]);
