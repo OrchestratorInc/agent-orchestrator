@@ -92,7 +92,7 @@ export type SessionQuickDetailsProps = {
 	onOpenInspectorView: (view: InspectorView) => void;
 	onClose?: () => void;
 	onRequestArchive?: () => void;
-	/** Heads the card in place of the project's name: a bot's face and name on its page. */
+	/** Heads the card in place of the project's name and its "..." menu: a bot's face and name on its page. */
 	heading?: { icon: ReactNode; label: string };
 	/** The sessions a bot started, on its page: a row that opens Summary, which lists them. */
 	sessionCount?: number;
@@ -282,28 +282,30 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						</button>
 					) : null}
 				</div>
-				<DropdownMenu>
-					<DropdownMenuTrigger asChild>
-						<Button
-							aria-label={t("quickDetails.actions")}
-							className="shrink-0 text-muted-foreground transition-none before:inset-0 before:transition-none! hover:text-foreground"
-							data-testid="quick-details-actions-trigger"
-							size="icon-xs"
-							type="button"
-							variant="quiet"
-						>
-							<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end" className="min-w-48">
-						<MenuKitContext.Provider value={dropdownMenuKit}>
-							<SessionContextMenuItems
-								onArchive={onRequestArchive}
-								session={session}
-							/>
-						</MenuKitContext.Provider>
-					</DropdownMenuContent>
-				</DropdownMenu>
+				{heading ? null : (
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button
+								aria-label={t("quickDetails.actions")}
+								className="shrink-0 text-muted-foreground transition-none before:inset-0 before:transition-none! hover:text-foreground"
+								data-testid="quick-details-actions-trigger"
+								size="icon-xs"
+								type="button"
+								variant="quiet"
+							>
+								<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="min-w-48">
+							<MenuKitContext.Provider value={dropdownMenuKit}>
+								<SessionContextMenuItems
+									onArchive={onRequestArchive}
+									session={session}
+								/>
+							</MenuKitContext.Provider>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				)}
 			</div>
 
 			{/* Primary row: Changes +X -Y */}

@@ -400,6 +400,8 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.getByTestId("bot-face")).toBeInTheDocument();
 		expect(screen.getByText("Juno")).toBeInTheDocument();
 		expect(screen.queryByText("agent-orchestrator")).not.toBeInTheDocument();
+		// No "..." menu: its items act on the bot's home session.
+		expect(screen.queryByTestId("quick-details-actions-trigger")).not.toBeInTheDocument();
 		const row = screen.getByTestId("quick-details-link-sessions");
 		expect(row).toHaveTextContent("Sessions");
 		expect(row).toHaveTextContent("2");

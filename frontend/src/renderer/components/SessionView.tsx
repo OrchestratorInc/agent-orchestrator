@@ -99,6 +99,7 @@ import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
 import { sessionBrowserUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
+import { nextArtifactRequestKey } from "../lib/artifact-requests";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
 import {
@@ -703,15 +704,6 @@ function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" | "w
 
 /** Quiet time after which the next computer-use step starts a new run, which opens the inspector. */
 const COMPUTER_USE_RUN_GAP_MS = 2 * 60_000;
-
-// Open requests are numbered across the app's life, not per mounted view: the
-// Artifacts view remembers the last one it acted on per session, and a remote
-// host's session view mounts afresh for each session.
-let artifactRequestSeq = 0;
-function nextArtifactRequestKey(): number {
-	artifactRequestSeq += 1;
-	return artifactRequestSeq;
-}
 
 /** A Save, Discard or Cancel question about edited Cloud files: one tab being closed, or all of them before leaving the session or quitting. */
 type PendingFileClose =

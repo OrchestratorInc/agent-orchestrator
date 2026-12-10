@@ -8543,6 +8543,15 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-launcher-item-browser")).toHaveTextContent("Browser");
   });
 
+  it("leaves Archive out of a standalone bot's Summary, where it would end the bot", () => {
+    const home = session([], { kind: undefined, botHome: true, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad", status: "idle" });
+    renderWithQuery(
+      <SessionInspector orchestrator session={home} summaryTab={{ label: "Juno", icon: <span />, lead: <div data-testid="bot-details" /> }} />,
+    );
+    expect(screen.getByTestId("bot-details")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
+  });
+
   it("closes Summary like any tab and brings it back from the + menu", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);

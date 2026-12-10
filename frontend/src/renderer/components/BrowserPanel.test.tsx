@@ -376,6 +376,7 @@ describe("BrowserPanel", () => {
 		const view = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
 		view.rerender(<TooltipProvider><BrowserPanel active poppedOut={false} session={session} /></TooltipProvider>);
+		expect(screen.getByRole("textbox", { name: /browser url/i })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
 	});
 
