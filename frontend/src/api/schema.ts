@@ -8607,7 +8607,7 @@ export interface components {
             title?: null | string;
             /** @description Width in CSS pixels, 32-4096. */
             width?: null | number;
-            /** @description Left edge on the board. A new frame without x and y goes to the right of the others. */
+            /** @description Left edge on the board. A new frame without x and y fills a gap or grows the board into a compact grid. */
             x?: null | number;
             y?: null | number;
         };

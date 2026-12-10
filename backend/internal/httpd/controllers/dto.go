@@ -6038,7 +6038,7 @@ type ResolveCanvasCommentsRequest struct {
 type CanvasFrameInput struct {
 	ID     string  `json:"id,omitempty" description:"The frame to update, or the id for a new frame. Omit to create a frame named after its title."`
 	Title  *string `json:"title,omitempty"`
-	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y goes to the right of the others."`
+	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y fills a gap or grows the board into a compact grid."`
 	Y      *int    `json:"y,omitempty"`
 	Width  *int    `json:"width,omitempty" description:"Width in CSS pixels, 32-4096."`
 	Height *int    `json:"height,omitempty" description:"Height in CSS pixels, 32-16384."`

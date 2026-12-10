@@ -441,3 +441,52 @@ func TestPutRefusesAChangeMadeFromAStaleRevision(t *testing.T) {
 		t.Fatalf("current write: %v", err)
 	}
 }
+
+// placeAll places frames of the given sizes one after another, as a run of
+// canvas_put_frames calls without coordinates would.
+func placeAll(sizes [][2]int) [][2]int {
+	var frames []Frame
+	got := [][2]int{}
+	for _, s := range sizes {
+		x, y := nextPlace(frames, s[0], s[1])
+		frames = append(frames, Frame{X: x, Y: y, Width: s[0], Height: s[1]})
+		got = append(got, [2]int{x, y})
+	}
+	return got
+}
+
+func repeatSize(n, w, h int) [][2]int {
+	sizes := make([][2]int, n)
+	for i := range sizes {
+		sizes[i] = [2]int{w, h}
+	}
+	return sizes
+}
+
+// The renderer's nextCanvasFramePlace tests expect the same places.
+func TestNextPlaceGrowsABalancedGrid(t *testing.T) {
+	got := placeAll(repeatSize(9, 720, 520))
+	want := [][2]int{{0, 0}, {800, 0}, {0, 600}, {800, 600}, {1600, 0}, {1600, 600}, {0, 1200}, {800, 1200}, {1600, 1200}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("places = %v, want %v", got, want)
+	}
+}
+
+func TestNextPlaceFillsARowOfPhonesBeforeWrapping(t *testing.T) {
+	got := placeAll(repeatSize(7, 390, 844))
+	want := [][2]int{{0, 0}, {470, 0}, {940, 0}, {1410, 0}, {1880, 0}, {2350, 0}, {0, 924}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("places = %v, want %v", got, want)
+	}
+}
+
+func TestNextPlaceFillsAHoleBeforeGrowingTheBoard(t *testing.T) {
+	frames := []Frame{
+		{X: 0, Y: 0, Width: 720, Height: 520},
+		{X: 1600, Y: 0, Width: 720, Height: 520},
+		{X: 0, Y: 600, Width: 2320, Height: 520},
+	}
+	if x, y := nextPlace(frames, 720, 520); x != 800 || y != 0 {
+		t.Fatalf("place = %d,%d, want 800,0", x, y)
+	}
+}

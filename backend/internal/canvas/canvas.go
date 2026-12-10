@@ -414,7 +414,7 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 		if frame.ID == "" {
 			frame.ID = uniqueID(doc.Frames, slug(frame.Title))
 		}
-		frame.X, frame.Y = nextPlace(doc.Frames)
+		frame.X, frame.Y = nextPlace(doc.Frames, frame.Width, frame.Height)
 		// The canvas's count only grows, so a frame made again under a
 		// deleted one's id never reuses a revision a save was based on.
 		frame.Revision = doc.Revision
@@ -439,18 +439,100 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 	return frame, in.HTML, nil
 }
 
-// nextPlace is where a new frame without coordinates goes: on the top row of
-// the canvas, to the right of everything already there.
-func nextPlace(frames []Frame) (int, int) {
+// placementAspect is the shape of the view auto-placement keeps the board
+// fitting: the canvas follows the agent by fitting every frame in view, so the
+// best spot is the one that keeps the board most zoomed in at this aspect.
+const placementAspect = 1.6
+
+// placementTie is how close two spots' fit or area must be to count as equal.
+const placementTie = 0.995
+
+// placeSpot is one place a new frame could go, with what the board becomes.
+type placeSpot struct {
+	x, y      int
+	fit, area float64
+}
+
+// nextPlace chooses where a new frame without coordinates goes. It tries the
+// spot to the right of each frame (tops aligned), below each frame (lefts
+// aligned), a new row under each frame and a new column after each, and drops
+// any that would overlap a frame or come within FrameGap of one. Of the rest it
+// takes the one that leaves the board needing the least zoom-out to fit a
+// placementAspect view; on a tie the smaller board wins, so holes fill first,
+// then the topmost, then the leftmost. The renderer's nextCanvasFramePlace
+// mirrors this, so the skeleton shown while a frame is drawn sits where the
+// frame lands.
+func nextPlace(frames []Frame, width, height int) (int, int) {
 	if len(frames) == 0 {
 		return 0, 0
 	}
-	right, top := frames[0].X+frames[0].Width, frames[0].Y
+	minX, minY := frames[0].X, frames[0].Y
+	maxRight, maxBottom := frames[0].X+frames[0].Width, frames[0].Y+frames[0].Height
 	for _, f := range frames[1:] {
-		right = max(right, f.X+f.Width)
-		top = min(top, f.Y)
+		minX = min(minX, f.X)
+		minY = min(minY, f.Y)
+		maxRight = max(maxRight, f.X+f.Width)
+		maxBottom = max(maxBottom, f.Y+f.Height)
 	}
-	return right + FrameGap, top
+	type point struct{ x, y int }
+	candidates := make([]point, 0, 2+4*len(frames))
+	seen := make(map[point]bool, cap(candidates))
+	add := func(x, y int) {
+		p := point{x, y}
+		if !seen[p] {
+			seen[p] = true
+			candidates = append(candidates, p)
+		}
+	}
+	add(maxRight+FrameGap, minY)
+	add(minX, maxBottom+FrameGap)
+	for _, f := range frames {
+		add(f.X+f.Width+FrameGap, f.Y)
+		add(f.X, f.Y+f.Height+FrameGap)
+		add(minX, f.Y+f.Height+FrameGap)
+		add(f.X+f.Width+FrameGap, minY)
+	}
+	var best *placeSpot
+	for _, c := range candidates {
+		if crowds(frames, c.x, c.y, width, height) {
+			continue
+		}
+		w := max(maxRight, c.x+width) - min(minX, c.x)
+		h := max(maxBottom, c.y+height) - min(minY, c.y)
+		spot := placeSpot{x: c.x, y: c.y, fit: max(float64(w)/placementAspect, float64(h)), area: float64(w) * float64(h)}
+		if best == nil || betterSpot(spot, *best) {
+			best = &spot
+		}
+	}
+	// The spots past the board's right and bottom edges are always clear.
+	return best.x, best.y
+}
+
+func betterSpot(a, b placeSpot) bool {
+	switch {
+	case a.fit < b.fit*placementTie:
+		return true
+	case b.fit < a.fit*placementTie:
+		return false
+	case a.area < b.area*placementTie:
+		return true
+	case b.area < a.area*placementTie:
+		return false
+	case a.y != b.y:
+		return a.y < b.y
+	}
+	return a.x < b.x
+}
+
+// crowds reports whether a w x h frame at x, y would overlap a frame or sit
+// closer than FrameGap to one.
+func crowds(frames []Frame, x, y, w, h int) bool {
+	for _, f := range frames {
+		if x < f.X+f.Width+FrameGap && x+w+FrameGap > f.X && y < f.Y+f.Height+FrameGap && y+h+FrameGap > f.Y {
+			return true
+		}
+	}
+	return false
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)

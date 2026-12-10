@@ -25556,8 +25556,8 @@ components:
           - "null"
           - integer
         x:
-          description: Left edge on the board. A new frame without x and y goes to
-            the right of the others.
+          description: Left edge on the board. A new frame without x and y fills a
+            gap or grows the board into a compact grid.
           type:
           - "null"
           - integer
