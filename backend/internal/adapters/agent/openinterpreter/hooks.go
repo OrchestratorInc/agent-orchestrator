@@ -1,6 +1,8 @@
 package openinterpreter
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
@@ -25,7 +27,7 @@ var managedHooks = []struct{ event, key, action string }{
 func appendSessionHooks(cmd *[]string) error {
 	executable, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("open-interpreter: resolve hook executable: %w", err)
+		return errors.Errorf("open-interpreter: resolve hook executable: %w", err)
 	}
 	// Enable the documented hook feature for this invocation. Existing hooks
 	// still require their own persisted exact-definition trust and enablement.

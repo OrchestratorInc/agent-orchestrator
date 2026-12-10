@@ -3,13 +3,12 @@ package primeagent
 import (
 	"context"
 	_ "embed"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -35,7 +34,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("prime-agent.GetAgentHooks: create extension directory: %w", err)
+		return errors.Errorf("prime-agent.GetAgentHooks: create extension directory: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -50,17 +49,17 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 			return err
 		}
 		if err := os.Chmod(path, 0o600); err != nil {
-			return fmt.Errorf("prime-agent.GetAgentHooks: set extension mode: %w", err)
+			return errors.Errorf("prime-agent.GetAgentHooks: set extension mode: %w", err)
 		}
 		return ctx.Err()
 	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("prime-agent.GetAgentHooks: read extension: %w", err)
+		return errors.Errorf("prime-agent.GetAgentHooks: read extension: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := hookutil.AtomicWriteFile(path, []byte(primeAgentExtensionSource), 0o600); err != nil {
-		return fmt.Errorf("prime-agent.GetAgentHooks: write extension: %w", err)
+		return errors.Errorf("prime-agent.GetAgentHooks: write extension: %w", err)
 	}
 	return ctx.Err()
 }
