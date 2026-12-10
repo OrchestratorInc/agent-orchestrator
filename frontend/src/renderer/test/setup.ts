@@ -184,6 +184,9 @@ if (typeof window !== "undefined") {
 	// they opt in, so start with it off; a test that wants it sets
 	// `newDesktopUi: true` on the store (or clears localStorage before booting).
 	localStorageStub.setItem("ao.newDesktopUi", "false");
+	// Modular sidebar is on by default in Developer mode. Existing tests expect the
+	// classic right sidebar unless they set `modularSidebar: true` on the store.
+	localStorageStub.setItem("ao.modularSidebar", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {

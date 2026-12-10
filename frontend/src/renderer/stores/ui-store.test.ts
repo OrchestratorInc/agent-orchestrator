@@ -932,6 +932,35 @@ describe("Interface v2 default", () => {
 	});
 });
 
+describe("Modular sidebar default", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+	});
+
+	it("is on in Developer mode for someone who never touched the switch", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
+
+		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(true);
+	});
+
+	it("stays off outside Developer mode", async () => {
+		window.localStorage.setItem("ao.developerMode", "false");
+		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
+
+		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(false);
+	});
+
+	it("stays off for someone who explicitly switched it off", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		window.localStorage.setItem("ao.modularSidebar", "false");
+		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
+
+		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(false);
+	});
+});
+
 describe("Pointer cursor preference", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
