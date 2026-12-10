@@ -18,7 +18,15 @@ import { usedTone } from "./UsageLimits";
  * AO Cloud reads an AGY Google login's per-model quota from Cloud Code when it is
  * signed in and on refresh, as it reads a Codex login's usage.
  */
-const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy"] as const;
+export const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy"] as const;
+
+/** Whether AO Cloud reads plan usage for agent's subscription logins. */
+export function isCloudLimitAgent(agent: string): boolean {
+	return (CLOUD_LIMIT_AGENTS as readonly string[]).includes(agent);
+}
+
+/** The grid one account's window rows sit in: label, percent used, bar, reset. */
+export const CLOUD_LIMIT_GRID = "grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4";
 
 /**
  * A reading older than this may no longer match the plan: Claude's arrives only
@@ -72,7 +80,7 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 								<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(checkedAt, now, i18n.language) })}</span>
 							) : null}
 						</div>
-						<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
+						<div className={cn(CLOUD_LIMIT_GRID, "gap-y-3")}>
 							{group.accounts.map((account, index) => (
 								<CloudAccountLimitRows key={account.id} account={account} reading={readings.get(account.id)} first={index === 0} now={now} />
 							))}
@@ -131,7 +139,7 @@ function CloudAccountLimitRows({ account, reading, first, now }: {
 	);
 }
 
-function CloudLimitWindowRow({ window, harness, now }: { window: CloudCpAgentAccountLimitWindow; harness: string; now: Date }) {
+export function CloudLimitWindowRow({ window, harness, now }: { window: CloudCpAgentAccountLimitWindow; harness: string; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const resetAt = window.resetsAt ? new Date(window.resetsAt) : null;
 	// A window that has reset since the reading starts again from nothing.

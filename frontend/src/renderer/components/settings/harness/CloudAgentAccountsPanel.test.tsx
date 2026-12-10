@@ -12,6 +12,7 @@ const cloud = vi.hoisted(() => ({
 	makeAgentAccountDefault: vi.fn(),
 	removeAgentAccount: vi.fn(),
 	listUserProviderConnections: vi.fn(),
+	listAgentAccountLimits: vi.fn(),
 }));
 
 vi.mock("../../../lib/bridge", () => ({
@@ -42,6 +43,10 @@ describe("CloudAgentAccountsPanel", () => {
 		await appI18n.changeLanguage("en");
 		for (const mock of Object.values(cloud)) mock.mockReset();
 		cloud.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
+			accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",
+			windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent: 21, durationMinutes: 10080, resetsAt: "2099-12-03T09:00:00Z" }],
+		}] });
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
 			account({ id: "a-1", email: "work@example.com", plan: "pro", isDefault: true }),
 			account({ id: "a-2", name: "Personal", email: "me@example.com" }),
@@ -59,8 +64,13 @@ describe("CloudAgentAccountsPanel", () => {
 		// A subscription login can be redone in the browser; a working key has nothing to sign in again.
 		expect(within(row("a-1")).getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
 		expect(within(row("a-3")).queryByRole("button", { name: "Sign in again" })).toBeNull();
+		// Each subscription login shows its plan usage, as the local Accounts card does.
+		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly: 21% used" })).toBeInTheDocument();
+		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
+		// Refresh asks the vendors for fresh readings and plans, then reloads the accounts.
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
-		await waitFor(() => expect(cloud.listAgentAccounts).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(cloud.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true }));
+		await waitFor(() => expect(cloud.listAgentAccounts.mock.calls.length).toBeGreaterThanOrEqual(2));
 	});
 
 	it("leaves the login closed when the agent already has an account", async () => {
