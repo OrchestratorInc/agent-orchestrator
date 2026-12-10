@@ -120,7 +120,8 @@ export function AccessMenu({
 					<>
 						<DropdownMenuSeparator />
 						<DropdownMenuItem onSelect={onStop} className="text-destructive focus:text-destructive [&_svg]:text-destructive!" data-access-stop="">
-							<X aria-hidden="true" />
+							{/* Wrapped like the options' icons: Interface v2 drops a menu row's bare leading icon. */}
+							<span className="flex"><X aria-hidden="true" /></span>
 							<span>{stopLabel ?? t("share.removeAccess")}</span>
 						</DropdownMenuItem>
 					</>

@@ -40,7 +40,7 @@ export function LinkSettings({ scope, access, expiry, onExpiryChange, onRevoke, 
 						<p className="mt-0.5 text-pretty text-control leading-4 text-settings-muted">{t("share.settings.expiryHint")}</p>
 					</div>
 					<Select value={expiry} onValueChange={(value) => onExpiryChange(value as ShareExpiry)}>
-						<SelectTrigger id="share-link-expiry" className="-my-1 w-36 min-w-0"><SelectValue /></SelectTrigger>
+						<SelectTrigger id="share-link-expiry" className="-my-1 w-fit min-w-0"><SelectValue /></SelectTrigger>
 						<SelectContent>
 							<SelectItem value="24">{t("share.expiryDay")}</SelectItem>
 							<SelectItem value="168">{t("share.expiryWeek")}</SelectItem>
@@ -73,7 +73,7 @@ export function LinkSettings({ scope, access, expiry, onExpiryChange, onRevoke, 
 								</div>
 								<Button
 									type="button"
-									variant="destructive-ghost"
+									variant="primary"
 									size="sm"
 									className="-my-1 aria-disabled:cursor-default aria-disabled:opacity-50"
 									aria-disabled={busy || undefined}

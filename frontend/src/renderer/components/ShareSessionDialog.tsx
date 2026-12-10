@@ -1127,7 +1127,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 
 	return (
 		<ShareViewerOnlyContext.Provider value={controller.viewerOnly}>
-			<div className={cn(settingsDialogBodyClass, "gap-5 px-4 pt-1 pb-4")} data-share-panel={scope} data-share-layout="dialog">
+			<div className={cn(settingsDialogBodyClass, "gap-5 px-4 pt-1 pb-4 [&_[data-share-link-settings-view]]:gap-5")} data-share-panel={scope} data-share-layout="dialog">
 				{controller.viewerOnly && view === "main" ? <p className="px-(--settings-row-inset) text-control leading-5 text-settings-muted" data-share-view-only="">{t("share.automationViewOnly.notice")}</p> : null}
 				{view === "settings" ? (
 					<>
@@ -1417,7 +1417,7 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 				{fromProject ? (
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<span className="px-2 text-control whitespace-nowrap text-muted-foreground" tabIndex={0} aria-disabled="true" data-share-locked="">
+							<span className="pr-1 text-control whitespace-nowrap text-muted-foreground" tabIndex={0} aria-disabled="true" data-share-locked="">
 								{roleLabel(t, entry.role, "project")}
 							</span>
 						</TooltipTrigger>
@@ -1444,9 +1444,7 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 					>
 						<ChevronRight className={cn("size-icon-sm transition-transform duration-(--duration-normal)", expanded && "rotate-90")} aria-hidden="true" />
 					</Pressable>
-				) : (
-					<span className="w-6 shrink-0" />
-				)}
+				) : null}
 			</div>
 			{team && expanded && entry.subject.teamId ? (
 				<TeamMembersAccess orgId={orgId} projectId={projectId} sessionId={sessionId} scope={scope} teamId={entry.subject.teamId} />
