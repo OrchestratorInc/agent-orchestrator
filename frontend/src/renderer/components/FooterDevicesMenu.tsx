@@ -154,21 +154,31 @@ export function FooterDevicesMenu({
 	// The baseline is the list a read started for this attempt returns, not
 	// whatever the cache holds next: a revoke elsewhere patches the cached list
 	// and cancels the read, and a phone paired before Connect would then arrive
-	// with the replacement read looking like the scan. A cancelled read waits
-	// for the read that replaced it; a failed one is offered again.
+	// with the replacement read looking like the scan. A cancelled read
+	// resolves with the cached list (the query reverts to it), so only a list
+	// this read itself fetched counts; otherwise it reads again. A failed read
+	// is offered again.
 	const takeBaseline = () => {
 		const attempt = ++baselineAttempt.current;
 		known.current = null;
 		setBaselineReady(false);
 		const read = async (): Promise<void> => {
+			let fetched: MobileDevice[] | undefined;
 			try {
-				const list = await queryClient.fetchQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, staleTime: 0 });
-				if (baselineAttempt.current !== attempt) return;
-				known.current = new Map(list.map((device) => [device.id, device]));
-				setBaselineReady(true);
+				await queryClient.fetchQuery({
+					queryKey: mobileDevicesQueryKey,
+					queryFn: async () => (fetched = await fetchDevices()),
+					staleTime: 0,
+				});
 			} catch (error) {
 				if (baselineAttempt.current === attempt && isCancelledError(error)) return read();
+				return;
 			}
+			if (baselineAttempt.current !== attempt) return;
+			// Cancelled, or joined a read started before this one: read again.
+			if (fetched === undefined) return read();
+			known.current = new Map(fetched.map((device) => [device.id, device]));
+			setBaselineReady(true);
 		};
 		// A read already in flight began before now and can miss a device paired
 		// since, and fetchQuery would join it: cancel it so the baseline comes
