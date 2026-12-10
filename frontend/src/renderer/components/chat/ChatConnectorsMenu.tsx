@@ -86,7 +86,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, serv
 		refetchInterval: open ? 3000 : false,
 		staleTime: 30_000,
 	});
-	const inventory = useAgentMcpServers("codex", hostId, open && agentId === "codex");
+	const inventory = useAgentMcpServers("codex", hostId, { enabled: agentId === "codex", retry: false });
 	const serverCount = servers.length;
 	const { refetch } = query;
 	useEffect(() => {
@@ -126,7 +126,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, serv
 
 	return (
 		<>
-		<DropdownMenu open={open} onOpenChange={setOpen}>
+		<DropdownMenu open={open && !inventory.isLoading} onOpenChange={setOpen}>
 			<DropdownMenuTrigger asChild>
 				<Button type="button" variant="ghost" size="sm" className={cn(TRIGGER_CLASS, "px-2")} aria-label={label} title={label} data-chat-connectors>
 					<Plug className={cn("size-icon-sm", attention && "text-warning")} aria-hidden="true" />

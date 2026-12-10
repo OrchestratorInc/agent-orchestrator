@@ -55,9 +55,9 @@ export const agentMcpApi = {
 		ok(await clientForSessionHost(hostId).DELETE("/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", { params: { path: { agent: agentId, signInId } } })),
 };
 
-export function useAgentMcpServers(agentId: string, hostId?: string, enabled = true) {
+export function useAgentMcpServers(agentId: string, hostId?: string, options: { enabled?: boolean; retry?: boolean } = {}) {
 	return useQuery({
-		enabled,
+		...options,
 		queryKey: agentMcpServersQueryKey(agentId, hostId),
 		queryFn: () => agentMcpApi.list(agentId, hostId),
 		staleTime: 60_000,
