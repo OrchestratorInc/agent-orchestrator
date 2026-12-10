@@ -1133,6 +1133,10 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		// when its configuration changes, so retaining absent entries is wrong.
 		c.replaceAvailableCommands(update.AvailableCommandsUpdate.AvailableCommands)
 	case update.UsageUpdate != nil:
+		if c.harness == domain.HarnessAgy {
+			// Antigravity ends every model response with usage, so prose after it is a new reply.
+			c.sealUnnamed(cycle, turnID, true, true, emit)
+		}
 		c.trackContext(itemTurn, int64(update.UsageUpdate.Used), int64(update.UsageUpdate.Size))
 		c.settleFinishedCompaction(emit)
 		usage := &ports.ChatUsage{

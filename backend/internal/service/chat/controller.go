@@ -894,6 +894,7 @@ func (p nativeHistoryCheckpoint) mismatches(
 		index = indexNativeHistoryTurnsForHarness(p.harness, existingTurns, existingMessages, existingActivities)
 	}
 	mappedTurns, _ := index.mapReplay(events)
+	splitReplies := replayedSplitReplies(p.harness, events, mappedTurns)
 	boundaries := make(map[string]nativeHistoryHighWater, len(p.aoHighWaterPeers)+1)
 	boundaries[highWater.providerTurnID] = highWater
 	for _, peer := range p.aoHighWaterPeers {
@@ -916,7 +917,8 @@ func (p nativeHistoryCheckpoint) mismatches(
 		// provider during load. Exact settled content is the fallback identity
 		// used by reconciliation for that same reason.
 		if boundary.kind != "" && event.Kind == boundary.kind &&
-			nativeHistoryTextMatches(boundary.text, event.Text) {
+			(nativeHistoryTextMatches(boundary.text, event.Text) ||
+				boundary.kind == ports.ChatEventMessageCompleted && splitReplies[candidate]) {
 			matched = true
 		}
 		if boundary.activityKind != "" &&
@@ -1120,6 +1122,30 @@ type nativeHistoryTurn struct {
 	steers map[string]int
 	// assistantText holds the turn's assistant messages, in order.
 	assistantText []string
+}
+
+// replayedSplitReplies marks the turns whose whole replayed reply is the reply
+// AO recorded in parts. A steer taken mid-reply ends AO's live message where it
+// arrived, and Antigravity's usage update ends each of its responses live, but
+// the provider's own history keeps that reply whole or divides it elsewhere, so
+// no replayed message equals a recorded one.
+func replayedSplitReplies(
+	harness domain.AgentHarness,
+	events []ports.ChatEvent,
+	mapped map[string]*nativeHistoryTurn,
+) map[*nativeHistoryTurn]bool {
+	replayedReply := make(map[*nativeHistoryTurn][]string)
+	for _, event := range events {
+		if candidate := mapped[event.ProviderTurnID]; candidate != nil && event.Kind == ports.ChatEventMessageCompleted {
+			replayedReply[candidate] = append(replayedReply[candidate], event.Text)
+		}
+	}
+	same := make(map[*nativeHistoryTurn]bool)
+	for candidate, parts := range replayedReply {
+		same[candidate] = (len(candidate.steers) > 0 || harness == domain.HarnessAgy) && len(candidate.assistantText) > 1 &&
+			nativeHistoryReplyText(parts) == nativeHistoryReplyText(candidate.assistantText)
+	}
+	return same
 }
 
 // nativeHistoryReplyText is a turn's whole reply without whitespace, so it
@@ -1545,21 +1571,7 @@ func reconcileNativeHistoryForHarness(
 		}
 		return match
 	}
-	// A steer taken mid-reply ends AO's live message where it arrived. The
-	// provider's own history keeps that reply whole, or divides it elsewhere, so
-	// no replayed message equals a recorded one. When the turn's whole replayed
-	// reply is the reply AO recorded in parts, all of it is already projected.
-	replayedReply := make(map[*nativeHistoryTurn][]string)
-	for _, event := range events {
-		if candidate := mapped[event.ProviderTurnID]; candidate != nil && event.Kind == ports.ChatEventMessageCompleted {
-			replayedReply[candidate] = append(replayedReply[candidate], event.Text)
-		}
-	}
-	sameReply := make(map[*nativeHistoryTurn]bool)
-	for candidate, parts := range replayedReply {
-		sameReply[candidate] = len(candidate.steers) > 0 && len(candidate.assistantText) > 1 &&
-			nativeHistoryReplyText(parts) == nativeHistoryReplyText(candidate.assistantText)
-	}
+	sameReply := replayedSplitReplies(harness, events, mapped)
 	// A native provider may omit persisted item ids even though its live stream
 	// supplied them. Codex does this today: a live assistant message can be
 	// `msg_...`, while thread/read later calls the same item `item-2`. Stable turn
