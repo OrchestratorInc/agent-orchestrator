@@ -359,8 +359,8 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 	// A token without Actions read access gets an error on every
 	// checkSuite.workflowRun it touches, with that field nulled and the rest of
 	// the data intact. The field only lets latestCheckRuns match reruns, which
-	// keeps runs without it, so it must not fail the whole fetch. The same goes
-	// for a fork the token may not read, which would hide every PR listed with it.
+	// keeps runs without it, so it must not fail the whole fetch. A fork the
+	// token may not read must not fail it either.
 	decoded.Errors = slices.DeleteFunc(decoded.Errors, func(e graphQLError) bool {
 		return slices.Contains(e.Path, any("workflowRun")) ||
 			(e.Type == "FORBIDDEN" && slices.Contains(e.Path, any("headRepository")))

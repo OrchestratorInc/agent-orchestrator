@@ -1874,8 +1874,7 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 				ProviderID:   pr.ProviderID,
 				UpdatedAt:    now,
 			}
-			// Listings include merged and closed PRs. One already stored is not
-			// new, and the open baseline below would overwrite its final state.
+			// The open baseline below would overwrite a stored PR's final state.
 			if pr.Merged || pr.Closed {
 				_, stored, err := o.store.GetPR(ctx, known.URL)
 				if err != nil {
@@ -2081,8 +2080,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			}
 		}
 		terminal := s.known.Merged || s.known.Closed
-		// A candidate still needs its guard: fetching the PR without storing the
-		// new ETag would make the next poll's guard report the same change again.
+		// Candidates need the guard too: a stale ETag would refetch them next poll.
 		if s.known.HeadSHA != "" && !terminal {
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]

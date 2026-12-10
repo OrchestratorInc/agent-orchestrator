@@ -50,8 +50,7 @@ func (p *Provider) ParseRepository(remote string) (ports.SCMRepo, bool) {
 	return repo, ok
 }
 
-// RepoPRListGuard checks a cheap ETag guard over the most recently updated PR.
-// It covers every state so a merge or close moves it, as ListPRsByRepo does.
+// RepoPRListGuard is an ETag guard over the last updated PR of any state, so a merge or close moves it.
 func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag string) (ports.SCMGuardResult, error) {
 	q := url.Values{}
 	q.Set("state", "all")
@@ -67,8 +66,7 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 
 const (
 	prListPageSize = 100
-	// prListIncrementalPageSize is the first page of an incremental listing,
-	// which usually holds only a few PRs past the cursor.
+	// prListIncrementalPageSize is an incremental listing's first page; few PRs are past the cursor.
 	prListIncrementalPageSize = 20
 )
 
@@ -84,12 +82,8 @@ repository(owner:$owner,name:$name){ nameWithOwner
   }
 } }`
 
-// ListPRsByRepo lists the repository's pull requests, newest-updated first. A
-// zero updatedAfter lists every open PR. Otherwise it lists PRs of any state
-// updated at or after updatedAfter, so a merged or closed PR is listed when it
-// changes state, and it stops at the first PR updated before that. A PR whose
-// updatedAt is missing or unparseable is kept, since it cannot be placed before
-// the cursor. GraphQL because each PR in the REST listing is about 25 KB.
+// ListPRsByRepo lists every open PR, or with updatedAfter set, PRs of any state updated since.
+// It uses GraphQL because each PR in the REST listing is about 25 KB.
 func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, updatedAfter time.Time) ([]ports.SCMPRObservation, error) {
 	vars := map[string]any{"owner": repo.Owner, "name": repo.Name}
 	if updatedAfter.IsZero() {
