@@ -11,7 +11,9 @@ import (
 	"log/slog"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/agy"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/auggie"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/cline"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/codex"
 	commandcodeagent "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/commandcode"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/copilot"
@@ -19,18 +21,24 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/droid"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/goose"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/hermes"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/kilocode"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/kimchi"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/kimi"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/qwen"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/vibe"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/agyacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/auggieacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/clineacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/commandcodeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/copilotacp"
@@ -38,16 +46,20 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/deepseekharnessacp"
 	dockeragentacp "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/droidacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/gooseacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/grokacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/hermesacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/kilocodeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/kimchiacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/kiroacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/ompacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/piacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/qwenacp"
 	unrealchat "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/unrealagent"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/vibeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
@@ -79,9 +91,10 @@ func New(drivers ...ports.ChatDriver) *Registry {
 //
 // Codex uses its native app-server protocol. Claude Code uses AO's reusable ACP
 // transport plus claude-agent-acp, pointed at the user's own Claude executable.
-// Cursor, OpenCode, Droid, Grok, Kimi, Kimchi, Pi, OMP, Qwen, Command Code,
-// DeepSeek Harness, Hermes, and GitHub Copilot expose ACP themselves, so AO launches the exact executable
-// resolved by each existing agent plugin. No path scrapes terminal output or
+// Auggie, Cline, Cursor, Goose, Kilo Code, Kiro, OpenCode, Droid,
+// Grok, Kimi, Kimchi, Pi, Qwen, Vibe, OMP, Command Code, DeepSeek Harness,
+// Hermes, and GitHub Copilot expose ACP themselves, so AO launches the exact
+// executable resolved by each existing agent plugin. No path scrapes terminal output or
 // packages a second provider CLI.
 // Unreal Agent is compiled into AO and runs behind the same detached host seam.
 //
@@ -101,6 +114,18 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(codexappserver.New(codexPlugin, log), codexPlugin)
 	claudePlugin := claudecode.New()
 	add(claudeacp.New(claudePlugin, log, onClaudeAuthRejected), claudePlugin)
+	auggiePlugin := auggie.New()
+	add(auggieacp.New(auggiePlugin, log), auggiePlugin)
+	clinePlugin := cline.New()
+	add(clineacp.New(clinePlugin, log), clinePlugin)
+	goosePlugin := goose.New()
+	add(gooseacp.New(goosePlugin, log), goosePlugin)
+	kilocodePlugin := kilocode.New()
+	add(kilocodeacp.New(kilocodePlugin, log), kilocodePlugin)
+	kiroPlugin := kiro.New()
+	add(kiroacp.New(kiroPlugin, log), kiroPlugin)
+	vibePlugin := vibe.New()
+	add(vibeacp.New(vibePlugin, log), vibePlugin)
 	opencodePlugin := opencode.New()
 	add(opencodeacp.New(opencodePlugin, log), opencodePlugin)
 	opencodeV2Plugin := opencodev2.New()
