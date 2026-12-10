@@ -7,7 +7,6 @@ package config
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // EnvComputerUse is set to "1" on a chat session's `ao mcp` server when the
@@ -98,9 +99,12 @@ type TelemetryConfig struct {
 	// when AO_TELEMETRY_EVENTS was explicitly set to on.
 	EventsExplicit bool
 	Metrics        bool
-	Remote         TelemetryRemote
-	PostHogKey     string
-	PostHogHost    string
+	// Export environment facts are captured before telemetry env is scrubbed.
+	IsCI        bool
+	IsContainer bool
+	Remote      TelemetryRemote
+	PostHogKey  string
+	PostHogHost string
 	// DisabledEvents names event streams that must never reach the remote
 	// (billed) sink. This is the kill switch: a stream that turns out to be
 	// noisy or expensive can be silenced by configuration, without waiting for
@@ -328,10 +332,10 @@ func Load() (Config, error) {
 	if raw := os.Getenv("AO_PORT"); raw != "" {
 		port, err := strconv.Atoi(raw)
 		if err != nil {
-			return Config{}, fmt.Errorf("invalid AO_PORT %q: %w", raw, err)
+			return Config{}, errors.Errorf("invalid AO_PORT %q: %w", raw, err)
 		}
 		if port < 1 || port > 65535 {
-			return Config{}, fmt.Errorf("invalid AO_PORT %d: out of range 1-65535", port)
+			return Config{}, errors.Errorf("invalid AO_PORT %d: out of range 1-65535", port)
 		}
 		cfg.Port = port
 	}
@@ -385,7 +389,7 @@ func Load() (Config, error) {
 				continue
 			}
 			if origin == "null" || origin == "*" {
-				return Config{}, fmt.Errorf("invalid AO_ALLOWED_ORIGINS entry %q: wildcard and null origins are not allowed", origin)
+				return Config{}, errors.Errorf("invalid AO_ALLOWED_ORIGINS entry %q: wildcard and null origins are not allowed", origin)
 			}
 			origins = append(origins, origin)
 		}
@@ -449,7 +453,7 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		if d < MinHarnessUpdateInterval {
-			return Config{}, fmt.Errorf("invalid AO_HARNESS_UPDATE_INTERVAL %q: must be at least %s", raw, MinHarnessUpdateInterval)
+			return Config{}, errors.Errorf("invalid AO_HARNESS_UPDATE_INTERVAL %q: must be at least %s", raw, MinHarnessUpdateInterval)
 		}
 		cfg.HarnessUpdateInterval = d
 	}
@@ -478,7 +482,7 @@ func Load() (Config, error) {
 	if raw := os.Getenv("AO_TELEMETRY_REMOTE"); raw != "" {
 		remote, err := parseTelemetryRemote(raw)
 		if err != nil {
-			return Config{}, fmt.Errorf("invalid AO_TELEMETRY_REMOTE %q: %w", raw, err)
+			return Config{}, errors.Errorf("invalid AO_TELEMETRY_REMOTE %q: %w", raw, err)
 		}
 		cfg.Telemetry.Remote = remote
 	}
@@ -502,12 +506,12 @@ func Load() (Config, error) {
 		if err != nil {
 			days, derr := strconv.Atoi(raw)
 			if derr != nil || days < 1 || uint64(days) > uint64((1<<63-1)/(24*time.Hour)) {
-				return Config{}, fmt.Errorf("invalid AO_TELEMETRY_RETENTION %q: must be a Go duration (e.g. 720h) or a number of days", raw)
+				return Config{}, errors.Errorf("invalid AO_TELEMETRY_RETENTION %q: must be a Go duration (e.g. 720h) or a number of days", raw)
 			}
 			d = time.Duration(days) * 24 * time.Hour
 		}
 		if d < 24*time.Hour {
-			return Config{}, fmt.Errorf("invalid AO_TELEMETRY_RETENTION %q: minimum is 1 day (24h)", raw)
+			return Config{}, errors.Errorf("invalid AO_TELEMETRY_RETENTION %q: minimum is 1 day (24h)", raw)
 		}
 		cfg.Telemetry.LocalRetention = d
 	}
@@ -591,7 +595,7 @@ func Load() (Config, error) {
 		cfg.AgentBrowserURL = u
 		cfg.AgentBrowserToken = strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_TOKEN"))
 		if cfg.AgentBrowserToken == "" {
-			return Config{}, fmt.Errorf("AO_AGENT_BROWSER_URL is set but AO_AGENT_BROWSER_TOKEN is empty: the agent browser refuses every request without its token")
+			return Config{}, errors.Errorf("AO_AGENT_BROWSER_URL is set but AO_AGENT_BROWSER_TOKEN is empty: the agent browser refuses every request without its token")
 		}
 	}
 
@@ -605,9 +609,9 @@ func Load() (Config, error) {
 }
 
 // telemetryEnvKeys are the variables the desktop stamps on the daemon so it
-// exports product telemetry. Load reads them once; nothing else in the daemon
-// does.
+// exports product telemetry. Startup consumes them before scrubbing.
 var telemetryEnvKeys = []string{
+	"AO_TELEMETRY_CI",
 	"AO_TELEMETRY_EVENTS",
 	"AO_TELEMETRY_METRICS",
 	"AO_TELEMETRY_REMOTE",
@@ -643,7 +647,7 @@ func parseToggleEnv(name, raw string) (bool, error) {
 	case "off", "false", "0", "no":
 		return false, nil
 	default:
-		return false, fmt.Errorf("%s must be off|on", name)
+		return false, errors.Errorf("%s must be off|on", name)
 	}
 }
 
@@ -654,7 +658,7 @@ func parseTelemetryRemote(raw string) (TelemetryRemote, error) {
 	case TelemetryRemotePostHog:
 		return TelemetryRemotePostHog, nil
 	default:
-		return "", fmt.Errorf("must be off|posthog")
+		return "", errors.Errorf("must be off|posthog")
 	}
 }
 
@@ -697,7 +701,7 @@ func parseHostTokenMap(name, raw string) (map[string]string, error) {
 		// Reject tokens containing '=' — they would be ambiguous on re-parse
 		// and likely indicate a malformed entry (e.g. host=token=with=equals).
 		if strings.ContainsRune(token, '=') {
-			return nil, fmt.Errorf("invalid %s entry %q: token contains '='", name, entry)
+			return nil, errors.Errorf("invalid %s entry %q: token contains '='", name, entry)
 		}
 		tokens[host] = token
 	}
@@ -712,10 +716,10 @@ func parseCloudControlPlaneURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("invalid AO_CLOUD_CONTROL_PLANE_URL %q: %w", raw, err)
+		return "", errors.Errorf("invalid AO_CLOUD_CONTROL_PLANE_URL %q: %w", raw, err)
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", fmt.Errorf("invalid AO_CLOUD_CONTROL_PLANE_URL %q: must be an http(s) URL", raw)
+		return "", errors.Errorf("invalid AO_CLOUD_CONTROL_PLANE_URL %q: must be an http(s) URL", raw)
 	}
 	return trimmed, nil
 }
@@ -725,13 +729,13 @@ func parseCloudControlPlaneURL(raw string) (string, error) {
 func parseAgentBrowserURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("invalid AO_AGENT_BROWSER_URL %q: %w", raw, err)
+		return "", errors.Errorf("invalid AO_AGENT_BROWSER_URL %q: %w", raw, err)
 	}
 	host := u.Hostname()
 	ip := net.ParseIP(host)
 	loopback := strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 	if u.Scheme != "http" || u.User != nil || u.RawQuery != "" || !loopback {
-		return "", fmt.Errorf("invalid AO_AGENT_BROWSER_URL %q: must be a loopback http URL without credentials or query", raw)
+		return "", errors.Errorf("invalid AO_AGENT_BROWSER_URL %q: must be a loopback http URL without credentials or query", raw)
 	}
 	return strings.TrimRight(raw, "/"), nil
 }
@@ -742,10 +746,10 @@ func parseAgentBrowserURL(raw string) (string, error) {
 func parsePositiveDuration(name, raw string) (time.Duration, error) {
 	d, err := time.ParseDuration(raw)
 	if err != nil {
-		return 0, fmt.Errorf("invalid %s %q: %w", name, raw, err)
+		return 0, errors.Errorf("invalid %s %q: %w", name, raw, err)
 	}
 	if d <= 0 {
-		return 0, fmt.Errorf("invalid %s %q: must be > 0", name, raw)
+		return 0, errors.Errorf("invalid %s %q: must be > 0", name, raw)
 	}
 	return d, nil
 }
@@ -794,7 +798,7 @@ func resolveDataDir() (string, error) {
 func defaultStateDir() (string, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve state dir: %w", err)
+		return "", errors.Errorf("resolve state dir: %w", err)
 	}
 	return filepath.Join(homeDir, ".ao"), nil
 }
@@ -808,7 +812,7 @@ func defaultStateDir() (string, error) {
 func absOverride(name, p string) (string, error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		return "", fmt.Errorf("resolve %s %q: %w", name, p, err)
+		return "", errors.Errorf("resolve %s %q: %w", name, p, err)
 	}
 	return abs, nil
 }

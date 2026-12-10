@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createCloudCpClient, MAX_GITHUB_REPOSITORY_DESCRIPTION, retryAfterMs } from "./client";
 import { CloudCpAuthError, CloudCpError } from "./errors";
@@ -378,6 +379,10 @@ describe("cloud control-plane session lifecycle", () => {
 		expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1");
 		expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/settings");
 		expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PATCH", body: JSON.stringify({ config: { autoReview: false } }) }));
+		const headers = new Headers(fetchMock.mock.calls[1]?.[1]?.headers);
+		expect(headers.get("X-AO-Client-Agents")).toBe("claude-code,codex,cursor,opencode,agy");
+		expect(headers.get("Authorization")).toBe("Bearer token");
+		expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has("X-AO-Client-Agents")).toBe(false);
 	});
 	it("reads an organization's members from its encoded members route", async () => {
 		const members = [{ userId: "u-1", email: "asha@acme.dev", displayName: "Asha Rao", role: "owner", createdAt: "2026-11-01T00:00:00Z" }];

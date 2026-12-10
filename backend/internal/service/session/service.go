@@ -46,6 +46,7 @@ type Store interface {
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error)
 	SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error)
+	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
@@ -280,6 +281,9 @@ type Service struct {
 	branchMissingBases map[domain.SessionID]string
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
+	// createdPRClaims holds the session and URL of each created PR being
+	// claimed in the background, so one PR reported twice is claimed once.
+	createdPRClaims sync.Map
 	// signalCapable reports whether a harness has a hook pipeline that can
 	// deliver activity signals at all. Only capable harnesses are eligible for
 	// the no_signal downgrade: a hook-less harness staying silent forever is
@@ -719,17 +723,26 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	// The manager records step timings and the launch it chose here; the
 	// outcome event reads them, from the background for an async Chat start.
 	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
-	firstSession, err := s.isFirstSession(ctx)
-	if err != nil {
-		return domain.SessionRecord{}, 0, 0, errors.Errorf("count sessions: %w", err)
+	// The first-run chat's own agent never takes the install's first-session
+	// claim: the person's first session of their own keeps it.
+	exempt := !claimsFirstSession(cfg.RequestedOutput)
+	firstSession := false
+	if !exempt {
+		var err error
+		firstSession, err = s.isFirstSession(ctx)
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("count sessions: %w", err)
+		}
+		// Registered before Spawn writes its seed row, so a concurrent spawn that
+		// sees that row cannot take this spawn's first_for_install claim.
+		s.firstSession.begin(firstSession)
 	}
-	// Registered before Spawn writes its seed row, so a concurrent spawn that
-	// sees that row cannot take this spawn's first_for_install claim.
-	s.firstSession.begin(firstSession)
 	createdBy := s.spawnCreatedBy(ctx, cfg)
+	// The first controller start reads it before recordCreatedBy below stores it.
+	cfg.CreatedBy = createdBy
 	// An asynchronous Chat start answers before it is usable; the provision
 	// observer then owns the outcome (spawn_outcome.go) and reads these facts.
-	acc := &spawnAcceptance{start: start, createdBy: createdBy, firstEligible: firstSession, project: project, autoSpawn: autoSpawnAttemptFrom(ctx)}
+	acc := &spawnAcceptance{start: start, createdBy: createdBy, firstEligible: firstSession, firstExempt: exempt, project: project, autoSpawn: autoSpawnAttemptFrom(ctx)}
 	rec, promptBytes, systemPromptBytes, err := s.manager.Spawn(context.WithValue(ctx, spawnAcceptanceKey{}, acc), cfg)
 	err = sessionmanager.ClassifySpawnError(ctx, sessionmanager.RelabelSpawnTimeout(err, ctx))
 	answeredMs := s.monoNow().Sub(start).Milliseconds()
@@ -742,7 +755,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 				return domain.SessionRecord{}, 0, 0, err
 			}
 		}
-		s.firstSession.finish(s.milestones, firstSession, false)
+		s.finishFirstSession(exempt, firstSession, false)
 		elapsed := answeredMs
 		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
@@ -753,7 +766,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		return rec, promptBytes, systemPromptBytes, nil
 	}
 	// Claimed even when telemetry is off: the marker describes the install.
-	firstForInstall, firstKnown := s.firstSession.finish(s.milestones, firstSession, true)
+	firstForInstall, firstKnown := s.finishFirstSession(exempt, firstSession, true)
 	elapsed := answeredMs
 	facts := s.spawnFactsFromRequest(ctx, createdBy, true)
 	s.emitSpawned(rec, elapsed, elapsed, firstForInstall, firstKnown, facts)
@@ -802,6 +815,22 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 	return rec, nil
 }
 
+// claimsFirstSession reports whether a session with this requested output
+// can be the install's first: the first-run onboarding chat's own agent is
+// not (docs/onboarding.md), so it neither takes nor blocks the claim.
+func claimsFirstSession(output domain.RequestedOutput) bool {
+	return output != domain.RequestedOutputOnboarding
+}
+
+// finishFirstSession is firstSession.finish for a spawn that takes part in the
+// claim; an exempt one reports nothing and never claims the durable marker.
+func (s *Service) finishFirstSession(exempt, eligible, succeeded bool) (first, known bool) {
+	if exempt {
+		return false, false
+	}
+	return s.firstSession.finish(s.milestones, eligible, succeeded)
+}
+
 func (s *Service) isFirstSession(ctx context.Context) (bool, error) {
 	if s.store == nil {
 		return false, nil
@@ -811,7 +840,7 @@ func (s *Service) isFirstSession(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	for _, row := range rows {
-		if !row.IsTaskPreparation {
+		if !row.IsTaskPreparation && claimsFirstSession(row.RequestedOutput) {
 			return false, nil
 		}
 	}
@@ -876,6 +905,12 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 	}
 	if facts.createdBy.Valid() {
 		payload["created_by"] = string(facts.createdBy)
+	}
+	// onboarding marks the first-run chat's own agent, which the chat-first
+	// test must not count as a session the person started. Only the known
+	// kinds are sent: an imported session's stored value is not checked.
+	if rec.RequestedOutput != "" && rec.RequestedOutput.Valid() {
+		payload["requested_output"] = string(rec.RequestedOutput)
 	}
 	// Absent for spawns that no client request started (schedules, intake).
 	if facts.surface != "" {
@@ -1119,7 +1154,7 @@ func (s *Service) SpawnOrchestrator(
 		for _, orch := range existing {
 			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
 			_ = s.sendRetireNotice(retireCtx, orch.ID)
-			retireErr := s.manager.RetireForReplacement(retireCtx, orch.ID)
+			retireErr := s.manager.RetireForReplacement(ports.WithStopReport(retireCtx), orch.ID)
 			// A failed cleanup can follow a successful terminal transition.
 			s.recordKillOutcome(retireCtx, before, live, retireErr)
 			if retireErr != nil {
@@ -1452,7 +1487,7 @@ func restoreModeView(mode sessionmanager.RestoreMode) RestoreModeView {
 func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	freed, err := s.manager.Kill(ctx, id)
+	freed, err := s.manager.Kill(ports.WithStopReport(ctx), id)
 	s.recordKillOutcome(ctx, before, live, err)
 	if err != nil {
 		apiErr := toAPIError(err)
@@ -1470,7 +1505,7 @@ func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	result, err := s.manager.RequestKill(ctx, id)
+	result, err := s.manager.RequestKill(ports.WithStopReport(ctx), id)
 	// Terminal intent is acknowledged even while cleanup still runs: the
 	// session has ended for the user, also when a later step then failed.
 	s.recordKillOutcome(ctx, before, live, err)
@@ -1719,6 +1754,19 @@ func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewUR
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	return s.Get(ctx, id)
+}
+
+// SetOwner records the outside bot that owns a session, or clears it with
+// empty values.
+func (s *Service) SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) error {
+	updated, err := s.store.SetSessionOwner(ctx, id, ownerID, ownerName, time.Now().UTC())
+	if err != nil {
+		return errors.Errorf("set owner %s: %w", id, err)
+	}
+	if !updated {
+		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return nil
 }
 
 // SetTerminateOnPRMerge persists the user's merge-completion lifecycle policy

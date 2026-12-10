@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { WEEKDAY_CODES, buildRRuleFromSchedule, describeSchedule, nextScheduledRun, parseHourMinute, parseTimeValue, scheduleFieldsFromRRule } from "./automation-schedule";
 

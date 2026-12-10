@@ -5,13 +5,14 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Reserve the private export before the native CLI can publish its IDs. This
@@ -167,7 +168,7 @@ func verifyKiloPublishedImport(ctx context.Context, db *sql.DB, nativeID, cwd st
 	var directory string
 	var workspace sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT directory, workspace_id FROM session WHERE id = ?`, nativeID).Scan(&directory, &workspace); err != nil {
-		return fmt.Errorf("confirm imported kilo identity: %w", err)
+		return errors.Errorf("confirm imported kilo identity: %w", err)
 	}
 	if filepath.Clean(directory) != cwd || (workspace.Valid && workspace.String != "") {
 		return errors.New("imported kilo execution location does not match the worktree")

@@ -32,7 +32,7 @@ export function AgentAvatar({
 				? { "aria-hidden": true }
 				: { "aria-label": provider, role: "img", title: provider };
 		return (
-			<span {...pairAccessibility} className={cn("inline-flex size-icon-xl shrink-0", className)}>
+			<span {...pairAccessibility} className={cn("inline-flex size-icon-lg shrink-0", className)}>
 				<img alt="" className="size-full object-contain dark:hidden" draggable={false} src={logo.light} />
 				<img alt="" className="hidden size-full object-contain dark:block" draggable={false} src={logo.dark} />
 			</span>
@@ -46,7 +46,7 @@ export function AgentAvatar({
 		return (
 			<img
 				{...imageAccessibility}
-				className={cn("size-icon-xl shrink-0 object-contain", className)}
+				className={cn("size-icon-lg shrink-0 object-contain", className)}
 				draggable={false}
 				src={logo}
 			/>
@@ -61,7 +61,7 @@ export function AgentAvatar({
 		<span
 			{...fallbackAccessibility}
 			className={cn(
-				"inline-flex size-icon-xl shrink-0 items-center justify-center text-caption font-bold uppercase leading-none text-muted-foreground",
+				"inline-flex size-icon-lg shrink-0 items-center justify-center text-caption font-bold uppercase leading-none text-muted-foreground",
 				className,
 			)}
 		>

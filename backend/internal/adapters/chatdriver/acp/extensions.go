@@ -3,13 +3,12 @@ package acp
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -172,7 +171,7 @@ func (c *conversation) recordPersistentInteraction(
 	}
 	raw, err := c.conn.CallExtension(ctx, persistenthost.ACPInteractionCommandMethod, command)
 	if err != nil {
-		return "", fmt.Errorf("record persistent ACP interaction: %w", err)
+		return "", errors.Errorf("record persistent ACP interaction: %w", err)
 	}
 	var accepted struct {
 		EventID string `json:"eventId"`

@@ -1,91 +1,33 @@
 import { useNavigate } from "@tanstack/react-router";
-import { ListTodo, PanelRight } from "@/components/app-icons";
+import { PanelRight } from "@/components/app-icons";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLeaveBot } from "../../hooks/useBotReturnPlace";
-import { type Bot, isBotNotFound, useBot, useBotLastMessage, useUpdateBot } from "../../hooks/useBots";
+import { type Bot, isBotNotFound, useBot, useBotLastMessage } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { useSettings } from "../../hooks/useSettings";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
-import { isBotChatItemVisible } from "../../lib/bot-chat";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { apiErrorMessage } from "../../lib/api-client";
-import { SessionChatSurface } from "../chat/SessionChatSurface";
+import { useBotChatStyle } from "../../stores/ui-store";
 import { noDragStyle, PageTopbar } from "../PageTopbar";
 import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
-import { useSidebar } from "../ui/sidebar";
-import { BotLookPopover } from "./BotLookPopover";
+import { BotChatReader } from "./BotChatReader";
 import { BotMascot } from "./BotMascot";
-import { BotOverviewCard, type BotPanelSection } from "./BotOverviewCard";
 import { BotPanel } from "./BotPanel";
-import { BotRepoTray } from "./BotRepoTray";
-import { BotSetup, BotSetupRecords } from "./BotSetup";
+import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords } from "./BotSetup";
 
 // The bot panel uses a session panel's rail, but keeps a width of its own.
-const SIZING = { ...inspectorSizing("summary"), storageKey: "ao.bots.panelWidthPx" };
-const OVERVIEW_HIDDEN_KEY = "ao.bots.overviewHidden";
-
-function readOverviewHidden() {
-	try {
-		return window.localStorage.getItem(OVERVIEW_HIDDEN_KEY) === "true";
-	} catch {
-		return false;
-	}
-}
-
-/** Whether the overview card is hidden: once hidden it stays hidden, across reloads. */
-function useOverviewHidden(): [boolean, (hidden: boolean) => void] {
-	const [hidden, setHidden] = useState(readOverviewHidden);
-	const set = (next: boolean) => {
-		setHidden(next);
-		try {
-			window.localStorage.setItem(OVERVIEW_HIDDEN_KEY, String(next));
-		} catch {
-			// Storage may be unavailable; the choice still holds for this run.
-		}
-	};
-	return [hidden, set];
-}
-
-/**
- * Hides the sidebar while `active` (a bot's first page) and brings it back
- * once that ends, if this page was what hid it. Opening the sidebar by hand
- * in between is left alone. It reads the sidebar's latest state from a ref and
- * runs only when `active` changes (and on leaving): the shell's setOpen toggles,
- * and a stale one run on every sidebar change shut the sidebar again right
- * after the user opened it.
- */
-function useSidebarHiddenWhile(active: boolean) {
-	const sidebar = useSidebar();
-	const latest = useRef(sidebar);
-	latest.current = sidebar;
-	const hidIt = useRef(false);
-	useEffect(() => {
-		const { open, setOpen } = latest.current;
-		if (active && open && !hidIt.current) {
-			hidIt.current = true;
-			setOpen(false);
-		}
-		if (!active && hidIt.current) {
-			hidIt.current = false;
-			if (!open) setOpen(true);
-		}
-	}, [active]);
-	useEffect(() => () => {
-		const { open, setOpen } = latest.current;
-		if (hidIt.current && !open) setOpen(true);
-	}, []);
-}
+// Narrower than a session panel's 500px by default.
+const SIZING = { ...inspectorSizing("summary"), defaultWidth: 380, storageKey: "ao.bots.panelWidthPx" };
 
 function BotHeader({ bot }: { bot: Bot }) {
-	const repos = bot.repos.map((repo) => repo.name).join(", ");
 	return (
 		<div className="flex min-w-0 items-center gap-2" style={noDragStyle}>
 			<BotMascot color={bot.color} size="sm" />
 			<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{bot.name}</h1>
-			{repos ? <span className="min-w-0 truncate text-xs text-muted-foreground" title={repos}>{repos}</span> : null}
 		</div>
 	);
 }
@@ -100,12 +42,12 @@ function Notice({ children, alert }: { children: string; alert?: boolean }) {
 
 /**
  * A bot's chat: the ordinary chat view on the bot's home session, under a
- * header with the bot's mascot, name and repos. A new bot (no messages, no
- * repos) first shows its setup page, with the sidebar out of the way: its
- * questions, answered in place and saved to the bot, never sent to it. Once
+ * header with the bot's mascot and name. A new bot (no messages, no
+ * repos) opens on its chat, which asks the setup questions as the bot's first
+ * message: answered in place and saved to
+ * the bot, never sent to it. Once
  * setup is done the page is the chat, with the answers at the top of the
- * thread, a small overview card at the right, and the details in the same
- * rail a session's panel uses. Only the user's messages and the bot's replies
+ * thread and the details in the same rail a session's panel uses. Only the user's messages and the bot's replies
  * are drawn; worker reports and other messages the user did not write are
  * hidden by origin. Renders nothing, and goes home, while the Bots Experience is off.
  */
@@ -132,9 +74,12 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- leave once when the bot turns out to be gone
 	}, [gone]);
 	const homeSessionId = bot?.homeSessionId ?? "";
-	const { data: home } = useWorkspaceSession(homeSessionId, undefined, Boolean(homeSessionId));
+	const homeQuery = useWorkspaceSession(homeSessionId, undefined, Boolean(homeSessionId));
+	const home = homeQuery.data;
+	// The home session's read is done and found nothing (it failed, or the session is gone).
+	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
 	const lastMessage = useBotLastMessage(enabled && homeSessionId ? homeSessionId : undefined);
-	const update = useUpdateBot();
+	const chatStyle = useBotChatStyle(botId);
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot?.id);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
@@ -144,9 +89,12 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	useEffect(() => {
 		if (setupActive && !setupRecord) setSetupRecord({});
 	}, [setupActive, setupRecord, setSetupRecord]);
-	useSidebarHiddenWhile(setupActive);
-	const [overviewHidden, setOverviewHidden] = useOverviewHidden();
-	const [focus, setFocus] = useState<BotPanelSection>();
+	// A bot nobody has written to yet shows its greeting at once: the chat's
+	// "Setting up session" row stays out of the way unless the start fails. The
+	// session's own last-sent time ends that at once when the first message goes,
+	// so the row is back for it without waiting for the last-message poll. A read
+	// still out or failed says nothing, so a restarting bot still shows its start.
+	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {
@@ -159,38 +107,25 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 		if (isLoading) return <Notice>{t("bots.loading")}</Notice>;
 		return <Notice alert>{error ? apiErrorMessage(error, t("bots.loadFailed")) : t("bots.loadFailed")}</Notice>;
 	}
-	const showOverview = !setupActive && !panelOpen && !overviewHidden;
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
 			<PageTopbar
 				lead={<BotHeader bot={bot} />}
 				actions={
 					<div className="flex items-center gap-1" style={noDragStyle}>
-						{setupActive || panelOpen ? null : (
+						{/* Hidden, with the composer, while the setup questions are open. */}
+						{setupActive ? null : (
 							<Button
 								variant="quiet"
 								size="icon-sm"
-								aria-label={overviewHidden ? t("bots.overview.show") : t("bots.overview.hide")}
-								title={overviewHidden ? t("bots.overview.show") : t("bots.overview.hide")}
-								aria-pressed={!overviewHidden}
-								onClick={() => setOverviewHidden(!overviewHidden)}
+								aria-label={t("bots.togglePanel")}
+								title={t("bots.togglePanel")}
+								aria-pressed={panelOpen}
+								onClick={() => onPanelOpenChange(!panelOpen)}
 							>
-								<ListTodo aria-hidden="true" />
+								<PanelRight aria-hidden="true" />
 							</Button>
 						)}
-						<Button
-							variant="quiet"
-							size="icon-sm"
-							aria-label={t("bots.togglePanel")}
-							title={t("bots.togglePanel")}
-							aria-pressed={panelOpen}
-							onClick={() => {
-								setFocus(undefined);
-								onPanelOpenChange(!panelOpen);
-							}}
-						>
-							<PanelRight aria-hidden="true" />
-						</Button>
 					</div>
 				}
 			/>
@@ -201,42 +136,52 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 					"--session-inspector-max-width": inspectorMaxWidthCss(SIZING.maxPercent, SIZING.chatMinWidth),
 					"--session-inspector-motion-duration": `${INSPECTOR_SPRING_MS}ms`,
 					"--session-inspector-motion-easing": INSPECTOR_SPRING_EASING,
+					// This split starts under the page's top bar, not at the window's top
+					// like a session's, so its panels' fills start at its own top edge.
+					// Without this the floating frame drops them one more bar height.
+					"--floating-panel-top": "0px",
 				} as CSSProperties}
 			>
 				<div data-panel="" className="relative flex min-w-0 flex-1">
-					<div className="relative min-w-0 flex-1">
+					<div className="relative min-w-0 flex-1" data-setup-open={setupActive || undefined}>
 						{!homeSessionId ? (
 							<Notice alert>{t("bots.noHome")}</Notice>
-						) : setupActive && setupRecord ? (
-							<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
-						) : setupActive || setupUnknown ? (
+						) : (setupActive && !setupRecord) || setupUnknown ? (
 							<Notice>{t("bots.loading")}</Notice>
 						) : home ? (
-							<SessionChatSurface
-								key={home.id}
-								session={home}
-								itemFilter={isBotChatItemVisible}
-								welcomeHeading={t("bots.page.title")}
-								welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={update.isPending} onChange={(color) => update.mutate({ botId: bot.id, color })} />}
-								welcomePrompts={false}
-								composerTray={<BotRepoTray bot={bot} />}
-								timelineStart={setupRecord?.done ? <BotSetupRecords record={setupRecord} /> : undefined}
+							<BotChatReader
+								style={chatStyle}
+								bot={bot}
+								home={home}
+								hideStartup={hideStartup}
+								setupActive={setupActive}
+								// The setup is asked in the chat itself, at the top of the thread, as soon
+								// as the chat opens; afterwards its answers stay there.
+								timelineStart={setupActive && setupRecord ? (
+									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+								) : setupRecord?.done ? (
+									<div className="flex flex-col gap-3.5">
+										<BotSetupGreeting bot={bot} />
+										<BotSetupRecords bot={bot} record={setupRecord} />
+										{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
+										<BotSetupReady bot={bot} />
+									</div>
+								) : undefined}
 							/>
+						) : homeMissing && setupActive && setupRecord ? (
+							// Without its chat the setup still shows on its own, so a new bot can
+							// always pick its repos or choose Add later instead of loading forever.
+							<div className="h-full overflow-y-auto px-6 py-6">
+								<div className="mx-auto w-full max-w-3xl">
+									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+								</div>
+							</div>
+						) : homeMissing ? (
+							<Notice alert>{t("bots.noHome")}</Notice>
 						) : (
 							<Notice>{t("bots.loading")}</Notice>
 						)}
 					</div>
-					{showOverview ? (
-						<div className="w-[17rem] shrink-0 overflow-y-auto pt-3 pr-3 pb-3">
-							<BotOverviewCard
-								bot={bot}
-								onOpen={(section) => {
-									setFocus(section);
-									onPanelOpenChange(true);
-								}}
-							/>
-						</div>
-					) : null}
 				</div>
 				<SessionInspectorRail
 					sessionKey={bot.id}
@@ -247,7 +192,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 					splitRef={splitRef}
 				>
 					<aside aria-label={t("bots.panel")} className="h-full min-h-0 overflow-y-auto">
-						<BotPanel bot={bot} focus={focus} />
+						<BotPanel bot={bot} />
 					</aside>
 				</SessionInspectorRail>
 			</div>
