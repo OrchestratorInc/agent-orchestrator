@@ -8,6 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // The one-time pass runs at most once, even when it fails part way: a second
@@ -39,5 +42,19 @@ func TestArmUsageLimitedTurnsSkipsWhenItCannotRecordThePass(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, usageLimitBackfillMarker)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("marker = %v, want none", err)
+	}
+}
+
+// A start refused for now keeps the scheduled resume; any other failure ends it.
+func TestUsageLimitResumeErrKeepsTemporaryRefusalsRetryable(t *testing.T) {
+	for _, err := range []error{sessionmanager.ErrResumeInProgress, sessionmanager.ErrInterfaceTransitionInProgress, sessionmanager.ErrHarnessInstallActive} {
+		if got := usageLimitResumeErr(err); !errors.Is(got, chatsvc.ErrAgentStartDeferred) || !errors.Is(got, err) {
+			t.Fatalf("usageLimitResumeErr(%v) = %v, want it deferred", err, got)
+		}
+	}
+	for _, err := range []error{nil, sessionmanager.ErrTerminated, sessionmanager.ErrNotResumable} {
+		if got := usageLimitResumeErr(err); errors.Is(got, chatsvc.ErrAgentStartDeferred) {
+			t.Fatalf("usageLimitResumeErr(%v) = %v, want it unchanged", err, got)
+		}
 	}
 }

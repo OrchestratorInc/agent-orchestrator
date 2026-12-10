@@ -144,6 +144,18 @@ const usageLimitBackfillMarker = "usage-limit-auto-resume-armed"
 // Codex's text gives, which a later build learned to read.
 const codexTextBackfillMarker = "usage-limit-auto-resume-armed-codex-text"
 
+// usageLimitResumeErr marks the refusals that start nothing and pass (another
+// operation holds the session, its harness is being installed) as
+// chatsvc.ErrAgentStartDeferred, so a scheduled resume tries again instead of
+// stopping for good.
+func usageLimitResumeErr(err error) error {
+	if errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) ||
+		errors.Is(err, sessionmanager.ErrHarnessInstallActive) {
+		return errors.Errorf("%w: %w", chatsvc.ErrAgentStartDeferred, err)
+	}
+	return err
+}
+
 // armUsageLimitedTurnsOnce runs arm at most once per data dir. The marker is
 // written first: a pass that stops part way is not run again, because it
 // would arm again a prompt a person cancelled in between. A prompt it missed
@@ -922,6 +934,13 @@ func Run(buildVersion string) (retErr error) {
 			}
 			_, err := resume.ResumeAgentWithMode(ctx, id)
 			return err
+		})
+	}
+	if auto, ok := sessMgr.(interface {
+		WakeChatAutomatically(context.Context, domain.SessionID) error
+	}); ok {
+		chatSvc.SetAutoResumeAgentCallback(func(ctx context.Context, id domain.SessionID) error {
+			return usageLimitResumeErr(auto.WakeChatAutomatically(ctx, id))
 		})
 	}
 	if cold, ok := sessMgr.(interface {
