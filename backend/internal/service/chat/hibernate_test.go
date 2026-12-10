@@ -1029,7 +1029,10 @@ func TestBackgroundWakeRetriesAWakeThatRanOutOfTime(t *testing.T) {
 // deadline cuts the load short, the attempt's own context is still live, and
 // the wake is tried again all the same.
 func TestBackgroundWakeRetriesAWakeWhoseHistoryLoadRanOutOfTime(t *testing.T) {
-	defer chatsvc.SetChatWakeLimit(time.Second)()
+	// Nothing waits for this limit: the first attempt ends when the load's
+	// deadline does, and the second succeeds at once. It is generous so the
+	// harness's store calls on a slow runner cannot use it up first.
+	defer chatsvc.SetChatWakeLimit(10 * time.Second)()
 	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, n int32) error {
 		if n > 1 {
 			return nil
