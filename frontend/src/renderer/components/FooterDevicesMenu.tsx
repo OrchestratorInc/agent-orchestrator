@@ -55,6 +55,22 @@ function withDeadline(signal: AbortSignal): AbortSignal {
 	return AbortSignal.any([signal, deadline]);
 }
 
+/**
+ * A request run under the menu's deadline. A deadline that fires while the body
+ * is still being read rejects with a plain AbortError, not the TimeoutError it
+ * was given, so the failure is told apart by the signal that ended it: the
+ * deadline fired and the caller did not cancel. Either way it still rejects.
+ */
+async function deadlined<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+	const bounded = withDeadline(signal);
+	try {
+		return await run(bounded);
+	} catch (error) {
+		if (bounded !== signal && bounded.aborted && !signal.aborted) markExpectedTimeout(error);
+		throw error;
+	}
+}
+
 type View = "list" | "pair";
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
@@ -144,7 +160,7 @@ export function FooterDevicesMenu({
 	const rosterAnsweredStart = useRef(0);
 	const fetchRoster = async (signal: AbortSignal) => {
 		const started = ++rosterStarts.current;
-		const list = await fetchDevices({ signal: withDeadline(signal) });
+		const list = await deadlined(signal, (bounded) => fetchDevices({ signal: bounded }));
 		rosterAnsweredStart.current = started;
 		return list;
 	};
@@ -157,7 +173,7 @@ export function FooterDevicesMenu({
 	});
 	const status = useQuery({
 		queryKey: mobileStatusQueryKey,
-		queryFn: ({ signal }) => fetchMobileStatus({ signal: withDeadline(signal) }),
+		queryFn: ({ signal }) => deadlined(signal, (bounded) => fetchMobileStatus({ signal: bounded })),
 		enabled: open,
 		// A failure shows at once with Try again, as the list and code do.
 		retry: false,
@@ -178,7 +194,7 @@ export function FooterDevicesMenu({
 	const canShowCode = enabled && Boolean(readStatus?.endpoints?.[0]);
 	const code = useQuery({
 		queryKey: mobilePairingCodeQueryKey,
-		queryFn: ({ signal }) => fetchPairingCode({ signal: withDeadline(signal) }),
+		queryFn: ({ signal }) => deadlined(signal, (bounded) => fetchPairingCode({ signal: bounded })),
 		enabled: pairing && canShowCode,
 		refetchInterval: PAIRING_CODE_REFRESH_MS,
 		// A hidden window still swaps the code before it expires.
