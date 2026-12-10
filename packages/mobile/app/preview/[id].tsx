@@ -1,6 +1,6 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Alert, BackHandler, Platform, StyleSheet, Text, View } from "react-native";
 import { isAppActive } from "../../lib/appStatePoll";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
@@ -13,18 +13,16 @@ import type { ApprovalCard, ApprovalDecision } from "../../lib/approvals/types";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { rowDividerWidth } from "../../lib/divider";
-import { SelectionComposer, type ComposerAction } from "../../lib/files/components";
 import { ReviewButton } from "../../lib/files/ReviewButton";
 import { reviewKey } from "../../lib/files/reviewStore";
 import { haptics } from "../../lib/haptics";
 import { heldPreview, hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
-import { ANNOTATE_CLEAR_SCRIPT, ANNOTATE_PICKER_SCRIPT, annotateModeScript, parseAnnotatePick } from "../../lib/preview/annotatePicker";
+import { annotateOverlayScript, annotateSyncScript, parseAnnotateMessage, type AnnotateTheme } from "../../lib/preview/annotatePicker";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { addPreviewComment, previewCommentLabel, previewCommentMessages, previewComments, removePreviewComments, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
-import type { BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
+import { addPreviewComment, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
@@ -143,36 +141,43 @@ function SessionPreviewContent() {
 		web.current?.reload();
 	}, [config]);
 
-	// Comment mode, as the desktop browser's annotate mode: a tap on the app
-	// preview picks an element, and a comment on it is sent to the agent now or
-	// queued with the session's others (see previewComments).
+	// Comment mode, the desktop browser's annotate mode on the phone: the page's
+	// overlay (annotatePicker) outlines a tapped element and opens the desktop's
+	// composer beside it; an added comment is a numbered marker there. The screen
+	// keeps the comments (see previewComments) and sends them as desktop does.
 	const [commenting, setCommenting] = useState(false);
-	const [picked, setPicked] = useState<{ context: BrowserAnnotationContext; key: number } | null>(null);
+	const [composing, setComposing] = useState(false);
 	const [commentBusy, setCommentBusy] = useState(false);
-	const [commentError, setCommentError] = useState<string>();
 	const [commentNotice, setCommentNotice] = useState<string>();
 	const commentsKey = reviewKey(currentHostId ?? undefined, sessionID);
 	const queuedComments = usePreviewComments(commentsKey);
 	const commentMode = commenting && showingApp;
-	const syncCommentMode = useCallback(() => {
-		web.current?.injectJavaScript(annotateModeScript(commentMode, t.blue));
-	}, [commentMode, t.blue]);
-	useEffect(syncCommentMode, [syncCommentMode]);
-	const closePicked = useCallback(() => {
-		Keyboard.dismiss();
-		setPicked(null);
-		setCommentError(undefined);
-		web.current?.injectJavaScript(ANNOTATE_CLEAR_SCRIPT);
-	}, []);
+	// Signs the overlay's messages; the page never sees it. One per web view.
+	const overlayToken = useMemo(() => `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`, []);
+	const overlayScript = useMemo(() => annotateOverlayScript(overlayToken), [overlayToken]);
+	const overlayTheme = useMemo((): AnnotateTheme => ({
+		background: t.bgElevated,
+		foreground: t.textPrimary,
+		muted: t.bgElevatedHover,
+		mutedForeground: t.textSecondary,
+		border: t.borderDefault,
+		accent: t.accent,
+		accentForeground: t.onAccent,
+	}), [t]);
+	const marks = useMemo(() => previewCommentMarks(queuedComments), [queuedComments]);
+	const syncOverlay = useCallback(() => {
+		web.current?.injectJavaScript(annotateSyncScript({ enabled: commentMode, theme: overlayTheme, marks }));
+	}, [commentMode, marks, overlayTheme]);
+	useEffect(syncOverlay, [syncOverlay]);
 	const toggleCommenting = useCallback(() => {
 		haptics.select();
-		if (commenting) closePicked();
+		setComposing(false);
 		setCommenting(!commenting);
-	}, [closePicked, commenting]);
+	}, [commenting]);
 	// Leaving the app view, or another session, ends comment mode; queued comments stay.
 	useEffect(() => {
 		setCommenting(false);
-		setPicked(null);
+		setComposing(false);
 	}, [showingApp, sessionID, routeHostId]);
 	useEffect(() => {
 		if (!commentNotice) return;
@@ -182,55 +187,42 @@ function SessionPreviewContent() {
 	}, [commentNotice]);
 	const onWebMessage = useCallback((event: WebViewMessageEvent) => {
 		if (!commentMode) return;
-		const context = parseAnnotatePick(event.nativeEvent.data);
-		if (!context) return;
-		haptics.select();
-		setCommentError(undefined);
-		setPicked((current) => ({ context, key: (current?.key ?? 0) + 1 }));
-	}, [commentMode]);
-	// Sends `comments` one page at a time; each message the daemon accepts drops
-	// the comments it carried from the queue, so a failure keeps only the rest.
-	const deliverComments = useCallback(async (comments: readonly PreviewComment[]) => {
-		const target = currentConfig.current;
-		if (!target) throw new AoError("PREVIEW_COMMENT_OFFLINE", "Not connected to this machine.");
-		for (const { message, ids } of previewCommentMessages(comments)) {
-			await sendMessage(target, sessionID, message, { userAuthored: true });
-			removePreviewComments(commentsKey, ids);
+		const message = parseAnnotateMessage(event.nativeEvent.data, overlayToken);
+		if (!message) return;
+		const known = (id: string) => previewComments(commentsKey).some((comment) => comment.id === id);
+		switch (message.action) {
+			case "composing":
+				if (message.open) haptics.select();
+				setComposing(message.open);
+				return;
+			case "add":
+				addPreviewComment(commentsKey, message.context, message.body);
+				haptics.success();
+				return;
+			case "update":
+				if (known(message.id)) updatePreviewComment(commentsKey, message.id, message.body);
+				return;
+			case "remove":
+				if (known(message.id)) removePreviewComments(commentsKey, [message.id]);
+				return;
 		}
-	}, [commentsKey, sessionID]);
-	const actOnPicked = useCallback(async (action: ComposerAction, text: string) => {
-		if (!picked) return;
-		const body = text.trim();
-		if (action === "comment") {
-			addPreviewComment(commentsKey, picked.context, body);
-			haptics.success();
-			closePicked();
-			setCommentNotice("Comment added. Send it with the others when you're ready.");
-			return;
-		}
-		setCommentBusy(true);
-		setCommentError(undefined);
-		const comment = addPreviewComment(commentsKey, picked.context, body);
-		try {
-			await deliverComments([comment]);
-			haptics.success();
-			closePicked();
-			setCommentNotice("Sent. The agent's reply appears in the session.");
-		} catch (cause) {
-			removePreviewComments(commentsKey, [comment.id]);
-			haptics.error();
-			setCommentError(userFacingError(cause, "Couldn't send that to the agent."));
-		} finally {
-			setCommentBusy(false);
-		}
-	}, [closePicked, commentsKey, deliverComments, picked]);
+	}, [commentMode, commentsKey, overlayToken]);
+	// Sends the queue one page at a time; each message the daemon accepts drops
+	// the comments it carried, so a failure keeps only the rest. As on desktop,
+	// sending ends comment mode.
 	const sendQueued = useCallback(async () => {
 		const pending = previewComments(commentsKey);
+		const target = currentConfig.current;
 		if (!pending.length) return;
 		setCommentBusy(true);
 		try {
-			await deliverComments(pending);
+			if (!target) throw new AoError("PREVIEW_COMMENT_OFFLINE", "Not connected to this machine.");
+			for (const { message, ids } of previewCommentMessages(pending)) {
+				await sendMessage(target, sessionID, message, { userAuthored: true });
+				removePreviewComments(commentsKey, ids);
+			}
 			haptics.success();
+			setCommenting(false);
 			setCommentNotice("Sent. The agent's reply appears in the session.");
 		} catch (cause) {
 			haptics.error();
@@ -238,12 +230,15 @@ function SessionPreviewContent() {
 		} finally {
 			setCommentBusy(false);
 		}
-	}, [commentsKey, deliverComments]);
+	}, [commentsKey, sessionID]);
+	// The confirmation lists what goes, so nothing is sent that the reader did not write.
 	const reviewQueued = useCallback(() => {
-		const count = previewComments(commentsKey).length;
-		if (!count || commentBusy) return;
-		const noun = count === 1 ? "comment" : "comments";
-		Alert.alert(`Send ${count} ${noun} to the agent?`, "Each goes with the element it's on and the page's address.", [
+		const pending = previewComments(commentsKey);
+		if (!pending.length || commentBusy) return;
+		const noun = pending.length === 1 ? "comment" : "comments";
+		const byId = new Map(pending.map((comment) => [comment.id, comment]));
+		const summary = previewCommentMarks(pending).map((mark) => `${mark.number}. ${previewCommentLabel(byId.get(mark.id)!.context)}: ${mark.body}`).join("\n");
+		Alert.alert(`Send ${pending.length} ${noun} to the agent?`, summary, [
 			{ text: "Cancel", style: "cancel" },
 			{ text: "Discard", style: "destructive", onPress: () => removePreviewComments(commentsKey, previewComments(commentsKey).map((comment) => comment.id)) },
 			{ text: "Send", style: "default", onPress: () => void sendQueued() },
@@ -350,11 +345,14 @@ function SessionPreviewContent() {
 				onLoadProgress={(event) => setWebProgress(event.nativeEvent.progress)}
 				onLoadEnd={() => {
 					setWebProgress(1);
-					// A new page has the picker off: it follows the mode again.
-					syncCommentMode();
+					// A new page starts with the overlay off: it follows the screen again.
+					syncOverlay();
 				}}
-				injectedJavaScript={ANNOTATE_PICKER_SCRIPT}
+				// Before the page's scripts, so they cannot see the overlay's token.
+				injectedJavaScriptBeforeContentLoaded={overlayScript}
 				onMessage={onWebMessage}
+				// The composer focuses its field when it opens, keyboard and all.
+				keyboardDisplayRequiresUserAction={false}
 				onNavigationStateChange={onWebNavigation}
 				onHttpError={(event) => setPreviewError(previewHttpErrorCopy(event.nativeEvent.statusCode))}
 				onError={(event) => setPreviewError(event.nativeEvent.description || "Couldn't load this preview.")}
@@ -365,22 +363,13 @@ function SessionPreviewContent() {
 				<Text style={styles.webErrorText}>{previewError}</Text>
 				<Button variant="ghost" title="Retry" onPress={reloadApp} />
 			</View> : null}
-			{commentMode && !picked && !commentNotice ? <View pointerEvents="none" style={[styles.commentHint, { top: space.md }]}>
+			{commentMode && !composing && !commentNotice && !queuedComments.length ? <View pointerEvents="none" style={[styles.commentHint, { top: space.md }]}>
 				<Text style={styles.commentHintText}>Tap an element to comment on it</Text>
 			</View> : null}
 			{commentNotice ? <View pointerEvents="none" style={[styles.commentHint, { top: space.md }]}>
 				<Text style={styles.commentHintText}>{commentNotice}</Text>
 			</View> : null}
-			{picked ? (
-				<SelectionComposer
-					key={picked.key}
-					label={previewCommentLabel(picked.context)}
-					busy={commentBusy}
-					error={commentError}
-					onAction={(action, text) => void actOnPicked(action, text)}
-					onClose={closePicked}
-				/>
-			) : <ReviewButton count={queuedComments.length} onPress={reviewQueued} />}
+			{composing ? null : <ReviewButton count={queuedComments.length} onPress={reviewQueued} />}
 		</View>}
 		<ApprovalOverlay subscribe={subscribeSessionApprovals} decide={decideSessionApproval} openedFor={openedApproval} bottom={insets.bottom + space.lg} />
 	</View>;
