@@ -8,6 +8,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -185,4 +186,12 @@ func (p *fakePlugin) ResolveBinary(context.Context) (string, error) {
 func (p *fakePlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
 	p.authCalls++
 	return p.status, nil
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions})
+	if !errors.Is(err, acpdriver.ErrACPSetterUnsupported) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/ompacp")
 }

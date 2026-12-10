@@ -1214,7 +1214,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 				<ProviderMark provider={agent} className="size-5" />
 				<span className="flex min-w-0 flex-1 flex-col">
 					<span className="truncate font-medium">{label}</span>
-					<span className="truncate text-caption text-muted-foreground">{reason}</span>
+					<span className="truncate text-label text-muted-foreground">{reason}</span>
 				</span>
 				<span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-caption font-medium">{action}</span>
 			</OptionMenuItem>

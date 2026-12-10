@@ -47,6 +47,8 @@ var (
 	// resumed. Callers must surface a recovery choice, never silently start a
 	// new provider conversation.
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
+	// ErrSessionOpenElsewhere means another writer owns the native conversation.
+	ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
 	// ErrChatUsageLimited means a usage limit refused resuming the conversation.
 	ErrChatUsageLimited = errors.New("the agent's account is at its usage limit")
 	// ErrChatRecoveryInconclusive means a detached provider host may still own
@@ -388,6 +390,9 @@ type ChatStartConfig struct {
 	// MCPServers are client-supplied tool servers for this provider conversation.
 	// User/provider configuration still loads normally; these are additive.
 	MCPServers []ChatMCPServerConfig
+	// PromptSuggestions asks a provider that writes its own next-message
+	// suggestion after each turn to report it as ChatEventPromptSuggestion.
+	PromptSuggestions bool
 }
 
 // ChatResumeConfig reattaches to a provider conversation after a restart.
@@ -428,6 +433,8 @@ type ChatResumeConfig struct {
 	// See ChatStartConfig.SkillSessionID.
 	SkillSessionID domain.SessionID
 	MCPServers     []ChatMCPServerConfig
+	// See ChatStartConfig.PromptSuggestions.
+	PromptSuggestions bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -855,6 +862,11 @@ type (
 	ChatNativeTurnID interface {
 		NativeTurnID(providerTurnID string) string
 	}
+	// ChatPromptSampler asks the provider for a one-off answer after a settled
+	// turn without adding anything to the conversation.
+	ChatPromptSampler interface {
+		SamplePrompt(ctx context.Context, providerTurnID, prompt string) (string, error)
+	}
 	// ChatForkDeleter removes only a provider fork ID positively registered to
 	// an AO side conversation. The caller must never pass a main thread ID.
 	ChatForkDeleter interface {
@@ -1108,6 +1120,9 @@ const (
 	// conversation can reach, which is what explains a tool call that failed for a
 	// reason the agent had no part in.
 	ChatEventMCPServers ChatEventKind = "mcp.servers"
+	// ChatEventPromptSuggestion carries, in Text, the provider's suggested next
+	// message for the turn that just settled.
+	ChatEventPromptSuggestion ChatEventKind = "prompt.suggestion"
 )
 
 // ChatControllerState is the health of the driver's connection to the provider.

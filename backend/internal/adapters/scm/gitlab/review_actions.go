@@ -1,6 +1,8 @@
 package gitlab
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,14 +21,14 @@ var _ ports.SCMReviewResolver = (*Provider)(nil)
 // username carried by AO is resolved first and existing reviewers are preserved.
 func (p *Provider) RequestReview(ctx context.Context, request ports.SCMReviewRequest) error {
 	if p == nil || p.client == nil {
-		return fmt.Errorf("gitlab scm: review requester is not configured")
+		return errors.Errorf("gitlab scm: review requester is not configured")
 	}
 	if request.PR.Number <= 0 || strings.TrimSpace(request.PR.Repo.Owner) == "" || strings.TrimSpace(request.PR.Repo.Name) == "" {
-		return fmt.Errorf("gitlab scm: invalid merge request reference")
+		return errors.Errorf("gitlab scm: invalid merge request reference")
 	}
 	reviewer := strings.TrimSpace(strings.TrimPrefix(request.Reviewer, "@"))
 	if reviewer == "" {
-		return fmt.Errorf("gitlab scm: reviewer is required")
+		return errors.Errorf("gitlab scm: reviewer is required")
 	}
 
 	client, err := p.clientForRepoErr(request.PR.Repo)
@@ -49,7 +51,7 @@ func (p *Provider) RequestReview(ctx context.Context, request ports.SCMReviewReq
 	}{ReviewerIDs: reviewerIDs})
 	if err != nil {
 		if resp.StatusCode == http.StatusNotFound {
-			return fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+			return errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		}
 		return err
 	}
@@ -59,14 +61,14 @@ func (p *Provider) RequestReview(ctx context.Context, request ports.SCMReviewReq
 // ResolveReviewThread marks a GitLab merge-request discussion as resolved.
 func (p *Provider) ResolveReviewThread(ctx context.Context, request ports.SCMReviewResolveRequest) error {
 	if p == nil || p.client == nil {
-		return fmt.Errorf("gitlab scm: review resolver is not configured")
+		return errors.Errorf("gitlab scm: review resolver is not configured")
 	}
 	if request.PR.Number <= 0 || strings.TrimSpace(request.PR.Repo.Owner) == "" || strings.TrimSpace(request.PR.Repo.Name) == "" {
-		return fmt.Errorf("gitlab scm: invalid merge request reference")
+		return errors.Errorf("gitlab scm: invalid merge request reference")
 	}
 	threadID := strings.TrimSpace(request.ThreadID)
 	if threadID == "" {
-		return fmt.Errorf("gitlab scm: review discussion id is required")
+		return errors.Errorf("gitlab scm: review discussion id is required")
 	}
 
 	client, err := p.clientForRepoErr(request.PR.Repo)
@@ -80,7 +82,7 @@ func (p *Provider) ResolveReviewThread(ctx context.Context, request ports.SCMRev
 	resp, err := client.doMERGE(ctx, path, q, nil)
 	if err != nil {
 		if resp.StatusCode == http.StatusNotFound {
-			return fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+			return errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		}
 		return err
 	}
@@ -93,7 +95,7 @@ func lookupUserID(ctx context.Context, client *Client, username string) (int, er
 	resp, err := client.doGET(ctx, "/users", q)
 	if err != nil {
 		if resp.StatusCode == http.StatusNotFound {
-			return 0, fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+			return 0, errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		}
 		return 0, err
 	}
@@ -102,21 +104,21 @@ func lookupUserID(ctx context.Context, client *Client, username string) (int, er
 		Username string `json:"username"`
 	}
 	if err := json.Unmarshal(resp.Body, &users); err != nil {
-		return 0, fmt.Errorf("gitlab scm: decode users response: %w", err)
+		return 0, errors.Errorf("gitlab scm: decode users response: %w", err)
 	}
 	for _, user := range users {
 		if user.ID > 0 && strings.EqualFold(user.Username, username) {
 			return user.ID, nil
 		}
 	}
-	return 0, fmt.Errorf("%w: gitlab reviewer %q not found", ports.ErrSCMNotFound, username)
+	return 0, errors.Errorf("%w: gitlab reviewer %q not found", ports.ErrSCMNotFound, username)
 }
 
 func mergeRequestReviewerIDs(ctx context.Context, client *Client, path string) ([]int, error) {
 	resp, err := client.doGET(ctx, path, nil)
 	if err != nil {
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+			return nil, errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		}
 		return nil, err
 	}
@@ -126,7 +128,7 @@ func mergeRequestReviewerIDs(ctx context.Context, client *Client, path string) (
 		} `json:"reviewers"`
 	}
 	if err := json.Unmarshal(resp.Body, &mr); err != nil {
-		return nil, fmt.Errorf("gitlab scm: decode merge request response: %w", err)
+		return nil, errors.Errorf("gitlab scm: decode merge request response: %w", err)
 	}
 	ids := make([]int, 0, len(mr.Reviewers))
 	for _, reviewer := range mr.Reviewers {

@@ -114,7 +114,7 @@ function PageFilesDisclosure({ sentence, items, more, data }: {
 				className="flex w-full min-w-0 items-start gap-1 rounded-sm text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:bg-interactive-hover focus-visible:text-foreground"
 				onClick={() => setOpen((value) => !value)}
 			>
-				<ChevronDown aria-hidden="true" className={cn("mt-0.5 size-3.5 shrink-0", open ? "rotate-0" : "-rotate-90")} />
+				<ChevronDown aria-hidden="true" className={cn("mt-0.5 size-icon-sm shrink-0", open ? "rotate-0" : "-rotate-90")} />
 				<span>{sentence}</span>
 			</Pressable>
 			{open ? (

@@ -124,11 +124,12 @@ Default to **`Tests kept: none`** when verification proof is enough:
 
 ## Hard rules and boundaries
 
-- **UI follows `DESIGN.md`. These parts are hard rules, not taste, and CI fails on the first four** (`frontend/src/renderer/design-system-guard.test.ts`; see `DESIGN.md` "Hard rules, checked by CI"):
+- **UI follows `DESIGN.md`. These parts are hard rules, not taste, and CI fails on the first four and on dialog composition** (`frontend/src/renderer/design-system-guard.test.ts`; see `DESIGN.md` "Hard rules, checked by CI"):
   - **Text strength:** only `text-foreground`, `text-muted-foreground` or `text-passive`. Never an opacity step (`text-muted-foreground/60`), and never `opacity-*` on a label or icon; `opacity-*` is for disabled, pending and dragging states only.
   - **Type size:** `text-caption` (11), `text-xs`/`text-label` (12), `text-control` (13), `text-sm`/`text-body` (14); titles `text-subtitle` (16), `text-heading-sm` (18), `text-heading` (22). Never `text-[Npx]`, a half-step, or a new font-size token.
   - **Icon size:** `size-icon-xs` (12), `size-icon-sm` (14, the default for rows, menus and tabs), `size-icon-md` (16, icon buttons and the top bar), `size-icon-lg` (18). Never `size-4`, `h-3 w-3` or `size={16}` on an icon, and never `[&_svg]:size-4`.
   - **Corner radius:** `rounded-xs/sm/md/lg/full` or a named token; every control takes `--radius-control`, and a container's radius is its inner radius plus the gap between them. Never `rounded-[Npx]`.
+  - **Dialogs:** every modal is `DialogContent` from `components/ui/dialog`; never a raw Radix dialog. `DialogContent` owns the frame, so pass only size and layout (no `bg-*`, `rounded-*`, `shadow-*`, edge colour); the glass New task dialog and the attachment viewer use `surface="glass"` / `"bare"`. Cancel is `<Button variant="secondary">` and never sits beside a ✕. A confirmation uses `ConfirmDialog`. No raw `<button>` inside a dialog.
   - **Shell gaps** equal the window inset; the gap between the session panel and the inspector is half of it, and no other fraction is allowed.
   - **Build from `components/ui/*`** (`Button`, `Pressable`, the shared menu and select primitives). Do not restyle a control's colour, height, radius or hover through `className`.
   - **Existing code is not precedent.** Do not copy a class from a neighbouring component; take sizes from the tables in `DESIGN.md`. The decisions log at the end of `DESIGN.md` is history and quotes superseded values.

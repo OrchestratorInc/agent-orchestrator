@@ -1,6 +1,8 @@
 package modelcatalog
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -41,7 +43,7 @@ func discoverConfigCatalog(agentID, workingDir string, env map[string]string) (p
 	}
 	parser := configModelParser(agentID, env)
 	if parser == nil {
-		return base, fmt.Errorf("%s has no configuration model parser", agentID)
+		return base, errors.Errorf("%s has no configuration model parser", agentID)
 	}
 	var models []ports.AgentModelInfo
 	var found bool
@@ -51,21 +53,21 @@ func discoverConfigCatalog(agentID, workingDir string, env map[string]string) (p
 			if os.IsNotExist(err) {
 				continue
 			}
-			return base, fmt.Errorf("%s model discovery read %s: %w", agentID, path, err)
+			return base, errors.Errorf("%s model discovery read %s: %w", agentID, path, err)
 		}
 		found = true
 		parsed, err := parser(raw)
 		if err != nil {
-			return base, fmt.Errorf("%s model discovery parse %s: %w", agentID, path, err)
+			return base, errors.Errorf("%s model discovery parse %s: %w", agentID, path, err)
 		}
 		models = append(models, parsed...)
 	}
 	if !found {
-		return base, fmt.Errorf("%s %w", agentID, ports.ErrAgentModelConfigurationMissing)
+		return base, errors.Errorf("%s %w", agentID, ports.ErrAgentModelConfigurationMissing)
 	}
 	models = normalize(models)
 	if len(models) == 0 {
-		return base, fmt.Errorf("%s model configuration returned no models", agentID)
+		return base, errors.Errorf("%s model configuration returned no models", agentID)
 	}
 	base.Models = models
 	base.SelectionMode = ports.ModelSelectionCatalog
@@ -184,34 +186,34 @@ var hermesReasoningLevels = []string{"none", "minimal", "low", "medium", "high",
 // provider would launch against the wrong endpoint and are left out.
 func discoverHermesCatalog(base ports.AgentModelCatalog, paths []string) (ports.AgentModelCatalog, error) {
 	if len(paths) != 2 {
-		return base, fmt.Errorf("hermes %w", ports.ErrAgentModelConfigurationMissing)
+		return base, errors.Errorf("hermes %w", ports.ErrAgentModelConfigurationMissing)
 	}
 	raw, err := readModelConfig(paths[0])
 	if err != nil {
 		if os.IsNotExist(err) {
-			return base, fmt.Errorf("hermes %w", ports.ErrAgentModelConfigurationMissing)
+			return base, errors.Errorf("hermes %w", ports.ErrAgentModelConfigurationMissing)
 		}
-		return base, fmt.Errorf("hermes model discovery read %s: %w", paths[0], err)
+		return base, errors.Errorf("hermes model discovery read %s: %w", paths[0], err)
 	}
 	configured, err := parseHermesModels(raw)
 	if err != nil {
-		return base, fmt.Errorf("hermes model discovery parse %s: %w", paths[0], err)
+		return base, errors.Errorf("hermes model discovery parse %s: %w", paths[0], err)
 	}
 	models := configured
 	if provider := hermesConfiguredProvider(raw); provider != "" {
 		if cache, err := readModelConfig(paths[1]); err == nil {
 			cached, err := parseHermesProviderCache(cache, provider)
 			if err != nil {
-				return base, fmt.Errorf("hermes model discovery parse %s: %w", paths[1], err)
+				return base, errors.Errorf("hermes model discovery parse %s: %w", paths[1], err)
 			}
 			models = append(models, cached...)
 		} else if !os.IsNotExist(err) {
-			return base, fmt.Errorf("hermes model discovery read %s: %w", paths[1], err)
+			return base, errors.Errorf("hermes model discovery read %s: %w", paths[1], err)
 		}
 	}
 	models = normalize(models)
 	if len(models) == 0 {
-		return base, fmt.Errorf("hermes model configuration returned no models")
+		return base, errors.Errorf("hermes model configuration returned no models")
 	}
 	base.Models = models
 	base.SelectionMode = ports.ModelSelectionCatalog
@@ -373,7 +375,7 @@ func readModelConfig(path string) ([]byte, error) {
 		return nil, err
 	}
 	if len(raw) > modelConfigReadLimit {
-		return nil, fmt.Errorf("configuration exceeds %d bytes", modelConfigReadLimit)
+		return nil, errors.Errorf("configuration exceeds %d bytes", modelConfigReadLimit)
 	}
 	return raw, nil
 }

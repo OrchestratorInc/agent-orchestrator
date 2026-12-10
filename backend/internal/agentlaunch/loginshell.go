@@ -2,11 +2,12 @@ package agentlaunch
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A login shell runs the user's startup files after AO pins its ao first on
@@ -42,14 +43,14 @@ func LoginShellEnv(path string, getenv func(string) string, configured map[strin
 	}
 	pin, _, _ := strings.Cut(path, string(os.PathListSeparator))
 	if !filepath.IsAbs(pin) {
-		return nil, fmt.Errorf("pinned PATH must start with an absolute directory, got %q", pin)
+		return nil, errors.Errorf("pinned PATH must start with an absolute directory, got %q", pin)
 	}
 	if !filepath.IsAbs(dataDir) {
-		return nil, fmt.Errorf("the Orchestrator login-shell data directory must be absolute, got %q", dataDir)
+		return nil, errors.Errorf("the Orchestrator login-shell data directory must be absolute, got %q", dataDir)
 	}
 	dir := filepath.Join(dataDir, "runtime", "login-shell")
 	if err := writeLoginShellFiles(dir); err != nil {
-		return nil, fmt.Errorf("write Orchestrator login-shell wrappers: %w", err)
+		return nil, errors.Errorf("write Orchestrator login-shell wrappers: %w", err)
 	}
 	bashEnv := filepath.Join(dir, "bash_env")
 	lookup := func(key string) string {

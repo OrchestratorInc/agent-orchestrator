@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Copilot CLI shows an interactive "Confirm folder trust" dialog on first
@@ -56,7 +55,7 @@ func ensureCopilotFolderTrusted(configPath, workspacePath string) error {
 	}
 	folder, err := filepath.Abs(workspacePath)
 	if err != nil {
-		return fmt.Errorf("copilot: resolve workspace: %w", err)
+		return errors.Errorf("copilot: resolve workspace: %w", err)
 	}
 	// Copilot compares against the real path (macOS /tmp is /private/tmp).
 	if resolved, err := filepath.EvalSymlinks(folder); err == nil {
@@ -65,7 +64,7 @@ func ensureCopilotFolderTrusted(configPath, workspacePath string) error {
 
 	data, err := os.ReadFile(configPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("copilot: read %s: %w", configPath, err)
+		return errors.Errorf("copilot: read %s: %w", configPath, err)
 	}
 	header, body := splitCopilotConfigHeader(data)
 	config := map[string]json.RawMessage{}
@@ -90,22 +89,22 @@ func ensureCopilotFolderTrusted(configPath, workspacePath string) error {
 	}
 	encoded, err := json.Marshal(append(folders, folder))
 	if err != nil {
-		return fmt.Errorf("copilot: encode %s: %w", copilotTrustedFoldersKey, err)
+		return errors.Errorf("copilot: encode %s: %w", copilotTrustedFoldersKey, err)
 	}
 	config[copilotTrustedFoldersKey] = encoded
 	out, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
-		return fmt.Errorf("copilot: encode config: %w", err)
+		return errors.Errorf("copilot: encode config: %w", err)
 	}
 	if len(header) > 0 && header[len(header)-1] != '\n' {
 		header = append(header, '\n')
 	}
 	out = append(append(header, out...), '\n')
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
-		return fmt.Errorf("copilot: create config dir: %w", err)
+		return errors.Errorf("copilot: create config dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(configPath, out, 0o600); err != nil {
-		return fmt.Errorf("copilot: write %s: %w", configPath, err)
+		return errors.Errorf("copilot: write %s: %w", configPath, err)
 	}
 	return nil
 }
