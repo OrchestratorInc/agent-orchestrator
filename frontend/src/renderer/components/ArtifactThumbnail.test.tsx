@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRow } from "../lib/artifacts";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
@@ -410,6 +411,24 @@ describe("local video artifact thumbnails", () => {
 		unmount();
 		expect(video).not.toHaveAttribute("src");
 		expect(load.mock.contexts).toEqual([video]);
+	});
+
+	it("loads the video again when a hidden Activity is revealed", () => {
+		const client = new QueryClient();
+		const wrap = (mode: "visible" | "hidden") => <QueryClientProvider client={client}><Activity mode={mode}><ArtifactThumbnail row={local("renders/clip.mp4", RAW)} /></Activity></QueryClientProvider>;
+		const { container, rerender } = render(wrap("visible"));
+		const video = videoIn(container);
+		fireEvent.loadedData(video);
+
+		rerender(wrap("hidden"));
+		expect(video).not.toHaveAttribute("src");
+
+		rerender(wrap("visible"));
+		expect(videoIn(container)).toBe(video);
+		expect(video).toHaveAttribute("src", versioned(RAW));
+		expect(state(container)).toBe("loading");
+		fireEvent.loadedData(video);
+		expect(state(container)).toBe("content");
 	});
 
 	it("reports an error before or after the first frame, and tries again for a new version", () => {

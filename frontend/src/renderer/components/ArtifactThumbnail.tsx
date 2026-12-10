@@ -43,14 +43,6 @@ function versionedUrl(url: string, version: string): string {
 	return `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}`;
 }
 
-/** A detached video keeps its connection until it is garbage collected unless its source is cleared. */
-function releaseVideoOnUnmount(element: HTMLVideoElement) {
-	return () => {
-		element.removeAttribute("src");
-		element.load();
-	};
-}
-
 /** Gallery previews load near the viewport; local pages keep the isolated inline origin, Cloud and remote pages an opaque sandbox. */
 export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
 	const { t } = useTranslation();
@@ -113,6 +105,14 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	const video = localVideo && previewLive && panelVisible && contentUrl ? versionedUrl(contentUrl, row.updatedAt) : undefined;
 	const [videoReady, setVideoReady] = useState(false);
 	useLayoutEffect(() => setVideoReady(false), [video]);
+	// A removed video keeps its connection unless its source is cleared; Activity reveals the same element without it.
+	const videoRef = useCallback((element: HTMLVideoElement) => {
+		if (video && element.getAttribute("src") !== video) element.src = video;
+		return () => {
+			element.removeAttribute("src");
+			element.load();
+		};
+	}, [video]);
 	// A cloud PDF card keeps the link it loaded with, so an access renewal does
 	// not download and parse the whole file again.
 	const pinnedPdf = usePinnedArtifactUrl(cloud && pdfPath ? access.data : undefined, cloud && pdfPath ? row.path : undefined, row.updatedAt);
@@ -214,7 +214,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 			) : video ? (
 				<>
 					{videoReady ? null : <span className="absolute inset-0 grid place-items-center text-passive"><Icon className="size-7" /></span>}
-					<video ref={releaseVideoOnUnmount} crossOrigin={mediaCrossOrigin(video)} muted onCanPlay={() => setVideoReady(true)} onError={() => setFailed(true)} onLoadedData={() => setVideoReady(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="relative h-full w-full object-cover object-top" />
+					<video ref={videoRef} crossOrigin={mediaCrossOrigin(video)} muted onCanPlay={() => setVideoReady(true)} onError={() => setFailed(true)} onLoadedData={() => setVideoReady(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="relative h-full w-full object-cover object-top" />
 				</>
 			) : page ? (
 				framed ? (
