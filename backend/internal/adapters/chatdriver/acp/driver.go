@@ -50,6 +50,8 @@ type LaunchConfig struct {
 	DisableTools    bool
 	ReadOnly        bool // a review-owned session; see Config.ReadOnly
 	ProviderScopeID string
+	// PromptSuggestions: see ports.ChatStartConfig.PromptSuggestions.
+	PromptSuggestions bool
 	// ProviderConversationID carries the stored native conversation on resume so
 	// a binding can migrate provider-side history into a fresh process home.
 	// Empty on first start.
@@ -621,10 +623,11 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
-		DisableTools:    cfg.DisableTools,
-		ReadOnly:        cfg.ReadOnly,
-		ProviderScopeID: cfg.ProviderScopeID,
-		SkillSessionID:  ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		DisableTools:      cfg.DisableTools,
+		ReadOnly:          cfg.ReadOnly,
+		ProviderScopeID:   cfg.ProviderScopeID,
+		SkillSessionID:    ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		PromptSuggestions: cfg.PromptSuggestions,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, err
@@ -798,6 +801,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// provider-side history has to be reachable from the new process home.
 		ProviderConversationID: cfg.ProviderConversationID,
 		SkillSessionID:         ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		PromptSuggestions:      cfg.PromptSuggestions,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
@@ -913,13 +917,14 @@ func (d *Driver) resumeSession(
 			init.AgentCapabilities.SessionCapabilities.Close != nil
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
+		contextErr := resumeCtx.Err()
 		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", err))
+			return nil, resumeLoadError(contextErr, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -932,13 +937,14 @@ func (d *Driver) resumeSession(
 			AdditionalDirectories: additional,
 			McpServers:            mcpServers,
 		})
+		contextErr := resumeCtx.Err()
 		d.logStartStage(launchCfg.SessionID, "session_resume", resumeStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+			return nil, resumeSessionError(contextErr, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -1388,6 +1394,39 @@ func pointer[T any](value T) *T { return &value }
 // isACPAuthRequired reports whether err is the agent telling us the credential
 // was refused, so the caller can raise a reauth prompt instead of a generic
 // turn failure.
+// resumeLoadError classifies a failed session/load from the state of the
+// resume's context when the load returned, not after cleanup. As in
+// RefreshHistory: when AO's own context ended, the SDK's synthetic -32603
+// carries that context error, not a provider verdict, so it must not read as a
+// history load failure. An error the agent itself sent back, a sign-in demand
+// included, is its verdict even if the deadline passed as it arrived, so it
+// keeps its own error and is marked as the agent's answer.
+func resumeLoadError(contextErr, err error) error {
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return errors.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+	}
+	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))
+}
+
+// resumeSessionError classifies a failed session/resume the same way
+// resumeLoadError classifies a failed session/load.
+func resumeSessionError(contextErr, err error) error {
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return errors.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+	}
+	if isACPAuthRequired(err) {
+		return normalizeACPError("ACP session/resume", markAgentAnswered(err))
+	}
+	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, markAgentAnswered(err))
+}
+
+// agentAnsweredRequest reports an error the agent sent back, as opposed to one
+// the ACP SDK built locally when the request could not complete.
+func agentAnsweredRequest(err error) bool {
+	var requestErr *acpsdk.RequestError
+	return errors.As(err, &requestErr) && !sdkMadeRequestError(requestErr)
+}
+
 func isACPAuthRequired(err error) bool {
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) {
@@ -1512,8 +1551,7 @@ func (e agentAnsweredError) FailureCause() string { return "agent_error" }
 // markAgentAnswered wraps err as agentAnsweredError when the agent answered a
 // request with an error; any other failure is returned unchanged.
 func markAgentAnswered(err error) error {
-	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) || sdkMadeRequestError(requestErr) {
+	if !agentAnsweredRequest(err) {
 		return err
 	}
 	return agentAnsweredError{err: err}
