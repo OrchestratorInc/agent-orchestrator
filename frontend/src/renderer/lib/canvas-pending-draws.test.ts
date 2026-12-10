@@ -97,6 +97,17 @@ describe("pendingCanvasDraws", () => {
 	});
 });
 
+describe("pendingCanvasDraws within one call", () => {
+	// The store makes "a", then the second entry moves the frame it just made.
+	it("moves the skeleton of a frame made earlier in the call instead of adding another", () => {
+		const { pendingFrames } = pendingCanvasDraws([call("canvas_put_frames", { frames: [
+			{ id: "a", title: "A", width: 720, height: 520, html: "<p>A</p>" },
+			{ id: "a", x: 4000, y: 3000 },
+		] })], running, []);
+		expect(pendingFrames).toEqual([{ id: "pending:call-1:0", title: "A", x: 4000, y: 3000, width: 720, height: 520 }]);
+	});
+});
+
 describe("conversationCanvasDraws", () => {
 	const turn = (state: string) => ({ id: "turn-1", state }) as ConversationTurn;
 	const draw = call("canvas_put_frames", { frames: [newFrame("Next")] });

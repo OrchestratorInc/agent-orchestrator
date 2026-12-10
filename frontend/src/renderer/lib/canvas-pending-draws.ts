@@ -52,10 +52,16 @@ export function pendingCanvasDraws(
 	const pendingFrames: PendingCanvasFrame[] = [];
 	const editingFrameIds = new Set<string>();
 
+	// New frames the calls name by id, so a later entry that moves or resizes
+	// one changes its skeleton, as the store applies it to the frame it made.
+	const pendingById = new Map<string, PendingCanvasFrame>();
+
 	const place = (id: string, width: number, height: number, title?: string) => {
 		const { x, y } = nextCanvasFramePlace(placed, width, height);
-		pendingFrames.push({ id, title, x, y, width, height });
-		placed.push({ x, y, width, height });
+		const pending: PendingCanvasFrame = { id, title, x, y, width, height };
+		pendingFrames.push(pending);
+		placed.push(pending);
+		return pending;
 	};
 
 	for (const item of items) {
@@ -93,12 +99,12 @@ export function pendingCanvasDraws(
 				if (typeof spec.html === "string" || args.truncated === true) editingFrameIds.add(target.id);
 				const index = placedIndex.get(target.id);
 				const rect = index === undefined ? undefined : placed[index];
-				if (rect) {
-					if (typeof spec.x === "number") rect.x = spec.x;
-					if (typeof spec.y === "number") rect.y = spec.y;
-					if (typeof spec.width === "number" && spec.width >= MIN_FRAME_SIZE) rect.width = spec.width;
-					if (typeof spec.height === "number" && spec.height >= MIN_FRAME_SIZE) rect.height = spec.height;
-				}
+				if (rect) applyGeometry(rect, spec);
+				return;
+			}
+			const provisional = id ? pendingById.get(id) : undefined;
+			if (provisional) {
+				applyGeometry(provisional, spec);
 				return;
 			}
 			const title = typeof spec.title === "string" ? spec.title.trim() : "";
@@ -107,7 +113,8 @@ export function pendingCanvasDraws(
 			if (!id && title && frames.some((frame) => frame.title === title && landed(frame))) return;
 			const width = typeof spec.width === "number" && spec.width >= MIN_FRAME_SIZE ? spec.width : defaultWidth;
 			const height = typeof spec.height === "number" && spec.height >= MIN_FRAME_SIZE ? spec.height : defaultHeight;
-			place(`pending:${item.id}:${index}`, width, height, title || undefined);
+			const pending = place(`pending:${item.id}:${index}`, width, height, title || undefined);
+			if (id) pendingById.set(id, pending);
 		});
 	}
 
@@ -115,6 +122,14 @@ export function pendingCanvasDraws(
 		pendingFrames: pendingFrames.length > 0 ? pendingFrames : EMPTY_PENDING,
 		editingFrameIds: editingFrameIds.size > 0 ? editingFrameIds : EMPTY_EDITING,
 	};
+}
+
+/** A later entry's move or resize, applied as the store applies it. */
+function applyGeometry(rect: Rect, spec: Record<string, unknown>) {
+	if (typeof spec.x === "number") rect.x = spec.x;
+	if (typeof spec.y === "number") rect.y = spec.y;
+	if (typeof spec.width === "number" && spec.width >= MIN_FRAME_SIZE) rect.width = spec.width;
+	if (typeof spec.height === "number" && spec.height >= MIN_FRAME_SIZE) rect.height = spec.height;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
