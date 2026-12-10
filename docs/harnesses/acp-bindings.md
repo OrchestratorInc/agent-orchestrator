@@ -178,7 +178,7 @@ shims. Each CLI reads it from stdin, except Aider (`--message-file`) and memcode
 | --- | --- | --- | --- |
 | Amp | `amp --stream-json -x` | `amp threads continue <thread>` | Claude-compatible stream-json |
 | Crush | `crush run --quiet --data-dir <private>` | `--continue` in the private data dir | text |
-| Continue | `cn -p --format=json` | `--fork=<session>` | JSON document |
+| Continue | `cn -p --silent` | `--fork=<session>` | text (`--format json` would make the model answer in JSON) |
 | Aider | `aider --message-file <file> --no-gitignore` with a private chat-history file | `--restore-chat-history` | the reply this turn appended to the history file |
 | memcode | one `memcode run --protocol stream-json` process per Chat | same process; after a restart the new process gets the earlier transcript with the first turn | memcode's control protocol |
 | Codewhale (0.10.4+) | `codewhale exec --output-format stream-json` | `--resume <session_capture.saved_session_id>` | JSON lines |
@@ -200,8 +200,10 @@ modes (Codewhale `ask`/`accept-edits`/`auto-review`, Mastra `deny`, Tau
 `--no-approve`) should the floor ever admit them. Text-only background calls
 (`DisableTools`) are refused because no recipe can switch off the CLI's tools.
 A model change applies to the next launch. memcode turns stay under its 1 MiB
-message limit: after a restart the restored transcript keeps the first turn and
-the newest ones that fit. A memcode turn that only renders a notice (such as
+message limit: after a restart the restored transcript keeps the first row (the
+user's first message, which carries AO's standing instructions) when it fits,
+then the newest rows that fit; user messages and replies are separate rows, so
+the first reply, or the first message itself, can be left out. A memcode turn that only renders a notice (such as
 "no model selected") fails with that notice. A Tau session id minted for a turn
 that then fails is kept only if Tau's session index already lists it.
 

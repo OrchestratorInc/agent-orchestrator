@@ -64,7 +64,8 @@ const (
 )
 
 // repeatsLatestChunks reports whether text is exactly the concatenation of the last k chunks, for k >= 2, or a
-// repeat of the last chunk long enough not to be an ordinary repeated token.
+// repeat of the last chunk long enough not to be an ordinary repeated token. Trade-off: a real chunk that happens to
+// equal the latest chunks joined together is dropped too; Open Interpreter sends no ids that could tell them apart.
 func repeatsLatestChunks(chunks []string, text string) bool {
 	if text == "" {
 		return false

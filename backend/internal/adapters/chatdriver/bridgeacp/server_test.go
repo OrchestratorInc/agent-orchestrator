@@ -311,3 +311,25 @@ func TestResourcePathKeepsNetworkHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestBridgeSettlesWhenALeftoverProcessHoldsStdout(t *testing.T) {
+	provider, _ := fakeProvider(t, "sleep 30 &\necho 'the answer'\n")
+	recipe, _ := RecipeFor(domain.HarnessCrush)
+	updates := &recordingUpdater{}
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: provider, StateDir: t.TempDir()})
+	a.conn = updates
+	created, err := a.NewSession(context.Background(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if _, err := a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")}); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("turn took %s; a leftover process kept it open", elapsed)
+	}
+	if got := strings.Join(updates.texts(), ""); got != "agent:the answer\n" {
+		t.Fatalf("updates = %q", got)
+	}
+}

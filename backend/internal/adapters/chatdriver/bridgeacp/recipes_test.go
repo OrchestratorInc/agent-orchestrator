@@ -34,7 +34,7 @@ func TestRecipeArgv(t *testing.T) {
 		{domain.HarnessCrush, Turn{Prompt: "hi", Cwd: "/w", StateDir: state, NativeID: "x", Mode: ports.PermissionModeBypassPermissions},
 			[]string{"run", "--quiet", "--cwd", "/w", "--data-dir", filepath.Join(state, "crush"), "--continue"}},
 		{domain.HarnessContinue, Turn{Prompt: "hi", NativeID: "s1", Mode: ports.PermissionModeAuto, Model: "m"},
-			[]string{"-p", "--format=json", "--fork=s1", "--auto", "--model=m"}},
+			[]string{"-p", "--silent", "--fork=s1", "--auto", "--model=m"}},
 		{domain.HarnessMemcode, Turn{Prompt: "hi", Mode: ports.PermissionModeBypassPermissions},
 			[]string{"run", "--protocol", "stream-json", "--allow-all"}},
 		{domain.HarnessCodewhale, Turn{Prompt: "hi", NativeID: "c1", Mode: ports.PermissionModeBypassPermissions},

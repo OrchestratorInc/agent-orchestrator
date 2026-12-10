@@ -138,13 +138,14 @@ var crushRecipe = Recipe{
 	Discover: func(Turn, any) string { return "crush-private-data-dir" },
 }
 
-// Continue: `cn -p --format=json` reads the prompt from stdin and prints one JSON document.
+// Continue: `cn -p --silent` reads the prompt from stdin and prints the reply as text; failures go to stderr with a
+// non-zero exit. `--format json` is not an output envelope: it tells the model to answer with a JSON object.
 // Values use `--flag=value` because cn ignores stdin when a bare word follows -p, and it reads a separate flag value as one.
 var continueRecipe = Recipe{
 	Harness: domain.HarnessContinue,
-	Format:  FormatJSONDocument,
+	Format:  FormatText,
 	Build: func(t Turn) (Invocation, error) {
-		args := []string{"-p", "--format=json"}
+		args := []string{"-p", "--silent"}
 		if t.NativeID != "" {
 			args = append(args, "--fork="+t.NativeID)
 		}

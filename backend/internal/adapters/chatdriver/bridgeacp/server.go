@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
@@ -389,29 +391,51 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: 64 << 10}
-	stdout, err := cmd.StdoutPipe()
+	// A process the provider leaves behind can hold inherited output pipes open after the provider exits. stdout
+	// is an os.Pipe AO owns, so the turn settles outputGrace after exit instead of waiting for that process.
+	cmd.WaitDelay = outputGrace
+	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {
 		return err
 	}
+	defer func() { _ = stdout.Close() }()
+	cmd.Stdout = stdoutWriter
 	var before any
 	if a.cfg.Recipe.Snapshot != nil {
 		before = a.cfg.Recipe.Snapshot(turn)
 	}
-	if err := cmd.Start(); err != nil {
-		return errors.Errorf("start %s: %w", filepath.Base(a.cfg.Provider), err)
+	startErr := cmd.Start()
+	_ = stdoutWriter.Close()
+	if startErr != nil {
+		return errors.Errorf("start %s: %w", filepath.Base(a.cfg.Provider), startErr)
+	}
+	var raw bytes.Buffer
+	parsed := make(chan error, 1)
+	go func() {
+		var err error
+		if a.cfg.Recipe.Reply != nil {
+			_, err = io.Copy(&limitedWriter{w: &raw, n: maxLine}, stdout)
+		} else {
+			err = Parse(stdout, a.cfg.Recipe.Format, sink)
+		}
+		if err != nil {
+			stopProc()
+		}
+		_, _ = io.Copy(io.Discard, stdout)
+		parsed <- err
+	}()
+	waitErr := cmd.Wait()
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		waitErr = nil // the provider exited cleanly; only a leftover process still held stderr
 	}
 	var parseErr error
-	var raw bytes.Buffer
-	if a.cfg.Recipe.Reply != nil {
-		_, parseErr = io.Copy(&limitedWriter{w: &raw, n: maxLine}, stdout)
-	} else {
-		parseErr = Parse(stdout, a.cfg.Recipe.Format, sink)
+	select {
+	case parseErr = <-parsed:
+	case <-time.After(outputGrace):
+		// Everything the provider wrote before exiting has been read by now; only a leftover process keeps the pipe open.
+		_ = stdout.Close()
+		<-parsed
 	}
-	if parseErr != nil {
-		stopProc()
-	}
-	_, _ = io.Copy(io.Discard, stdout)
-	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -690,6 +714,9 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// outputGrace is how long a turn waits for output pipes after the provider exits.
+const outputGrace = 2 * time.Second
 
 // resourceNotFound is ACP's -32002 "Resource not found", which AO's client reads as a missing session.
 func resourceNotFound(id string) *acpsdk.RequestError {
