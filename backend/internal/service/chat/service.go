@@ -1849,7 +1849,10 @@ func (s *Service) SendForOwner(ctx context.Context, owner domain.ConversationOwn
 	// lock a wake needs.
 	controller, err := s.ControllerForOwner(owner)
 	if msg.Origin == domain.MessageOriginHuman {
-		controller, err = s.wakingController(ctx, owner)
+		var release func()
+		if controller, release, err = s.admitOwner(ctx, owner); err == nil {
+			defer release()
+		}
 	}
 	if err != nil {
 		return domain.ConversationTurn{}, err
@@ -3371,10 +3374,11 @@ var ErrReviewerPermissionsFixed = errors.New("reviewer approval permissions are 
 
 // SetTurnSettingsForOwner records choices without changing another owner's settings.
 func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
-	controller, err := s.wakingController(ctx, owner)
+	controller, release, err := s.admitOwner(ctx, owner)
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
+	defer release()
 	return s.setTurnSettings(ctx, controller, owner, settings)
 }
 

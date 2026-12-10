@@ -18,7 +18,7 @@ var idleReviewOwner = domain.ReviewConversationOwner(idleReviewID)
 
 // idleReviewHarness is a hibernatable worker whose reviewer has answered one
 // message. resumed is the provider the reviewer's next start opens.
-func idleReviewHarness(t *testing.T) (h *harness, reviewer, resumed *hibernationConversation) {
+func idleReviewHarness(t *testing.T, configure ...func(*chatsvc.Options)) (h *harness, reviewer, resumed *hibernationConversation) {
 	t.Helper()
 	ctx := context.Background()
 	reviewer = &hibernationConversation{fakeConversation: newFakeConversation()}
@@ -36,6 +36,9 @@ func idleReviewHarness(t *testing.T) (h *harness, reviewer, resumed *hibernation
 			},
 			resume: func(ports.ChatResumeConfig) (ports.ChatConversation, error) { return resumed, nil },
 		}}
+		for _, fn := range configure {
+			fn(opts)
+		}
 	})
 	t.Cleanup(func() { _ = h.svc.StopForOwner(context.Background(), idleReviewOwner) })
 	if err := h.st.UpsertReview(ctx, domain.Review{ID: idleReviewID, SessionID: testSession, ProjectID: testProject,
@@ -156,6 +159,54 @@ func TestStoppedIdleReviewResumesOnTheNextUserMessage(t *testing.T) {
 	sendToIdleReviewer(t, h, resumed, true)
 	if wakes != 1 || len(resumed.sentTexts()) != 1 {
 		t.Fatalf("user message: wakes=%d sent=%v", wakes, resumed.sentTexts())
+	}
+}
+
+// midSendStore runs midSend while a send is between picking its controller and
+// handing it the message.
+type midSendStore struct {
+	*store.Store
+	midSend func()
+}
+
+func (s *midSendStore) ConversationMessageByClientID(ctx context.Context, conversationID, clientMessageID string) (domain.ConversationMessage, bool, error) {
+	if hook := s.midSend; hook != nil {
+		s.midSend = nil
+		hook()
+	}
+	return s.Store.ConversationMessageByClientID(ctx, conversationID, clientMessageID)
+}
+
+func TestUserMessageHoldsOffTheIdleStop(t *testing.T) {
+	ctx := context.Background()
+	sending := &midSendStore{}
+	h, reviewer, _ := idleReviewHarness(t, func(opts *chatsvc.Options) {
+		sending.Store = opts.Store.(*store.Store)
+		opts.Store = sending
+	})
+	h.svc.SetReviewWakeCallback(func(context.Context, string) error { return nil })
+	conversation, err := h.st.ConversationForReview(ctx, idleReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Hour)
+	// The projector can hold the send lock briefly after the last turn, which
+	// would also hold off the stop.
+	time.Sleep(50 * time.Millisecond)
+	sending.midSend = func() {
+		if stopped, err := h.svc.StopIdleReview(ctx, idleReviewID, time.Minute); err != nil || stopped {
+			t.Errorf("idle stop during a send = %v, %v", stopped, err)
+		}
+	}
+	if _, err := h.svc.SendForOwner(ctx, idleReviewOwner, ports.ChatUserMessage{
+		Text: "about this", ClientMessageID: "about-this", Origin: domain.MessageOriginHuman,
+		Excerpts: []ports.ChatExcerptReference{{ConversationID: conversation.ID, MessageID: "answer", Text: "x",
+			Snapshot: &domain.ChatExcerptSnapshot{Version: 1, CaptureMode: "exact", RawText: "x"}}},
+	}); err != nil {
+		t.Fatalf("send during an idle stop: %v", err)
+	}
+	if sending.midSend != nil || reviewer.calls.Load() != 0 {
+		t.Fatalf("reviewer stops = %d, want the send to hold it off", reviewer.calls.Load())
 	}
 }
 

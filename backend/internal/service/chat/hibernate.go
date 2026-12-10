@@ -613,25 +613,38 @@ func (s *Service) reviewIdle(ctx context.Context, reviewID string, minIdle time.
 	return !conversation.UpdatedAt.After(cutoff), nil
 }
 
-// wakingController returns an owner's controller, first resuming a reviewer
-// chat that has stopped.
-func (s *Service) wakingController(ctx context.Context, owner domain.ConversationOwner) (*Controller, error) {
-	controller, err := s.ControllerForOwner(owner)
+// admitOwner returns an owner's controller for user work, first resuming a
+// reviewer chat that has stopped. The idle stop waits until release is called.
+func (s *Service) admitOwner(ctx context.Context, owner domain.ConversationOwner) (*Controller, func(), error) {
 	if owner.Kind != domain.ConversationOwnerReview || s.wakeReview == nil {
-		return controller, err
+		controller, err := s.ControllerForOwner(owner)
+		return controller, func() {}, err
 	}
-	if err == nil {
-		controller.mu.Lock()
-		live := controller.state != ports.ChatControllerStopped && controller.handoff != controllerHandoffHibernate
-		controller.mu.Unlock()
+	gate := s.controllerGate(owner)
+	for woken := false; ; woken = true {
+		if err := gate.lock(ctx); err != nil {
+			return nil, nil, err
+		}
+		controller, err := s.ControllerForOwner(owner)
+		live := false
+		if err == nil {
+			controller.mu.Lock()
+			live = controller.state != ports.ChatControllerStopped && controller.handoff != controllerHandoffHibernate
+			controller.mu.Unlock()
+		}
 		if live {
-			return controller, nil
+			release := controller.beginOperation()
+			gate.unlock()
+			return controller, release, nil
+		}
+		gate.unlock()
+		if woken {
+			return nil, nil, ErrNoController
+		}
+		if err := s.wakeReview(ctx, owner.ID); err != nil {
+			return nil, nil, errors.Errorf("resume reviewer chat: %w", err)
 		}
 	}
-	if err := s.wakeReview(ctx, owner.ID); err != nil {
-		return nil, errors.Errorf("resume reviewer chat: %w", err)
-	}
-	return s.ControllerForOwner(owner)
 }
 
 // idleReviewState is the state of a reviewer chat with no controller:
