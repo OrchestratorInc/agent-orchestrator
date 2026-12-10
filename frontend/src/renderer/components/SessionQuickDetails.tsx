@@ -503,8 +503,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
  * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
  * there: the menu itself never opens the browser. Shown only while that move
  * is offered. On a project where nobody has tried Cloud yet on this device, a
- * local session's icon wears the notification bell's count badge (one thing
- * waiting) until the menu or a move is opened.
+ * local session's icon wears a blue notification dot on its corner until the
+ * menu or a move is opened.
  */
 function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
@@ -536,11 +536,9 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 							{invite ? (
 								<span
 									aria-hidden="true"
-									className="pointer-events-none absolute -right-1.5 -top-1.5 grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-(--quick-details-fill)"
+									className="pointer-events-none absolute -right-1 -top-1 size-2 rounded-full bg-status-working ring-2 ring-(--quick-details-fill)"
 									data-cloud-invite-badge=""
-								>
-									1
-								</span>
+								/>
 							) : null}
 						</span>
 						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
