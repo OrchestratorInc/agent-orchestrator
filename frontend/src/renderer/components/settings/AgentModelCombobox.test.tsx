@@ -374,6 +374,28 @@ describe("AgentModelCombobox", () => {
 		expect(providerSearch.models.every((model) => model.provider === "provider-3")).toBe(true);
 	});
 
+	it.each([
+		["Caf\u00e9 Pro", "Cafe\u0301 Pro"],
+		["Cafe\u0301 Pro", "Caf\u00e9 Pro"],
+	])("finds %s when searching for %s and selects the original ID", async (label, query) => {
+		const user = userEvent.setup();
+		const id = "synthetic/cafe\u0301-pro";
+		const { onChange } = renderCombobox([{ id, label }]);
+		await user.click(screen.getByRole("button", { name: "Worker model" }));
+		await user.click(screen.getByRole("searchbox", { name: "Search worker model" }));
+		await user.paste(query);
+		await user.click(screen.getByRole("menuitem", { name: label }));
+		expect(onChange).toHaveBeenCalledWith(id);
+	});
+
+	it("keeps canonically equivalent model IDs distinct for exact lookup", () => {
+		const ids = ["synthetic/caf\u00e9-pro", "synthetic/cafe\u0301-pro"];
+		const index = buildModelSearchIndex(ids.map((id) => ({ id, label: "Café Pro" })));
+		for (const id of ids) {
+			expect(searchModelIndex(index, id).models.map((model) => model.id)).toEqual([id]);
+		}
+	});
+
 	it("renders only the first 50 models from a large cached catalog", async () => {
 		const models = Array.from({ length: 1_397 }, (_, index) => ({
 			id: `provider-${index % 4}/model-${index}`,
