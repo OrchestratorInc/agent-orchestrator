@@ -26,7 +26,7 @@ export function isAppActive(): boolean {
 }
 
 /** Records AppState transitions once for all pollers without importing react-native in pure modules. */
-export function setAppStateForPolling(state: AppStateStatus): void {
+export function setAppStateForPolling(state: AppStateStatus | string | null | undefined): void {
 	const next = shouldPoll(state);
 	if (next === appActive) return;
 	appActive = next;

@@ -92,7 +92,7 @@ const NAME_SHEET_OPTIONS = {
 // otherwise arrives with nothing behind it, and the system back button only
 // appears when there is somewhere to go back to. Opening the app on "/" itself
 // is unchanged: the board is then the only route.
-export const unstable_settings = { initialRouteName: "(tabs)" };
+export const unstable_settings = { anchor: "(tabs)" };
 
 // Held until the faces are in, so the wait is spent on the splash instead of on
 // an empty root. The tree draws nothing without the family, and the splash is the

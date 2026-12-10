@@ -1,6 +1,6 @@
 import { useIsFocused, useNavigation, type NativeStackNavigationProp } from "expo-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { ChatAttachmentMenu, ComposerMenuAnchor } from "./chat/ChatAttachmentMenu";
 import { ComposerGlass } from "./chat/composer-glass";
@@ -71,8 +71,8 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
-	const field = useRef<TextInput>(null);
-	const pill = useRef<View>(null);
+	const field = useRef<TextInputInstance>(null);
+	const pill = useRef<ViewInstance>(null);
 	const pasteLayout = useImagePaste(onPasteImages ?? null);
 	// The field's heights at the reader's text size, as the chat's: in points
 	// alone, the largest sizes cut the placeholder off top and bottom. Its cap

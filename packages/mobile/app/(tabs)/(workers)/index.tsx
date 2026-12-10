@@ -1,7 +1,7 @@
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -304,7 +304,7 @@ export default function FleetScreen() {
 	// Where the strip ends in the list's content, measured.
 	const [stripEnd, setStripEnd] = useState(0);
 	const [pastStrip, setPastStrip] = useState(false);
-	const stripRef = useRef<View>(null);
+	const stripRef = useRef<ViewInstance>(null);
 	const measureStrip = useCallback((event: LayoutChangeEvent) => {
 		const end = Math.round(event.nativeEvent.layout.y + event.nativeEvent.layout.height);
 		setStripEnd((previous) => (previous === end ? previous : end));

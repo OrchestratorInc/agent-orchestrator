@@ -84,7 +84,7 @@ describe("root stack", () => {
 	// A cold start on a deep link or a notification tap lands with the board
 	// under it, so the system back button has somewhere to go.
 	it("opens every route above the board", () => {
-		expect(unstable_settings).toEqual({ initialRouteName: "(tabs)" });
+		expect(unstable_settings).toEqual({ anchor: "(tabs)" });
 	});
 
 	// iOS lists the pages under the current one by title in the back button's
