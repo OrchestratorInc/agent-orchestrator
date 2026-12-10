@@ -34,7 +34,7 @@ import { ChatHostId } from "./ChatTimelineItems";
 import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
 import { useWorkerUpdateIndex } from "./WorkerUpdates";
 import { ChatImageSessionScope } from "./chat-image-source";
-import { hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
+import { activeTurn, hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
 /** A section lists this many children, newest first; the rest fold behind Show more. */
@@ -307,9 +307,10 @@ function SubagentConversation({
 	}, [shown, openNested]);
 	const nestedSessions = useSubagentSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
 	const nestedReports = useWorkerUpdateIndex(childItems)?.latest;
+	const running = childSnapshot !== undefined && activeTurn(childSnapshot) !== undefined;
 	const nested = useMemo(
-		() => (childItems && nestedReports ? nestedSubagents(childItems, nestedReports, nestedSessions) : undefined),
-		[childItems, nestedReports, nestedSessions],
+		() => (childItems && nestedReports ? nestedSubagents(childItems, nestedReports, nestedSessions, running) : undefined),
+		[childItems, nestedReports, nestedSessions, running],
 	);
 	const openNestedLink = useCallback(
 		(sessionId: string) => {
@@ -330,9 +331,10 @@ function SubagentConversation({
 		return (
 			<SubagentConversation
 				key={nestedLaunch.id}
-				agent={readSubagent(nestedLaunch, nested.steps.get(nestedLaunch.id) ?? [], false)}
+				agent={readSubagent(nestedLaunch, nested.steps.get(nestedLaunch.id) ?? [], nested.live.has(nestedLaunch.id))}
 				session={nestedSessions.get(launchedSession(nestedLaunch) ?? "")}
 				parentTitle={agent.title}
+				harness={agent.harness}
 				models={models}
 				now={now}
 				onBack={() => setOpenNested(undefined)}

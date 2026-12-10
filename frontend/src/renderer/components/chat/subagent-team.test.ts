@@ -3,6 +3,7 @@ import type { ConversationActivity, ConversationItem } from "../../types/convers
 import {
 	isSubagentLaunch,
 	latestSubagentLine,
+	nestedSubagents,
 	partitionSubagentSteps,
 	readSubagent,
 	sessionChildTranscript,
@@ -1062,6 +1063,16 @@ describe("withSpawnedSessions", () => {
 			expect(partitionSubagentSteps(items).items.map((item) => item.id)).toEqual(["act-c2", "act-w1"]);
 			expect(items.filter(isSubagentLaunch).map((item) => item.id)).toEqual(["act-c2"]);
 		});
+	});
+
+	it("groups the built-in subagents a child session started, and draws each where it started it", () => {
+		const native = launch("n1", { status: "completed" });
+		const child = [native, step("s1", "tool-n1"), handback("h1", "tool-n1", "Two files.")];
+		const nested = nestedSubagents(child, new Map(), new Map(), false);
+		expect(nested.launches.map((item) => item.id)).toEqual([native.id]);
+		expect(readSubagent(native, nested.steps.get(native.id) ?? [], false)).toMatchObject({ state: "done", report: "Two files." });
+		const shown = sessionChildTranscript(read(withSpawnedSessions([spawned("c2")], new Set(), new Map())), child, true);
+		expect(stepSections(shown.steps, nested.launches).map((section) => [section.kind, section.key])).toEqual([["team", `team-${native.id}`]]);
 	});
 
 	it("leaves a failed spawn alone", () => {

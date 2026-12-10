@@ -19,7 +19,6 @@ import { isChildMessage, stepSections, type NestedSubagents, type Subagent } fro
 /** A prompt longer than this starts folded, like a long message from another agent. */
 const PROMPT_FOLD_CHARS = 360;
 const PROMPT_FOLD_LINES = 6;
-const NONE_LIVE: ReadonlySet<string> = new Set();
 
 export function SubagentTranscript({
 	agent,
@@ -36,7 +35,7 @@ export function SubagentTranscript({
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const sections = useMemo(() => stepSections(agent.steps), [agent.steps]);
+	const sections = useMemo(() => stepSections(agent.steps, nested?.launches), [agent.steps, nested]);
 	const working = agent.state === "working";
 	const empty = !working && sections.length === 0 && !agent.report && !agent.error;
 	// The live row names the step the child is on, as a turn's does; what it writes is prose, not a step.
@@ -57,7 +56,8 @@ export function SubagentTranscript({
 						key={section.key}
 						launches={nested.launches.filter((launch) => section.steps.some((step) => step.id === launch.id))}
 						steps={nested.steps}
-						live={NONE_LIVE}
+						live={nested.live}
+						harness={agent.harness}
 						disclosureKey={`${disclosureKey}:${section.key}`}
 						disclosureOverrides={disclosureOverrides}
 						onDisclosureChange={onDisclosureChange}

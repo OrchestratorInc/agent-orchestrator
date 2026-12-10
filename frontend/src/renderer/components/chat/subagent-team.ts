@@ -386,16 +386,22 @@ export function isSubagentSpawn(item: ConversationItem): item is ConversationAct
 	return spawnedChild(item) !== undefined && item.kind === "activity" && item.detail?.subagent === true;
 }
 
-export type NestedSubagents = { launches: ConversationActivity[]; steps: ReadonlyMap<string, ConversationActivity[]> };
+export type NestedSubagents = {
+	launches: ConversationActivity[];
+	steps: ReadonlyMap<string, ConversationActivity[]>;
+	live: ReadonlySet<string>;
+};
 
-/** The subagents a subagent started itself. */
+/** The subagents a subagent started itself. `running` says its own turn still runs. */
 export function nestedSubagents(
-	items: readonly ConversationItem[],
+	items: ConversationItem[],
 	reports: ReadonlyMap<string, SessionReport>,
 	subagents: ReadonlyMap<string, SubagentSession>,
+	running: boolean,
 ): NestedSubagents {
-	const team = partitionSubagentSteps(withSpawnedSessions(items.filter(isSubagentSpawn), undefined, reports, subagents));
-	return { launches: team.items.filter(isSubagentLaunch), steps: team.steps };
+	const team = partitionSubagentSteps(withSpawnedSessions(items, undefined, reports, subagents));
+	const launches = team.items.filter(isSubagentLaunch);
+	return { launches, steps: team.steps, live: new Set(running ? launches.map((launch) => launch.id) : []) };
 }
 
 export function launchedSession(launch: ConversationActivity): string | undefined {
@@ -404,10 +410,11 @@ export function launchedSession(launch: ConversationActivity): string | undefine
 
 const CHILD_STEP_KINDS = new Set(["command", "file_change", "mcp_tool", "ao_action"]);
 
-export function sessionChildTranscript(agent: Subagent, items: readonly ConversationItem[], fromStart: boolean): Subagent {
+export function sessionChildTranscript(agent: Subagent, allItems: ConversationItem[], fromStart: boolean): Subagent {
+	const { items } = partitionSubagentSteps(allItems);
 	const prompt = fromStart ? items.find((item) => item.kind === "message" && item.role === "user") : undefined;
 	const steps = items.flatMap((item): ConversationActivity[] => {
-		if (item.kind === "activity") return CHILD_STEP_KINDS.has(item.activityKind) && !isStartCall(item) ? [item] : [];
+		if (item.kind === "activity") return (CHILD_STEP_KINDS.has(item.activityKind) && !isStartCall(item)) || isSubagentLaunch(item) ? [item] : [];
 		if (item === prompt || !item.text.trim() || (item.role !== "assistant" && item.role !== "user")) return [];
 		return [{
 			kind: "activity",
@@ -498,8 +505,11 @@ export type StepSection =
 	| { kind: "run"; key: string; steps: ConversationActivity[] }
 	| { kind: "team"; key: string; steps: ConversationActivity[] };
 
-/** What the child wrote breaks its tool calls into runs, as the parent's prose does. */
-export function stepSections(steps: readonly ConversationActivity[]): StepSection[] {
+/**
+ * What the child wrote breaks its tool calls into runs, as the parent's prose does.
+ * The launches of its own subagents break them too.
+ */
+export function stepSections(steps: readonly ConversationActivity[], launches?: readonly ConversationActivity[]): StepSection[] {
 	const sections: StepSection[] = [];
 	for (const step of steps) {
 		if (step.detail?.sentToChild === true) {
@@ -511,7 +521,7 @@ export function stepSections(steps: readonly ConversationActivity[]): StepSectio
 			if (text) sections.push({ kind: "said", key: step.id, text });
 			continue;
 		}
-		const kind = isSubagentSpawn(step) ? "team" : "run";
+		const kind = launches?.some((launch) => launch.id === step.id) ? "team" : "run";
 		const last = sections.at(-1);
 		if (last?.kind === kind) last.steps.push(step);
 		else sections.push({ kind, key: `${kind}-${step.id}`, steps: [step] });
