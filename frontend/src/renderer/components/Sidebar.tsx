@@ -43,6 +43,7 @@ import {
 	User,
 	ArrowLeft,
 	MessagesSquare,
+	GitPullRequest,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -82,6 +83,7 @@ import {
 } from "../types/workspace";
 import {
 	getSessionRowIndicator,
+	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -160,7 +162,6 @@ import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "
 import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
@@ -368,12 +369,13 @@ function reorderById(ids: string[], activeId: string, overId: string): string[] 
 
 
 
-/** How the sidebar collapses. Only the "icon" mode shows a rail where every list
- *  must be fully open; "offcanvas" slides the whole sidebar away, and its lists
- *  must keep their open/closed and Show more state while it is hidden. */
-// Asserted rather than annotated: an annotation narrows to "offcanvas" inside
-// the memoized Sidebar, and the "icon" branches would no longer typecheck.
-const SIDEBAR_COLLAPSIBLE = "offcanvas" as "offcanvas" | "icon";
+/** How the sidebar collapses. It collapses to a "rail" of the nav buttons while
+ *  the lists fade away. Only the unused "icon" mode shows a rail where every
+ *  list must be fully open; "offcanvas" slides the whole sidebar away, and its
+ *  lists must keep their open/closed and Show more state while it is hidden. */
+// Asserted rather than annotated: an annotation narrows to "rail" inside the
+// memoized Sidebar, and the other branches would no longer typecheck.
+const SIDEBAR_COLLAPSIBLE = "rail" as "offcanvas" | "icon" | "rail";
 export const SIDEBAR_DEFAULT_WIDTH = 240;
 /** Floor/ceiling for sidebar resize — pass the same values to useResizable. */
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -389,7 +391,7 @@ function sidebarMinWidthKey(brand: HTMLElement): string {
 	const shellFullscreen = document.querySelector(".app-shell-root")?.classList.contains("native-fullscreen") ? "1" : "0";
 	const navClass = brand.closest('[data-slot="titlebar-nav"]')?.className ?? "";
 	const brandHidden = brand.closest('[data-slot="titlebar-brand"]')?.getAttribute("aria-hidden") ?? "";
-	return `${root.style.getPropertyValue("--ao-window-zoom")}|${root.dataset.nativeFullscreen ?? ""}|${shellFullscreen}|${root.dataset.newDesktopUi ?? ""}|${navClass}|${brandHidden}`;
+	return `${root.style.getPropertyValue("--ao-window-zoom")}|${root.dataset.nativeFullscreen ?? ""}|${shellFullscreen}|${navClass}|${brandHidden}`;
 }
 
 function measureSidebarMinWidth(
@@ -606,6 +608,7 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
+	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -634,6 +637,7 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
+		isPullRequests: pathname === "/pull-requests",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -644,6 +648,7 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
+		goPullRequests,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -653,7 +658,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -684,8 +689,8 @@ export function SessionStatusDot({ session, indicator }: {
 	// A working agent shows the spinner even when its PR has a state to flag:
 	// the agent may be on another PR, and the hover card has the PR detail.
 	// The marker returns once the agent stops.
-	const working = indicator === "working";
-	const marker = working ? null : indicator;
+	const working = isSessionRowWorkingIndicator(indicator);
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	// Filled until the user has opened the session since it last changed.
 	const unread = useSessionUnread(session);
 	const previous = useRef(marker);
@@ -711,7 +716,11 @@ export function SessionStatusDot({ session, indicator }: {
 					popped={popped}
 				/>
 			) : working ? (
-				<SessionActivityGlyph data-session-spinner="" data-session-status={session.status} state="working" />
+				<SessionActivityGlyph
+					data-session-spinner=""
+					data-session-status={session.status}
+					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
+				/>
 			) : (
 				<SessionActivityGlyph
 					data-session-idle={stopped ? "stopped" : "idle"}
@@ -767,9 +776,7 @@ export const Sidebar = memo(function Sidebar({
 	const selection = useSelection();
 	const { state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
-	// Interface v2 collapses to a rail of the nav buttons; the lists fade away.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
-	const collapsible = newDesktopUi ? "rail" : SIDEBAR_COLLAPSIBLE;
+	const collapsible = SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
 	const isIconRail = isCollapsed && collapsible === "icon";
@@ -1399,6 +1406,15 @@ export const Sidebar = memo(function Sidebar({
 							/>
 						</SidebarMenuItem>
 					) : null}
+					<SidebarMenuItem>
+						<SidebarTopNavRow
+							active={selection.isPullRequests}
+							icon={<GitPullRequest aria-hidden="true" />}
+							label={t("pullRequests.title")}
+							onClick={selection.goPullRequests}
+							tooltip={t("pullRequests.title")}
+						/>
+					</SidebarMenuItem>
 				</SidebarMenu>
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}
@@ -1798,8 +1814,6 @@ const ProjectItem = memo(function ProjectItem({
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
-	// The session tree rail is part of Interface v2; off, the list keeps its indent.
-	const tree = useUiStore(newDesktopUiEnabled);
 	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -1835,7 +1849,7 @@ const ProjectItem = memo(function ProjectItem({
 		() => visibleSessions.map((session) => getSessionRowIndicator(session)),
 		[visibleSessions],
 	);
-	const projectWorking = !projectNeedsInput && sessionIndicators.includes("working");
+	const projectWorking = !projectNeedsInput && sessionIndicators.some(isSessionRowWorkingIndicator);
 	const projectHasUnread = useSessionReadStore((state) => {
 		if (projectNeedsInput || projectWorking) return false;
 		return visibleSessions.some(
@@ -2288,7 +2302,6 @@ const ProjectItem = memo(function ProjectItem({
 										// Same 32px row, gap, and icon size as Search/Automations and the
 										// Projects header so icons and labels share one left edge.
 										SIDEBAR_ROW_CLASS,
-										!workspace.hostId && "cursor-grab active:cursor-grabbing",
 										projectActionsPaddingClass,
 										"transition-none",
 										"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:font-semibold",
@@ -2377,7 +2390,7 @@ const ProjectItem = memo(function ProjectItem({
 										name: nameWithHost,
 									})}
 									aria-expanded={expanded}
-									className="absolute inset-y-0 left-0 z-10 w-9 cursor-pointer bg-transparent group-data-[collapsible=icon]:hidden"
+									className="absolute inset-y-0 left-0 z-10 w-9 bg-transparent group-data-[collapsible=icon]:hidden"
 									data-project-folder=""
 									tabIndex={-1}
 									onClick={onFolderClick}
@@ -2541,29 +2554,29 @@ const ProjectItem = memo(function ProjectItem({
 						</div>
 						{/* end outer relative */}
 					</div>
-					{/* project-sidebar__sessions: indented under the project parent. Under
-					    Interface v2 it is a tree: a muted spine drops from the project icon
+					{/* project-sidebar__sessions: indented under the project parent as a
+					    tree: a muted spine drops from the project icon
 					    and branches into each row (see .sidebar-tree in styles.css). The
 					    list opens, closes and gains its first session at full height in one
 					    frame, so the projects below never slide. */}
 					{expanded && sessions.length > 0 && (
 						<div
 							ref={projectSessionsRef}
-							className={cn(tree && "sidebar-tree", "sidebar-expanded-chrome overflow-hidden")}
-							data-tree-more={tree && hiddenSessionCount > 0 ? "" : undefined}
+							className="sidebar-tree sidebar-expanded-chrome overflow-hidden"
+							data-tree-more={hiddenSessionCount > 0 ? "" : undefined}
 						>
 							<SessionReorderList
 								dndId={sessionDndId(projectKey)}
 								testId={`session-list-${projectKey}`}
 								className={cn(
 									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-1",
-									tree ? "ml-0" : "ml-3.5",
+									"ml-0",
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
 								sessions={listedSessions}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
-								tree={tree}
+								tree
 								onReorder={commitSessionOrder}
 								onKilled={handleSessionKilled}
 								onOpen={openSession}
@@ -2571,9 +2584,9 @@ const ProjectItem = memo(function ProjectItem({
 							{hiddenSessionCount > 0 ? (
 								// Its label starts on the status-dot column; in the tree it is the
 								// last leaf, so the rail's elbow ends on it.
-								<div className={tree ? "sidebar-tree-item" : "pl-4"} data-tree-more={tree ? "" : undefined}>
+								<div className="sidebar-tree-item" data-tree-more="">
 									<ShowMoreRow
-										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : "px-3"}
+										className={cn("px-2", TREE_ROW_HIT_CLASS)}
 										expanded={showAllSessions}
 										label={
 											showAllSessions
@@ -2694,9 +2707,9 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 });
 
 /** Masked title shimmer for working sidebar rows, animated on the compositor. */
-const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title }: { title: string }) {
+const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title, validating = false }: { title: string; validating?: boolean }) {
 	return (
-		<span aria-hidden="true" className="sidebar-working-shimmer">
+		<span aria-hidden="true" className={cn("sidebar-working-shimmer", validating && "sidebar-working-shimmer--validating")}>
 			<span>
 				<span>
 					<span className="session-title-track">{title}</span>
@@ -3192,7 +3205,7 @@ const SessionRow = memo(function SessionRow({
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
-	const working = indicator === "working";
+	const working = isSessionRowWorkingIndicator(indicator);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3201,7 +3214,7 @@ const SessionRow = memo(function SessionRow({
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
 	const shimmer = working && !active;
-	const marker = working ? null : indicator;
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
@@ -3381,7 +3394,6 @@ const SessionRow = memo(function SessionRow({
 						!isDragging &&
 							!session.cloud?.shared &&
 							"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
-						dragHandle && "cursor-grab active:cursor-grabbing",
 						isDragging && "!cursor-grabbing",
 					)}
 					onPointerDown={dragHandle?.onPointerDown}
@@ -3446,7 +3458,7 @@ const SessionRow = memo(function SessionRow({
 							}}
 						>
 							<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-							{shimmer ? <SidebarWorkingShimmer title={session.title} /> : null}
+							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
 						</span>
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 						{cloud ? <CloudMark /> : null}

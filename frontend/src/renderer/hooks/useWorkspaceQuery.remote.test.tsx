@@ -56,6 +56,21 @@ it("lists remote projects separately so local actions cannot target a same-named
 	expect(result.current.remote.data?.[0].autoSpawnPauses?.[0]).toMatchObject({ model: "sonnet", effort: "high", kind: "worker" });
 });
 
+it("reads and polls no remote host while off, and says which hosts are still loading while on", async () => {
+	await prepareTwoHosts();
+	const fetch = vi.mocked(globalThis.fetch);
+	fetch.mockClear();
+	const off = renderHook(() => useRemoteWorkspaces({ enabled: false }), { wrapper });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(fetch).not.toHaveBeenCalled();
+	expect(off.result.current.pendingHostIds).toEqual([]);
+	off.unmount();
+	const on = renderHook(() => useRemoteWorkspaces(), { wrapper });
+	expect(on.result.current.pendingHostIds).toEqual(["box-a"]);
+	await waitFor(() => expect(on.result.current.data).toHaveLength(1));
+	expect(on.result.current.pendingHostIds).toEqual([]);
+});
+
 it("reports a failed remote query instead of treating the host as empty and healthy", async () => {
 	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
 	vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"unavailable"}', {

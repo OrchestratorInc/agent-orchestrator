@@ -383,7 +383,7 @@ describe("file cards in the timeline", () => {
 		expect(screen.queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
 	});
 
-	it("keeps the tool card for a cut read and for a read of several paths", () => {
+	it("keeps the tool card for a cut read without content and for a read of several paths", () => {
 		const open = (detail: Record<string, unknown>) => {
 			const view = render(
 				<ActivityRow
@@ -401,6 +401,7 @@ describe("file cards in the timeline", () => {
 		};
 		expect(open({})).not.toBeNull();
 		expect(open({ outputBytes: 900_000 })).toBeNull();
+		expect(open({ output: "o\n…\no", outputBytes: 900_000, content: [{ type: "content", content: { type: "text", text: "one\ntwo" } }] })).toHaveTextContent("two");
 		expect(open({ outputTruncated: true })).toBeNull();
 		expect(open({ locations: [{ path: `${root}/a.ts` }, { path: `${root}/b.ts` }] })).toBeNull();
 	});
@@ -479,6 +480,9 @@ describe("file cards in the timeline", () => {
 		};
 		expect(card("cat src/a.ts")).not.toBeNull();
 		expect(card("cat src/a.ts", { outputMayBePartial: true })).toBeNull();
+		// A page cut the output to its head and tail: the file comes from content, or the Shell card stays.
+		expect(card("cat src/a.ts", { output: "o\n…\ne", outputBytes: 900_000, content: [{ type: "content", content: { type: "text", text: "one\n" } }] })).toHaveTextContent("one");
+		expect(card("cat src/a.ts", { output: "o\n…\ne", outputBytes: 900_000 })).toBeNull();
 		expect(card("cat src/*.ts")).toBeNull();
 		expect(card("cat src/a.{ts,js}")).toBeNull();
 	});

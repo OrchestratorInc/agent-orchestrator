@@ -161,7 +161,7 @@ import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
-import { CHAT_BUBBLE_SHAPE } from "./chatBubble";
+import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
 import { LatticeLoader } from "./LatticeLoader";
@@ -992,7 +992,7 @@ export function TurnOutcome({
 					<Button type="button" variant="primary" size="sm" onClick={onConfigure} className="ml-[22px] w-fit">Set up DeepSeek</Button>
 					{error ? (
 						<details className="pl-[22px] text-sm text-muted-foreground">
-							<summary className="cursor-pointer">Technical details</summary>
+							<summary>Technical details</summary>
 							<div className="whitespace-pre-wrap wrap-anywhere pt-1">{linkifiedProviderErrorText(error)}</div>
 						</details>
 					) : null}
@@ -1006,7 +1006,7 @@ export function TurnOutcome({
 					) : null}
 					{technicalDetails ? (
 						<details className="group/details pl-[22px] text-xs text-passive">
-							<summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+							<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
 								<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
 								<span>Technical details</span>
 							</summary>
@@ -1381,6 +1381,19 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
+
+/**
+ * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
+ * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
+ */
+export const BubbleReplies = createContext(false);
+
+/**
+ * In a bubbles chat, the reply that opens its turn's response. It carries the
+ * chat's face (LiveWorkingMarkOverride) beside its bubble; the turn's later
+ * bubbles line up under it without one, so a response shows one face.
+ */
+export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
@@ -1907,6 +1920,11 @@ export const AssistantMessage = memo(function AssistantMessage({
 	retry?: TurnOutcomeRetryControl;
 }) {
 	const visibleText = useSmoothStreamingText(message);
+	const bubble = useContext(BubbleReplies);
+	// A bubbles chat with a face of its own keeps a slot beside every bubble, filled on the response's first.
+	const face = useContext(LiveWorkingMarkOverride);
+	const leadReply = useContext(BubbleLeadReply);
+	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
@@ -1915,7 +1933,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const copyReady = showCopy && !message.streaming && !live;
 	const rollbackReady = Boolean(onRollback) && !live && !renderingStreaming;
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
-	const showActions = copyReady || rollbackReady || retryReady;
+	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
+	const rowCopy = copyReady && !bubble;
+	const showActions = rowCopy || rollbackReady || retryReady;
 	return (
 		<div
 			className="group/message relative"
@@ -1927,21 +1947,48 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
-			<div data-chat-message-body=""><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></div>
+			<div className={faceSlot ? "flex items-start gap-2" : "contents"}>
+			{faceSlot ? (
+				<span className="flex w-5 shrink-0 justify-center pt-2.5" data-bubble-face={leadReply === message.id ? "" : undefined}>
+					{leadReply === message.id ? face : null}
+				</span>
+			) : null}
+			<div className={faceSlot ? "min-w-0 flex-1" : "contents"}>
+			<div className={bubble ? "flex items-center gap-1" : "contents"}>
+			<div
+				data-chat-message-body=""
+				className={bubble ? REPLY_BUBBLE_CLASS : undefined}
+			>
+				<ChatMarkdown text={visibleText} streaming={renderingStreaming} />
+			</div>
+			{bubble && copyReady ? (
+				// Its time comes with it, as the row below shows it under an answer that is not a bubble.
+				<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+					<div className="size-7 shrink-0">
+						<CopyButton text={message.text} label="Copy message as markdown" compact />
+					</div>
+					<MessageTimestamp createdAt={message.createdAt} />
+				</div>
+			) : null}
+			</div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
 				// One action row for the completed answer, not one after every prose
 				// fragment the provider emitted while working. Copy and rollback stay
 				// visible; only the wall-clock time reveals on hover.
 				<TurnActions
-					className="mt-1"
+					// Under a bubble the row keeps the gap the user's own row has under theirs.
+					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
-					copyText={copyReady ? message.text : undefined}
+					copyText={rowCopy ? message.text : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
-					timestamp={message.createdAt}
+					// A bubble's time is beside its Copy, so the row does not repeat it.
+					timestamp={bubble && copyReady ? undefined : message.createdAt}
 				/>
 			) : null}
+			</div>
+			</div>
 		</div>
 	);
 });
@@ -2947,13 +2994,15 @@ function cachedRead(read: (activity: ConversationActivity) => FileRead | undefin
  * A finished command that printed one file and nothing else (`cat`, `cat -n`, `nl -ba`,
  * `head`, `sed -n 'A,Bp'`), as that file. Anything with a pipe, a redirect, a
  * second command or a cut output keeps the command card: its output is not the file.
+ * A page's head-and-tail cut (outputBytes) reads the file from content when the row has it.
  */
 const commandFileRead = cachedRead((activity) => {
 	const detail = activity.detail;
 	if (activity.status !== "completed" || typeof detail?.output !== "string") return undefined;
 	// Only an exit the harness reported as clean: one that reports none may have
 	// failed, and its error message must not read as the file.
-	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputMayBePartial || detail.outputBytes !== undefined || detail.terminalInput) return undefined;
+	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputMayBePartial || detail.terminalInput) return undefined;
+	const output = detail.outputBytes === undefined ? detail.output : toolContentText(detail.content);
 	const command = ranCommand(detail);
 	if (!command) return undefined;
 	if (/[|;&<>$`\n]/.test(command)) return undefined;
@@ -2985,7 +3034,7 @@ const commandFileRead = cachedRead((activity) => {
 		const end = range[2] === undefined ? start : Number(range[2]);
 		expected = end >= start ? end - start + 1 : 1;
 	} else return undefined;
-	let lines = readFileLines(detail.output, { numbered, start });
+	let lines = readFileLines(output, { numbered, start });
 	if (!lines) return undefined;
 	// Numbered output is the file only when every row carries the next number. `nl -ba`
 	// restarts at a `\:\:` section delimiter (and drops that line), so a gap or a restart
@@ -2994,7 +3043,7 @@ const commandFileRead = cachedRead((activity) => {
 	// A harness trims the blank lines an output starts and ends with, so a range that
 	// came back short may have lost its first lines, and counting from its start would
 	// number every line after them wrong. Without all its lines, it shows unnumbered.
-	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(detail.output);
+	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(output);
 	if (!lines) return undefined;
 	return { path: file, label: fileCardPath(file, { cwd: detail.cwd }), file: lines };
 });
@@ -3003,8 +3052,8 @@ const commandFileRead = cachedRead((activity) => {
 const toolFileRead = cachedRead((activity) => {
 	const detail = activity.detail;
 	if (activity.status !== "completed" || !detail || detail.error || detail.success === false) return undefined;
-	// A cut output (a remote page's head and tail, or more than Orchestrator stores) is not the whole file.
-	if (detail.outputTruncated || detail.outputBytes !== undefined) return undefined;
+	// More than Orchestrator stores is not the whole file; a page's head-and-tail cut reads content below.
+	if (detail.outputTruncated) return undefined;
 	const claudeRead = detail.providerToolName === "Read";
 	// Another ACP agent names no tool; its read says so by kind.
 	const agentRead = !detail.providerToolName && detail.toolKind === "read";
@@ -3020,7 +3069,7 @@ const toolFileRead = cachedRead((activity) => {
 	if (!path) return undefined;
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
-	let raw = typeof detail.output === "string" && detail.output ? detail.output : normalizeToolCode(toolContentText(detail.content));
+	let raw = typeof detail.output === "string" && detail.output && detail.outputBytes === undefined ? detail.output : normalizeToolCode(toolContentText(detail.content));
 	// Claude Code appends its own notes to a read, on unnumbered lines after the file's;
 	// they are not the file. A reminder on a numbered line is the file's own text and stays.
 	if (claudeRead) raw = raw.replace(/^[ \t]*<system-reminder>[\s\S]*?<\/system-reminder>/gm, "");
@@ -4004,9 +4053,10 @@ function ToolContent({ value }: { value: unknown }) {
 	const text = normalizeToolCode(toolContentText(value));
 	if (text && looksLikeUnifiedDiff(text)) return <ToolDiffCode text={text} />;
 	// A payload past the daemon's cap is a note about it, not the tool's answer: said
-	// plainly and not offered for copying, as JsonPayload does.
-	const capped = text ? undefined : truncationNote(value);
-	const json = text || capped ? undefined : formatJson(value);
+	// plainly, with only the fields it kept shown and offered for copying, as
+	// JsonPayload does.
+	const { note, kept } = text ? { note: undefined, kept: undefined } : payloadCap(value);
+	const body = text || (kept === undefined ? undefined : formatJson(kept));
 	return (
 		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
@@ -4014,15 +4064,18 @@ function ToolContent({ value }: { value: unknown }) {
 					? <ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 					: <ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label="Output"
-				copyText={capped ? undefined : text || json}
+				copyText={body}
 				copyLabel="Copy output"
 			/>
-			{capped ? (
-				<p className="px-3 pt-1 pb-3 text-xs leading-relaxed text-muted-foreground">{capped}</p>
-			) : (
+			{note ? (
+				<p className={cn("px-3 pt-1 text-xs leading-relaxed text-muted-foreground", body === undefined ? "pb-3" : "pb-1")}>
+					{note}
+				</p>
+			) : null}
+			{body === undefined ? null : (
 				<pre data-no-swipe-nav="" className="scrollbar-none max-h-64 overflow-auto whitespace-pre px-3 pt-1 pb-3">
 					<code className={cn("block whitespace-pre font-mono text-xs leading-normal", text ? "text-muted-foreground" : "text-foreground")}>
-						{text || json}
+						{body}
 					</code>
 				</pre>
 			)}
@@ -4105,22 +4158,32 @@ function toolContentText(value: unknown): string {
  * A payload the daemon could not store arrives as a stand-in object rather than as
  * the real thing, and printing that stand-in as if it were the tool's answer would
  * be a small lie with a confusing shape. It is recognized and said plainly instead.
+ * An object past the cap may keep its short fields: those are shown, under a
+ * note that its long text was left out.
  */
 function JsonPayload({ label, value }: { label: string; value: unknown }) {
-	const capped = truncationNote(value);
-	const text = useMemo(() => (capped ? "" : formatJson(value)), [capped, value]);
+	const { note, kept } = useMemo(() => payloadCap(value), [value]);
+	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
 	return (
 		<div data-tool-box="json" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label={label}
-				copyText={capped ? undefined : text}
+				copyText={kept === undefined ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
 			/>
-			{capped ? (
-				<p className="px-3 pt-1 pb-3 text-xs leading-relaxed text-muted-foreground">{capped}</p>
-			) : (
+			{note ? (
+				<p
+					className={cn(
+						"px-3 pt-1 text-xs leading-relaxed text-muted-foreground",
+						kept === undefined ? "pb-3" : "pb-1",
+					)}
+				>
+					{note}
+				</p>
+			) : null}
+			{kept === undefined ? null : (
 				<pre data-no-swipe-nav="" className="scrollbar-none max-h-56 overflow-auto px-3 pt-1 pb-3">
 					<code className="font-mono text-xs leading-normal text-foreground">
 						<HighlightedCode code={text} language="json" />
@@ -4131,13 +4194,22 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 	);
 }
 
-/** The daemon's stand-in for a payload past its cap, or nothing. */
-function truncationNote(value: unknown): string | undefined {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-	const record = value as { truncated?: unknown; bytes?: unknown; note?: unknown };
-	if (record.truncated !== true) return undefined;
+const PAYLOAD_CAP_KEYS = new Set(["truncated", "bytes", "note"]);
+
+/**
+ * What to show of a payload: the payload, the daemon's stand-in for one past its
+ * cap as a note, or the short fields an over-cap object kept with a note.
+ */
+function payloadCap(value: unknown): { note?: string; kept?: unknown } {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return { kept: value };
+	const record = value as Record<string, unknown>;
+	if (record.truncated !== true) return { kept: value };
 	const bytes = typeof record.bytes === "number" ? ` (${formatBytes(record.bytes)})` : "";
-	return `This payload${bytes} was larger than Orchestrator stores, so it was not kept.`;
+	const rest = Object.fromEntries(Object.entries(record).filter(([key]) => !PAYLOAD_CAP_KEYS.has(key)));
+	if (Object.keys(rest).length === 0) {
+		return { note: `This payload${bytes} was larger than Orchestrator stores, so it was not kept.` };
+	}
+	return { note: `This payload${bytes} was larger than Orchestrator stores, so its long text was left out.`, kept: rest };
 }
 
 function formatBytes(bytes: number): string {

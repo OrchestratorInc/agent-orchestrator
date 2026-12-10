@@ -329,7 +329,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 							<p>{t("settings.project.setupPlatformHint")}</p>
 						</div>}
 						{!scratch && <details className="text-xs text-settings-muted">
-							<summary className="cursor-pointer font-medium text-settings-label">{t(cloud ? "settings.project.cloudVariables" : `settings.project.${kind}Paths`)}</summary>
+							<summary className="font-medium text-settings-label">{t(cloud ? "settings.project.cloudVariables" : `settings.project.${kind}Paths`)}</summary>
 							{/* The page is unselectable by default; these names are meant to be copied into a step. */}
 							{cloud ? <dl className="mt-2 grid select-text grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-1">
 								{[

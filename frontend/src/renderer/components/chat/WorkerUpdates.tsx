@@ -888,6 +888,22 @@ export function useEndedSpawns(items: readonly ConversationItem[] | undefined): 
 	}, [items, workspaces]);
 }
 
+export function useWorkingSpawns(items: readonly ConversationItem[] | undefined): ReadonlySet<string> {
+	const workspaces = useChatLinkWorkspaces();
+	const previous = useRef(NO_ENDED_SPAWNS);
+	return useMemo(() => {
+		const spawned = new Set(items?.flatMap((item) => spawnedBy(item) ?? []));
+		const working = new Set<string>();
+		if (spawned.size > 0) {
+			for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
+				if (spawned.has(session.id) && !cannotAnswer(session) && (session.activity?.state === "active" || session.activity?.state === "blocked")) working.add(session.id);
+			}
+		}
+		if (working.size === 0) return previous.current = NO_ENDED_SPAWNS;
+		return previous.current = sameSet(previous.current, working) ? previous.current : working;
+	}, [items, workspaces]);
+}
+
 /**
  * The workers a turn started, under its reply: one reply-arrow row per worker
  * until it answers (`waitingSpawns`); its reports then say where it is. A row opens
