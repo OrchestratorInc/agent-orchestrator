@@ -1,6 +1,7 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
+import { prDetailsStatus } from "../lib/pr-display";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "./useSessionScmSummary";
 
@@ -47,9 +48,10 @@ function daemonErrorCode(error: unknown): string | undefined {
  */
 export function usePRDetailsLoad(pr: SessionPRSummary | undefined, sessionId: string, hostId?: string, enabled = true): boolean {
 	const queryClient = useQueryClient();
+	const needsDetails = Boolean(pr?.url && prDetailsStatus(pr, { cloud: false }) === "pending");
 	const query = useQuery({
 		queryKey: prDetailsLoadQueryKey(pr?.url ?? "", hostId),
-		enabled: enabled && !usePreviewData && Boolean(pr?.url) && !pr?.detailsObservedAt,
+		enabled: enabled && !usePreviewData && needsDetails,
 		// A read that worked is not repeated: the observer keeps an open PR's
 		// details current after it. A failed one is retried on the next mount.
 		staleTime: Infinity,
@@ -71,7 +73,7 @@ export function usePRDetailsLoad(pr: SessionPRSummary | undefined, sessionId: st
 			return true;
 		},
 	});
-	return query.isError && !pr?.detailsObservedAt;
+	return needsDetails && query.isError;
 }
 
 function showsPR(summary: unknown, url: string): boolean {
