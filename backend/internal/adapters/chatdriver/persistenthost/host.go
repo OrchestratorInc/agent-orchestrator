@@ -43,7 +43,11 @@ const (
 	// After the provider exits, its output gets this long before the pipes are
 	// closed on a descendant that still holds them.
 	providerPipeDrainDelay = 2 * time.Second
+	// detachedLimit is how long a host runs with no controller attached.
+	detachedLimit = 24 * time.Hour
 )
+
+var detachedCheckInterval = 5 * time.Second
 
 // Protocol selects the provider-wire behavior owned by the host.
 type Protocol string
@@ -755,7 +759,6 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
-	published, _ := statDescriptor(path)
 	defer func() {
 		if current, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil && current.Token == token {
 			_ = os.Remove(path)
@@ -765,7 +768,7 @@ func Run(ctx context.Context, cfg Config) error {
 	h := &host{
 		ctx: ctx, listener: listener, child: child, stdin: stdin, token: token,
 		detached: make([][]byte, 0, 64), pendingRequests: make(map[string]*pendingRequest),
-		activeTurns: make(map[string]struct{}), shutdown: make(chan struct{}),
+		shutdown: make(chan struct{}),
 	}
 	if cfg.Protocol == ProtocolACP {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
@@ -780,7 +783,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go func() { providerDone <- h.forwardProvider(stdout) }()
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	defer stopWatch()
-	go h.watchOwnership(watchCtx, path, published, guardInterval, detachedIdleTTL)
+	go h.watchDetached(watchCtx, cfg.DataDir, cfg.SessionID, detachedCheckInterval)
 	if h.acp != nil {
 		go h.watchPromptStall(watchCtx)
 	}
@@ -879,7 +882,6 @@ type host struct {
 	pendingRequests  map[string]*pendingRequest
 	pendingOrder     []string
 	maxRequestID     int64
-	activeTurns      map[string]struct{}
 	shutdown         chan struct{}
 	shutdownOnce     sync.Once
 	quickStop        atomic.Bool // set before shutdown closes; see ShutdownQuick
@@ -923,7 +925,7 @@ func (h *host) handle(conn net.Conn) {
 		if request.QuickStop {
 			h.quickStop.Store(true)
 		}
-		h.requestShutdown()
+		h.shutdownOnce.Do(func() { close(h.shutdown) })
 		return
 	}
 	if request.Action != "attach" {
@@ -984,7 +986,7 @@ func (h *host) handle(conn net.Conn) {
 				providerFrame = relayed.provider
 				clientFrame = relayed.client
 				if relayErr != nil {
-					h.requestShutdown()
+					h.shutdownOnce.Do(func() { close(h.shutdown) })
 					h.mu.Unlock()
 					h.detach(conn)
 					return
@@ -1048,6 +1050,30 @@ func (h *host) detach(conn net.Conn) {
 	}
 	h.mu.Unlock()
 	_ = conn.Close()
+}
+
+// watchDetached stops the host while no controller is attached, once its
+// descriptor is gone or names another host, or after detachedLimit.
+func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	detachedSince := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		d, err := readDescriptor(dataDir, sessionID)
+		lost := errors.Is(err, os.ErrNotExist) || err == nil && d.Token != h.token
+		h.mu.Lock()
+		if h.client != nil {
+			detachedSince = time.Now()
+		} else if lost || time.Since(detachedSince) >= detachedLimit {
+			h.shutdownOnce.Do(func() { close(h.shutdown) })
+		}
+		h.mu.Unlock()
+	}
 }
 
 // deliverProviderFrameLocked routes one adapter frame to the attached
@@ -1128,8 +1154,6 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 					h.mu.Unlock()
 					return relayErr
 				}
-			} else {
-				h.trackTurnLocked(frame)
 			}
 			if len(frame) == 0 {
 				h.mu.Unlock()
