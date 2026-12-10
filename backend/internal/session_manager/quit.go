@@ -29,15 +29,6 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 			}
 			reviewErr := m.teardownReviewerTerminal(ctx, rec.ID)
 			var stopErr error
-			// An orchestrator running at the quit is started again at the next
-			// launch; one a person had stopped is not.
-			if rec.Kind == domain.KindOrchestrator && rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {
-				if err := m.noteStartAfterRestart(rec.ID); err != nil && m.logger != nil {
-					m.logger.Warn("record an orchestrator to start after restart", "sessionID", rec.ID, "error", err)
-				}
-			} else {
-				m.clearStartAfterRestart(rec.ID)
-			}
 			if rec.Activity.State == domain.ActivityExited {
 				// A disconnected controller can still have a surviving provider host.
 				if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || rec.Metadata.RuntimeHandleID != "" {
@@ -47,8 +38,13 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 					}
 				}
 			} else {
-				// A failed record only costs the automatic resume, never the quit.
-				// A session not mid-turn now drops a marker an earlier quit left.
+				// ExitAgent drops the markers, as for a person's stop, so they
+				// are recorded after it. A failed record only costs the
+				// automatic resume, never the quit.
+				_, stopErr = m.ExitAgent(ctx, rec.ID)
+				if errors.Is(stopErr, ErrAgentExited) {
+					stopErr = nil
+				}
 				if rec.Activity.State == domain.ActivityActive {
 					if err := m.noteResumeAfterQuit(rec.ID); err != nil && m.logger != nil {
 						m.logger.Warn("record a session to resume after quit", "sessionID", rec.ID, "error", err)
@@ -56,10 +52,15 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 				} else {
 					m.clearResumeAfterQuit(rec.ID)
 				}
-				_, stopErr = m.ExitAgent(ctx, rec.ID)
-				if errors.Is(stopErr, ErrAgentExited) {
-					stopErr = nil
+			}
+			// An orchestrator running at the quit is started again at the next
+			// launch; one a person had stopped is not.
+			if rec.Kind == domain.KindOrchestrator && rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {
+				if err := m.noteStartAfterRestart(rec.ID); err != nil && m.logger != nil {
+					m.logger.Warn("record an orchestrator to start after restart", "sessionID", rec.ID, "error", err)
 				}
+			} else {
+				m.clearStartAfterRestart(rec.ID)
 			}
 			if err := errors.Join(shellErr, reviewErr, stopErr); err != nil {
 				errs <- errors.Errorf("stop agent %s for quit: %w", rec.ID, err)
