@@ -7017,7 +7017,7 @@
 	"move.noteUntracked_one": "{{count}} de ellos no tiene seguimiento. Revisa que no tenga secretos:",
 	"move.noteUntracked_many": "{{count}} de ellos no tienen seguimiento. Revisa que no tengan secretos:",
 	"move.noteUntracked_other": "{{count}} de ellos no tienen seguimiento. Revisa que no tengan secretos:",
-	"move.noteWithheld_one": "{{file}} se queda en este equipo. Los archivos secretos nunca se suben.",
+	"move.noteWithheld_one": "{{file}} se queda en este equipo. Los archivos de entorno secretos nunca se suben.",
 	"move.noteWithheld_many": "{{count}} archivos secretos, como {{file}}, se quedan en este equipo.",
 	"move.noteWithheld_other": "{{count}} archivos secretos, como {{file}}, se quedan en este equipo.",
 	"move.noteTooLarge": "La conversación completa supera el límite de subida de Orchestrator Cloud.",

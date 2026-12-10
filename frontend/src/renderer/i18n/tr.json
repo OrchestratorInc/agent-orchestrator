@@ -6734,7 +6734,7 @@
 	"move.noteUncommitted_other": "Commit edilmemiş {{count}} dosya commit edilip onunla birlikte gönderilir.",
 	"move.noteUntracked_one": "Bunlardan {{count}} tanesi izlenmiyor. Gizli bilgi içermediğini kontrol edin:",
 	"move.noteUntracked_other": "Bunlardan {{count}} tanesi izlenmiyor. Gizli bilgi içermediklerini kontrol edin:",
-	"move.noteWithheld_one": "{{file}} bu bilgisayarda kalır. Gizli dosyalar asla gönderilmez.",
+	"move.noteWithheld_one": "{{file}} bu bilgisayarda kalır. Gizli ortam dosyaları asla gönderilmez.",
 	"move.noteWithheld_other": "{{file}} gibi {{count}} gizli dosya bu bilgisayarda kalır.",
 	"move.noteTooLarge": "Konuşmanın tamamı Orchestrator Cloud yükleme sınırını aşıyor.",
 	"moveHere.keptInUse": "Cloud oturumu taşımadan sonra yeniden kullanıldı, bu yüzden Orchestrator onu korudu. Gerekmiyorsa bulutta arşivleyin.",

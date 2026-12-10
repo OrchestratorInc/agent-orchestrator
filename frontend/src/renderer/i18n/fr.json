@@ -7017,7 +7017,7 @@
 	"move.noteUntracked_one": "{{count}} d'entre eux n'est pas suivi. Vérifiez qu'il ne contient pas de secrets :",
 	"move.noteUntracked_many": "{{count}} d'entre eux ne sont pas suivis. Vérifiez qu'ils ne contiennent pas de secrets :",
 	"move.noteUntracked_other": "{{count}} d'entre eux ne sont pas suivis. Vérifiez qu'ils ne contiennent pas de secrets :",
-	"move.noteWithheld_one": "{{file}} reste sur cet ordinateur. Les fichiers secrets ne sont jamais poussés.",
+	"move.noteWithheld_one": "{{file}} reste sur cet ordinateur. Les fichiers d'environnement secrets ne sont jamais poussés.",
 	"move.noteWithheld_many": "{{count}} fichiers secrets, comme {{file}}, restent sur cet ordinateur.",
 	"move.noteWithheld_other": "{{count}} fichiers secrets, comme {{file}}, restent sur cet ordinateur.",
 	"move.noteTooLarge": "La conversation complète dépasse la limite d'envoi d'Orchestrator Cloud.",

@@ -7017,7 +7017,7 @@
 	"move.noteUntracked_one": "{{count}} deles não é rastreado. Verifique se não há segredos:",
 	"move.noteUntracked_many": "{{count}} deles não são rastreados. Verifique se não há segredos:",
 	"move.noteUntracked_other": "{{count}} deles não são rastreados. Verifique se não há segredos:",
-	"move.noteWithheld_one": "{{file}} fica neste computador. Arquivos secretos nunca são enviados.",
+	"move.noteWithheld_one": "{{file}} fica neste computador. Arquivos de ambiente secretos nunca são enviados.",
 	"move.noteWithheld_many": "{{count}} arquivos secretos, como {{file}}, ficam neste computador.",
 	"move.noteWithheld_other": "{{count}} arquivos secretos, como {{file}}, ficam neste computador.",
 	"move.noteTooLarge": "A conversa completa passa do limite de envio do Orchestrator Cloud.",

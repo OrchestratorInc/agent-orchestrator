@@ -6801,7 +6801,7 @@
 	"move.noteUncommitted_other": "{{count}} nicht committete Dateien werden committet und mit gepusht.",
 	"move.noteUntracked_one": "{{count}} davon ist nicht versioniert. Prüfe sie auf Geheimnisse:",
 	"move.noteUntracked_other": "{{count}} davon sind nicht versioniert. Prüfe sie auf Geheimnisse:",
-	"move.noteWithheld_one": "{{file}} bleibt auf diesem Computer. Geheime Dateien werden nie gepusht.",
+	"move.noteWithheld_one": "{{file}} bleibt auf diesem Computer. Geheime Umgebungsdateien werden nie gepusht.",
 	"move.noteWithheld_other": "{{count}} geheime Dateien, etwa {{file}}, bleiben auf diesem Computer.",
 	"move.noteTooLarge": "Der vollständige Verlauf überschreitet das Upload-Limit von Orchestrator Cloud.",
 	"moveHere.keptInUse": "Die Cloud-Sitzung wurde nach dem Verschieben erneut verwendet, daher hat Orchestrator sie behalten. Archiviere sie in der Cloud, wenn du sie nicht brauchst.",

@@ -592,7 +592,7 @@ it("says secret environment files stay on this computer", async () => {
 it("names the one secret environment file that stays, with nothing else to push", async () => {
 	daemon.preview = { data: { branch: "feat/x", changes: [], withheld: [".env"] } };
 	renderDialog();
-	expect(await screen.findByText(".env stays on this computer. Secret files are never pushed.")).toBeTruthy();
+	expect(await screen.findByText(".env stays on this computer. Secret environment files are never pushed.")).toBeTruthy();
 	expect(screen.queryByText(/uncommitted file/)).toBeNull();
 });
 
