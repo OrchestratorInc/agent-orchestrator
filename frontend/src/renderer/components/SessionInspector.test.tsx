@@ -135,6 +135,12 @@ vi.mock("../lib/host-clients", async (importOriginal) => ({
   clientForHost: () => ({ GET: getMock, POST: postMock, PATCH: patchMock, PUT: putMock }),
 }));
 
+const pullRequestListRow = (n: number) => {
+  const row = screen.getAllByTestId("pull-request-list-row").find((element) => element.textContent?.includes(`#${n}`));
+  if (!row) throw new Error(`no pull request row for #${n}`);
+  return row;
+};
+
 const pr = (
   n: number,
   state: PRState,
@@ -8752,7 +8758,8 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-launcher-item-pr")).toHaveTextContent("Pull request");
+    expect(screen.queryByTestId("inspector-launcher-item-pr")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-pullRequests")).toHaveTextContent("Pull requests");
   });
 
   it("shows the PR asked for when only the SCM summary knows it", () => {
@@ -8815,9 +8822,11 @@ describe("SessionInspector modular sidebar", () => {
     await userEvent.click(screen.getByRole("tab", { name: /^Pull request #12,/ }));
     expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
 
-    // The launcher's Pull request opens a PR that has no tab yet.
+    // The launcher's Pull requests lists the session's PRs; picking one opens its tab.
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    await userEvent.click(screen.getByTestId("inspector-launcher-item-pr"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-pullRequests"));
+    expect(screen.getAllByTestId("pull-request-list-row")).toHaveLength(3);
+    await userEvent.click(pullRequestListRow(14));
     expect(screen.getByRole("tab", { name: /^Pull request #14,/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("tab", { name: /^Pull request #/ })).toHaveLength(3);
 
@@ -8869,7 +8878,8 @@ describe("SessionInspector modular sidebar", () => {
     };
     renderWithQuery(<Inspector />);
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    await userEvent.click(screen.getByTestId("inspector-launcher-item-pr"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-pullRequests"));
+    await userEvent.click(pullRequestListRow(12));
     expect(screen.getAllByRole("tab", { name: /^Pull request #12,/ })).toHaveLength(1);
     expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
   });

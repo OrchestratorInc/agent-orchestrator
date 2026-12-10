@@ -542,6 +542,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Sessions options" }));
+		expect(await screen.findByRole("menu")).toHaveAttribute("data-side", "right");
 		await user.click(await screen.findByRole("menuitemradio", { name: "None" }));
 
 		// The menu stays open, so the next choice needs no reopening.
@@ -744,6 +745,8 @@ describe("Sessions view menu (group by, density, folders)", () => {
 
 		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
 		expect((await screen.findByRole("menuitemradio", { name: "Detailed" })).closest("[data-orchestrators-density]")).not.toBeNull();
+		// It opens beside the sidebar, so the rows it changes stay in view.
+		expect(document.querySelector("[data-orchestrators-menu]")).toHaveAttribute("data-side", "right");
 		await user.click(await screen.findByRole("menuitemradio", { name: "Detailed" }));
 		// The menu stays open for the next choice.
 		await user.click(screen.getByRole("menuitemradio", { name: "Name" }));

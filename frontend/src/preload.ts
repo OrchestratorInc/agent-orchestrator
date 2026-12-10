@@ -640,8 +640,8 @@ const api = {
 		 */
 		openFolder: (input: { sessionId: string; files: Array<{ path: string; url: string }>; reveal?: string; open?: "browser" }) =>
 			ipcRenderer.invoke("cloudArtifact:openFolder", input) as Promise<void>,
-		onFrameNavigated: (listener: (navigation: { url: string; status: number }) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, navigation: { url: string; status: number }) => listener(navigation);
+		onFrameNavigated: (listener: (navigation: { url: string; status: number; frameName?: string }) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, navigation: { url: string; status: number; frameName?: string }) => listener(navigation);
 			ipcRenderer.on("cloudArtifact:frameNavigated", wrapped);
 			return () => {
 				ipcRenderer.off("cloudArtifact:frameNavigated", wrapped);
