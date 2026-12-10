@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, KeyRound } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
-import { CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
+import { describeCloudHarness, isCloudVersionedHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
@@ -116,9 +116,8 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const selected = selectedAgentId;
 	const selectedConnected = selected ? isCloudHarnessConnected(connections, selected) : false;
 	const selectedVersion = selected ? describeCloudHarness(versions.data, selected)?.currentVersion : undefined;
-	// Only a harness whose release Cloud manages has a version to report; others
-	// run whatever their image ships (AO #9201 moves this to Cloud's answer).
-	const selectedVersioned = selected ? CLOUD_VERSIONED_HARNESSES.has(selected) : false;
+	// Only harnesses listed in the harness-versions response have a Cloud version to report.
+	const selectedVersioned = selected ? isCloudVersionedHarness(versions.data, selected) : false;
 	// How the harness is logged in, worded as the local Account card says it.
 	const loginDescription = (agentId: CloudHarness) => {
 		const credentialType = connectedCredentialType(connections, agentId);

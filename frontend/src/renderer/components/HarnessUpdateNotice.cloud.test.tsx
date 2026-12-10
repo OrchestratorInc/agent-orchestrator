@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudHarnessVersions } from "../hooks/useCloudHarnessVersions";
 import { appI18n } from "../i18n";
 import { apiClient } from "../lib/api-client";
+import type { CloudCpManagedHarness } from "../lib/cloud-cp";
 import { useUiStore } from "../stores/ui-store";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { cloudHarnessEntry, cloudHarnessVersions } from "../test/cloud-harness-fixtures";
@@ -114,6 +115,22 @@ describe("AO Cloud in the startup update notice", () => {
 		view.rerender(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessUpdateNotice enabled /></TooltipProvider></QueryClientProvider>);
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
 		expect(within(notice).getByText("This computer and Cloud")).toBeInTheDocument();
+	});
+
+	it("offers a Cloud update for any harness the harness-versions answer lists", async () => {
+		mockLocal(false);
+		// OpenCode is not in the built-in managed set; listing it is what makes it versioned.
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [
+			cloudHarnessEntry("opencode" as CloudCpManagedHarness, { current: "1.18.0", latest: "1.19.0", editable: true }),
+		] });
+		mountNotice();
+		const notice = await screen.findByRole("region", { name: "Agent updates available" });
+		const card = within(notice).getByRole("article", { name: "OpenCode" });
+		expect(card).toHaveTextContent("Cloud");
+		expect(card).toHaveTextContent("v1.19.0");
+		await userEvent.click(within(card).getByRole("button", { name: "Update" }));
+		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledWith("opencode"));
+		expect(within(notice).queryByRole("article", { name: "Claude Code" })).toBeNull();
 	});
 
 	it("dismisses both places' updates with the entry", async () => {

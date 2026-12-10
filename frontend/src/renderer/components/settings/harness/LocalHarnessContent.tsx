@@ -7,7 +7,7 @@ import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, 
 import { useAncestorsUntilFlag } from "../../../hooks/useElementFlag";
 import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth } from "../../../hooks/useAgentAuth";
 import { agentModelsQueryOptions, invalidateAgentModelCatalogs, refreshAgentModels } from "../../../hooks/useAgentModelsQuery";
-import { CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
+import { describeCloudHarness, isCloudVersionedHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import {
 	agentReadinessQueryKeyForHost,
 	cacheAgentReadiness,
@@ -199,7 +199,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const [cloudPending, setCloudPending] = useState<ReadonlySet<AgentId>>(new Set());
 	const cloudPendingRef = useRef(new Set<AgentId>());
 	const [cloudErrors, setCloudErrors] = useState<Partial<Record<AgentId, string>>>({});
-	const cloudState = (agentId: AgentId): HarnessCloudState | undefined => !cloud.expected || !CLOUD_VERSIONED_HARNESSES.has(agentId) ? undefined : {
+	const cloudState = (agentId: AgentId): HarnessCloudState | undefined => !cloud.expected || !isCloudVersionedHarness(cloud.data, agentId) ? undefined : {
 		details: describeCloudHarness(cloud.data, agentId),
 		loading: cloud.isPending,
 		pending: cloudPending.has(agentId),

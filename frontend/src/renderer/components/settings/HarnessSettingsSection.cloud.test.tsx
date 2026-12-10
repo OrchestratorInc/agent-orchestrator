@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import type { CloudHarnessVersions } from "../../hooks/useCloudHarnessVersions";
 import { apiClient } from "../../lib/api-client";
-import { CloudCpError } from "../../lib/cloud-cp";
+import { CloudCpError, type CloudCpManagedHarness } from "../../lib/cloud-cp";
 import { cloudHarnessEntry, cloudHarnessVersions } from "../../test/cloud-harness-fixtures";
 import { TooltipProvider } from "../ui/tooltip";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
@@ -43,16 +43,17 @@ vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 	};
 });
 
-/** Codex and Claude Code installed here (Cursor is not), each with its local release status. */
-function mockLocal(status: { codex: "current" | "behind_latest"; claude?: "current" | "behind_latest" }) {
-	const readiness = { agents: ["claude-code", "codex", "cursor"].map((id) => ({
+/** Codex and Claude Code installed here (Cursor is not), each with its local release status; `extra` adds more installed harnesses. */
+function mockLocal(status: { codex: "current" | "behind_latest"; claude?: "current" | "behind_latest" }, extra: string[] = []) {
+	const agentIds = ["claude-code", "codex", "cursor", ...extra];
+	const readiness = { agents: agentIds.map((id) => ({
 		id, label: id,
 		installation: { state: id === "cursor" ? "not_installed" : "installed", freshness: "fresh", reason: "", reasonCode: "", attemptedAt: null, checkedAt: null },
 		authentication: { state: "authorized", freshness: "fresh", reason: "", reasonCode: "", attemptedAt: null, checkedAt: null },
 		effectiveReadiness: id === "cursor" ? "not_ready" : "ready",
 		usageCount: 0,
 	})) };
-	const plans = { agents: ["claude-code", "codex", "cursor"].map((agentId) => ({
+	const plans = { agents: agentIds.map((agentId) => ({
 		agentId, available: true, automatic: true, method: "npm", documentationUrl: "https://example.test",
 		methods: [{ id: "npm", label: "npm", available: true, recommended: true, reinstallAvailable: true, updateAvailable: true }],
 	})) };
@@ -220,6 +221,28 @@ describe("AO Cloud on the Harness page", () => {
 		await waitFor(() => expect(cloud.value!.resetVersion).toHaveBeenCalledWith("codex"));
 	});
 
+	it("shows Cloud's line for a harness only when the harness-versions answer lists it", async () => {
+		mockLocal({ codex: "current" }, ["opencode"]);
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", editable: true })] });
+		const view = renderSection();
+		// Not listed: OpenCode has no Cloud line, as before.
+		let page = await openHarness("opencode");
+		expect(page.querySelectorAll("[data-harness-cloud-line]")).toHaveLength(0);
+		view.unmount();
+
+		// Listed: OpenCode gets the same Cloud line and Update as Codex.
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [
+			cloudHarnessEntry("opencode" as CloudCpManagedHarness, { current: "1.18.0", latest: "1.19.0", editable: true }),
+		] });
+		renderSection();
+		page = await openHarness("opencode");
+		const line = cloudLine(page);
+		expect(line).toHaveTextContent("v1.18.0");
+		expect(line).toHaveTextContent("v1.19.0 available");
+		await userEvent.click(await within(page).findByRole("button", { name: "Update" }));
+		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledWith("opencode"));
+	});
+
 	it("gives Cloud its own Update when the harness is not installed here", async () => {
 		mockLocal({ codex: "current" });
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("cursor", { current: "2026.08.11-e8db854", latest: "2026.11.05-86047df", editable: true })] });
@@ -358,7 +381,10 @@ describe("Cloud harness tab", () => {
 	});
 
 	it("shows Cloud's version in an Installation card, only for a harness whose release Cloud manages", async () => {
-		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.172.0", editable: true })] });
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [
+			cloudHarnessEntry("codex", { current: "0.172.0", editable: true }),
+			cloudHarnessEntry("claude-code", { current: "", editable: true }),
+		] });
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
@@ -368,7 +394,7 @@ describe("Cloud harness tab", () => {
 		expect(within(codex).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
 		expect(within(codex).getByText("Installed version")).toBeInTheDocument();
 		expect(within(codex).getByText("v0.172.0")).toBeInTheDocument();
-		// Claude Code's release is Cloud's to manage, so a missing version is worth saying.
+		// Claude Code is listed with no version, so the card reports it as unavailable.
 		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
 		expect(within(await openHarness("claude-code")).getByText("Version unavailable")).toBeInTheDocument();
 		// OpenCode runs whatever its image ships: no Installation card at all.
