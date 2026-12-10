@@ -300,6 +300,13 @@ describe("shortcut binding matching and validation", () => {
 		expect(matchesAppShortcut("toggle-inspector", chord({ key: "∫", code: "KeyB", meta: true, alt: true }), true)).toBe(true);
 	});
 
+	it("matches a remapped arrow by its logical key, not its physical letter", () => {
+		const remappedRight = chord({ key: "ArrowRight", code: "KeyD", alt: true, shift: true });
+
+		expect(matchesAppShortcut("toggle-diff", remappedRight, true)).toBe(false);
+		expect(matchesShortcutBinding(remappedRight, chord({ key: "ArrowRight", alt: true, shift: true }))).toBe(true);
+	});
+
 	it("never matches plain letter or digit chords by physical code", () => {
 		// AZERTY: physical KeyQ types "a"; physical KeyW types "z". Ctrl+physical-Q
 		// is Ctrl+A to the user and must not fire anything bound to Q.
