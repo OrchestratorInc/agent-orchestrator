@@ -3,7 +3,7 @@
 package gitworktree
 
 import (
-	"errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/windows"
 )

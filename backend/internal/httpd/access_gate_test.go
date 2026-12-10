@@ -538,6 +538,7 @@ func (f *fakeWebhooks) Config() (webhook.Config, bool, error) { return f.saved, 
 func (f *fakeWebhooks) Save(c webhook.Config) error           { f.saved = c; return nil }
 func (f *fakeWebhooks) Remove() error                         { f.saved = webhook.Config{}; return nil }
 func (f *fakeWebhooks) Test(context.Context) (int, error)     { return http.StatusOK, nil }
+func (f *fakeWebhooks) SaveBot(string, webhook.Config) error  { return nil }
 
 func TestWebhookRoutesServeTheUserAndAManageToken(t *testing.T) {
 	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))

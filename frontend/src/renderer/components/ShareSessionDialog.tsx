@@ -727,11 +727,7 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 			<DialogContent
 				ref={share.contentRef}
 				showCloseButton={false}
-				// The popover surface is the Settings card colour, so cards take the New
-				// project dialog's card fill to stand off it (`!` beats the unlayered
-				// settings-grouped-rows rule), and the dropdowns on them a translucent
-				// face, a step above the card. Inline Sharing in Settings keeps its cards.
-				className={cn(settingsDialogContentClass, "w-[min(560px,calc(100vw-24px))] rounded-lg border-(--color-border-overlay) bg-popover text-popover-foreground shadow-(--shadow-popover) [&_.settings-grouped-rows]:bg-(--color-bg-import-card)! [&_.settings-grouped-rows]:[--secondary:color-mix(in_oklch,var(--foreground)_6%,transparent)]")}
+				className={cn(settingsDialogContentClass, "w-[min(560px,calc(100vw-24px))]")}
 				onClick={(event) => event.stopPropagation()}
 				// An Undo handed to the global toast keeps the dialog open when used.
 				onInteractOutside={(event) => {
@@ -1127,7 +1123,11 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 
 	return (
 		<ShareViewerOnlyContext.Provider value={controller.viewerOnly}>
-			<div className={cn(settingsDialogBodyClass, "gap-5 px-4 pt-1 pb-4 [&_[data-share-link-settings-view]]:gap-5")} data-share-panel={scope} data-share-layout="dialog">
+			{/* The dialog's popover surface is the Settings card colour, so cards take the
+			    New project dialog's card fill to stand off it (`!` beats the unlayered
+			    settings-grouped-rows rule), and the dropdowns on them a translucent face,
+			    a step above the card. Inline Sharing in Settings keeps its cards. */}
+			<div className={cn(settingsDialogBodyClass, "gap-5 px-4 pt-1 pb-4 [&_[data-share-link-settings-view]]:gap-5 [&_.settings-grouped-rows]:bg-(--color-bg-import-card)! [&_.settings-grouped-rows]:[--secondary:color-mix(in_oklch,var(--foreground)_6%,transparent)]")} data-share-panel={scope} data-share-layout="dialog">
 				{controller.viewerOnly && view === "main" ? <p className="px-(--settings-row-inset) text-control leading-5 text-settings-muted" data-share-view-only="">{t("share.automationViewOnly.notice")}</p> : null}
 				{view === "settings" ? (
 					<>

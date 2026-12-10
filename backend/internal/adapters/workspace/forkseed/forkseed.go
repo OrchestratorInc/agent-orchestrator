@@ -9,8 +9,6 @@ package forkseed
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -35,13 +34,13 @@ func Capture(ctx context.Context, workspace, ref string) (string, error) {
 	}
 	head, err := run(ctx, workspace, nil, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("forkseed: read HEAD: %w", err)
+		return "", errors.Errorf("forkseed: read HEAD: %w", err)
 	}
 	if ref == "" {
 		return head, nil
 	}
 	if !strings.HasPrefix(ref, RefPrefix) {
-		return "", fmt.Errorf("forkseed: ref %q is outside %s", ref, RefPrefix)
+		return "", errors.Errorf("forkseed: ref %q is outside %s", ref, RefPrefix)
 	}
 	return head, record(ctx, workspace, head, ref)
 }
@@ -54,10 +53,10 @@ func record(ctx context.Context, workspace, head, ref string) error {
 	}
 	commit, err := run(ctx, workspace, identityEnv, "commit-tree", tree, "-p", head, "-m", "AO fork seed")
 	if err != nil {
-		return fmt.Errorf("forkseed: commit files: %w", err)
+		return errors.Errorf("forkseed: commit files: %w", err)
 	}
 	if _, err := run(ctx, workspace, nil, "update-ref", ref, commit); err != nil {
-		return fmt.Errorf("forkseed: record ref: %w", err)
+		return errors.Errorf("forkseed: record ref: %w", err)
 	}
 	return nil
 }
@@ -72,11 +71,11 @@ func worktreeTree(ctx context.Context, workspace string) (string, error) {
 	defer func() { _ = os.Remove(index) }()
 	env := []string{"GIT_INDEX_FILE=" + index}
 	if _, err := run(ctx, workspace, env, "add", "-A", "--", "."); err != nil {
-		return "", fmt.Errorf("forkseed: stage files: %w", err)
+		return "", errors.Errorf("forkseed: stage files: %w", err)
 	}
 	tree, err := run(ctx, workspace, env, "write-tree")
 	if err != nil {
-		return "", fmt.Errorf("forkseed: write tree: %w", err)
+		return "", errors.Errorf("forkseed: write tree: %w", err)
 	}
 	return tree, nil
 }
@@ -91,11 +90,11 @@ func BaseRef(forkSessionID string) string { return BasePrefix + forkSessionID }
 // RecordBase records the fork worktree's files, as it starts, under ref.
 func RecordBase(ctx context.Context, worktree, ref string) error {
 	if !strings.HasPrefix(ref, BasePrefix) {
-		return fmt.Errorf("forkseed: ref %q is outside %s", ref, BasePrefix)
+		return errors.Errorf("forkseed: ref %q is outside %s", ref, BasePrefix)
 	}
 	head, err := run(ctx, worktree, nil, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return fmt.Errorf("forkseed: read HEAD: %w", err)
+		return errors.Errorf("forkseed: read HEAD: %w", err)
 	}
 	return record(ctx, worktree, head, ref)
 }
@@ -123,7 +122,7 @@ func UnchangedSince(ctx context.Context, worktree, ref string) (bool, error) {
 // was written.
 func RestoreBase(ctx context.Context, worktree, ref string) (applied bool, err error) {
 	if !strings.HasPrefix(ref, BasePrefix) {
-		return false, fmt.Errorf("forkseed: ref %q is outside %s", ref, BasePrefix)
+		return false, errors.Errorf("forkseed: ref %q is outside %s", ref, BasePrefix)
 	}
 	start, err := run(ctx, worktree, nil, "rev-parse", "--verify", "--quiet", ref+"^1")
 	if err != nil {
@@ -131,7 +130,7 @@ func RestoreBase(ctx context.Context, worktree, ref string) (applied bool, err e
 	}
 	head, err := run(ctx, worktree, nil, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return false, fmt.Errorf("forkseed: read HEAD: %w", err)
+		return false, errors.Errorf("forkseed: read HEAD: %w", err)
 	}
 	if head != start {
 		return false, nil
@@ -140,7 +139,7 @@ func RestoreBase(ctx context.Context, worktree, ref string) (applied bool, err e
 	// archiving preserved; the starting files would overwrite them.
 	status, err := run(ctx, worktree, nil, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
-		return false, fmt.Errorf("forkseed: read status: %w", err)
+		return false, errors.Errorf("forkseed: read status: %w", err)
 	}
 	if status != "" {
 		return false, nil
@@ -155,10 +154,10 @@ func RestoreBase(ctx context.Context, worktree, ref string) (applied bool, err e
 // files, keeping ignored ones such as dependencies.
 func DiscardChanges(ctx context.Context, worktree string) error {
 	if _, err := run(ctx, worktree, nil, "reset", "-q", "--hard", "HEAD"); err != nil {
-		return fmt.Errorf("forkseed: reset: %w", err)
+		return errors.Errorf("forkseed: reset: %w", err)
 	}
 	if _, err := run(ctx, worktree, nil, "clean", "-fdq"); err != nil {
-		return fmt.Errorf("forkseed: clean: %w", err)
+		return errors.Errorf("forkseed: clean: %w", err)
 	}
 	return nil
 }
@@ -167,23 +166,23 @@ func DiscardChanges(ctx context.Context, worktree string) error {
 // the seed's parent. The files stay uncommitted.
 func Apply(ctx context.Context, worktree, ref string) error {
 	if _, err := run(ctx, worktree, nil, "checkout", ref, "--", "."); err != nil {
-		return fmt.Errorf("forkseed: write files: %w", err)
+		return errors.Errorf("forkseed: write files: %w", err)
 	}
 	deleted, err := run(ctx, worktree, nil, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", "HEAD", ref)
 	if err != nil {
-		return fmt.Errorf("forkseed: list deleted files: %w", err)
+		return errors.Errorf("forkseed: list deleted files: %w", err)
 	}
 	for _, name := range strings.Split(deleted, "\x00") {
 		if name == "" {
 			continue
 		}
 		if err := os.Remove(filepath.Join(worktree, filepath.FromSlash(name))); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("forkseed: delete %s: %w", name, err)
+			return errors.Errorf("forkseed: delete %s: %w", name, err)
 		}
 	}
 	// Unstage, so the fork shows the same changes as uncommitted work.
 	if _, err := run(ctx, worktree, nil, "reset", "-q"); err != nil {
-		return fmt.Errorf("forkseed: unstage files: %w", err)
+		return errors.Errorf("forkseed: unstage files: %w", err)
 	}
 	return nil
 }
@@ -199,7 +198,7 @@ func SnapshotHead(ctx context.Context, workspace, ref string) (string, error) {
 	}
 	head, err := run(ctx, workspace, nil, "rev-parse", "--verify", ref+"^1")
 	if err != nil {
-		return "", fmt.Errorf("forkseed: read snapshot base: %w", err)
+		return "", errors.Errorf("forkseed: read snapshot base: %w", err)
 	}
 	return head, nil
 }
@@ -211,13 +210,13 @@ func Delete(ctx context.Context, workspace, ref string) error {
 		return nil
 	}
 	if !strings.HasPrefix(ref, RefPrefix) && !strings.HasPrefix(ref, BasePrefix) {
-		return fmt.Errorf("forkseed: refusing to delete %q outside %s", ref, RefPrefix)
+		return errors.Errorf("forkseed: refusing to delete %q outside %s", ref, RefPrefix)
 	}
 	if _, err := run(ctx, workspace, nil, "rev-parse", "--verify", "--quiet", ref); err != nil {
 		return nil //nolint:nilerr // already gone: nothing to delete
 	}
 	if _, err := run(ctx, workspace, nil, "update-ref", "-d", ref); err != nil {
-		return fmt.Errorf("forkseed: delete ref: %w", err)
+		return errors.Errorf("forkseed: delete ref: %w", err)
 	}
 	return nil
 }
@@ -241,7 +240,7 @@ func List(ctx context.Context, workspace string) ([]string, error) {
 func tempIndex(ctx context.Context, workspace string) (string, error) {
 	indexPath, err := run(ctx, workspace, nil, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
-		return "", fmt.Errorf("forkseed: find index: %w", err)
+		return "", errors.Errorf("forkseed: find index: %w", err)
 	}
 	tmp, err := os.CreateTemp("", "ao-fork-index-*")
 	if err != nil {
@@ -275,7 +274,7 @@ func run(ctx context.Context, dir string, env []string, args ...string) (string,
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return "", errors.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

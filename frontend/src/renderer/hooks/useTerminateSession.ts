@@ -10,6 +10,7 @@ import {
 	trackOptimisticSessionKill,
 } from "./optimistic-session-kills";
 import { apiClient } from "../lib/api-client";
+import { evictArtifactFramesForSession } from "../lib/artifact-frame-cache";
 import { captureRendererEvent } from "../lib/telemetry";
 import { createRendererCloudCpClient } from "./useCloudCp";
 import { useTranslation } from "react-i18next";
@@ -55,6 +56,7 @@ async function terminateSession(queryClient: QueryClient, session: TerminateSess
 		? await prepareUnpublish(baseUrl, await sessionDeleteTargets(baseUrl, session), { deleting: [{ hostId: session.hostId, sessionId: session.id }] })
 		: undefined;
 	const artifactsDeleted = await archiveSession(queryClient, session);
+	evictArtifactFramesForSession(session.id, session.hostId);
 	return { artifactsDeleted, linksLive: artifactsDeleted && links ? await links.unpublish() : 0 };
 }
 

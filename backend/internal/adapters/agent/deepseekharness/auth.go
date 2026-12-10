@@ -2,8 +2,6 @@ package deepseekharness
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -115,7 +114,7 @@ func deepseekCredentialsStatus(path string) (ports.AgentAuthStatus, bool, error)
 	}
 	var store any
 	if err := yaml.Unmarshal(data, &store); err != nil {
-		return ports.AgentAuthStatusUnknown, false, fmt.Errorf("parse DeepSeek Harness credential store: %w", err)
+		return ports.AgentAuthStatusUnknown, false, errors.Errorf("parse DeepSeek Harness credential store: %w", err)
 	}
 	if !supportedStoreLayout(store) {
 		return ports.AgentAuthStatusUnknown, false, nil

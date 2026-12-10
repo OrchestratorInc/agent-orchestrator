@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -322,4 +324,11 @@ func TestRestoreBaseLeavesReplayedEditsAlone(t *testing.T) {
 	if got := read(t, filepath.Join(restored, "a.txt")); got != "the fork's own edit\n" {
 		t.Fatalf("a.txt = %q", got)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := Delete(context.Background(), t.TempDir(), "refs/heads/not-a-fork-seed")
+	errorstest.RequireStackless(t, ErrNotRepository)
+	errorstest.RequireStackless(t, ErrSnapshotMissing)
+	errorstest.RequireOriginStack(t, err, "adapters/workspace/forkseed")
 }
