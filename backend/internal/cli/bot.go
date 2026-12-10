@@ -112,7 +112,7 @@ func newBotListCommand(ctx *commandContext) *cobra.Command {
 			writer := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 			_, _ = fmt.Fprintln(writer, "ID\tNAME\tREPOS\tHOME SESSION")
 			for _, bot := range res.Bots {
-				_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", bot.ID, bot.Name, botRepoNames(bot.Repos), orDash(bot.HomeSessionID))
+				_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", bot.ID, oneLine(bot.Name), botRepoNames(bot.Repos), orDash(bot.HomeSessionID))
 			}
 			return writer.Flush()
 		},
