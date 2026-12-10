@@ -281,8 +281,13 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByTestId("devices-connect"));
 		const retry = await screen.findByTestId("devices-code-retry");
 		expect(retry).toHaveAttribute("role", "menuitem");
+		// Screen readers hear the failure, not "Preparing…".
+		expect(screen.getByText("Couldn't create a pairing code")).toHaveClass("sr-only");
 		mocks.code.mockResolvedValue({ code: "one-time", expiresAt: Date.now() + 600_000 });
-		await user.click(retry);
+		retry.focus();
+		await user.keyboard("{Enter}");
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		// The retry row went away under focus; Back takes it so the arrow keys still work.
+		await waitFor(() => expect(screen.getByRole("menuitem", { name: "Back to devices" })).toHaveFocus());
 	});
 });

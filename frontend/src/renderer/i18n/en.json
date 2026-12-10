@@ -1754,6 +1754,7 @@
 	"devices.preparing": "Preparing…",
 	"devices.paired": "{{name}} connected",
 	"devices.loadFailed": "Couldn't load your devices",
+	"devices.codeFailed": "Couldn't create a pairing code",
 	"devices.retry": "Try again",
 	"mobile.generate": "Generate",
 	"mobile.preparingQr": "Preparing your secure link — this usually takes 30-60 seconds",

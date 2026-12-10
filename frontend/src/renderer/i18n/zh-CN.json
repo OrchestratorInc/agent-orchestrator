@@ -1758,6 +1758,7 @@
 	"devices.preparing": "正在准备…",
 	"devices.paired": "{{name}} 已连接",
 	"devices.loadFailed": "无法加载你的设备",
+	"devices.codeFailed": "无法创建配对码",
 	"devices.retry": "重试",
 	"mobile.generate": "生成",
 	"mobile.preparingQr": "正在准备安全链接 — 通常需要 30-60 秒",

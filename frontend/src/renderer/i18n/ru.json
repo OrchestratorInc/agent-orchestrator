@@ -1762,6 +1762,7 @@
 	"devices.preparing": "Подготовка…",
 	"devices.paired": "{{name}} подключено",
 	"devices.loadFailed": "Не удалось загрузить устройства",
+	"devices.codeFailed": "Не удалось создать код сопряжения",
 	"devices.retry": "Повторить",
 	"mobile.generate": "Сгенерировать",
 	"mobile.preparingQr": "Подготовка защищённой ссылки — обычно занимает 30–60 секунд",

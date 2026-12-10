@@ -1792,6 +1792,7 @@
 	"devices.preparing": "Préparation…",
 	"devices.paired": "{{name}} connecté",
 	"devices.loadFailed": "Impossible de charger vos appareils",
+	"devices.codeFailed": "Impossible de créer le code d'association",
 	"devices.retry": "Réessayer",
 	"mobile.generate": "Générer",
 	"mobile.preparingQr": "Préparation de votre lien sécurisé — cela prend généralement 30 à 60 secondes",

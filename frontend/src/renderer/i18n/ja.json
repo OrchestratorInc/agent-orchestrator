@@ -1758,6 +1758,7 @@
 	"devices.preparing": "準備中…",
 	"devices.paired": "{{name}} を接続しました",
 	"devices.loadFailed": "デバイスを読み込めませんでした",
+	"devices.codeFailed": "ペアリングコードを作成できませんでした",
 	"devices.retry": "再試行",
 	"mobile.generate": "生成",
 	"mobile.preparingQr": "セキュアリンクを準備しています — 通常30〜60秒かかります",

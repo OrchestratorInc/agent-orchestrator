@@ -118,15 +118,6 @@ export function FooterDevicesMenu({
 	// they are known, so nothing can be scanned before the baseline exists.
 	const knownIds = useRef<Set<string> | null>(null);
 	const pairStartedAt = useRef(0);
-	// Switching views unmounts the focused row, and the open menu does not take
-	// focus back by itself, so the next view is handed focus for the arrow keys.
-	const focusAfterViewChange = useRef(false);
-	useEffect(() => {
-		if (!focusAfterViewChange.current) return;
-		focusAfterViewChange.current = false;
-		const menu = document.querySelector<HTMLElement>("[data-footer-devices-menu]");
-		(view === "pair" ? menu?.querySelector<HTMLElement>("[data-devices-back]") : menu)?.focus();
-	}, [view]);
 	const [baselineReady, setBaselineReady] = useState(false);
 	useEffect(() => {
 		if (!pairing) {
@@ -213,8 +204,10 @@ export function FooterDevicesMenu({
 		// so the baseline is taken from now.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
 		pairStartedAt.current = Date.now();
-		void devices.refetch();
-		focusAfterViewChange.current = true;
+		// A read already in flight began before now and can miss a device paired
+		// since, and refetch would join it while the list is still empty: cancel
+		// it so the baseline comes from a read that starts now.
+		void queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey }).then(() => devices.refetch());
 		setView("pair");
 	};
 
@@ -239,6 +232,18 @@ export function FooterDevicesMenu({
 		});
 	})();
 	const label = t("devices.title");
+
+	// Each swap of what the menu shows (Connect, Back, the paired note, a retry
+	// row coming or going) can unmount the focused row, and the open menu does
+	// not take focus back by itself. Focus that fell out of the menu goes to Back
+	// while the code is up, else to the menu, so the arrow keys keep working.
+	const shown = pairedName !== null ? "paired" : view === "pair" ? `pair:${loadFailed || codeFailed}` : "list";
+	useEffect(() => {
+		const menu = document.querySelector<HTMLElement>("[data-footer-devices-menu]");
+		if (!menu || menu.contains(document.activeElement)) return;
+		if (document.activeElement && document.activeElement !== document.body) return;
+		(shown.startsWith("pair:") ? menu.querySelector<HTMLElement>("[data-devices-back]") : menu)?.focus();
+	}, [shown]);
 
 	return (
 		<DropdownMenu open={open} onOpenChange={onOpenChange}>
@@ -296,7 +301,7 @@ export function FooterDevicesMenu({
 							) : (
 								<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-passive" />
 							)}
-							<span className="sr-only" role="status">{loadFailed ? t("devices.loadFailed") : codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
+							<span className="sr-only" role="status">{loadFailed ? t("devices.loadFailed") : codeFailed ? t("devices.codeFailed") : codeValue ? t("devices.waiting") : t("devices.preparing")}</span>
 						</div>
 						</div>
 						{/* No separator: the copy and the row under it sit where the empty
@@ -326,7 +331,6 @@ export function FooterDevicesMenu({
 							data-devices-back=""
 							onSelect={(event) => {
 								event.preventDefault();
-								focusAfterViewChange.current = true;
 								setView("list");
 							}}
 						>
