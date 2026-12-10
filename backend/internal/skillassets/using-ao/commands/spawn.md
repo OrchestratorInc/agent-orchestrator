@@ -4,7 +4,8 @@ Spawn a worker or orchestrator agent session in a registered project, or a stand
 Standalone sessions run in an Orchestrator-managed directory. Register a project first with `ao project add` for project-scoped sessions.
 
 To wait for a session you spawned, run `ao session wait <id>` once, not a loop of
-`ao session get`.
+`ao session get`. In a chat whose shell cannot reach the daemon, use the
+`session_wait` tool.
 
 ## Syntax
 
