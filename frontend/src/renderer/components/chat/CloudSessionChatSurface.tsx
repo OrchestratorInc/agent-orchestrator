@@ -1167,6 +1167,11 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
 }
 
+/** A subagent a person stopped reports cancelled; anything not settled is still running. */
+function settledCloudActivityStatus(status: unknown): ConversationActivity["status"] {
+	return status === "completed" || status === "failed" || status === "cancelled" ? status : "running";
+}
+
 export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false }: { partial?: boolean } = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
 	const assistant = new Map<string, ConversationMessage>();
@@ -1444,7 +1449,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const key = `${turnID}:${value.id}`;
 			const previous = activities.get(key);
 			if (previous) {
-				previous.status = value.status === "completed" || value.status === "failed" ? value.status : "running";
+				previous.status = settledCloudActivityStatus(value.status);
 				previous.summary = typeof value.summary === "string" ? value.summary : previous.summary;
 				previous.detail = { ...previous.detail, ...detail };
 				if (typeof detail.textDelta === "string") previous.detail.text = (previous.detail.text ?? "") + detail.textDelta;
@@ -1460,7 +1465,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					// The provider's own item id, which a subagent's steps name as their parent.
 					providerItemId: value.id,
 					revision: 1, activityKind: value.kind as ConversationActivity["activityKind"],
-					status: value.status === "completed" || value.status === "failed" ? value.status : "running",
+					status: settledCloudActivityStatus(value.status),
 					summary: typeof value.summary === "string" ? value.summary : value.kind,
 					detail: { ...detail, text: typeof detail.textDelta === "string" ? detail.textDelta : undefined,
 						output: typeof detail.outputDelta === "string" ? detail.outputDelta : typeof detail.output === "string" ? detail.output : undefined },
@@ -1789,8 +1794,17 @@ export function CloudSessionChatSurface({
 	onOpenReviewerChat,
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
+	subagentContainer,
+	onRevealSubagents,
+	onSubagentsAvailableChange,
 }: {
 	session: WorkspaceSession;
+	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
+	subagentContainer?: HTMLDivElement | null;
+	/** Brings the Subagents tab up the way the host switches any inspector tab. */
+	onRevealSubagents?: () => void;
+	/** Says whether the chat has any subagents, so the inspector offers its Subagents tab. */
+	onSubagentsAvailableChange?: (available: boolean) => void;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -2817,6 +2831,12 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
+	const subagentPanel = useMemo(
+		() => subagentContainer === undefined || !onRevealSubagents || !onSubagentsAvailableChange
+			? undefined
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
+		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
+	);
 	// The row a mention opens at: the message, or the steer its event asked for.
 	const mentionFocusItemId = useMemo(() => {
 		if (!mentionFocus || mentionFocus.sequence === undefined) return undefined;
@@ -3067,6 +3087,7 @@ export function CloudSessionChatSurface({
 			onSessionLinkOpen={openSessionLink}
 			agentSwitch={agentSwitch}
 			models={models}
+			subagentPanel={subagentPanel}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
 				if (!("value" in choice)) return;
