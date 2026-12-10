@@ -12,7 +12,7 @@ type Lab = { connects: number; removed: string[]; deleted: string[]; deleteStatu
 async function openWithDeadHost(page: Page, deleteStatus = 204) {
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await installFakeAgent(page, { projectId: "local-proj", projectName: "local-proj" });
-	await page.addInitScript(({ cloud, dead, deleteStatus }) => {
+	await page.addInitScript(({ dead, deleteStatus }) => {
 		const lab: Lab = { connects: 0, removed: [], deleted: [], deleteStatus };
 		(window as unknown as { __lab: Lab }).__lab = lab;
 		let listed = [dead];
@@ -43,7 +43,7 @@ async function openWithDeadHost(page: Page, deleteStatus = 204) {
 				return { status: 404, headers: { "content-type": "application/json" }, body: "{}" };
 			},
 		};
-	}, { cloud: CLOUD, dead: DEAD, deleteStatus });
+	}, { dead: DEAD, deleteStatus });
 	await page.route("http://127.0.0.1:8080/api/v1/settings", (route) => route.fulfill({ json: { cloudControlPlaneUrl: CLOUD } }));
 	await page.goto("/");
 	await expect(page.getByRole("button", { name: `Retry ${DEAD.label}` })).toBeVisible();

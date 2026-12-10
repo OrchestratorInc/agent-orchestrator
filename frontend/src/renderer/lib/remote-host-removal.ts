@@ -1,4 +1,5 @@
 import { AccountHostSyncError, deleteAccountRemoteHost } from "./account-remote-hosts";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "./bridge";
 import { disconnectHost } from "./host-clients";
 import { requestRemoteHostsRefresh } from "../hooks/useRemoteHosts";
@@ -9,7 +10,7 @@ const NOT_SAVED = "Host does not belong to this account.";
 
 async function savedUrl(hostId: string): Promise<string | undefined> {
 	const saved = await aoBridge.remotes.list();
-	if (!Array.isArray(saved)) throw new Error(saved.message);
+	if (!Array.isArray(saved)) throw new AoError("REMOTE_HOST_LIST_FAILED", saved.message);
 	return saved.find((entry) => entry.hostId === hostId)?.url;
 }
 
