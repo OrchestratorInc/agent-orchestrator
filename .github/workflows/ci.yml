@@ -51,7 +51,7 @@ jobs:
     if: contains(fromJSON(needs.changes.outputs.lanes), 'go')
     uses: ./.github/workflows/go.yml
     with:
-      windows: ${{ needs.changes.outputs.full == 'true' }}
+      windows: true
       core_packages: ${{ needs.changes.outputs.go_core }}
       core_shards: ${{ needs.changes.outputs.go_core_shards }}
       storage_packages: ${{ needs.changes.outputs.go_storage }}
