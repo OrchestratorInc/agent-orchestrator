@@ -67,13 +67,13 @@ describe("CloudUsageLimits", () => {
 		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
 	});
 
-	it("leaves an agy Google login out of the list for now", () => {
+	it("shows an agy Google login's per-model quota after Claude", () => {
 		const agyId = "55555555-5555-4555-8555-555555555555";
 		render(<CloudUsageLimits
 			now={now}
 			accounts={[
 				account({ email: "claude@example.com" }),
-				account({ id: agyId, agent: "agy", credentialType: "google_oauth", email: "agy@example.com", isDefault: false }),
+				account({ id: agyId, agent: "agy", credentialType: "google_oauth", email: "agy@example.com", plan: "Google AI Pro", isDefault: false }),
 			]}
 			limits={[
 				reading({ accountId: agyId, agent: "agy", source: "usage_endpoint", windows: [
@@ -82,9 +82,10 @@ describe("CloudUsageLimits", () => {
 			]}
 		/>);
 
-		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code"]);
-		expect(screen.queryByText("agy@example.com")).not.toBeInTheDocument();
-		expect(screen.queryByRole("progressbar", { name: /Gemini 4 Hydrogen/ })).not.toBeInTheDocument();
+		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code", "AGY"]);
+		expect(screen.getByText("agy@example.com")).toBeInTheDocument();
+		expect(screen.getByText(/^Google AI Pro plan · Checked/)).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Hydrogen: 25% used/ })).toHaveAttribute("aria-valuenow", "25");
 	});
 
 	it("says when an account has no reading yet, and when its reading is old", () => {

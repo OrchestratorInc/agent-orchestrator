@@ -15,10 +15,10 @@ import { usedTone } from "./UsageLimits";
 
 /**
  * The agents whose plan usage AO Cloud reads, in the local Limits view's order.
- * AGY is left out for now: its per-model quota is not read yet everywhere, so it
- * would show as "No reading yet". It returns behind a setting.
+ * AO Cloud reads an AGY Google login's per-model quota from Cloud Code when it is
+ * signed in and on refresh, as it reads a Codex login's usage.
  */
-const CLOUD_LIMIT_AGENTS = ["codex", "claude-code"] as const;
+const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy"] as const;
 
 /**
  * A reading older than this may no longer match the plan: Claude's arrives only
