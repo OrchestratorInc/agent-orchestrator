@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GitPullRequest, Loader2 } from "@/components/app-icons";
+import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudProjectsQuery, useCloudSessionsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -31,7 +32,9 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
 	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
-	const failed = [workspaceQuery, cloudProjects, cloudSessions, sharedWorkspaces].filter((query) => query.isError);
+	const cloudOrg = useCloudOrg();
+	const cloudActive = cloudOrg.ready && cloudOrg.org !== undefined;
+	const failed = [workspaceQuery, ...(cloudActive ? [cloudProjects, cloudSessions, sharedWorkspaces] : [])].filter((query) => query.isError);
 	const retry = () => {
 		for (const query of failed) void query.refetch();
 	};

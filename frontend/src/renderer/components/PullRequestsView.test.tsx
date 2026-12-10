@@ -13,6 +13,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudSessionsQuery: () => queries.sessions,
 	useSharedCloudWorkspacesQuery: () => queries.shared,
 }));
+const cloudOrg = vi.hoisted(() => ({ ready: true, org: { id: "org-1" } as { id: string } | undefined }));
+vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => cloudOrg }));
 const openSession = vi.hoisted(() => vi.fn());
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => openSession }));
 
@@ -34,6 +36,8 @@ describe("PullRequestsList", () => {
 		queries.projects = query();
 		queries.sessions = query();
 		queries.shared = query();
+		cloudOrg.ready = true;
+		cloudOrg.org = { id: "org-1" };
 	});
 
 	it("lists PRs and opens the owning session", async () => {
@@ -51,6 +55,16 @@ describe("PullRequestsList", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(queries.sessions.refetch).toHaveBeenCalled();
 		expect(queries.workspace.refetch).not.toHaveBeenCalled();
+	});
+
+	it("ignores a stale Cloud failure after signing out", async () => {
+		queries.shared = query({ isError: true });
+		cloudOrg.ready = false;
+		cloudOrg.org = undefined;
+		render(<PullRequestsList />);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("tab", { name: /Draft/ }));
+		expect(screen.getByText("No draft pull requests.")).toBeInTheDocument();
 	});
 
 	it("shows the error, not a tab's empty message, when a refresh fails", async () => {
