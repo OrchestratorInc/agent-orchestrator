@@ -151,6 +151,10 @@ export function FooterDevicesMenu({
 	// Each attempt's baseline read; a newer attempt or leaving the code drops it.
 	const baselineAttempt = useRef(0);
 	const [baselineReady, setBaselineReady] = useState(false);
+	// The attempt's baseline read failed. A later poll can succeed and clear the
+	// query's error without giving a baseline, so this holds the failure and its
+	// Try again until a read for the attempt succeeds.
+	const [baselineFailed, setBaselineFailed] = useState(false);
 	// The baseline is the list a read started for this attempt returns, not
 	// whatever the cache holds next: a revoke elsewhere patches the cached list
 	// and cancels the read, and a phone paired before Connect would then arrive
@@ -162,6 +166,7 @@ export function FooterDevicesMenu({
 		const attempt = ++baselineAttempt.current;
 		known.current = null;
 		setBaselineReady(false);
+		setBaselineFailed(false);
 		const read = async (): Promise<void> => {
 			let fetched: MobileDevice[] | undefined;
 			try {
@@ -171,7 +176,9 @@ export function FooterDevicesMenu({
 					staleTime: 0,
 				});
 			} catch (error) {
-				if (baselineAttempt.current === attempt && isCancelledError(error)) return read();
+				if (baselineAttempt.current !== attempt) return;
+				if (isCancelledError(error)) return read();
+				setBaselineFailed(true);
 				return;
 			}
 			if (baselineAttempt.current !== attempt) return;
@@ -190,6 +197,7 @@ export function FooterDevicesMenu({
 			baselineAttempt.current++;
 			known.current = null;
 			setBaselineReady(false);
+			setBaselineFailed(false);
 			return;
 		}
 		const before = known.current;
@@ -297,7 +305,7 @@ export function FooterDevicesMenu({
 	// succeeds.
 	// isError holds only while the latest finished read failed; a successful one
 	// clears it.
-	const listFailed = pairing && devices.isError && devices.errorUpdateCount > pairErrorCount.current;
+	const listFailed = pairing && (baselineFailed || (devices.isError && devices.errorUpdateCount > pairErrorCount.current));
 	// Without the connection's status the code is never asked for, so a failed
 	// status read is offered again the same way.
 	// The latest read failed, with or without an older status still cached.

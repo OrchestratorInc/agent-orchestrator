@@ -530,6 +530,25 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 	});
 
+	it("keeps Try again after the read at Connect fails, even when a later poll succeeds", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		const { client } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await screen.findByTestId("devices-connect");
+		mocks.devices.mockRejectedValueOnce(new Error("boom"));
+		await user.click(screen.getByTestId("devices-connect"));
+		await screen.findByTestId("devices-list-retry");
+		// A background poll succeeds, which clears the list's error but is no
+		// baseline: the failure and its Try again stay until one is taken.
+		await act(() => client.refetchQueries({ queryKey: mobileDevicesQueryKey }));
+		await waitFor(() => expect(client.getQueryState(mobileDevicesQueryKey)?.status).toBe("success"));
+		expect(screen.getByTestId("devices-list-retry")).toBeInTheDocument();
+		expect(screen.queryByTestId("pairing-qr")).toBeNull();
+		await user.click(screen.getByTestId("devices-list-retry"));
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+	});
+
 	it("takes the baseline from a read started for Connect, not a cache write while it runs", async () => {
 		// The iPhone paired before Connect but the cached list is empty. A revoke
 		// elsewhere cancels the baseline read and patches the cache while the read
