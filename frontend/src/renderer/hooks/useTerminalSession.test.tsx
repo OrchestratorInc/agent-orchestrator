@@ -692,10 +692,13 @@ describe("useTerminalSession", () => {
 			// The deadline drops the latch and writes what queued behind it.
 			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
 			expect(terminal.lines).toContain("second chunk");
-			// With write callbacks healthy again (the second chunk's callback
-			// arrives), the latch stays bounded and writes proceed normally.
-			act(() => terminal.completeOneWrite());
+			// A late callback for the abandoned write lands now: it must not
+			// release the latch or cancel the recovery write's stall deadline.
+			act(() => terminal.pendingWriteCallbacks[0]?.());
 			act(() => muxes[0].emitData("handle-1", "third chunk"));
+			// Still gated — only the recovery write's own callback releases it.
+			expect(terminal.lines).not.toContain("third chunk");
+			act(() => terminal.pendingWriteCallbacks.at(-1)?.());
 			expect(terminal.lines).toContain("third chunk");
 		});
 

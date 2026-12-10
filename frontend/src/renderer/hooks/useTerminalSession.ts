@@ -520,10 +520,17 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			clearTimeout(liveWriteDeadlineTimer);
 			liveWriteDeadlineTimer = null;
 		};
+		// Ownership token: only the callback of the most recently dispatched write
+		// may touch the deadline or the in-flight flag. After a stall trip the
+		// recovery write is already dispatched when the abandoned write's callback
+		// lands late — without the token it would cancel the recovery write's
+		// deadline and free the in-flight slot while that write is still pending.
+		let liveWriteToken = 0;
 		const writeLiveBatch = () => {
 			const batch = takeLiveBatch();
 			if (!batch) return;
 			liveWriteInFlight = true;
+			const token = ++liveWriteToken;
 			clearLiveWriteDeadline();
 			liveWriteDeadlineTimer = setTimeout(() => {
 				liveWriteDeadlineTimer = null;
@@ -534,6 +541,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				writeLiveBatch();
 			}, REPLAY_WRITE_DEADLINE_MS);
 			writeToTerminal(batch, () => {
+				if (token !== liveWriteToken) return;
 				liveWriteInFlight = false;
 				clearLiveWriteDeadline();
 				writeStallEscalations = 0;

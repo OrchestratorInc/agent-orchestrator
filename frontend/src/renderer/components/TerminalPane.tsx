@@ -842,13 +842,16 @@ export function TerminalPane({
 	// it) re-renders the pane and recomputes the descriptor/mux key below, forcing
 	// a fresh mount against the new worker epoch. Reading through the store hook is
 	// what makes the bump reactive; cacheDescriptor/resolveCreateMux read the same
-	// value non-reactively. Placed above the early returns so the hook order is
-	// stable regardless of the render path.
-	useTerminalResetStore((state) => (session?.id ? (state.nonces[session.id] ?? 0) : 0));
+	// value non-reactively. The nonce is also part of the non-cached AttachedTerminal
+	// key (remote-worker and reviewer panes bypass the retained cache), so a
+	// write-stall rebuild — which only bumps the nonce — replaces those terminals
+	// too. Placed above the early returns so the hook order is stable regardless
+	// of the render path.
+	const resetNonce = useTerminalResetStore((state) => (session?.id ? (state.nonces[session.id] ?? 0) : 0));
 	const terminalKey =
 		terminalTarget?.kind === "reviewer" || terminalTarget?.kind === "shell"
-			? terminalTarget.handleId
-			: `${session?.terminalHandleId ?? "empty"}:${session?.terminalGeneration ?? ""}`;
+			? `${terminalTarget.handleId}:${resetNonce}`
+			: `${session?.terminalHandleId ?? "empty"}:${session?.terminalGeneration ?? ""}:${resetNonce}`;
 
 	if (endedShell) {
 		return <EndedShellTerminal hostId={shellHostId} shell={endedShell} />;
