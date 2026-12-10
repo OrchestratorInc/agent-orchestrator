@@ -62,6 +62,8 @@ type Recipe struct {
 	Exists func(turn Turn, id string) bool
 	// Live keeps one provider process per Chat session and runs each turn over memcode's stream-json control protocol.
 	Live bool
+	// MinVersion is the oldest `<provider> --version` the recipe works with; empty accepts any.
+	MinVersion string
 }
 
 // Recipes lists every harness the bridge serves.
@@ -121,16 +123,12 @@ var ampRecipe = Recipe{
 }
 
 // Crush: `crush run` reads the prompt from stdin, prints plain prose and never the session id, so the bridge gives every AO session a private Crush data directory and continues its most recent session.
-// `-y` is a root flag that must precede `run`, and releases before 0.105 have no `-yy`.
+// `crush run` approves its own permission requests (nothing can answer them), and 0.98 rejects `-y` beside `run`, so no approval flag is passed.
 var crushRecipe = Recipe{
 	Harness: domain.HarnessCrush,
 	Format:  FormatText,
 	Build: func(t Turn) (Invocation, error) {
-		var args []string
-		if autonomous(t.Mode) {
-			args = append(args, "-y")
-		}
-		args = append(args, "run", "--quiet", "--cwd", t.Cwd, "--data-dir", filepath.Join(t.StateDir, "crush"))
+		args := []string{"run", "--quiet", "--cwd", t.Cwd, "--data-dir", filepath.Join(t.StateDir, "crush")}
 		if t.NativeID != "" {
 			args = append(args, "--continue")
 		}
@@ -272,7 +270,10 @@ func fileSize(path string) int64 {
 	return info.Size()
 }
 
-// aiderReply keeps the assistant's words from what this turn appended to Aider's chat history. Aider writes the user's message as `####` lines and its notices as `>` quotes, each ending in a two-space Markdown line break.
+// aiderReply returns the assistant's words from what this turn appended to Aider's chat history. Aider writes the
+// user's message as `####` lines before the reply and its notices (repo map, edits, commits, token costs) as `>`
+// quotes before or after it, each ending in a two-space Markdown line break. The reply is the span between the
+// first and last other lines, so a quote inside the reply is kept.
 func aiderReply(path string, offset int64) string {
 	file, err := os.Open(path)
 	if err != nil {
@@ -286,17 +287,28 @@ func aiderReply(path string, offset int64) string {
 	if err != nil {
 		return ""
 	}
-	var kept []string
-	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
-		if strings.HasPrefix(line, "# aider chat started at ") {
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	first, last := -1, -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "" || aiderNotice(line) {
 			continue
 		}
-		if (strings.HasPrefix(line, ">") || strings.HasPrefix(line, "####")) && strings.HasSuffix(line, "  ") {
-			continue
+		if first < 0 {
+			first = i
 		}
-		kept = append(kept, line)
+		last = i
 	}
-	return strings.TrimSpace(strings.Join(kept, "\n"))
+	if first < 0 {
+		return ""
+	}
+	return strings.TrimSpace(strings.Join(lines[first:last+1], "\n"))
+}
+
+func aiderNotice(line string) bool {
+	if strings.HasPrefix(line, "# aider chat started at ") {
+		return true
+	}
+	return (strings.HasPrefix(line, ">") || strings.HasPrefix(line, "####")) && strings.HasSuffix(line, "  ")
 }
 
 // memcode: `memcode run --protocol stream-json` is a multi-turn control protocol on stdin and stdout that ignores argv prompts and --resume, so the bridge keeps one process per Chat session (see live.go).
@@ -316,9 +328,11 @@ var memcodeRecipe = Recipe{
 }
 
 // Codewhale: `codewhale exec --output-format stream-json` reads the prompt from stdin, streams JSON events and resumes the id its session_capture event saved.
+// Releases before 0.10.4 have neither stdin prompts nor --permission-mode.
 var codewhaleRecipe = Recipe{
-	Harness: domain.HarnessCodewhale,
-	Format:  FormatJSONLines,
+	Harness:    domain.HarnessCodewhale,
+	Format:     FormatJSONLines,
+	MinVersion: "0.10.4",
 	Build: func(t Turn) (Invocation, error) {
 		args := []string{"exec", "--output-format", "stream-json", "--permission-mode", codewhaleMode(t.Mode)}
 		if t.NativeID != "" {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Sink receives the provider-neutral output of one headless turn.
@@ -38,16 +40,22 @@ const (
 	FormatPiEvents
 )
 
-// maxLine bounds a single stdout line.
-const maxLine = 16 << 20
+// maxLine bounds a single stdout line, and maxDocument a whole JSON-document result.
+const (
+	maxLine     = 16 << 20
+	maxDocument = 32 << 20
+)
 
 // Parse reads one turn's stdout to EOF and reports it to sink.
 func Parse(r io.Reader, format Format, sink Sink) error {
 	switch format {
 	case FormatJSONDocument:
-		data, err := io.ReadAll(r)
+		data, err := io.ReadAll(io.LimitReader(r, maxDocument+1))
 		if err != nil {
 			return err
+		}
+		if len(data) > maxDocument {
+			return errors.Errorf("the provider's result is larger than %d bytes", maxDocument)
 		}
 		p := newEventParser(sink)
 		trimmed := strings.TrimSpace(string(data))
@@ -395,16 +403,17 @@ func firstNonNil(values ...any) any {
 
 // piParser reads Pi's JSON events: text and thinking stream as message_update deltas, and message_end carries the whole assistant message.
 type piParser struct {
-	sink     Sink
-	streamed bool
-	open     map[string]bool
+	sink            Sink
+	streamed        bool
+	streamedThought bool
+	open            map[string]bool
 }
 
 func (p *piParser) event(event map[string]any) {
 	message, _ := event["message"].(map[string]any)
 	switch stringField(event, "type") {
 	case "message_start":
-		p.streamed = false
+		p.streamed, p.streamedThought = false, false
 	case "message_update":
 		update, _ := event["assistantMessageEvent"].(map[string]any)
 		switch stringField(update, "type") {
@@ -414,7 +423,10 @@ func (p *piParser) event(event map[string]any) {
 				p.sink.Text(delta)
 			}
 		case "thinking_delta":
-			p.sink.Thought(stringField(update, "delta"))
+			if delta := stringField(update, "delta"); delta != "" {
+				p.streamedThought = true
+				p.sink.Thought(delta)
+			}
 		}
 	case "message_end":
 		if stringField(message, "role") != "assistant" {
@@ -425,17 +437,18 @@ func (p *piParser) event(event map[string]any) {
 			p.sink.Failed(firstNonEmpty(stringField(message, "errorMessage"), "the provider reported a failed turn"))
 			return
 		}
-		if p.streamed {
-			return
-		}
 		blocks, _ := message["content"].([]any)
 		for _, raw := range blocks {
 			block, _ := raw.(map[string]any)
 			switch stringField(block, "type") {
 			case "text":
-				p.sink.Text(stringField(block, "text"))
+				if !p.streamed {
+					p.sink.Text(stringField(block, "text"))
+				}
 			case "thinking":
-				p.sink.Thought(stringField(block, "thinking"))
+				if !p.streamedThought {
+					p.sink.Thought(stringField(block, "thinking"))
+				}
 			}
 		}
 	case "tool_execution_start":

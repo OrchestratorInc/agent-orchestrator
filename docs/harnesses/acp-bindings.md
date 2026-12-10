@@ -140,7 +140,7 @@ one advertises `loadSession`.
 
 | Harness | Version probed | Launch | Permissions | Standing instructions |
 | --- | --- | --- | --- | --- |
-| Gemini CLI | 0.73.0 | `gemini --acp --skip-trust --approval-mode <mode> [--model]` | `--approval-mode` fixed at launch (`auto` is `auto_edit` like the TUI; only `bypass` is `yolo`); ACP requests | first-prompt preamble |
+| Gemini CLI | 0.73.0 | `gemini --acp --skip-trust --approval-mode <mode> [--model]` | `--approval-mode` fixed at launch (`auto` is `auto_edit` like the TUI; only `bypass` is `yolo`) and chosen only with AO's permission picker, since Gemini's own mode list is suppressed; ACP requests | first-prompt preamble |
 | MiniMax Code | 0.8.7 | `mcode acp` | ACP requests; `auto`/`bypass` allow once | `--append-system-prompt-file` |
 | MiMo Code | 0.1.18 | `mimo acp` | ACP requests; `auto`/`bypass` allow once | first-prompt preamble |
 | Devin for Terminal | 3000.16.16 | `devin acp [--model]` | `DEVIN_PERMISSION_MODE` (`normal`/`accept-edits`/`smart`/`dangerous`) fixed at launch | first-prompt preamble |
@@ -177,11 +177,11 @@ shims. Each CLI reads it from stdin, except Aider (`--message-file`) and memcode
 | Harness | Per-turn command (prompt on stdin) | Continuation | Output |
 | --- | --- | --- | --- |
 | Amp | `amp --stream-json -x` | `amp threads continue <thread>` | Claude-compatible stream-json |
-| Crush | `crush [-y] run --quiet --data-dir <private>` | `--continue` in the private data dir | text |
+| Crush | `crush run --quiet --data-dir <private>` | `--continue` in the private data dir | text |
 | Continue | `cn -p --format=json` | `--fork=<session>` | JSON document |
 | Aider | `aider --message-file <file> --no-gitignore` with a private chat-history file | `--restore-chat-history` | the reply this turn appended to the history file |
 | memcode | one `memcode run --protocol stream-json` process per Chat | same process; after a restart the new process gets the earlier transcript with the first turn | memcode's control protocol |
-| Codewhale | `codewhale exec --output-format stream-json` | `--resume <session_capture.saved_session_id>` | JSON lines |
+| Codewhale (0.10.4+) | `codewhale exec --output-format stream-json` | `--resume <session_capture.saved_session_id>` | JSON lines |
 | Mastra Code | `mastracode --output json --prompt -` | `--thread <thread>` | JSON document |
 | Tau | `tau --print --mode json --session-id <minted>` | `--session <id>` | Pi JSON events |
 
@@ -189,15 +189,20 @@ Bridge limitations: headless modes cannot ask the user, so the bridge reports no
 approvals capability, and AO's Chat admission floor
 (`ports.MissingCapabilitiesForPermissions`) only opens bridged Chats in
 `bypass-permissions`, as for Pi. That mode selects each CLI's own most
-permissive non-interactive flag: Amp `--dangerously-allow-all`, Crush `-y`
-(which still blocks commands Crush rates dangerous), Continue `--auto`, Aider
+permissive non-interactive flag: Amp `--dangerously-allow-all`, Continue `--auto`, Aider
 `--yes-always`, memcode `--allow-all` (memcode still asks about catastrophic
 commands, and the bridge refuses them), Codewhale `full-access`, Mastra
-`--permission-mode auto`, Tau `--approve`. The recipes also map the other AO
+`--permission-mode auto`, Tau `--approve`. Crush takes no flag: `crush run`
+approves its own permission requests, and Crush 0.98 rejects `-y` beside `run`.
+Codewhale needs 0.10.4 or newer (older releases have neither stdin prompts nor
+`--permission-mode`); the bridge checks `codewhale --version` before launch. The recipes also map the other AO
 modes (Codewhale `ask`/`accept-edits`/`auto-review`, Mastra `deny`, Tau
 `--no-approve`) should the floor ever admit them. Text-only background calls
 (`DisableTools`) are refused because no recipe can switch off the CLI's tools.
-A model change applies to the next launch. A Tau session id minted for a turn
+A model change applies to the next launch. memcode turns stay under its 1 MiB
+message limit: after a restart the restored transcript keeps the first turn and
+the newest ones that fit. A memcode turn that only renders a notice (such as
+"no model selected") fails with that notice. A Tau session id minted for a turn
 that then fails is kept only if Tau's session index already lists it.
 
 Every recipe's argv was run against the real CLI with the prompt on stdin and

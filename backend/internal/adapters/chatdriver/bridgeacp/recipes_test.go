@@ -1,10 +1,14 @@
 package bridgeacp
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -28,7 +32,7 @@ func TestRecipeArgv(t *testing.T) {
 		{domain.HarnessCrush, Turn{Prompt: "hi", Cwd: "/w", StateDir: state},
 			[]string{"run", "--quiet", "--cwd", "/w", "--data-dir", filepath.Join(state, "crush")}},
 		{domain.HarnessCrush, Turn{Prompt: "hi", Cwd: "/w", StateDir: state, NativeID: "x", Mode: ports.PermissionModeBypassPermissions},
-			[]string{"-y", "run", "--quiet", "--cwd", "/w", "--data-dir", filepath.Join(state, "crush"), "--continue"}},
+			[]string{"run", "--quiet", "--cwd", "/w", "--data-dir", filepath.Join(state, "crush"), "--continue"}},
 		{domain.HarnessContinue, Turn{Prompt: "hi", NativeID: "s1", Mode: ports.PermissionModeAuto, Model: "m"},
 			[]string{"-p", "--format=json", "--fork=s1", "--auto", "--model=m"}},
 		{domain.HarnessMemcode, Turn{Prompt: "hi", Mode: ports.PermissionModeBypassPermissions},
@@ -141,4 +145,56 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestAiderReplyKeepsAQuoteInsideTheReply(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.md")
+	history := "\n# aider chat started at now\n\n> Repo-map: 3 files  \n\n#### quote it  \n\nHe said:\n\n> Quote  \n\nThat is all.\n\n> Tokens: 1k sent  \n"
+	if err := os.WriteFile(path, []byte(history), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := aiderReply(path, 0); got != "He said:\n\n> Quote  \n\nThat is all." {
+		t.Fatalf("reply = %q", got)
+	}
+}
+
+func TestUserTurnLineFitsMemcodesLineLimit(t *testing.T) {
+	big := strings.Repeat("x", 300<<10)
+	history := []transcriptRow{{Role: "user", Text: "standing rules"}}
+	for i := 0; i < 8; i++ {
+		history = append(history, transcriptRow{Role: "agent", Text: big + strconv.Itoa(i)})
+	}
+	line, err := userTurnLine(history, "next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(line)
+	if len(line) > liveLineLimit || !strings.Contains(text, "standing rules") || !strings.Contains(text, big+"7") ||
+		strings.Contains(text, big+"0") || !strings.Contains(text, "earlier turns omitted") || !strings.HasSuffix(text, `next"}}`+"\n") {
+		t.Fatalf("line of %d bytes kept the wrong turns", len(line))
+	}
+	if _, err := userTurnLine(nil, strings.Repeat("y", 2<<20)); err == nil {
+		t.Fatal("a prompt over the limit must be refused")
+	}
+}
+
+func TestCheckVersionRefusesAnOlderProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake provider is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	provider := filepath.Join(dir, "codewhale")
+	if err := os.WriteFile(provider, []byte("#!/bin/sh\necho 'codewhale 0.10.1 (abc)'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plugin := fakePlugin{binary: provider, auth: ports.AgentAuthStatusAuthorized}
+	if err := checkVersion(context.Background(), codewhaleRecipe, plugin); err == nil || !strings.Contains(err.Error(), "0.10.4 or newer") {
+		t.Fatalf("0.10.1: %v", err)
+	}
+	if err := os.WriteFile(provider, []byte("#!/bin/sh\necho 'codewhale 0.10.4 (abc)'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkVersion(context.Background(), codewhaleRecipe, plugin); err != nil {
+		t.Fatalf("0.10.4: %v", err)
+	}
 }

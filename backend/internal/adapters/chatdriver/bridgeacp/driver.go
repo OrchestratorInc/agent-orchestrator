@@ -5,6 +5,8 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
@@ -12,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // Command is the hidden `ao` subcommand that serves the bridge.
@@ -61,6 +64,9 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 		Configure: func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 			return configure(ctx, recipe, plugin, cfg)
 		},
+		VersionProbe: func(ctx context.Context, _ string) error {
+			return checkVersion(ctx, recipe, plugin)
+		},
 		SessionMode:     SessionModeID,
 		SessionPreamble: acpdriver.StandingPreamble,
 	}, log)
@@ -95,4 +101,45 @@ func configure(ctx context.Context, recipe Recipe, plugin nativeacp.Plugin, cfg 
 // StateDir is where a harness's bridge keeps transcripts and private provider state.
 func StateDir(dataDir string, recipe Recipe) string {
 	return filepath.Join(dataDir, "chat-bridge", string(recipe.Harness))
+}
+
+var versionPattern = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+
+// checkVersion refuses a provider older than the recipe's MinVersion. Output it cannot read is let through: the turn itself reports a real failure.
+func checkVersion(ctx context.Context, recipe Recipe, plugin nativeacp.Plugin) error {
+	if recipe.MinVersion == "" {
+		return nil
+	}
+	provider, err := plugin.ResolveBinary(ctx)
+	if err != nil {
+		return err
+	}
+	out, runErr := aoprocess.CommandContext(ctx, provider, "--version").Output()
+	found, ok := parseVersion(string(out))
+	minimum, _ := parseVersion(recipe.MinVersion)
+	if runErr == nil && ok && versionLess(found, minimum) {
+		return errors.Errorf("%s Chat requires %s %s or newer (found %d.%d.%d); upgrade it", recipe.Harness, filepath.Base(provider), recipe.MinVersion, found[0], found[1], found[2])
+	}
+	return nil
+}
+
+func parseVersion(text string) ([3]int, bool) {
+	match := versionPattern.FindStringSubmatch(text)
+	if match == nil {
+		return [3]int{}, false
+	}
+	var v [3]int
+	for i := range v {
+		v[i], _ = strconv.Atoi(match[i+1])
+	}
+	return v, true
+}
+
+func versionLess(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
 }

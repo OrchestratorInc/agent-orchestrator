@@ -31,23 +31,54 @@ func configure(context.Context, acpdriver.LaunchConfig) ([]string, map[string]st
 }
 
 // dropRepeatedReply drops the final agent_message_chunk Open Interpreter 0.0.56 sends after streaming a reply,
-// which repeats the whole reply with no message id to tell it apart.
+// which repeats the whole reply with no message id to tell it apart. The repeat is matched against the latest
+// run of chunks rather than everything since the last boundary, because a restored session's replayed reply
+// is followed by live chunks with no boundary between them.
 func dropRepeatedReply() acpdriver.UpdateRewriter {
-	var streamed strings.Builder
+	var chunks []string
 	return func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
 		chunk := update.AgentMessageChunk
 		if chunk == nil || chunk.Content.Text == nil {
 			if update.UserMessageChunk != nil || update.AgentThoughtChunk != nil || update.ToolCall != nil || update.ToolCallUpdate != nil {
-				streamed.Reset()
+				chunks = nil
 			}
 			return []acpsdk.SessionUpdate{update}
 		}
 		text := chunk.Content.Text.Text
-		if streamed.Len() > 0 && text == streamed.String() {
-			streamed.Reset()
+		if repeatsLatestChunks(chunks, text) {
+			chunks = nil
 			return nil
 		}
-		streamed.WriteString(text)
+		chunks = append(chunks, text)
+		if len(chunks) > maxTrackedChunks {
+			chunks = chunks[len(chunks)-maxTrackedChunks:]
+		}
 		return []acpsdk.SessionUpdate{update}
 	}
+}
+
+const (
+	maxTrackedChunks = 8192
+	// minSingleChunkRepeat keeps repeated short tokens such as "\n" or "-" from reading as a repeated reply.
+	minSingleChunkRepeat = 16
+)
+
+// repeatsLatestChunks reports whether text is exactly the concatenation of the last k chunks, for k >= 2, or a
+// repeat of the last chunk long enough not to be an ordinary repeated token.
+func repeatsLatestChunks(chunks []string, text string) bool {
+	if text == "" {
+		return false
+	}
+	rest := text
+	for k := 1; k <= len(chunks); k++ {
+		last := chunks[len(chunks)-k]
+		if !strings.HasSuffix(rest, last) {
+			return false
+		}
+		rest = rest[:len(rest)-len(last)]
+		if rest == "" {
+			return k >= 2 || len(text) >= minSingleChunkRepeat
+		}
+	}
+	return false
 }

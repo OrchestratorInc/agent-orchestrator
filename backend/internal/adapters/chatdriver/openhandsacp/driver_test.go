@@ -33,3 +33,16 @@ func TestConfigureAppliesTheSelectedModelLikeTheTUI(t *testing.T) {
 		t.Fatalf("session LLM env: args = %#v env = %#v", args, env)
 	}
 }
+
+func TestConfigureAppliesAnInheritedAPIKey(t *testing.T) {
+	t.Setenv("LLM_API_KEY", "daemon-key")
+	t.Setenv("LLM_BASE_URL", "https://inherited.example")
+	args, _, _ := configure(context.Background(), acpdriver.LaunchConfig{})
+	if !reflect.DeepEqual(args, []string{"acp", "--override-with-envs"}) {
+		t.Fatalf("inherited key: args = %#v", args)
+	}
+	args, _, _ = configure(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"LLM_API_KEY": ""}})
+	if !reflect.DeepEqual(args, []string{"acp"}) {
+		t.Fatalf("an explicit empty key and an inherited endpoint must not enable overrides: %#v", args)
+	}
+}

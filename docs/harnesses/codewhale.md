@@ -47,6 +47,6 @@ that exact identity:
 codewhale --workspace <workspace> --skip-onboarding --resume <sess_id>
 ```
 
-Chat runs `codewhale exec --output-format stream-json` per turn behind AO's
+Chat needs Codewhale 0.10.4 or newer and runs `codewhale exec --output-format stream-json` per turn behind AO's
 `ao chat-bridge`; see [acp-bindings.md](acp-bindings.md). Reviewer support, TUI/Chat handoff, and
 first-class nested-agent sessions are not part of this integration.

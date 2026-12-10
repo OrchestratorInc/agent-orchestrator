@@ -1,6 +1,7 @@
 package bridgeacp
 
 import (
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -180,4 +181,34 @@ func TestParsePiEvents(t *testing.T) {
 	if failed.failure != "no API key" {
 		t.Fatalf("failure = %q", failed.failure)
 	}
+}
+
+func TestParsePiDoesNotRepeatStreamedReasoning(t *testing.T) {
+	output := strings.Join([]string{
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"thinking_delta","delta":"hmm"}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"Done."}],"stopReason":"stop"}}`,
+	}, "\n")
+	sink := &recordedSink{}
+	if err := Parse(strings.NewReader(output), FormatPiEvents, sink); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sink.events, []string{"thought:hmm", "text:Done."}) {
+		t.Fatalf("events = %#v", sink.events)
+	}
+}
+
+func TestParseRefusesAnOversizedDocument(t *testing.T) {
+	if err := Parse(io.LimitReader(zeros{}, maxDocument+10), FormatJSONDocument, &recordedSink{}); err == nil {
+		t.Fatal("an oversized document must fail")
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = ' '
+	}
+	return len(p), nil
 }
