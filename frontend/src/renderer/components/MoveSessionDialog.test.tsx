@@ -142,12 +142,19 @@ it("shows what moves, then opens the Cloud session and closes on success", async
 	// No branch, size or worktree details anywhere.
 	expect(screen.queryByText("feat/x")).toBeNull();
 	expect(screen.getByRole("heading", { name: "Move this session to the cloud" })).toBeTruthy();
-	// The picture is the sidebar's project row, with the session under it, gaining the Cloud mark.
+	// The picture is the sidebar's Projects list: a Cloud entry for the project
+	// opens in, and the session moves from under the project to under it.
 	const picture = screen.getByTestId("move-illustration");
 	expect(picture.getAttribute("aria-hidden")).toBe("true");
 	expect(picture.textContent).toContain("Fix login");
 	expect(picture.textContent).toContain("app");
-	expect(picture.querySelector("[data-cloud-mark]")).toBeTruthy();
+	await waitFor(() => {
+		const entry = picture.querySelector("[data-move-cloud-project]");
+		expect(entry?.querySelector("[data-cloud-mark]")).toBeTruthy();
+		const session = picture.querySelector(".sidebar-tree-item");
+		expect(entry && session && entry.compareDocumentPosition(session) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	}, { timeout: 3000 });
+	expect(picture.querySelectorAll("[data-cloud-mark]")).toHaveLength(1);
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	expect(cloud.createSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ projectId: "cloud-proj", branch: "feat/x" }), expect.anything());
