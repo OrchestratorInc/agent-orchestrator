@@ -91,6 +91,7 @@ func TruncatedJSON(raw json.RawMessage) any {
 	for key, v := range stub {
 		fields[key] = v
 	}
+	fields["note"] = "payload exceeded the daemon's tool payload cap; its long text fields were not stored"
 	kept, err := json.Marshal(fields)
 	if err != nil || len(kept) > MaxToolPayloadChars {
 		return stub

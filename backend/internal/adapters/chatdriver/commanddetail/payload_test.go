@@ -76,7 +76,7 @@ func TestTruncatedJSONKeepsShortFieldsOfAnOverCapObject(t *testing.T) {
 	if _, stored := decoded.Frames[0]["html"]; stored {
 		t.Fatal("a page past the cap was stored")
 	}
-	for _, want := range []string{`"truncated":true`, `"id":"home"`, `"title":"Home"`, `"width":390`, `"height":844`, `"x":9007199254740993`} {
+	for _, want := range []string{`"truncated":true`, `long text fields were not stored`, `"id":"home"`, `"title":"Home"`, `"width":390`, `"height":844`, `"x":9007199254740993`} {
 		if !strings.Contains(string(kept), want) {
 			t.Fatalf("kept %s, want it to contain %s", kept, want)
 		}
