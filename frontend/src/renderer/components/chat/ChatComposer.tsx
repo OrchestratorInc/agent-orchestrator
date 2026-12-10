@@ -774,7 +774,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// The `@` menu attaches an artifact with the same handler as the + menu.
 	const attachArtifactsRef = useRef<AddArtifacts>(() => undefined);
 	// Whether an attachment can start now; the + menu's artifact entry is disabled when not.
-	const acceptsFilesRef = useRef(() => false);
+	const acceptsFilesRef = useRef<() => boolean>(() => false);
 	useLayoutEffect(() => {
 		attachArtifactsRef.current = attachArtifacts;
 		acceptsFilesRef.current = acceptsFiles;
