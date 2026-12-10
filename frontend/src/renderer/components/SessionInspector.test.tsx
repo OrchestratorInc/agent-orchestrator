@@ -1180,9 +1180,11 @@ describe("SessionInspector PR section", () => {
   // default branch (a stacked PR would show its parent's changes) and may hold
   // unpushed commits, so the tab stays on the PR's own range.
   it("reads the PR's own commits in its Files tab, not a local branch that carries it", async () => {
-    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7" }));
+    let current = prSummary(7, "open", { url: "https://example.com/pr/7", headSha: "sha-7" });
+    const { queryClient } = servePRTab(current);
     const respond = getMock.getMockImplementation()!;
     getMock.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === "/api/v1/sessions/{sessionId}/pr") return { data: { prs: [current], linkedPrs: [] } };
       if (path === "/api/v1/sessions/{sessionId}/workspace/manifest") {
         return { data: { sessionId: "sess-1", files: [], truncated: false, sections: { uncommitted: [], staged: [], unstaged: [], untracked: [], committed: [] } }, error: undefined };
       }
@@ -1206,6 +1208,14 @@ describe("SessionInspector PR section", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
     expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
+
+    // A push to the PR moves its head: its history is read again, still as the PR.
+    const prReads = () => historyQueries().filter((query) => (query as { prNumber?: number } | undefined)?.prNumber === 7).length;
+    const before = prReads();
+    current = { ...current, headSha: "sha-7-pushed" };
+    act(() => seedPRSummaries(queryClient, [current]));
+    await waitFor(() => expect(prReads()).toBeGreaterThan(before));
+    expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
   });
 
   it("states the PR's own commit count in its tab's header, once read", async () => {

@@ -32,13 +32,15 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 	// hold unpushed commits; the PR reads against its own base. A PR that can't
 	// be read isn't swapped for the checked-out branch either, which would show
 	// another change under this PR's name: the review shows the read's error
-	// with a way to try again.
+	// with a way to try again. The PR's head keys its history, so a push to the
+	// PR reads it again even while a local branch carries it (the daemon reads
+	// the PR's recorded head, not the local branch's tip).
 	const selectionStore = useMemo<FilesSelectionStore>(() => ({
 		key: `${sessionUiKey(sessionId, hostId)}:pr:${pr.url}`,
-		stored: { branch: { kind: "pull_request", number: pr.number, url: pr.url, branch: pr.sourceBranch }, changes: ALL_COMMITS },
+		stored: { branch: { kind: "pull_request", number: pr.number, url: pr.url, branch: pr.sourceBranch, tipSha: pr.headSha || undefined }, changes: ALL_COMMITS },
 		set: () => undefined,
 		reset: () => undefined,
-	}), [hostId, pr.number, pr.sourceBranch, pr.url, sessionId]);
+	}), [hostId, pr.headSha, pr.number, pr.sourceBranch, pr.url, sessionId]);
 	const filesQuery = useQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId));
 	const review = useFilesReviewSelection({ sessionId, hostId, manifest: filesQuery.data, selectionStore });
 	const annotation = useFileAnnotation(sessionId, { hostId, source: annotationSource(review.target.branch) });
