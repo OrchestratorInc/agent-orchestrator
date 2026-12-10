@@ -3037,6 +3037,7 @@ export const ChatComposer = memo(function ChatComposer({
 							// The queue appears at once, like its rows: no entrance fade.
 							className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
 							data-testid="queued-composer-dock"
+							data-composer-float-card=""
 						>
 							{queuedDockWithSteer}
 						</div>
@@ -3045,13 +3046,14 @@ export const ChatComposer = memo(function ChatComposer({
 						<div
 							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
 							data-testid="elicitation-composer-dock"
+							data-composer-float-card=""
 							data-dock-quiet={elicitationEnters ? undefined : ""}
 						>
 							{elicitation}
 						</div>
 					) : null}
 					{unsentStrip ? (
-						<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
+						<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")} data-composer-float-card="">
 							{unsentStrip}
 						</div>
 					) : null}

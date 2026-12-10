@@ -245,6 +245,46 @@
       }
     }, true);
   }
+  // Media the page never puts in the document (`new Audio(src).play()`) or keeps in
+  // a shadow root is invisible to querySelectorAll and the capture listener above.
+  // Every element play() is called on is watched directly; only elements that are
+  // playing are held, so the set can't grow past what is audible.
+  var playingMedia = typeof Set === "function" ? new Set() : null;
+  var watchedMedia = typeof WeakSet === "function" ? new WeakSet() : null;
+  function onMediaPlay(e) {
+    var el = e.target;
+    if (!isParked) {
+      playingMedia.add(el);
+      return;
+    }
+    try { el.pause(); } catch (err) {}
+  }
+  function onMediaStop(e) {
+    playingMedia.delete(e.target);
+  }
+  function watchMedia(el) {
+    if (!el || watchedMedia.has(el) || typeof el.addEventListener !== "function") return;
+    watchedMedia.add(el);
+    el.addEventListener("play", onMediaPlay);
+    el.addEventListener("pause", onMediaStop);
+    el.addEventListener("ended", onMediaStop);
+    el.addEventListener("emptied", onMediaStop);
+  }
+  var mediaProto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+  var nativePlay = mediaProto && mediaProto.play;
+  if (framed && playingMedia && watchedMedia && typeof nativePlay === "function") {
+    try {
+      mediaProto.play = function () {
+        watchMedia(this);
+        if (isParked) return Promise.resolve();
+        return nativePlay.apply(this, arguments);
+      };
+    } catch (e) {
+      playingMedia = null;
+    }
+  } else {
+    playingMedia = null;
+  }
   if (framed && typeof window.WeakRef === "function") {
     ["AudioContext", "webkitAudioContext"].forEach(function (ctorName) {
       var Orig = window[ctorName];
@@ -281,6 +321,11 @@
           if (!media[i].paused) media[i].pause();
         }
       } catch (e) {}
+      if (playingMedia) {
+        playingMedia.forEach(function (el) {
+          try { if (!el.paused) el.pause(); } catch (e) {}
+        });
+      }
     }
     if (!audioContexts.length) return;
     var alive = [];
