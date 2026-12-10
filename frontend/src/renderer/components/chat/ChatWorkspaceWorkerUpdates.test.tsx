@@ -1483,6 +1483,21 @@ describe("the V1 → V2 marker", () => {
 		marker,
 		{ ...automation("t2", 6, "What next?"), sequence: 11 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 12 },
 	];
+	const renderBotChat = (chat: ConversationItem[]) => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		return render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
+						<BubbleReplies.Provider value>
+							<ChatWorkspace snapshot={snapshot(chat, "completed")} sessionRole="orchestrator" />
+						</BubbleReplies.Provider>
+					</ChatBotIdentity.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+	};
 
 	it("draws the move to Orchestrator V2 as one switch line between the V1 history and what follows", () => {
 		renderOrchestrator(items());
@@ -1494,23 +1509,40 @@ describe("the V1 → V2 marker", () => {
 	});
 
 	it("names the bot, and keeps the bubbles of a bot's chat below the line", () => {
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		queryClient.setQueryData(workspaceQueryKey, []);
-		render(
-			<QueryClientProvider client={queryClient}>
-				<TooltipProvider>
-					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
-						<BubbleReplies.Provider value>
-							<ChatWorkspace snapshot={snapshot(items(), "completed")} sessionRole="orchestrator" />
-						</BubbleReplies.Provider>
-					</ChatBotIdentity.Provider>
-				</TooltipProvider>
-			</QueryClientProvider>,
-		);
+		renderBotChat(items());
 		const line = screen.getByRole("separator", { name: "Switched to bot · Juno" });
 		expect(within(line).getByTestId("bot-face")).toBeInTheDocument();
 		// Above the line the V1 reply keeps its look; below it the reply is a bubble.
 		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
 		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("keeps the V1 look on a turn drawn above the line whose reply came after it", () => {
+		renderBotChat([
+			{ ...automation("t1", 1, "Check usage."), sequence: 1 },
+			marker,
+			{ ...reply("t1", 1, "Usage is fine."), sequence: 11 },
+			{ ...automation("t2", 6, "What next?"), sequence: 12 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 13 },
+		]);
+		const line = screen.getByRole("separator", { name: "Switched to bot · Juno" });
+		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("opens the bot's name on a line only seconds old, once, and not on one stamped ahead of this clock", async () => {
+		const withLine = (line: ConversationActivity) => items().map((item) => (item === marker ? line : item));
+		const reveal = () => screen.getByText("· Juno").closest(".grid");
+		const fresh = { ...marker, id: "v2-fresh", createdAt: new Date(Date.now() - 1000).toISOString() };
+		const first = renderBotChat(withLine(fresh));
+		expect(reveal()).toHaveClass("grid-cols-[0fr]");
+		await waitFor(() => expect(reveal()).toHaveClass("grid-cols-[1fr]"));
+		first.unmount();
+		// Mounted again, as a windowed chat does on scrolling back, it stays open.
+		const again = renderBotChat(withLine(fresh));
+		expect(reveal()).toHaveClass("grid-cols-[1fr]");
+		again.unmount();
+		renderBotChat(withLine({ ...marker, id: "v2-ahead", createdAt: new Date(Date.now() + 60_000).toISOString() }));
+		expect(reveal()).toHaveClass("grid-cols-[1fr]");
 	});
 });

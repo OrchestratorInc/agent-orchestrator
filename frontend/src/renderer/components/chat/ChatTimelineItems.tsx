@@ -681,6 +681,9 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 	);
 }
 
+/** Switch lines that opened in this window, so a remount (a windowed chat scrolling) does not open one again. */
+const openedSwitchLines = new Set<string>();
+
 /**
  * Where a project's orchestrator became a bot (Orchestrator V2): one line across
  * the chat, like a harness switch, with the chat above it as it was and the bot's
@@ -690,27 +693,40 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 export function OrchestratorV2Marker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const bot = useContext(ChatBotIdentity);
-	const [open, setOpen] = useState(() => !(Date.now() - Date.parse(activity.createdAt) < 8000));
+	const reducedMotion = useReducedMotion();
+	const [reveal, setReveal] = useState<"closed" | "opening" | "open">(() => {
+		const age = Date.now() - Date.parse(activity.createdAt);
+		return !reducedMotion && !openedSwitchLines.has(activity.id) && age >= 0 && age < 8000 ? "closed" : "open";
+	});
 	useEffect(() => {
-		if (open) return;
+		if (reveal !== "closed") return;
 		let inner = 0;
-		const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setOpen(true)); });
+		const outer = requestAnimationFrame(() => {
+			inner = requestAnimationFrame(() => {
+				openedSwitchLines.add(activity.id);
+				setReveal("opening");
+			});
+		});
 		return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
-	}, [open]);
+	}, [activity.id, reveal]);
 	return (
 		<div
 			role="separator"
 			aria-label={bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label")}
-			className="flex min-w-0 items-center gap-3 py-2 text-xs text-muted-foreground"
+			className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground"
 		>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div aria-hidden="true" className="flex min-w-0 items-center">
 				{bot ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
 				<span className="shrink-0">{t("projectBots.switchMarker.label")}</span>
 				{bot ? (
-					<div className={cn("grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none", open ? "grid-cols-[1fr]" : "grid-cols-[0fr]")}>
+					<div
+						className={cn("grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none", reveal === "closed" ? "grid-cols-[0fr]" : "grid-cols-[1fr]")}
+						onTransitionEnd={() => setReveal("open")}
+					>
 						<div className="min-w-0 overflow-hidden">
-							<span className="block w-max whitespace-nowrap pl-1">· {bot.name}</span>
+							{/* Whole while it slides out, so the reveal clips it; truncated once open. */}
+							<span className={cn("block whitespace-nowrap pl-1", reveal === "open" ? "truncate" : "w-max")}>· {bot.name}</span>
 						</div>
 					</div>
 				) : null}

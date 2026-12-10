@@ -263,6 +263,7 @@ import {
 	brokenMcpServers,
 	can,
 	isCompaction,
+	isOrchestratorV2Marker,
 	isSteer,
 	fullQueuedTurnOrder,
 	hiddenTimelineTurnIds,
@@ -5490,8 +5491,7 @@ export function Timeline({
 	// A bot's chat draws bubbles only below the line where its orchestrator became a
 	// bot (Orchestrator V2): the turns above keep the look they had in V1.
 	const bubbleReplies = useContext(BubbleReplies);
-	const v2Sequence = useMemo(() => snapshot.items.findLast(isOrchestratorV2Marker)?.sequence, [snapshot.items]);
-	const beforeV2 = (group: TimelineGroup) => v2Sequence !== undefined && group.items.length > 0 && group.items.every((item) => item.sequence < v2Sequence);
+	const v2GroupIndex = useMemo(() => groups.findLastIndex((group) => group.items.some(isOrchestratorV2Marker)), [groups]);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
 		: groups.map((group, index) => ({ group, row: undefined, index }));
@@ -6925,7 +6925,7 @@ export function Timeline({
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
-								<BubbleReplies.Provider value={bubbleReplies && !beforeV2(group)}>
+								<BubbleReplies.Provider value={bubbleReplies && index >= v2GroupIndex}>
 								{group.folded ? (
 									<FoldedTurns
 										group={group}
@@ -8070,10 +8070,6 @@ const itemKey = (item: ConversationItem): string =>
 		? `client:${item.clientMessageId}`
 		: item.id;
 
-/** The line where a project's orchestrator became a bot (Orchestrator V2). */
-const isOrchestratorV2Marker = (item: ConversationItem): boolean =>
-	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator.v2";
-
 const isSilentProviderSwitch = (item: ConversationItem): boolean =>
 	item.kind === "activity" && item.detail?.event === "provider_switch" && Boolean(item.detail.silent);
 
@@ -9105,8 +9101,9 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			// adjacent activities, so a wall of tool calls stopped collapsing and the
 			// conversation turned back into a log. Grouping must not depend on
 			// correlation succeeding.
+			// The V2 line starts a group of its own, so V1 rows before it keep their look.
 			const last = groups.at(-1);
-			if (last && last.turnId === undefined) {
+			if (last && last.turnId === undefined && !isOrchestratorV2Marker(item)) {
 				last.items.push(item);
 				continue;
 			}

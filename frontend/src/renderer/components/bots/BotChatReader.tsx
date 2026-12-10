@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { isBotChatItemVisible } from "../../lib/bot-chat";
+import { botChatItems } from "../../lib/bot-chat";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import { BubbleReplies, ChatBotIdentity, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
@@ -35,7 +35,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
 		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} size="sm" />}>
 			{/* Named on the line where its orchestrator became a bot. */}
-			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} size="xs" /> }}>
+			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
 			<TurnActionsCopyOnly.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
@@ -44,7 +44,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 							key={home.id}
 							session={home}
 							hostId={hostId}
-							itemFilter={isBotChatItemVisible}
+							itemFilter={botChatItems}
 							welcomeHeading={bot.objective || t("bots.page.title")}
 							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />}
 							welcomePrompts={false}
