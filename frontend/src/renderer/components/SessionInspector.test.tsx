@@ -1861,7 +1861,9 @@ describe("SessionInspector PR section", () => {
 
   it("names every failure when the provider has no checks page to link to", async () => {
     const checks = Array.from({ length: 10 }, (_, index) => ({ name: `job-${index}`, status: "failed" as const }));
-    servePRTab({ ...conversationPR(), url: "https://gitlab.com/acme/repo/-/merge_requests/7", ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks } });
+    const gitlab = "https://gitlab.com/acme/repo/-/merge_requests/7";
+    const base = conversationPR();
+    servePRTab({ ...base, url: gitlab, htmlUrl: gitlab, provider: "gitlab", mergeability: { ...base.mergeability, prUrl: gitlab }, ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks } });
     const side = within(await screen.findByTestId("pr-tab-side"));
     expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem")).toHaveLength(10);
     expect(side.queryByText("+2 more")).not.toBeInTheDocument();
